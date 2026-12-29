@@ -1,0 +1,509 @@
+report: ../moe-2017-sparsely-gated-experts.md
+choices:
+  - id: stacked-mixture
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a later routing decision depend on an earlier expert mixture?"
+    purpose: "Let successive gates specialize on representations built by previous experts."
+    keywords: ["stack experts", "successive routing", "conditional stages"]
+    source_terms: ["deep mixture of experts", "Eigen et al."]
+    operation: "In Eigen, Ranzato and Sutskever, weight expert outputs by a gate, sum them and give the resulting representation to the next gated mixture."
+    condition: "The earlier stage must expose a compatible representation. The translated-digit and speech results concern assignments in that study."
+    evidence: "Opening paragraph, Eigen et al. §§2–4 and Fig. 1, identifies the stacked construction preceding Shazeer's sparse layer."
+    section: "what-changed"
+  - id: temporary-assignment-cap
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can early winners be prevented from taking most training examples?"
+    purpose: "Temporarily redirect assignments so other experts can learn."
+    keywords: ["expert collapse", "early imbalance", "running assignment", "temporary load balancing"]
+    source_terms: ["Eigen et al.", "running gate assignment"]
+    operation: "Track gate assignments during training, suppress experts whose running assignment exceeds the mean by a margin, then lift the constraint."
+    condition: "Needs running assignment statistics and a temporary restriction. It concerns early allocation in a stacked mixture; it imposes no serving quota."
+    evidence: "What changed, first paragraph, cites Eigen et al. §§2–4 and Fig. 1 on the temporary cap and its removal."
+    section: "what-changed"
+  - id: noisy-flat-router
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can each input use a few of many learned transformations while retaining a trainable combination?"
+    purpose: "Choose experts from contextual features and combine only the evaluated outputs."
+    keywords: ["sparse conditional computation", "few active experts", "top k routing", "capacity per token", "shared routing", "learned selection", "learn input-dependent specialization", "choose a specialist for each case"]
+    source_terms: ["noisy top-k gating", "KeepTopK", "sparsely-gated mixture of experts"]
+    operation: "Score every expert on each row; at training add independent Gaussian noise with learned softplus scale, keep the top k, then softmax only selected scores. Send the row to those experts and sum their outputs with those weights. At prediction use clean scores."
+    condition: "The historical router starts both projections at zero, experts independently. Selected-score task gradients require k greater than one. The paper has no additive noise floor; the June utility uses 0.01 in training. Fixed top-k concerns each valid row, not per-expert quotas."
+    evidence: "§2.1, Appendix A, Eqs. 3–11; noisy_route, June release default and training/evaluation paragraphs. The task and smooth load can train different router paths."
+    section: "noisy-top-k-and-the-two-balancing-losses"
+  - id: importance-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can experts have comparable influence even when they handle different numbers of examples?"
+    purpose: "Penalize concentration of the total mixture weight assigned to experts."
+    keywords: ["balance gate weights", "expert influence", "unequal mass", "importance only"]
+    source_terms: ["importance loss", "squared coefficient of variation", "Table 6"]
+    operation: "Sum normalized selected weights per expert across all training rows, including all experts in the resulting vector. Add its squared coefficient of variation to the task loss; leave the load coefficient zero in this arm."
+    condition: "Pool totals across data replicas before computing variability. Equal mass can accompany unequal row counts. No penalty is added at prediction."
+    evidence: "Importance paragraph and §4; What the figures and experiments establish, Table 6. On the 256-expert ten-epoch arm, weight 0.2 gave perplexity 35.6 and worst estimated load 1.47 times the mean."
+    section: "noisy-top-k-and-the-two-balancing-losses"
+  - id: load-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an overloaded expert be discouraged when a discrete assignment count has no usable gradient?"
+    purpose: "Train the router with expected assignments, including candidates outside top k."
+    keywords: ["balance workload", "expected count", "idle experts", "overloaded device", "load only", "unequal rows"]
+    source_terms: ["load loss", "conditional normal CDF", "ProbInTopK", "Table 6"]
+    operation: "For each candidate hold rival noise fixed. Use the rank-(k+1) threshold for a winner and rank-k threshold for a nonwinner to compute its Gaussian inclusion probability. Sum over training rows per expert and penalize squared coefficient of variation with importance weight zero."
+    condition: "Requires stochastic score scales and a rival when k is below bank size. Pool totals before computing variability. A smooth estimate neither fixes actual batch counts nor guarantees buffer capacity. Serving uses the routing decision without this penalty."
+    evidence: "Appendix A equations, rival example and importance/load paragraph; Table 6 load-only 0.2, perplexity 35.7 and maximum estimated load 1.15 times mean at 256 experts after ten epochs."
+    section: "noisy-top-k-and-the-two-balancing-losses"
+  - id: both-balancing-losses
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a sparse router control expert influence and workload in the same update?"
+    purpose: "Regularize two distinct kinds of imbalance jointly."
+    keywords: ["expert utilization", "unequal influence and work", "balance gate mass and counts", "joint penalties"]
+    source_terms: ["importance loss", "load loss", "Table 6"]
+    operation: "Add separate squared coefficients of variation for summed gate weights and smooth inclusion counts to the task loss. Each uses all experts and pooled training-batch totals. Fit router and experts jointly; prediction keeps the learned router and experts."
+    condition: "The Table 6 arm used 0.1 for each coefficient on one flat 256-expert language model. These are settings for those reductions, not a per-batch guarantee."
+    evidence: "Table 6 paragraph, Appendix A: perplexity 35.6, maximum estimated load 1.14 times mean, mass/load coefficients of variation 0.06/0.05 after ten epochs. Mechanism is in Noisy top-k and the two balancing losses."
+    section: "what-the-figures-and-experiments-establish"
+  - id: no-balancing-loss
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What happens if task supervision alone allocates examples among sparse experts?"
+    purpose: "Use the unregularized sparse router as a control."
+    keywords: ["no load penalty", "task only routing", "no balancing", "expert collapse control"]
+    source_terms: ["Table 6", "zero importance", "zero load"]
+    operation: "Keep the flat noisy top-k selector, normalized gates, expert networks and task supervision; set both auxiliary coefficients to zero."
+    condition: "This removes training regularization, keeping the sparse forward path. Table 6 tests a flat 256-expert language model for ten epochs."
+    evidence: "Table 6 first arm: test perplexity 39.8 and maximum estimated load 17.80 times the mean; compare with importance-only, load-only and joint arms under the same experiment."
+    section: "what-the-figures-and-experiments-establish"
+  - id: bank-size
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How far can stored expert capacity grow with roughly fixed expert arithmetic per token?"
+    purpose: "Vary the number of stored experts separately from the active experts per row."
+    keywords: ["more stored capacity", "fixed active compute", "bank size", "expert exposure", "diminishing returns"]
+    source_terms: ["MoE-4096-h", "Table 7", "65,536 experts", "131,072 experts"]
+    operation: "Train different-sized banks, keeping a small selected subset per token; compare held-out perplexity, actual throughput and tokens seen. The low-compute series reaches four selected leaves among 4,096; the large-corpus study compares 10B and 100B words."
+    condition: "The forward proxy excludes the vocabulary head. Flat/hierarchical layouts, width and dropout can differ. Increasing bank size also changes exposure, memory and communication; throughput and accuracy need separate measurement."
+    evidence: "Figs. 2–3, Tables 7–8: large-corpus 65,536 versus 131,072 gave full-corpus perplexity 28.9 versus 29.2 and observed throughput 0.72 versus 0.30 trillion floating-point operations per second per device. The explanation was not experimentally separated."
+    section: "what-the-figures-and-experiments-establish"
+  - id: active-compute
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does paying more computation per token change quality for large expert banks or recurrent models?"
+    purpose: "Compare increased active work separately from adding dormant parameters."
+    keywords: ["active capacity", "expert width", "more computation per input", "compute quality tradeoff"]
+    source_terms: ["Figure 2 right", "four-billion-parameter MoE", "recurrent baseline"]
+    operation: "Train and compare configurations spanning increasing forward cost for a roughly four-billion-parameter expert series and for recurrent baselines; evaluate next-token perplexity."
+    condition: "The plotted configurations also vary expert count, expert and recurrent widths and selected dropout. No seed intervals or single-variable causal credit."
+    evidence: "Figure 2 right panel and Tables 1 and 7 paragraph; both series improve as measured forward cost rises."
+    section: "what-the-figures-and-experiments-establish"
+  - id: recurrent-baseline
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a sequence model provide a comparison without an expert bank?"
+    purpose: "Predict tokens using recurrent layers without sparse dispatch."
+    keywords: ["no experts", "dense sequence baseline", "recurrent prediction", "zero expert control"]
+    source_terms: ["four-layer recurrent baseline", "0 experts", "Figure 4"]
+    operation: "Use a dense recurrent language model with no expert bank. Train and score its word predictions on the same corpus as the sparse language-model configurations."
+    condition: "This is a language-model control. The reported baseline and bank sizes can differ in allocated computation, storage and data exposure."
+    evidence: "Figures 2–3 and Tables 7–8 compare recurrent language-model controls. Table 8 includes the four-layer recurrent baseline on the large news corpus."
+    section: "what-the-figures-and-experiments-establish"
+  - id: multilingual-token-routing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can languages share expert weights without making inference depend on other examples in a batch?"
+    purpose: "Select two experts per token on both sides of a multilingual translation model."
+    keywords: ["multilingual sharing", "tokenwise routing", "encoder and decoder experts", "single example serving"]
+    source_terms: ["flat noisy top-2", "multilingual translation", "Tables 4–5"]
+    operation: "At encoder and decoder use flat noisy tokenwise top-2 routing during training, then clean row-local scoring; combine the two experts' outputs and learn from translation supervision across language directions."
+    condition: "The single-pair Appendix F setup uses another router. Eleven of twelve test directions improved over the multilingual baseline; English–Korean fell. Pooled performance does not certify each direction."
+    evidence: "Figure 4/translation paragraph, §§5.3–5.4 and Tables 2–5: English–Korean 18.41 to 16.62 BLEU; the rare-pair oversampling explanation is the authors' suggestion."
+    section: "what-the-figures-and-experiments-establish"
+  - id: hierarchical-router
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a large bank avoid scoring every leaf for every input?"
+    purpose: "Route in stages while returning one weighted result per original row."
+    keywords: ["two-level routing", "group then expert", "reduce routing cost", "hierarchical conditional computation"]
+    source_terms: ["primary gate", "secondary gate", "Appendix B"]
+    operation: "Choose groups with a primary gate. Within each visited group, pass its selected original inputs to a separate secondary gate and multiply primary and secondary weights once. Pool leaf outputs at original positions. Estimate a leaf load as parent estimate times child estimate divided by actual group count."
+    condition: "The historical low-compute language setup takes two of 16 groups and two leaves per group. Unvisited groups have no child observations. June code stabilizes the denominator with epsilon; computed leaf loads differ from hard counts."
+    evidence: "Appendix B Eqs. 12–14, mixture and worked product; Appendix C.1 low-compute run. Table 7 compares flat 35.7 and hierarchical 36.0 perplexity at 256 experts."
+    section: "flat-and-hierarchical-dispatch"
+  - id: variable-dispatch
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can experts on different devices receive enough inputs without losing original positions?"
+    purpose: "Batch by expert owner across replicas and put each weighted output back on its source row."
+    keywords: ["distributed experts", "pack sparse rows", "scatter add", "expert parallelism", "original row identity", "variable bucket"]
+    source_terms: ["SparseDispatcher", "DistributedMixtureOfExperts", "model parallelism"]
+    operation: "Group selected input rows by expert, concatenate across participating replicas, evaluate the stationary expert on its variable-size bucket, split replies by source and scatter-add with live gate weights. Reverse these gathers/sums in backpropagation."
+    condition: "A valid position needs its own ID, even for repeated words. Empty experts can skip computation. No fixed capacity or implicit token dropping. Communication and small expert batches can dominate."
+    evidence: "Flat and hierarchical dispatch, mixture and paragraph after feed_forward_expert; June dispatch and SparseDispatcher. What changed, pack-examples row; §3, data replicas."
+    section: "flat-and-hierarchical-dispatch"
+  - id: recurrent-expert-residual
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Where can position-wise experts be placed so many sequence positions can run in parallel?"
+    purpose: "Put one shared expert transformation between two recurrent layers while preserving each next-word prediction."
+    keywords: ["mixture between sequence layers", "batch across time", "positionwise transformation", "expert residual"]
+    source_terms: ["LSTM", "MoE-4096-h", "Appendix C.1"]
+    operation: "After the lower recurrent layer and its residual, pool valid contextual positions, route each to a compatible one-hidden-layer rectified expert mixture, return its weighted sum to the original position, then sigmoid, dropout and residual before the upper recurrent layer and vocabulary head. Train on shifted next words plus gate penalties."
+    condition: "Recurring state remains in the surrounding layers. The historical language-model caller uses noisy gates. MoE-4096-h selected four leaves among 4,096 (two groups, two leaves); per-token costing excluded the vocabulary head."
+    evidence: "Figure 1 and Appendix C.1; language_forward and MoE-4096-h settings. Table 7 reported 34.1 perplexity after ten epochs, 8.9M forward multiply-adds/token excluding the head."
+    section: "train-the-language-model-and-predict-without-targets"
+  - id: always-active-experts
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should sparse selection be compared with using every available expert on every input?"
+    purpose: "Keep the expert caller but send each position through all four leaves."
+    keywords: ["all experts active", "dense expert baseline", "no sparse selection", "always-on branches"]
+    source_terms: ["four always-active experts", "Table 7", "k equals E"]
+    operation: "Use four experts in the language-model mixture and evaluate all four at every position. Their weighted output goes through the same intermediate sequence-model interface; no outside selection rival exists when all experts are visited."
+    condition: "The comparison uses its own searched dropout (0.1 versus 0.2 for MoE-4096-h). Similar forward proxy does not match parameter storage, routing overhead or latency."
+    evidence: "Appendix C.1/ Table 7 configuration paragraph and opening comparison: perplexity 45.0, 8.4M forward multiply-adds/token excluding vocabulary head, versus 34.1 and 8.9M for four of 4,096 after ten epochs."
+    section: "train-the-language-model-and-predict-without-targets"
+  - id: singleton-normalized-gate
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What training signal reaches a router that normalizes after selecting just one expert?"
+    purpose: "Account for the loss of task gradients when a singleton gate always has weight one."
+    keywords: ["one expert per input", "top one gate", "router gradient", "singleton normalization"]
+    source_terms: ["k=1", "selected softmax", "smooth load"]
+    operation: "Apply the published top-k operation with k=1: choose one expert, apply a one-element softmax and return that expert's unscaled output. The smooth load term can still update the noisy router."
+    condition: "No local task or importance derivative through a singleton selected softmax under fixed-order backpropagation. This is a documented case of the formula, not a reported controlled k=1 quality result."
+    evidence: "§2.1 and selected-expert gradient paragraph at the end of Train the language model; distinguishes Switch's retained full-softmax probability."
+    section: "train-the-language-model-and-predict-without-targets"
+  - id: sampled-vocabulary-head
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a large vocabulary output layer reduce next-token training work?"
+    purpose: "Use sampled vocabulary training and score held-out sentences with the full distribution."
+    keywords: ["very large output vocabulary", "sampled head", "train versus validation cost"]
+    source_terms: ["importance sampling", "793,471 words", "Appendix C"]
+    operation: "Train the historical vocabulary head with importance sampling instead of evaluating the full 793,471-word head on every training position; evaluate perplexity from complete vocabulary probabilities on valid shifted targets."
+    condition: "The exact sampler and correction were not recovered. The report's portable caller uses full cross-entropy instead. The forward proxy excludes this head while achieved throughput counts sampled training work."
+    evidence: "Appendix C and §§5.1–5.2, paragraph immediately after the MoE-4096-h configuration. Only the documented selection of training objective is recoverable."
+    section: "train-the-language-model-and-predict-without-targets"
+  - id: expert-row-quota
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can every expert receive the same number of training rows when per-row expert counts may vary?"
+    purpose: "Let experts choose their own rows from a batch."
+    keywords: ["fixed expert work", "equal workload", "expert chooses tokens", "variable experts per token", "no expert for a row"]
+    source_terms: ["strictly balanced gating", "batchwise gate", "Appendix F"]
+    operation: "Softmax scores across experts for each row; separately for each expert select its highest-scoring kN/E rows, then renormalize the probabilities of the winners within each covered row. Learn a per-expert score threshold for independent inference."
+    condition: "Single-pair translation uses this gate. Counts are exactly equal per expert for integral quotas; k is only an average per row. An empty row, rounding and within-group divisibility need policies. A decoder spanning times can leak future positions via ranking."
+    evidence: "Appendices E–F Eqs. 15–20 and three-row example. Fig. 4's 0/32/512/2,048 single-pair results reflect the full model and other differences; the historic exact-four-per-token statement conflicts with the formula."
+    section: "equal-size-expert-batches-in-the-single-pair-translation-experiment"
+  - id: learned-serving-threshold
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a decision learned by ranking an entire training batch run on one new input?"
+    purpose: "Learn per-expert cutoffs to approximate the batch's selections at serving time."
+    keywords: ["batch dependent training", "rowwise prediction", "single example threshold", "serve without large batch", "learned cutoff"]
+    source_terms: ["threshold T", "threshold mismatch", "Appendix F Eq. 20"]
+    operation: "At training compare each expert's strict probability-threshold test with the mask from its batch quota. Fit its cutoff using the mismatch term. At inference use only scores above the saved per-expert thresholds and normalize surviving scores per row."
+    condition: "Thresholds need not reproduce batch assignments, fixed counts or coverage. The paper omits threshold initialization, coefficient and whether it stopped the score gradient. Empty-row handling in the report is a completion."
+    evidence: "Appendix F Eqs. 15–20, strict_route and worked example including equality, mismatch sign and single-row serving."
+    section: "equal-size-expert-batches-in-the-single-pair-translation-experiment"
+  - id: adam-schedule
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a recurrent expert language model be optimized with ordinary adaptive state?"
+    purpose: "Use the billion-word model's optimizer and learning-rate schedule as a comparison."
+    keywords: ["full optimizer state", "warmup then decay", "adaptive updates", "step schedule"]
+    source_terms: ["Adam", "inverse-square-root decay", "Appendix C"]
+    operation: "Use Adam on the billion-word benchmark, raise the rate linearly for the first 1,000 updates, then decay proportionally to inverse square root of step. Tune dropout per model."
+    condition: "The published peak is missing. The historical 300,000-word update and 27,000-step configuration limit transfer; some translation schedules instead warm up for 2,000, then hold constant for 8,000 additional steps."
+    evidence: "Optimizer state opening paragraph, Appendices C–D; conversion's How to choose a first run paragraph gives the distinct Appendix E translation timings."
+    section: "optimizer-state-at-large-scale"
+  - id: factored-moments
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can optimizer memory for large expert matrices grow with their two side lengths?"
+    purpose: "Store row and column second-moment statistics and drop the expert matrix's first-moment buffer."
+    keywords: ["optimizer memory", "matrix moments", "factor second moment", "zero momentum", "expert storage"]
+    source_terms: ["factored second moment", "row and column means", "Appendix D"]
+    operation: "For expert matrices average squared gradient statistics by row and by column, approximate a matrix of second moments from those factors, and use zero first-moment decay. This uses D+H moment entries for a D-by-H matrix."
+    condition: "Weights still take DH entries; correlations within the matrix can be lost. Paper does not fix epsilon, bias correction or every parameter's settings. The portable commit_step's exact arithmetic and handling of unused rows are report choices."
+    evidence: "Optimizer state at large scale first paragraph, Appendix D; square-gradient examples show an approximation exact for one sparse example and inexact on a diagonal."
+    section: "optimizer-state-at-large-scale"
+  - id: activation-recomputation
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a large sparse model reduce the memory needed to train its active expert layers?"
+    purpose: "Recompute hidden activations for backpropagation."
+    keywords: ["activation checkpointing", "save training memory", "recompute hidden activations", "backward recomputation"]
+    source_terms: ["expert hidden activations", "large news corpus"]
+    operation: "Discard expert hidden activations after forward use and regenerate them for the backward computation; this trades extra expert work for lower peak activation memory."
+    condition: "Used for the largest corpus. Reconstructing the same stochastic forward calculation requires the same routing decisions and masks. The paper gives no isolated time or quality effect."
+    evidence: "Optimizer state opening paragraph, Appendix D, and final paragraph on replaying noise/masks; enabling this operation does not itself shrink stored matrices or optimizer slots."
+    section: "optimizer-state-at-large-scale"
+  - id: switch-top-one
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can the task loss teach a router when only one expert runs per input?"
+    purpose: "Retain the chosen expert's probability from the full gate distribution."
+    keywords: ["single expert", "top one routing", "task gradient to router", "full softmax before selection"]
+    source_terms: ["Switch Transformer", "top-1 routing", "router probability"]
+    operation: "In Switch Transformers compute probabilities over all experts, select one, and use its original probability to scale its expert output. The selected score thus affects the task loss. The capacity rule can skip an overflowed expert and pass the token via its residual."
+    condition: "This changes the returned amplitude versus normalizing a singleton to one. Check fixed bucket capacity and residual handling before transferring behavior to another host."
+    evidence: "Selected-expert gradient paragraph; Fedus, Zoph and Shazeer §§2.1–2.2 and Figs. 2–3, a later model rather than a Shazeer 2017 result."
+    section: "train-the-language-model-and-predict-without-targets"
+  - id: capped-expert-buffers
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can sparse dispatch fit a fixed device layout?"
+    purpose: "Cap expert capacity and retain a residual path for overflowed inputs."
+    keywords: ["fixed buffers", "predictable expert batch", "capacity overflow", "token dropping", "static layout"]
+    source_terms: ["Switch Transformer", "expert capacity", "padded buckets"]
+    operation: "Switch Transformers assigns a bounded bucket to each expert. When a routed row would overflow, skip that expert computation and pass the row along the residual path; allocated buckets can require padding."
+    condition: "Requires a viable residual path and a tradeoff between static size and overflows. Unlike 2017 Tensor2Tensor variable-size dispatch, some routed rows can miss all expert work."
+    evidence: "Scaling and boundaries final paragraph and Train the language model final paragraph, citing Switch Transformers §2.2."
+    section: "scaling-and-boundaries"
+  - id: expert-choice
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a later sparse model guarantee a fixed bucket of tokens per expert?"
+    purpose: "Let each expert rank tokens and take its own fixed-size subset."
+    keywords: ["expert selects rows", "fixed capacity", "variable tokens' expert counts", "balanced expert batches"]
+    source_terms: ["Expert Choice Routing", "fixed bucket size"]
+    operation: "In Zhou et al.'s Expert Choice, score tokens for each expert and select its highest-scoring tokens up to the fixed bucket size. Each token can receive a different number of experts."
+    condition: "Uses a batch of candidate tokens. The study used another architecture and does not validate the 2017 per-expert threshold for row-local inference."
+    evidence: "Scaling and boundaries final paragraph, Zhou et al. §3; contrast Appendix F's learned cutoffs for the earlier single-pair model."
+    section: "scaling-and-boundaries"
+  - id: sparse-upcycling
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can an existing dense model supply the starting weights for a larger sparse expert layer?"
+    purpose: "Initialize new experts from an already trained feed-forward transformation and continue training."
+    keywords: ["convert pretrained network", "reuse dense weights", "warm start experts", "preserve learned function"]
+    source_terms: ["Sparse Upcycling", "dense MLP copies", "combine weights"]
+    operation: "Komatsuzaki et al. copy pretrained feed-forward transformations into multiple expert networks, install a newly initialized router and continue training the expanded language or vision model."
+    condition: "Optimizer-slot restoration and normalizing combine weights had different effects across reported language and vision settings. Exact initial equivalence depends on retained mass and coverage; the specific uncapped top-2/no-moments conversion is the report's proposal."
+    evidence: "Conversion opening paragraph and What survives conversion; Sparse Upcycling §2 and Appendices B.6–B.8, separate from the 2017 recurrent models."
+    section: "a-concrete-conversion-for-a-pretrained-host"
+  - id: bilingual-without-experts
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Would a sequence-to-sequence task benefit from routing through experts on either side of translation?"
+    purpose: "Compare translation with and without extra expert layers."
+    keywords: ["translation baseline", "single language pair", "no routed branch"]
+    source_terms: ["zero experts", "Figure 4", "Appendix E"]
+    operation: "Train the bilingual encoder and decoder without either expert bank. Evaluate translation predictions against the expert-enabled variants."
+    condition: "Training and compute budgets differ across the reported systems. A BLEU change between them cannot isolate the gate."
+    evidence: "Shazeer et al. §5.3, Figure 4, Appendix E. This zero-expert comparator is distinct from the shared multilingual baseline."
+    section: "what-the-figures-and-experiments-establish"
+  - id: multilingual-without-experts
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does one shared model handle multiple language pairs without learned expert selection?"
+    purpose: "Measure which translation directions change when a dense multilingual model gains routed capacity."
+    keywords: ["multiple languages", "shared translation model", "without routing"]
+    source_terms: ["multilingual baseline", "Table 5"]
+    operation: "Train one dense multilingual encoder and decoder and score each language direction. Compare the direction-level results to flat top-two routing in both encoder and decoder."
+    condition: "Per-language exposure and capacity can differ. Average gains need not cover every direction."
+    evidence: "Shazeer et al. §5.4 and Table 5. The shared baseline outperformed the routed system on English–Korean in this comparison."
+    section: "what-the-figures-and-experiments-establish"
+  - id: factorized-translation-scores
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can attention scores for every source and target position be evaluated with matrix products?"
+    purpose: "Move separate nonlinear transformations of source and target outside the all-pairs score."
+    keywords: ["efficient alignment scores", "source-target interactions", "batch all position pairs"]
+    source_terms: ["translation attention", "Appendix G", "Eq. 22"]
+    operation: "Project source and target features separately and apply tanh to each. Score pairs with a learned weighted inner product between the transformed features."
+    condition: "Used alongside other translation changes. It changes the scoring function and need not accompany expert routing."
+    evidence: "Shazeer et al. Appendix G Eq. 22, referenced under What changed. The authors report little quality difference from Eq. 21 without a task-independent equivalence claim."
+    section: "what-changed"
+  - id: additive-translation-scores
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "What alignment function mixes source and target features before its nonlinearity?"
+    purpose: "Use an additive score as the comparison for a factorized source-target inner product."
+    keywords: ["source-target interactions", "additive score", "translation attention"]
+    source_terms: ["GNMT", "Appendix G", "Eq. 21"]
+    operation: "Project source and target vectors, add their projections for each pair, apply tanh, and take a learned weighted sum over channels."
+    condition: "Requires the nonlinear transformation after combining each pair. The score has different semantics from a weighted dot product."
+    evidence: "Wu et al. GNMT as described in Shazeer et al. Appendix G Eq. 21. The bilingual experiment used the modified scoring function."
+    section: "what-changed"
+  - id: reuse-upcycling-slots
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "When adding new branches to a trained network, should continuing parameters keep their optimizer history?"
+    purpose: "Continue from saved moments where a matching predecessor exists."
+    keywords: ["expand a pretrained network", "optimizer restart", "optimizer history"]
+    source_terms: ["Sparse Upcycling", "load optimizer state"]
+    operation: "Map available dense optimizer state to the corresponding upcycled parameters. Initialize state for the new routing parameters."
+    condition: "Requires the matching optimizer checkpoint. The predecessor reports a benefit for vision and no observed improvement for its language models."
+    evidence: "Komatsuzaki et al., Sparse Upcycling, Appendix B.6 and Fig. 14, load-optimizer arm."
+    section: "a-concrete-conversion-for-a-pretrained-host"
+  - id: restart-upcycling-slots
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a converted network continue training when only its fitted parameters are available?"
+    purpose: "Start the optimizer anew after copying pretrained weights into the expert model."
+    keywords: ["expand a pretrained network", "optimizer restart", "optimizer history"]
+    source_terms: ["Sparse Upcycling", "load optimizer state"]
+    operation: "Retain the converted parameter values but initialize fresh optimizer state and continue fitting. Compare against restoring the available dense moments."
+    condition: "Changing this choice affects the early updates. Results depend on the training setting."
+    evidence: "Komatsuzaki et al., Sparse Upcycling, Appendix B.6 and Fig. 14, no-load arm. The detailed slot policy in the local worked example is a proposal."
+    section: "a-concrete-conversion-for-a-pretrained-host"
+  - id: normalize-surviving-experts
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can replicated branches preserve their original output when some routing mass is removed?"
+    purpose: "Make the surviving branch weights sum to one for every covered input."
+    keywords: ["expand a pretrained network", "preserve pretrained predictions", "surviving branch weights"]
+    source_terms: ["Sparse Upcycling", "combine weight normalization"]
+    operation: "After routing, divide the weights of surviving experts by their sum. Combine their outputs with those normalized weights. Leave uncovered tokens with no expert contribution."
+    condition: "Raw scores, finite precision, coverage and deterministic copies matter. A single survivor has weight one."
+    evidence: "Komatsuzaki et al., Sparse Upcycling, Appendix B.7, after-routing normalization, discussed in the conversion section."
+    section: "a-concrete-conversion-for-a-pretrained-host"
+  - id: retain-routing-mass
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Should the strength of an expert update reflect the total routing weight that survives dispatch?"
+    purpose: "Keep the scale of assigned weights after selecting or dropping branches."
+    keywords: ["expand a pretrained network", "preserve pretrained predictions", "surviving branch weights"]
+    source_terms: ["Sparse Upcycling", "combine weight normalization"]
+    operation: "Apply the selected combine weights directly, without renormalizing the surviving mass, and add the weighted output to the host."
+    condition: "Even identical copies of a dense layer can return a scaled output. Vision and language findings differ."
+    evidence: "Komatsuzaki et al., Sparse Upcycling, Appendix B.7 comparison to the normalized branch, including its separate from-scratch control."
+    section: "a-concrete-conversion-for-a-pretrained-host"
+  - id: remove-first-moment
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training omit a momentum buffer for every expert weight?"
+    purpose: "Use the current gradient as the numerator while keeping second-moment scaling."
+    keywords: ["optimizer memory", "no first moment", "many stored experts"]
+    source_terms: ["zero beta1", "factored expert optimizer"]
+    operation: "Set first-moment decay to zero for the expert matrices and omit storing their first-moment tensor. Use the current gradient with the adaptive second-moment denominator."
+    condition: "The large-news run combined this with a factored second moment and activation recomputation. It does not isolate the quality or speed effect of removing momentum."
+    evidence: "Shazeer et al. Appendix D, first paragraph of Optimizer state at large scale. The portable bias-corrected formula has additional assumptions."
+    section: "optimizer-state-at-large-scale"
+  - id: translation-rate-clock
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How did training allocate early updates in a sequence-to-sequence expert model?"
+    purpose: "Use an initial constant-rate phase between warmup and decay in the translation training recipe."
+    keywords: ["longer warmup", "hold learning rate", "translation optimization"]
+    source_terms: ["Adam", "Appendix E", "inverse square root"]
+    operation: "Warm up the base learning rate for 2,000 steps, hold it for another 8,000 steps, then use inverse-square-root decay."
+    condition: "This is the bilingual/multilingual translation schedule. The billion-word language model instead used 1,000 warmup steps with subsequent decay, under a different batch and horizon."
+    evidence: "Shazeer et al. Appendix E and the final conversion discussion citing Appendices C and E. Adopted configuration, not a controlled schedule comparison."
+    section: "a-concrete-conversion-for-a-pretrained-host"
+report_notes:
+  - id: pooled-penalty
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can a distributed implementation preserve a balance objective defined over a whole batch?"
+    purpose: "Aggregate sufficient totals before computing nonlinear imbalance statistics."
+    keywords: ["gradient accumulation", "pooled utilization", "microbatch penalty", "replica totals"]
+    source_terms: ["CV squared", "hierarchical numerator", "actual group count"]
+    operation: "Sum each expert's gate mass and smooth load across participating shards with their gradients connected, and aggregate parent and actual group counts before the hierarchical normalization. Then compute each full-bank penalty."
+    condition: "Averaging local ratios computes a different objective. Train-time pooled data and communication are needed; a batch statistic still cannot guarantee the next workload."
+    evidence: "Importance/load closing paragraph derives the aggregation rule from §4, Appendix B and the linked Tensor2Tensor distributed reductions."
+    section: "noisy-top-k-and-the-two-balancing-losses"
+  - id: causal-quota-pools
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can batch-ranked expert training avoid looking ahead within a sequence?"
+    purpose: "Restrict each competition to unrelated sequences at the same prediction time."
+    keywords: ["causal routing", "future leakage", "time step pool", "independent sequences"]
+    source_terms: ["Appendix F training masks", "strict_route"]
+    operation: "Form per-time pools containing at most one valid position per independent sequence. Rank within each pool and visited child; weight auxiliary losses by valid-row share. If no integral quota is possible, use compatible buckets or token-wise gating."
+    condition: "This changes the training ranking set and objective. The threshold-based inference call remains row-local. The report proposes the pooling and weighting; no matched evaluation is reported."
+    evidence: "Equal-size expert batches final paragraph and Train the language model training-pools paragraph. Appendix F specifies the original batchwise competition."
+    section: "equal-size-expert-batches-in-the-single-pair-translation-experiment"
+  - id: strict-empty-convention
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How should a quota router handle uncovered tokens or groups without a defined normalized output?"
+    purpose: "Give empty selections explicit output and training policies."
+    keywords: ["no expert assigned", "empty row", "missing leaf mass", "quota rounding", "strict training completion"]
+    source_terms: ["Appendix F", "strict_route", "zero mixture"]
+    operation: "For integral quotas, use stable ties and return a zero mixture on empty selections; preserve surviving primary weights if children choose none. A possible threshold start is 1/E with the literal summed mismatch. Monitor uncovered rows and thresholds."
+    condition: "The 2017 equations do not specify these policies. Uncovered rows produce zero inside the expert sum, but Appendix C's post-mixture sigmoid would add 0.5 per dimension before dropout. The translation and language caller are different."
+    evidence: "Equal-size expert batches opening and closing paragraphs, Flat and hierarchical dispatch examples and Train the language model caller analysis."
+    section: "equal-size-expert-batches-in-the-single-pair-translation-experiment"
+  - id: full-vocabulary-reconstruction
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a portable next-word model train when the historical large-vocabulary sampler is unavailable?"
+    purpose: "Define a complete next-token objective and comparable full-head evaluation."
+    keywords: ["unspecified sampler", "dense vocabulary cross entropy", "token-weighted perplexity"]
+    source_terms: ["train_language", "score_sentences", "full vocabulary"]
+    operation: "Train the entire recurrent/expert caller and head with mean full-vocabulary cross-entropy across valid shifted targets plus balance losses. Validate by aggregating negative log-probabilities over valid positions including sentence ends; predict from the last valid prefix without targets."
+    condition: "The original run sampled vocabulary entries during training. Full training may dominate resource use; this caller cannot claim reproduction of historical training work or perplexity."
+    evidence: "Paragraph after MoE-4096-h configuration, Appendix C scope and train_language/score_sentences tutorial."
+    section: "train-the-language-model-and-predict-without-targets"
+  - id: atomic-factored-update
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a sharded expert optimizer reject invalid updates without duplicating its parameter bank?"
+    purpose: "Validate a deterministic candidate update and commit it consistently across devices."
+    keywords: ["bounded optimizer memory", "recover failed update", "unused experts", "consistent checkpoint"]
+    source_terms: ["commit_step", "dense-zero semantics", "factored_expert_matrix"]
+    operation: "Validate factored row/column moments, normalize before their outer product, stage a consistent update and retain prior state on failure. For limited memory repeat a checked update per chunk after shard agreement; save parameters, slots/ages, schedule, random stream and cursor at the same boundary."
+    condition: "The example's bias correction, epsilon, dense-zero gradients, interruption recovery and retry policy are tutorial completions. Idle full-Adam parameters can move under prior momentum; factored zero-first-moment weights stay fixed under zero gradient while slots decay."
+    evidence: "Optimizer state at large scale commit_step and final numerical examples; Appendix D only describes the original moment approximation."
+    section: "optimizer-state-at-large-scale"
+  - id: balanced-random-control
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can gains from learned assignment be separated from simply having a larger bank of weights?"
+    purpose: "Use matched random assignment and vary exposure separately from device load."
+    keywords: ["balanced random routing", "isolate learned selection", "expert exposure", "matched wall time", "time to loss", "test learned specialization", "test group-specific routing"]
+    source_terms: ["Figure 2", "Figure 3", "tokens per expert"]
+    operation: "Compare learned routing with balanced random routing at the same bank size, active width, exposure, wall time and search budget. Vary tokens per update separately from cumulative tokens per expert and measure loss and time to target."
+    condition: "The reported studies lack this matched random comparator. Declining throughput and less work per expert could both affect the largest-bank result."
+    evidence: "Figure 2 and Figure 3 paragraphs, Tables 7–8; this is the report's proposed discriminator, not a published comparison."
+    section: "what-the-figures-and-experiments-establish"
+  - id: normalized-top-two-conversion
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can one expand a fitted transformation while preserving its predictions at conversion?"
+    purpose: "Clone one compatible dense sublayer into experts behind a normalized sparse gate."
+    keywords: ["preserve starting predictions", "function preserving conversion", "copy pretrained block", "unchanged initial output", "continue training"]
+    source_terms: ["convert_dense_block", "normalized uncapped top-2", "fresh expert slots"]
+    operation: "Replace an exclusive deterministic row-wise sublayer by independent copies, install a zero-initialized noisy top-2 router and normalize weights over a nonempty selected set. Retain the host residual, normalization, head and other slots. Give new trainable parameters fresh full-Adam state and compare per-example logits before resuming."
+    condition: "Identical expert functions and weights summing to one on every retained row imply equality at conversion in exact arithmetic. Independent internal noise, running statistics, shared parameter aliases or uncovered/lost-mass rows can invalidate it. No measured result."
+    evidence: "Conversion opening, convert_dense_block and What survives conversion. Sparse Upcycling supplies the precedent; the particular router and optimizer state policy are the report's."
+    section: "a-concrete-conversion-for-a-pretrained-host"
+  - id: first-update-divergence
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Which parts of an initially identical sparse expansion can learn on the first update?"
+    purpose: "Predict whose gradients can break symmetry before the new gate has task preferences."
+    keywords: ["first update", "identical branches", "symmetry breaking", "router gradient zero", "fresh optimizer slots"]
+    source_terms: ["selected logit derivative", "expert task gradients", "auxiliary loss"]
+    operation: "At equal expert outputs the normalized selected-logit task derivative vanishes. A visited expert still receives its gate-weighted row derivative, so differing assignments can differentiate experts immediately. Shared host weights can update, and an imbalance loss may update the router."
+    condition: "A fresh unvisited expert with no decay has neither gradient nor Adam history; inherited momentum would change this conclusion. Equality is an initial-condition result, not a guarantee after training."
+    evidence: "Who can change on update one paragraph and displayed derivative; report deduction for the proposed clone conversion."
+    section: "a-concrete-conversion-for-a-pretrained-host"
+  - id: continuation-controls
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How should adaptation of a converted expert model be compared to continuing the original model?"
+    purpose: "Choose the learning schedule and balance tests around the host's actual continuation and resource limit."
+    keywords: ["matched continued training", "fresh expert schedule", "validation budget", "rare groups", "measured latency"]
+    source_terms: ["dense continuation", "Table 6", "router specialization"]
+    operation: "Check deterministic logits and coverage at conversion, compare identical-recipe continuations, then equal-budget retuning. Monitor actual expert counts, task loss, slowest device, rare-group outcomes and serving time. Test one balance term or expert exposure at a time when diagnosing stalls."
+    condition: "Historical language and translation warmups assume particular batch sizes. New components can require fresh ramp-up while shared weights retain schedule position; include random routing and report measured costs."
+    evidence: "How to choose a first run and next paragraph; historical values are attributed to Tables 6–7 and Appendices C/E, comparison procedure is proposed."
+    section: "a-concrete-conversion-for-a-pretrained-host"
+  - id: serving-and-exposure-budget
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "When will adding sparsely evaluated parameters cost more than sparse arithmetic suggests?"
+    purpose: "Estimate expert work, storage, communication and row exposure at the target batch size."
+    keywords: ["serving latency", "one token per step", "expert memory", "communication cost", "batch size per expert"]
+    source_terms: ["Nk/E", "forward multiply-adds", "packing across replicas"]
+    operation: "Estimate bank storage from expert count, active arithmetic from selected experts, expected rows per balanced expert as Nk/E and activation traffic from dispatched/returned row widths. Measure training and the real inference batch separately."
+    condition: "A single autoregressive stream supplies one row per step. Reducing k cannot free the stored bank or recover an unobserved predictive feature; widths and placement affect measured throughput."
+    evidence: "Scaling and boundaries table, arithmetic, expert occupancy, traffic, inference and missing-information rows. The formulas and deployment checks are report analysis of the historical layer."
+    section: "scaling-and-boundaries"

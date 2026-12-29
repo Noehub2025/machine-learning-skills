@@ -1,0 +1,674 @@
+report: ../bigbird-2020-sparse-attention.md
+choices:
+  - id: internal-global-graph
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can selected existing tokens aggregate and distribute evidence across a long sequence while others use fewer keys?"
+    purpose: "Give the original sequence both local interactions and a small number of long-distance routes."
+    keywords: ["global tokens", "long range access", "local and global attention", "bidirectional token features", "fixed number of relays"]
+    source_terms: ["BigBird-ITC", "internal transformer construction", "random window global"]
+    operation: "Mark existing positions as global queries and keys. For each ordinary query jointly attend to local, random and global keys, combine their corresponding projected values, and let globals read all valid tokens in the document. Keep ordinary token outputs for downstream heads."
+    condition: "Input is available on both sides. Selection of global roles must be possible at prediction time. The base text setup uses two 64-token global blocks and three local and three random blocks. A route through one global takes two synchronous layers between ordinary tokens."
+    evidence: "Figure 1 and §2 define both global directions. Tables 8–10 describe 4096-token RoBERTa-initialized masked pretraining; graph, length and training vary together."
+    section: "what-changed-from-the-predecessors"
+  - id: auxiliary-global-graph
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a long-input encoder keep separate states for named sections, questions or candidates?"
+    purpose: "Supply extra global memory with input-defined roles and return states for heads attached to those roles."
+    keywords: ["structured document", "global tokens", "auxiliary global memory", "segment summaries", "long range access"]
+    source_terms: ["BigBird-ETC", "extended transformer construction", "global stream"]
+    operation: "Append auxiliary global slots to the original long-token stream. Combine permitted long and global keys in one softmax and read matching values. Long and global states update from the preceding layer; associate outputs with their source segments, questions or candidates."
+    condition: "Membership, nonempty slots and task identities must be available with no gold answer at inference. Table 8 uses 256 auxiliary globals, local windows and zero random edges; QA counts vary by task. Too many all-to-all globals change the cost."
+    evidence: "§2, Figure 1, Table 8 and Appendix E.2/Table 12. The report distinguishes ETC-predecessor relation mechanisms and its own example mapping from the original task-specific setup."
+    section: "add-auxiliary-globals-and-structured-supervision"
+  - id: dense-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can all valid pairs remain available when testing whether sparse routes remove useful evidence?"
+    purpose: "Use full bidirectional attention as the short-context control."
+    keywords: ["dense attention baseline", "all pairs", "full input attention", "short sequence", "bidirectional context"]
+    source_terms: ["BERT-base", "original_full", "Table 1"]
+    operation: "Let every valid query attend to all permitted tokens, normalize across that complete set and mix their original projected values. In the release a configured maximum encoder length of at most 512 selects full attention."
+    condition: "The source Table 1 BERT-base comparator reports masked-token accuracy 64.2 at length 512; it does not establish modern hardware cost or equal long-context exposure. The release threshold refers to configuration, not the length of each incoming example."
+    evidence: "Table 1 p. 4, source-inspection modeling.py and release modeling.py at 5e7d375 lines 64–72."
+    section: "what-the-results-can-and-cannot-explain"
+  - id: random-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When there is no guaranteed local window or global relay, can a few random connections preserve context?"
+    purpose: "Test random-only sparse routing independently."
+    keywords: ["random attention", "random long range edges", "omit local windows", "no global tokens"]
+    source_terms: ["Random (R)", "Table 1", "Figure 1a"]
+    operation: "For each query restrict participation to randomly selected keys, compute the ordinary attention weights among them and combine their matching values. No window or designated global component supplies guaranteed connectivity in this control."
+    condition: "The 512-token base comparison reports 60.1 masked-token accuracy. Do not substitute the later three-component ITC model or infer that one sample's graph preserves all long dependencies."
+    evidence: "§2 and Figure 1a show the random graph; Table 1 reports R separately from W and R+W."
+    section: "what-the-results-can-and-cannot-explain"
+  - id: window-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can restricting every query to nearby positions replace all-pairs mixing?"
+    purpose: "Use a pure local attention window as a selectable baseline."
+    keywords: ["local window attention", "nearby tokens only", "restrict pair count", "no global tokens"]
+    source_terms: ["Window (W)", "sliding window attention", "Figure 1b"]
+    operation: "Score keys in a window centered on each query, including its local position, normalize over the window and transmit their values. Exclude distant random and global routes in this arm."
+    condition: "Requires meaningful sequence order. Stacked layers may extend reach, but one local read cannot retrieve an arbitrary distant key. Table 1 reports 58.3 masked-token accuracy at length 512."
+    evidence: "§2 and Figure 1b, Table 1 W row, p. 4."
+    section: "what-the-results-can-and-cannot-explain"
+  - id: random-window
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can nearby interactions and random long-distance links work without a dedicated global token?"
+    purpose: "Test the union of random and window keys while keeping global storage absent."
+    keywords: ["local plus random attention", "no global tokens", "mixed sparse routing", "long range access"]
+    source_terms: ["R + W", "random and window", "Table 1"]
+    operation: "For each query retain the local window and random keys, compute a single attention distribution on their union and mix the corresponding projected values. Do not introduce globally connected queries or keys."
+    condition: "Table 1 isolates this 512-token graph as an alternative to W and R. It reports 62.7 masked-token accuracy, below its dense BERT comparator. The later ETC no-random graph has different participants."
+    evidence: "§2 and Table 1 R+W, p. 4, alongside Figure 1."
+    section: "what-the-results-can-and-cannot-explain"
+  - id: block-gather
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a sparse attention graph save actual pair computation on hardware?"
+    purpose: "Arrange selected token pairs into dense blocks and gather only needed keys and values."
+    keywords: ["block sparse attention", "avoid dense score matrix", "key value gathering", "sparse kernel", "padding mask", "encoder cost", "reduce encoding time"]
+    source_terms: ["bigbird_block_sparse_attention", "blockified attention", "Figures 3–6"]
+    operation: "Group tokens into blocks. Shift local keys and their matching values, gather random blocks and include global blocks without double-counting overlap. Global queries read all valid keys; other queries normalize once across all permitted participants before summing aligned values. Use the output projection and residual stack."
+    condition: "Block size changes which tokens interact at fixed block counts. Exclude invalid endpoints and padding; unrelated examples need document isolation even within the same block. A dense score tensor followed by masking does not yield the pair-work reduction."
+    evidence: "Appendix D Figures 3–6; pinned attention.py block sparse path. The report's explicit packed-document contract generalizes the implementation."
+    section: "compute-the-sparse-operator-not-a-dense-simulation"
+  - id: simulated-sparse
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a dense implementation serve as a reference for a sparse attention graph?"
+    purpose: "Keep selected participants while using a full score allocation for checking results."
+    keywords: ["simulated sparse attention", "dense masked baseline", "sparse operator reference", "encoder cost", "dense masked computation"]
+    source_terms: ["simulated_sparse", "attention_type", "probability dropout"]
+    operation: "In the release's simulated sparse path use a dense attention computation with the sparse pattern imposed as a mask, and return the normalized value mixtures from that graph."
+    condition: "This route incurs dense work and storage. Match graph, masks and dropout to compare results. The release's original full branch uses probability dropout while its sparse and simulated sparse branches omit it."
+    evidence: "Pinned attention.py dispatch and report's dropout comparison; Appendix D distinguishes block computation from its dense simulation."
+    section: "retain-the-host-networks-order-and-initialization"
+  - id: fixed-random-plan
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a checkpoint reuse the same randomly chosen connections on long inputs?"
+    purpose: "Regenerate or retain the release's length- and layer-dependent sparse block plans."
+    keywords: ["fixed random attention graph", "random block plan", "reproducible connectivity", "reuse checkpoint"]
+    source_terms: ["generate_rand_attn_list", "legacy random plans", "last_idx"]
+    operation: "Use fixed seeded random block assignments in addition to permitted local and global blocks; the pinned code uses legacy plans for specific lengths and restricts random destinations in those plans. Apply the same key and value block plan during prediction."
+    condition: "Reusing a checkpoint requires its graph convention, allocation, block size and seed. Uniform sampling from all otherwise eligible blocks is a different algorithm; edges need not be symmetric."
+    evidence: "Report's legacy-plan paragraph and pinned attention.py at 5e7d375."
+    section: "define-tokens-padding-and-the-graph"
+  - id: whole-word-masking
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can masked pretraining hide all subtokens belonging to one selected word?"
+    purpose: "Keep word boundaries in the corruption unit while supervising its hidden tokens."
+    keywords: ["whole word masking", "subword leakage", "grouped corruption", "masked token pretraining"]
+    source_terms: ["word-group corruption", "whole-word masking", "run_pretraining.py"]
+    operation: "Use tokenizer metadata to group subtokens, sample words, corrupt all selected subtokens, and predict their original vocabulary identities with contextual states and a tied output table. Keep the trained sparse encoder for task heads."
+    condition: "The public on-the-fly loader implements grouping. A word can cover more than one target, so selected token counts vary. English word groupings do not apply automatically to other alphabets or modalities."
+    evidence: "Report's masking comparison and source-inspection entry for run_pretraining.py; exact selected-count rounding in the tutorial is separate."
+    section: "masked-language-modeling-and-document-heads"
+  - id: masked-token-recovery
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a bidirectional encoder learn from long unlabelled documents by reconstructing selected content?"
+    purpose: "Supervise selected tokens while keeping other visible context available on both sides."
+    keywords: ["masked token prediction", "bidirectional pretraining", "recover corrupted tokens", "tied output weights", "context on both sides"]
+    source_terms: ["MLM", "masked language modeling", "tied token embeddings"]
+    operation: "Preserve selected original IDs, corrupt the input, and use sparse bidirectional context to predict the original vocabulary targets at selected positions, including unchanged selections. Apply a state transform, activation, normalization and tied vocabulary readout; train the encoder and readout. Use the encoder with a suitable new supervised head after pretraining."
+    condition: "Paper text pretraining begins from RoBERTa and selects 15% of tokens. The public loader adds whole-word selection. The report's nearest-integer sampler is a tutorial convention. Use tokenizer-compatible inputs and a trained prediction head for masked-token inference."
+    evidence: "Appendix E.1, Tables 8–10 and the report's two-head passage; release run_pretraining.py."
+    section: "masked-language-modeling-and-document-heads"
+  - id: document-classifier
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an entire long sequence supply one supervised class prediction?"
+    purpose: "Train an example-level classifier on a designated contextual state."
+    keywords: ["document classification", "one output per sequence", "class token", "sequence readout"]
+    source_terms: ["CLS", "one-layer classifier", "cross-entropy"]
+    operation: "Read the final valid classification token from the sparse bidirectional encoder, apply a new affine class head, and train on document labels with cross-entropy. Predict one class from an unlabelled document using saved classes, tokenizer, path and trained head."
+    condition: "Paper uses a simple layer on the first state. The public classification caller can instead pass it through a tanh pooler; preserve the selected checkpoint interface. Performance depends on what 512-token truncation removes."
+    evidence: "Appendix E.4 and Table 15 plus report's classification paragraph."
+    section: "masked-language-modeling-and-document-heads"
+  - id: pooled-document-classifier
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a pretrained sequence-classification checkpoint preserve its nonlinear pooling path?"
+    purpose: "Retain the release's learned pooler before predicting document labels."
+    keywords: ["class token pooling", "nonlinear document readout", "tanh pooler", "sequence classification"]
+    source_terms: ["pooler", "CLS", "tanh"]
+    operation: "Use the contextual classification-token representation, pass it through the release's learned tanh pooler, then apply the task classification layer. At prediction use the same pooler and fitted head."
+    condition: "The inspected classification implementation can use this path. Replacing it with a direct affine map changes the receiver even if its output dimensions match. The paper gives no isolated test of these readouts."
+    evidence: "Report's direct-head versus release-pooler paragraph; modeling.py and classification implementation at 5e7d375."
+    section: "masked-language-modeling-and-document-heads"
+  - id: segment-relations
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can an encoder distinguish membership and relative structure across two streams?"
+    purpose: "Condition attention scores on relations between long tokens and global objects."
+    keywords: ["segment membership", "relation-aware attention", "global and local streams", "relative position", "query dependent score"]
+    source_terms: ["Extended Transformer Construction", "ETC", "relative attention", "four attention relations"]
+    operation: "In Ainslie et al.'s ETC, represent long-to-long, long-to-global, global-to-long and global-to-global relations with permitted edges and relation encodings. Jointly normalize a query's long and global key scores and combine corresponding values. Carry both streams forward synchronously."
+    condition: "Requires segment structure available at deployment; the predecessor allows shared or separate projections. BigBird uses relative encodings for its ETC QA route but does not specify every private task map. The report's exact finite vocabulary is its own."
+    evidence: "ETC §3 and Appendices B–C, Figures 2–3, as identified in the report; BigBird Appendix E.2–E.3."
+    section: "add-auxiliary-globals-and-structured-supervision"
+  - id: segment-contrast
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a global summary learn to identify a missing segment from its surrounding context?"
+    purpose: "Contrast a masked contextual summary with an encoding of the clean isolated segment."
+    keywords: ["segment summary pretraining", "two views", "contrastive segment prediction", "global token supervision", "in-batch alternatives"]
+    source_terms: ["ETC", "contrastive predictive coding", "dual encoder"]
+    operation: "In the ETC predecessor, hide complete segments in a context view, encode corresponding clean segments separately with a shared encoder, and train contextual segment summaries to identify the matching clean encoding among alternatives. Combine with masked-token learning and transfer the encoder to task heads."
+    condition: "The clean target must not be visible in the context stream. BigBird names a CPC variant but does not recover its precise score or loss weights. The report's scaled dot product and full differentiable effective-batch pool are tutorial choices."
+    evidence: "ETC §3 and Appendices B–C and report's two-view paragraphs; BigBird Appendix E.2–E.3 identifies its use of a variant."
+    section: "add-auxiliary-globals-and-structured-supervision"
+  - id: hotpot-answer-evidence
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a long-input question model return an answer type, a source span and supporting evidence?"
+    purpose: "Score answer and support roles from different contextual states."
+    keywords: ["question answering", "answer type", "supporting evidence", "source span", "yes no answer"]
+    source_terms: ["HotpotQA", "paragraph and sentence globals", "30 words"]
+    operation: "Give question tokens, paragraphs and sentences identifiable globals in the ETC system. Predict yes/no/span from the classification global, score support from evidence globals and rank permitted evidence spans by summed start/end logits up to 30 source words. Train the associated heads and encoder."
+    condition: "Need original token-to-source and evidence identities at inference. The paper refers to paragraph globals for support while the benchmark expects sentence evidence; exact mapping remains unresolved. ETC's comparison has no random attention edges."
+    evidence: "Appendix E.2, Table 12 and the HotpotQA row. Table 2 outcomes include the complete system."
+    section: "attach-question-answering-outputs"
+  - id: windowed-long-short-answers
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model find short or long answers when a single source exceeds the encoder limit?"
+    purpose: "Search overlapping windows with separate type and boundary predictions."
+    keywords: ["overlapping windows", "document question answering", "long and short span", "start conditioned end", "answer types"]
+    source_terms: ["Natural Questions", "stride 2048", "38 words"]
+    operation: "Encode question and source in windows of 4096 tokens with stride 2048; predict long and short starts and then ends conditioned on starts. Use a classification state to predict answer type and restrict short answers to 38 words. Map answers to original source positions."
+    condition: "Needs source offsets across windows, a trained encoder and task heads. The exact null/window combination needed to reproduce the benchmark is not resolved by the report's generic aggregation proposal."
+    evidence: "Appendix E.2, Natural Questions paragraph, Tables 12–13 and report's task row."
+    section: "attach-question-answering-outputs"
+  - id: multi-article-answer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I extract one answer using evidence spread across several noisy sources?"
+    purpose: "Score candidate spans within articles and normalize across the question's articles."
+    keywords: ["multiple evidence documents", "weakly supervised span", "noisy answer aliases", "cross document normalization"]
+    source_terms: ["TriviaQA", "noisy spans", "shared normalization"]
+    operation: "Score starts and ends for each article, keep eligible spans up to 16 source words and the highest summed span score per article; normalize across the articles for that question. Use matched occurrences as noisy supervision."
+    condition: "Requires article grouping and source offsets; an absent alias does not verify a negative. Exact historical fuzzy matching and normalization implementation are incompletely specified. This differs from a window-local softmax with a report-designed pooling rule."
+    evidence: "BigBird Appendix E.2 pp. 34–35 and report's TriviaQA row."
+    section: "attach-question-answering-outputs"
+  - id: candidate-readout
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model rank an explicitly supplied list when the evidence mentions candidate names?"
+    purpose: "Give each candidate a representation and score it against the shared document evidence."
+    keywords: ["candidate ranking", "multiple choice", "entity mentions", "candidate identity", "question answering"]
+    source_terms: ["WikiHop", "candidate global", "mention relation"]
+    operation: "In the ETC configuration, allocate question and candidate globals and attach available candidate-to-mention relation labels. Apply a shared dense score to each candidate output and choose the highest-scoring original candidate. The ITC alternative instead marks candidates in the original token stream (see its separate record)."
+    condition: "The full candidate list and mention mapping must be available without the correct answer. The number of candidate globals and supporting paragraphs affects context budget; testing input-conditioned links is distinct from using gold links."
+    evidence: "Appendix E.2 WikiHop, Table 12, p. 35 and the report's WikiHop row."
+    section: "attach-question-answering-outputs"
+  - id: sparse-source-dense-decoder
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an autoregressive generator use a much longer observed input while retaining full access to source evidence during decoding?"
+    purpose: "Restrict input-side mixing and retain dense target and cross-attention for short outputs."
+    keywords: ["conditional generation", "separate source memory", "dense cross-attention", "sparse encoder", "short output", "full source at prediction", "encoder cost", "short output from a long input", "sequence to sequence"]
+    source_terms: ["BigBird-Pegasus", "BigBird-RoBERTa", "summarization"]
+    operation: "Encode the observed document with sparse attention, use a shifted causal decoder for next summary tokens, and let each target state attend densely to all valid encoder keys and projected values. Train on nonpadding reference tokens and generate from the source and hypothesis prefix."
+    condition: "The complete source must be observable. Cross-attention costs grow with source times target length; short outputs are the motivating case. The Pegasus arXiv comparison changes source length and adaptation as well as graph."
+    evidence: "§4.1, Appendix E.5 and Table 4, with shorter-document reversals in Table 20."
+    section: "use-a-sparse-encoder-with-a-dense-decoder"
+  - id: coupled-summarizer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a new decoder reuse and jointly train existing encoder parameters for conditional generation?"
+    purpose: "Initialize a RoBERTa-based summarizer with shared encoder and decoder layers."
+    keywords: ["encoder decoder weight sharing", "coupled weights", "tied embeddings", "conditional generation"]
+    source_terms: ["coupled BigBird-RoBERTa", "post normalization", "shared parameters"]
+    operation: "Reuse corresponding encoder self-attention, feed-forward and normalization parameters in the post-normalized decoder and tie matching uses during training. Add separate cross-attention to the sparse encoder sequence. The shifted target objective updates shared tensors once from all uses. Use trained decoder and observed source for generation."
+    condition: "Compatible shapes and shared parameter identity are required. This is the public RoBERTa summarization family; copying tensors into independent optimizer slots changes the training computation."
+    evidence: "Appendix E.5 and pinned RoBERTa launcher/decoder as distinguished in the report's family comparison."
+    section: "use-a-sparse-encoder-with-a-dense-decoder"
+  - id: uncoupled-summarizer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When can a sparse-input summarizer retain independently trained encoder and decoder parameters?"
+    purpose: "Keep the distinct stacks and normalization conventions of a pretrained generative checkpoint."
+    keywords: ["independent encoder decoder weights", "separate parameters", "pre normalization", "conditional generation"]
+    source_terms: ["uncoupled BigBird-Pegasus", "ReLU", "scaled embeddings"]
+    operation: "Use the released Pegasus-based sparse encoder and dense decoder with separate stack weights, pre-normalization and final normalization, rectified linear units, scaled token embeddings and no dense biases. Train the conditional next-token head, then decode from source and prefix."
+    condition: "Retain the family-specific checkpoint conventions and dense source cross-attention. Table 17's common activation row does not establish an identical implementation for the RoBERTa and Pegasus systems."
+    evidence: "Pinned Pegasus launcher and decoder.py; report's explicit comparison with Appendix E.5/Table 17."
+    section: "use-a-sparse-encoder-with-a-dense-decoder"
+  - id: length-scored-beam
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a summarizer select completed outputs of different lengths at prediction time?"
+    purpose: "Rank multiple autoregressive continuations of a long source with a length penalty."
+    keywords: ["length normalized beam search", "candidate decoding", "variable output length", "summary generation"]
+    source_terms: ["beam search", "length penalty", "Table 17"]
+    operation: "Encode the document, extend candidate summary prefixes with a trained causal decoder, and select with beam search and a length penalty. Table 17 uses width five and exponent 0.8 on long documents, 0.7 on XSum."
+    condition: "Needs source, trained vocabulary projection, end symbol and output cap. Exact active/finished pools, ties and truncation behavior in the report are its tutorial completion. The conditional source read remains dense."
+    evidence: "Appendix E.5 Table 17 and report's decoding paragraph."
+    section: "use-a-sparse-encoder-with-a-dense-decoder"
+  - id: hard-global-membership
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a segment summary read only its own members while other tokens can still consult distant summaries?"
+    purpose: "Control what enters each named summary using a directional mask."
+    keywords: ["hard membership", "segment isolation", "asymmetric attention", "global to local mask"]
+    source_terms: ["ETC", "hard g2l mask", "global-local attention"]
+    operation: "Restrict a segment global's long keys and values to its associated segment; leave long queries able to access globals. Update both streams from old states so remote evidence must pass through successive layers."
+    condition: "Requires membership from input structure. Restricting this direction alters communication paths and can invalidate a fully connected star argument. Ainslie et al. evaluated this setting, not a universal BigBird requirement."
+    evidence: "Report's hard membership paragraph; ETC §3.3, Figure 3(a) and Table 2."
+    section: "add-auxiliary-globals-and-structured-supervision"
+  - id: soft-global-membership
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a segment summary use evidence outside its assigned segment without losing the membership distinction?"
+    purpose: "Leave global-to-long edges available and encode membership in scores."
+    keywords: ["soft membership", "unrestricted global reader", "no hard mask", "segment relationship"]
+    source_terms: ["ETC", "no hard g2l", "relative position label"]
+    operation: "Distinguish member and nonmember pairs with relation labels while allowing the segment global to read both kinds of valid long states. Read long and global values using one normalization for each query."
+    condition: "Input membership labels still matter. Removing the hard mask changes permitted evidence; dropout or zero scores are not the same operation. The comparison belongs to the ETC predecessor."
+    evidence: "Report's soft/hard paragraph; Ainslie et al. §§3.2–3.3 and Table 2 no-hard-g2l arm."
+    section: "add-auxiliary-globals-and-structured-supervision"
+  - id: shared-stream-projections
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can two streams that interact through different edge types share attention parameters?"
+    purpose: "Tie attention projections across long and global interactions."
+    keywords: ["shared query key value", "parameter sharing", "global and local streams", "tied projections"]
+    source_terms: ["ETC", "shared Q/K/V", "global-local attention"]
+    operation: "Share query, key, value and output projection parameters across long/global reads while retaining distinct masks and relation IDs. The two families of query outputs still normalize over their permitted long and global keys."
+    condition: "Inputs must have compatible feature coordinates. Sharing changes training parameter identity and should be preserved in prediction. The report's explicit example uses shared maps; BigBird's private QA implementation is incomplete."
+    evidence: "Report's predecessor paragraph; Ainslie et al. §3.2, Table 2 shared arm and Appendix E's parameter comparison."
+    section: "add-auxiliary-globals-and-structured-supervision"
+  - id: separate-stream-projections
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can long and global streams specialize the projections used by different attention relations?"
+    purpose: "Allow their query and memory representations to differ."
+    keywords: ["separate query key value", "untied projections", "relation-specific parameters", "two-stream attention"]
+    source_terms: ["ETC", "separate Q/K/V", "global-local attention"]
+    operation: "Use distinct query maps for global versus long queries, with distinct key/value maps for the four attention pieces in the separate design. Combine both associated key groups within each query's softmax, then carry both streams forward."
+    condition: "Requires preserving stream identities, projection ownership, masks and relation codes at use time. No separate BigBird result isolates this choice."
+    evidence: "Report cites ETC §3; Ainslie et al. §3.2 and the Table 2 default specify the degrees of sharing."
+    section: "add-auxiliary-globals-and-structured-supervision"
+  - id: masked-only-etc
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a two-stream encoder pretrain without matching masked segment summaries against clean ones?"
+    purpose: "Use token reconstruction alone as the contrastive-segment ablation."
+    keywords: ["omit segment loss", "masked language modeling only", "no contrastive objective"]
+    source_terms: ["ETC", "no CPC"]
+    operation: "In Ainslie et al.'s no-CPC comparator retain the long/global architecture and masked-token supervision and omit contrastive segment prediction. Train token recovery and transfer the encoder for downstream QA without a training-time segment target view."
+    condition: "This is evidence about omitting the auxiliary learning signal in ETC. Exact BigBird CPC details and its downstream-only effect remain unresolved."
+    evidence: "Report identifies the predecessor's separate masked-token and segment objectives. ETC Table 2 provides the no-CPC comparison."
+    section: "add-auxiliary-globals-and-structured-supervision"
+  - id: fixed-block-global
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can an encoder assign global slots when linguistic segment boundaries are unavailable?"
+    purpose: "Associate a global with a fixed token block as an alternative to a sentence-defined global."
+    keywords: ["fixed blocks", "no sentence boundaries", "segment globals", "global token allocation"]
+    source_terms: ["ETC", "fixed blocks", "Table 2"]
+    operation: "In Ainslie et al.'s fixed-block setting assign one global to each 97 long-input tokens to approximate the global-to-long ratio; ignore sentence boundaries and use no other global input tokens during pretraining or fine-tuning."
+    condition: "Requires token order and block allocation but not sentence segmentation. This is the predecessor's control, distinct from BigBird-ITC's choice of original global tokens and LongT5's regenerated aggregates."
+    evidence: "Report's explanation of segment/global mapping and its ETC §3 citation; Ainslie et al. Table 2 and surrounding description specify this alternative."
+    section: "add-auxiliary-globals-and-structured-supervision"
+  - id: local-global-longformer
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can long inputs mix locally and still give task-selected tokens document-wide access without random routes?"
+    purpose: "Use task-selected global attention with a sliding window."
+    keywords: ["local and global attention", "no random blocks", "long range access", "task selected tokens"]
+    source_terms: ["Longformer", "sliding window", "global attention"]
+    operation: "In Longformer, use local window attention for ordinary positions and two-way global access for designated tokens. Ordinary queries combine permitted values including globals; global queries can read all valid input tokens."
+    condition: "Global selection must come from available task inputs. The related BigBird-ETC no-random system additionally uses structural relations and global-token pretraining; its measured outcome cannot isolate these choices."
+    evidence: "BigBird Appendix E.3 and report's predecessor comparison; Beltagy et al. §3."
+    section: "what-changed-from-the-predecessors"
+  - id: tile-exact-dense
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can all token pairs remain visible when score storage is the resource limit?"
+    purpose: "Use an exact dense operator as a memory-efficient comparison to attention sparsity."
+    keywords: ["exact dense attention", "avoid storing scores", "memory limited attention", "all pairs"]
+    source_terms: ["FlashAttention", "tiling", "recomputation"]
+    operation: "Dao et al. tile dense score and value operations, accumulate online softmax statistics and recompute required intermediates on backward. The complete dense value read can be kept without retaining all scores in external memory."
+    condition: "Preserves the allowed dense graph, so pair arithmetic still grows quadratically. It is a later alternative, and the BigBird paper contains no same-device speed comparison to it."
+    evidence: "Report's FlashAttention paragraph citing §3 and the complete-cost discussion."
+    section: "what-the-results-can-and-cannot-explain"
+  - id: copied-position-extension
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a checkpoint with learned absolute positions initialize a longer input table?"
+    purpose: "Reuse familiar local position embeddings in additional independently trainable rows."
+    keywords: ["extend context length", "copy position embeddings", "longer position table", "long document pretraining"]
+    source_terms: ["Longformer", "copied position embeddings", "Table 5"]
+    operation: "Longformer repeats the old RoBERTa position rows to populate additional positions, keeps the new rows trainable and continues masked pretraining on long documents with the new attention pattern. In the reported no-update control, examine copied initialization before continued pretraining."
+    condition: "Requires the correct donor position rows and tokenizer offsets, and long examples for adaptation. Repetition aliases position identities initially; a changed memory graph still changes the model's function."
+    evidence: "Longformer §5/Table 5, as cited in the report. At base size the copied but untrained initialization yields 1.957 bits per character; 65K update continuation reaches 1.705."
+    section: "extend-context-while-retaining-a-checkpoint"
+  - id: random-position-extension
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "What if a long-context checkpoint's new absolute positions are initialized independently?"
+    purpose: "Use a fresh-row initialization to test whether copying old positional structure helps."
+    keywords: ["extend context length", "random new positions", "position initialization control", "longer position table"]
+    source_terms: ["Longformer", "randomly initialized position embeddings", "Table 5"]
+    operation: "Extend the learned position table of the sparse Longformer conversion, initializing extra positional rows randomly rather than by copying the source sequence. Evaluate the converted model before training in that arm."
+    condition: "Other RoBERTa weights and a compatible attention configuration must be retained for this comparison. The base untrained result does not establish how random rows would fare after matched long training."
+    evidence: "Report's Longformer Table 5 paragraph; the primary Table 5 and surrounding text specify pretraining status and base 10.299 versus 1.957 bits per character."
+    section: "extend-context-while-retaining-a-checkpoint"
+  - id: position-only-extension
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can only the extra position embeddings be trained to adapt a longer input model?"
+    purpose: "Test cheaper positional adaptation with the remaining checkpoint frozen."
+    keywords: ["extend context length", "train only new positions", "frozen encoder", "position-only adaptation"]
+    source_terms: ["Longformer", "train extra pos. embed. only", "Table 5"]
+    operation: "Freeze the existing model and update the newly added position rows by masked-token training on longer documents. Use the resulting model and position table at prediction."
+    condition: "Unchanged projection weights cannot adapt to the new attention graph in this arm. The Longformer comparison is a precedent for a BigBird port, not a direct isolated BigBird result."
+    evidence: "Report's Longformer comparison; Table 5 extra-positions-only row gives 1.850 base bits per character versus 1.705 for its 65K full update row."
+    section: "extend-context-while-retaining-a-checkpoint"
+  - id: transient-block-summaries
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can every token read compressed information from distant blocks without maintaining a persistent global state for each block?"
+    purpose: "Regenerate block aggregates from contextual inputs at every attention operation."
+    keywords: ["regenerated summaries", "block summaries", "local and global attention", "compressed distant evidence"]
+    source_terms: ["LongT5", "transient-global attention", "block aggregates"]
+    operation: "LongT5 constructs normalized aggregates of blocks from current input states, then lets each long token read local values and the values of all block aggregates. Regenerate the summaries for the next operation."
+    condition: "At fixed block size the number of summaries grows with length, retaining a quadratic term. This does not implement the report's root hierarchy with restricted summary access."
+    evidence: "LongT5 §3.1.2/Figure 2, cited alongside the report's bounded hierarchy."
+    section: "specific-limits-worth-improving"
+  - id: sequence-tokenizer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a vocabulary model work on an ordered nonlanguage alphabet whose variable-length symbols need source coordinates?"
+    purpose: "Learn a domain-specific token vocabulary and preserve its correspondence to original positions."
+    keywords: ["domain specific tokenization", "variable length tokens", "source offsets", "ordered symbols"]
+    source_terms: ["genomic BigBird", "byte-pair encoding", "BPE"]
+    operation: "In the reported genomic application train a new byte-pair tokenizer on nucleotide sequences and use a matching token embedding vocabulary and sparse encoder. Decode tokens against the saved segmentation for tasks referring to original intervals."
+    condition: "Requires the correct assembly, region identity, tokenizer and source offsets at deployment. English embedding IDs do not provide a compatible vocabulary. Average bases per token cannot guarantee complete interval coverage."
+    evidence: "Appendix F.1/Figure 7, and report's transfer section."
+    section: "transfer-the-method-to-dna-or-other-ordered-measurements"
+  - id: segment-order-pretraining
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an encoder learn whether two observed segments form a genuine continuation alongside token recovery?"
+    purpose: "Train a segment-pair decision and a masked-token objective on the same sequence encoder."
+    keywords: ["next segment prediction", "segment continuity", "masked sequence pretraining", "joint objectives"]
+    source_terms: ["next-sentence prediction", "NSP", "genomic MLM"]
+    operation: "In BigBird's genomic pretraining, present a labelled pair of segments with boundary symbols and train a classifier on the first state to distinguish true continuations from unrelated segments, alongside masked recovery on selected tokens. Retain the pretrained encoder for downstream tasks."
+    condition: "Requires meaningful segment order, a compatible domain tokenizer and sampled alternatives that do not equal the true continuation. Figure 7 and Appendix F.1 disagree on mask fraction. Equal loss weights are a report convention."
+    evidence: "Appendix F.1 and Figure 7 as discussed in the report's transfer section."
+    section: "transfer-the-method-to-dna-or-other-ordered-measurements"
+  - id: promoter-classification
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a classifier distinguish labelled genomic intervals from the particular synthetic negatives used in training?"
+    purpose: "Evaluate an interval-level binary classification task with provenance of its negative examples visible."
+    keywords: ["region-level classification", "synthetic negatives", "promoter recognition", "binary readout"]
+    source_terms: ["promoter prediction", "single class token", "Table 6"]
+    operation: "Encode a correctly oriented promoter-centred sequence with the matched genomic tokenizer and use a binary classification head on the final classification-token representation. Train with labelled positive intervals and the study's artificially altered negatives. Return one prediction per interval."
+    condition: "Requires interval coordinates, strand, tokenizer and trained head at inference. The high F1 applies to the reported synthetic-negative distribution; it does not measure genome-wide discovery or realistic false positives."
+    evidence: "Appendix F.2, Table 6 and report's promoter paragraph. The paper does not fix every negative-sampling detail."
+    section: "transfer-the-method-to-dna-or-other-ordered-measurements"
+  - id: central-bin-multilabel
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a wide observation window predict several independent labels for one known central region?"
+    purpose: "Align a global contextual readout to the specific labelled bin and handle rare positives."
+    keywords: ["central region prediction", "multiple independent labels", "class imbalance", "positive weighting", "context around target"]
+    source_terms: ["chromatin feature prediction", "919 outputs", "positive weight eight"]
+    operation: "Encode the context around the annotated central interval, project the final classification-token state to 919 logits and train independent binary predictions for that interval with positive terms weighted eightfold. Use the same coordinates, tokenizer, encoder and head at prediction."
+    condition: "Labels belong to the bin, not to every contextual token. Appendix F.3's centered geometry conflicts with Figure 9. The model comparisons include changed context, weighting and an ensemble."
+    evidence: "Appendix F.3, Figure 9 and Tables 7/21 as identified in the report's two chromatin paragraphs."
+    section: "transfer-the-method-to-dna-or-other-ordered-measurements"
+  - id: independent-model-ensemble
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can independently trained predictors contribute to the final evaluation of multiple labels?"
+    purpose: "Preserve the reported use of two trained models at inference."
+    keywords: ["ensemble prediction", "independent models", "multiple predictors", "chromatin labels"]
+    source_terms: ["two independently trained BigBird models", "Table 7"]
+    operation: "In the chromatin experiment, run the two independently trained BigBird models to form an ensemble for prediction of the same interval's labels."
+    condition: "Requires both trained models and identical target mapping at inference. The paper distinguishes this from the comparator's averaging of forward and complementary sequences, and does not specify the precise two-model aggregation in the report."
+    evidence: "Appendix F.3 final paragraph, Tables 6–7 and report's genomic split/ensemble paragraph."
+    section: "transfer-the-method-to-dna-or-other-ordered-measurements"
+  - id: post-residual-normalization
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Where should normalization act in a sparse encoder initialized from a post-normalized language model?"
+    purpose: "Preserve each token's residual and normalization order while changing its attention graph."
+    keywords: ["normalization placement", "post normalization", "post norm", "residual stack", "pretrained encoder", "normalize after the attention residual addition"]
+    source_terms: ["BERT/RoBERTa", "post-normalized blocks", "layer normalization"]
+    operation: "Project and combine values from the permitted sparse keys, apply dropout and add the original token state, then normalize over that token's features. Repeat addition followed by a separate normalization for the feed-forward branch. Preserve the embedding and stack conventions of the selected family."
+    condition: "Uses the BERT/RoBERTa-style host. The Pegasus summarization launcher uses pre-normalization with a final stack normalization. Neither graph sparsity nor the paper's whole-model scores isolate the benefit of one order."
+    evidence: "Pinned encoder.py, modeling.py and the host equations in Retain the host network's order and initialization; the release-source inspection identifies both normalization families."
+    section: "retain-the-host-networks-order-and-initialization"
+  - id: sparse-no-probability-dropout
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a sparse attention layer preserve its full normalized value mixture during training while other dropout remains active?"
+    purpose: "Keep attention probabilities intact in the released sparse branches."
+    keywords: ["attention probability dropout", "no attention dropout", "keep normalized attention weights", "sparse branch regularization"]
+    source_terms: ["block_sparse", "simulated_sparse", "5e7d375"]
+    operation: "In the pinned sparse and simulated-sparse branches, use the computed attention probabilities directly to combine permitted values. Embedding and residual activation dropout are separate and can remain enabled during training. Disable training dropout at inference."
+    condition: "This is a released implementation choice. Tables 8, 14 and 17 list attention dropout 0.1, so the exact private configuration cannot be inferred. The report's matched dense/sparse zero-dropout control is a tutorial design."
+    evidence: "Host section, final paragraph. Pinned attention.py dispatches full attention to probability dropout and passes the simulated-sparse probabilities through; block_sparse omits that dropout."
+    section: "retain-the-host-networks-order-and-initialization"
+  - id: full-probability-dropout
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can an attention model drop contributions from individual keys during training?"
+    purpose: "Regularize the full attention value mixture after its probabilities are computed."
+    keywords: ["attention probability dropout", "drop attention weights", "drop key contributions", "full attention regularization"]
+    source_terms: ["original_full", "attention_probs_dropout_prob", "RecomputingDropout"]
+    operation: "In the release's full-attention path, normalize key scores, apply dropout to the resulting probabilities during training, then sum values with those weights. Disable the stochastic operation at evaluation."
+    condition: "This acts on attention probabilities and differs from residual dropout after the output projection. The sparse branches do not apply it in the same code. A dense/sparse comparison must account for the implementation difference."
+    evidence: "Host section, probability-dropout paragraph; pinned attention.py original_full_attention applies attention_dropout before multiplying by values. No performance estimate isolates this behavior."
+    section: "retain-the-host-networks-order-and-initialization"
+  - id: linear-pretraining-schedule
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a long-context encoder scale its optimization rate across a finite pretraining run?"
+    purpose: "Warm up updates before linearly reducing the learning rate for masked-token training."
+    keywords: ["learning rate warmup", "linear decay", "long-context pretraining", "optimizer schedule", "masked-token training"]
+    source_terms: ["Adam", "linear learning rate decay", "10,000 warmup steps"]
+    operation: "Train the sparse encoder and masked-token prediction parameters with Adam, warm up over the first 10,000 steps and then decay the rate linearly in the historical pretraining recipe. The release's zero-based schedule switches to its total-step decay function after warmup."
+    condition: "The reported setup lists 0.0001 and a fixed historical training budget; a short run cannot inherit a useful schedule merely by copying those values. The report's continuous piecewise formula is a different scheduling convention."
+    evidence: "P1 Appendix E.1/Table 8 and the update-section comparison with pinned optimization.py get_linear_warmup_linear_decay_lr."
+    section: "a-complete-tutorial-update-separate-from-historical-recipes"
+  - id: inverse-root-summarizer-schedule
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an autoregressive summarizer warm up and then decay its rate without a linear endpoint?"
+    purpose: "Use the release's width-scaled inverse-square-root update schedule for conditional generation."
+    keywords: ["learning rate warmup", "inverse square root schedule", "decoder training", "summarizer optimization"]
+    source_terms: ["get_linear_warmup_rsqrt_decay_lr", "Adam", "Adafactor", "Pegasus"]
+    operation: "Scale init_lr by inverse square root of hidden width, multiply by the linear warmup fraction capped at one, then multiply by inverse square root of the larger of the update count and warmup length. Train the sparse-encoder/dense-decoder summarizer with that schedule."
+    condition: "The initial-rate argument is not automatically the peak. BigBird-RoBERTa used Adam and BigBird-Pegasus used Adafactor in Table 17. Swapping one nominal rate across optimizers does not reconstruct either family."
+    evidence: "P1 Appendix E.5/Table 17; report's update section and pinned optimization.py get_linear_warmup_rsqrt_decay_lr."
+    section: "a-complete-tutorial-update-separate-from-historical-recipes"
+  - id: dense-summarizer-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What does a sparse long-input summarizer gain over the original dense pretrained encoder-decoder?"
+    purpose: "Retain a dense conditional-generation control with the same summary task and output metric."
+    keywords: ["dense attention baseline", "dense encoder and decoder", "summarization control", "keep all source pairs", "source truncation", "sequence to sequence", "short output from a long input"]
+    source_terms: ["Pegasus (Re-eval)", "Table 4", "Table 20"]
+    operation: "Use the re-evaluated Pegasus summarizer with dense input mixing, causal decoder self-attention and a dense read of the observed source to generate summaries. Compare with the longer-input sparse BigBird-Pegasus configuration on the same dataset."
+    condition: "Length and adaptation change alongside the attention operator. On shorter sources the two systems can retain more of the same evidence. Reported ROUGE does not establish an isolated sparsity effect."
+    evidence: "P1 Table 4 on arXiv: 16.83 vs 19.02 ROUGE-2 for re-evaluated Pegasus vs BigBird-Pegasus. Table 20 reverses the ordering on XSum and CNN/DailyMail, as noted in What the results can and cannot explain."
+    section: "what-the-results-can-and-cannot-explain"
+  - id: marked-candidates
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model score supplied candidates without creating an additional learned global slot for each candidate?"
+    purpose: "Mark candidate mentions in the original input sequence and score their contextual outputs."
+    keywords: ["candidate ranking", "multiple choice", "no auxiliary candidate globals", "mark candidates in input", "fixed prefix globals"]
+    source_terms: ["WikiHop", "BigBird-ITC", "answer markers", "first 128 tokens"]
+    operation: "In the WikiHop ITC route, put the question and marked answer candidates before the context, make the first 128 input tokens global and score each candidate's output with a shared dense layer. Predict the candidate with the highest score."
+    condition: "Requires the candidate list at inference. A long prefix is not guaranteed to give every candidate a global position. Contrasts with ETC's auxiliary candidate globals and candidate-to-mention relation labels."
+    evidence: "P1 Appendix E.2 WikiHop (p. 35) and Table 12. Table 2 reports 75.9% base development accuracy for both ITC and ETC. The report's WikiHop row ascribes scoring to the supplied list."
+    section: "attach-question-answering-outputs"
+  - id: continue-all-positions
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can the entire pretrained encoder adapt to a longer input together with new position rows?"
+    purpose: "Allow attention and other retained weights to change with the new position embeddings."
+    keywords: ["extend context length", "full model adaptation", "unfreeze entire encoder", "continued pretraining", "longer position table"]
+    source_terms: ["Longformer", "65K gradient updates", "Table 5"]
+    operation: "After extending the learned absolute position table with repeated RoBERTa rows and changing the attention graph, continue masked-token training on long documents with the encoder weights as well as new positions trainable. Use the adapted model at prediction."
+    condition: "Requires corpus examples that reach the added range. Beltagy et al.'s Longformer is the tested model; the report treats it as precedent for adapting BigBird. Changing the graph prevents a guarantee of function preservation."
+    evidence: "Longformer §5/Table 5: base full adaptation at 65K updates scored 1.705 bits per character, against 1.850 for extra-position-only adaptation and 1.957 for the copied initialization before training."
+    section: "extend-context-while-retaining-a-checkpoint"
+  - id: qa-global-contrast
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can structured question-answering globals receive a learning signal before task fine-tuning?"
+    purpose: "Pretrain global states using a segment-level contrastive objective alongside token prediction."
+    keywords: ["global token supervision", "segment summary pretraining", "contrastive segment prediction", "structured question answering", "two views"]
+    source_terms: ["BigBird-ETC", "variant of contrastive predictive coding", "dual encoder"]
+    operation: "For BigBird's structured QA system, use a dual-encoder variant of contrastive predictive coding to train global-token representations, then fine-tune the encoder and task-specific outputs on question answering. The predecessor pairs masked contextual summaries with clean isolated segments."
+    condition: "The subject paper names the dual encoder and CPC use but leaves its task-specific scoring, denominator and weights unresolved. Tables 12–13 give the QA global counts and zero random edges for ETC. No additional contrastive view is needed to answer a question."
+    evidence: "BigBird Appendices E.2–E.3 compare BigBird-ETC's pretrained structured globals with Longformer. ETC supplies the more specific predecessor; the report's complete segment_loss is a tutorial implementation."
+    section: "add-auxiliary-globals-and-structured-supervision"
+  - id: causal-summary-self-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a long-input summarizer train on known output prefixes without revealing later summary tokens?"
+    purpose: "Keep output-side temporal order and train next-token prediction even when the source encoder is sparse."
+    keywords: ["causal attention", "teacher forcing", "masked prefix", "next token", "future leakage", "causal decoder"]
+    source_terms: ["BigBird summarization", "causal decoder self-attention", "shifted targets"]
+    operation: "Shift target summary tokens right, mask decoder self-attention to valid positions up to the current step, then read the observed encoded document by dense cross-attention. Train the model to predict nonpadding next tokens; generate unknown output sequentially from the document and generated prefix."
+    condition: "The source is fully available and the target prefix is the only target-side input at inference. Source sparsification does not remove dense target-pair or source–target costs. Release families use different normalization and weight sharing."
+    evidence: "P1 §4.1 and Appendix E.5. The report's sparse-encoder/dense-decoder section specifies the shifted input and causal decoder, and pinned modeling.py confirms it."
+    section: "use-a-sparse-encoder-with-a-dense-decoder"
+report_notes:
+  - id: fixed-plan-sampler
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a portable sparse encoder generate a reproducible graph without the release's restricted legacy plans?"
+    purpose: "Give each ordinary block a fixed sample from its otherwise unused eligible destinations."
+    keywords: ["uniform random sparse attention", "random routes", "reproducible connectivity"]
+    source_terms: ["eligible-set sampler", "saved block tables"]
+    operation: "Exclude local and global blocks, sample the remaining eligible blocks without replacement for each layer/head/query block and save the table with its allocated layout. Reuse the same table at inference."
+    condition: "This is a tutorial alternative. Rebuilding it for a new allocation or seed changes the model. Compare against the historical constrained plans and mask unused capacity."
+    evidence: "Report's neighbor-set equations, make_tables and legacy-plan comparison."
+    section: "define-tokens-padding-and-the-graph"
+  - id: structured-qa-port
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can one question-level predictor combine typed answers, evidence and spans from overlapping source windows?"
+    purpose: "Track original identities and combine supervision separately for each output type."
+    keywords: ["overlapping windows", "answer type", "window pooling", "source span", "supporting evidence"]
+    source_terms: ["generic joint-pair span port", "question-level type head"]
+    operation: "Encode all windows, average classification states for a type head, train bounded spans only on verified positive occurrences and train sentence support on observed labels. At inference choose the type first and, for a span, aggregate occurrences by original source coordinates; return labels or abstention and evidence."
+    condition: "Needs aligned source offsets, known window coverage, IDs and separate task heads. No verified match does not imply an unanswerable question. The specific aggregation and abstention rule are tutorial choices."
+    evidence: "Report's qa and qa_batch_loss procedures, following the source-specific QA table."
+    section: "attach-question-answering-outputs"
+  - id: global-entry-gate
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a pretrained graph acquire new global memory while initially preserving older queries' outputs?"
+    purpose: "Introduce new keys gradually at a saved availability weight."
+    keywords: ["preserve checkpoint at initialization", "add global tokens", "gated attention denominator"]
+    source_terms: ["new global key availability", "weighted softmax"]
+    operation: "At conversion exclude new global keys from all old queries' maximum and denominator, but allow new queries to read old states. Ramp the new-key weight above zero and jointly train affected paths. Restore the same ramp and state on resume."
+    condition: "Keep old positions, graph and branch operations. An ordinary zero-valued added key shifts the denominator, so zero-valued initialization alone cannot preserve the output."
+    evidence: "Report's weighted-softmax example and ramp procedure."
+    section: "change-local-random-or-global-connectivity"
+  - id: causal-sparse-port
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a sparse encoder be adapted to act only on observations already received?"
+    purpose: "Enforce admissible time on every local, random and global route."
+    keywords: ["future leakage", "causal sparse attention", "past observations", "streaming inference"]
+    source_terms: ["causal sparse adaptation", "all-layer restriction"]
+    operation: "Intersect every layer's query-key permissions with the causal prefix and build random connections only to allowed previous keys. Mask future globals and keep only consistent past inference states."
+    condition: "Requires ordered data with true availability times, matching graph/positions and a task head trained for the causal use. A causal final head cannot repair future leakage earlier in the stack."
+    evidence: "Report's final paragraph of the transfer section; not an evaluated BigBird encoder or summarizer."
+    section: "transfer-the-method-to-dna-or-other-ordered-measurements"
+  - id: upper-dense-layer
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a few deeper layers recover direct comparisons missing from a fixed sparse graph?"
+    purpose: "Spend pair work selectively within the encoder."
+    keywords: ["occasional dense layers", "distant evidence", "local and global attention", "select sparse layers"]
+    source_terms: ["upper dense attention", "original sparse graph"]
+    operation: "Replace selected upper sparse layers with exact dense attention while keeping projections, masks and layer order. Recover the model with a controlled training comparison and compare against a larger sparse route budget."
+    condition: "The inserted dense layers reintroduce quadratic pair arithmetic. Deployment benefit requires measuring actual resource use and distant-evidence accuracy."
+    evidence: "Report's fixed-routes proposal and rejection condition."
+    section: "specific-limits-worth-improving"
+  - id: root-hierarchy
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a document aggregate many local segments without every token reading every segment summary?"
+    purpose: "Use a fixed number of roots and bounded visibility of regenerated local summaries."
+    keywords: ["hierarchical summaries", "bounded global tokens", "relay distant evidence", "segment aggregation"]
+    source_terms: ["segment means", "root globals", "weighted union transition"]
+    operation: "Recompute valid-token means per segment. Let tokens read nearby summaries and roots, and roots read all summaries. Update simultaneously. For exact initial preservation keep old routes and phase out old-only keys as new-only keys enter the shared denominator."
+    condition: "Requires reliable segment membership and enough layers for relays. Averages may discard rare evidence. A preserving transition temporarily retains both graphs; compare against ETC and LongT5 at matched cost."
+    evidence: "Report's bounded hierarchy and old/new union transition in the specific-limits section."
+    section: "specific-limits-worth-improving"
+  - id: sparse-block-removal
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can reducing stack depth change whether distant evidence actually reaches a prediction?"
+    purpose: "Check complete communication paths when deleting blocks."
+    keywords: ["reduce depth", "global relay stages", "remove encoder blocks", "checkpoint compression"]
+    source_terms: ["block deletion", "synchronous global path"]
+    operation: "Copy complete retained blocks in order plus encoder inputs and head, reset training state, and recover the shorter model. Check that enough relay steps remain for the downstream task."
+    condition: "Even full global connectivity usually takes two synchronous updates to send an ordinary token's signal through a global to another ordinary token. The selection rule is a baseline, not evidence of safe deletion."
+    evidence: "Report's deletion construction and relay-path discussion."
+    section: "change-depth-or-feed-forward-width-for-a-concrete-budget"
+  - id: position-bin-indicator
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a sequence classifier distinguish the region it is asked to label from surrounding context?"
+    purpose: "Add an input-defined region indicator while preserving the original model initially."
+    keywords: ["central region prediction", "target interval identity", "source offsets", "region indicator"]
+    source_terms: ["central-bin indicator", "binary-type embedding"]
+    operation: "Use the stored token-to-source interval map to mark overlap with the designated target region and add a learned two-row type embedding before encoding. Initialize both rows to zero and train with the original interval target."
+    condition: "Region identity must be available at inference and the tokenizer must retain it. It cannot restore missing input facts or move a misaligned annotation. No task improvement was measured."
+    evidence: "Report's final central-region proposal."
+    section: "specific-limits-worth-improving"
+  - id: gate-new-postnorm-block
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a post-normalized encoder gain depth without altering its predictions when a layer is inserted?"
+    purpose: "Introduce a complete extra block gradually rather than applying a new normalization immediately."
+    keywords: ["increase depth", "identity initialization", "post norm", "insert encoder layer", "preserve checkpoint at initialization"]
+    source_terms: ["transitional block", "fixed ramp"]
+    operation: "Copy a complete neighboring block with independent parameters. At the insertion point add a saved fraction of the difference between its full output and its input back to the input. Start at zero and raise the fraction during recovery training."
+    condition: "Assumes the same residual width and normalization family. At zero the new parameters receive no task gradient; an open gate changes the model. Verify the trained result and account for the extra forward work."
+    evidence: "Report proposal in Change depth or feed-forward width for a concrete budget. Zero branch output alone does not make a post-normalized block an identity."
+    section: "change-depth-or-feed-forward-width-for-a-concrete-budget"
+  - id: narrow-token-network
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a pretrained sparse encoder reduce per-token work without changing its attention routes?"
+    purpose: "Remove matched hidden channels from the token-wise feed-forward network."
+    keywords: ["reduce feed-forward width", "per-token computation", "checkpoint compression", "preserve attention paths"]
+    source_terms: ["feed-forward hidden width", "retained coordinates"]
+    operation: "Choose an explicit hidden-coordinate set. Copy its columns and bias entries from the first affine map and matching rows from the second, retaining the output bias. Reset changed optimizer state and train the reduced network for recovery."
+    condition: "Deleting hidden contributions usually changes predictions immediately. The report's first-coordinate baseline does not measure channel importance. Compare equally retuned baselines at the same task budget."
+    evidence: "Report proposal in Change depth or feed-forward width for a concrete budget, feed-forward-width paragraph."
+    section: "change-depth-or-feed-forward-width-for-a-concrete-budget"
+  - id: effective-batch-segment-loss
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a shared encoder train on masked segments when distinct negative examples fall in different microbatches?"
+    purpose: "Form one contrastive denominator after collecting both views across the effective batch."
+    keywords: ["effective batch negatives", "microbatch contrastive denominator", "shared encoder", "two views", "segment summary pretraining"]
+    source_terms: ["CPC tutorial", "scaled dot product", "differentiable gather"]
+    operation: "Encode the masked contextual and clean isolated views with shared parameters. Collect distinct segment states across microbatches/devices without detaching either view and normalize matching scores over that full collection. Train jointly with available masked-token supervision."
+    condition: "At least two distinct segments are needed for this segment loss. All graphs or reproducible recomputation are required. The particular scaling, denominator and missing-objective policy implement the report's tutorial, not a documented private BigBird loss."
+    evidence: "Report proposal in Add auxiliary globals and structured supervision, segment_loss pseudo-code and the two-microbatch boundary case. ETC supplies the published two-view precursor."
+    section: "add-auxiliary-globals-and-structured-supervision"

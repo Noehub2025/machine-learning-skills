@@ -1,0 +1,498 @@
+report: ../transolver-2024-physics-attention-on-general-geometries.md
+choices:
+  - id: learned-membership
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model group points by the state they describe, even when they are far apart?"
+    purpose: "Derive a small set of groups from the current sample and layer."
+    keywords: ["group by content", "soft grouping", "irregular point set", "nonlocal relationships"]
+    source_terms: ["physics slices", "assignment projection", "slice weight"]
+    operation: "Project each point's current features to assignment features, then compute per-head logits for each slice. Normalize across slices for that point. Generate fresh assignments in each layer and each mesh."
+    condition: "The available coordinates or aligned observed fields must distinguish the states of interest. Membership is learned from field loss. No labeled groups or persistent identities for individual physical regions are supplied."
+    evidence: "Original Eqs. 1–4 and the released irregular class. Figure 5 illustrates assignments on a mesh and a thinned version."
+    section: "from-point-features-to-updated-point-features"
+  - id: mass-normalized-pooling
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should groups of very different sizes combine their members' features?"
+    purpose: "Form a weighted mean for each learned group."
+    keywords: ["group mean", "different group sizes", "weighted aggregation", "normalize by group mass", "pool information across irregular locations"]
+    source_terms: ["slice token", "mass normalization", "numerical offset"]
+    operation: "Project point features into values separately from routing. Sum values weighted by each point's assignment to each slice, then divide by that slice's total assignment mass plus the release's small offset."
+    condition: "The original Elasticity training and prediction give real points equal integration weights. A nearly empty group is pulled toward zero by the offset. The mean uses the sampled point distribution."
+    evidence: "Eq. 2 and release lines 35–55, illustrated by the two-point check."
+    section: "from-point-features-to-updated-point-features"
+  - id: reuse-membership-for-readout
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the model return a different result to each input point after pooling?"
+    purpose: "Use each point's original blend of groups when broadcasting group updates."
+    keywords: ["restore point predictions", "group membership", "per-point output", "tied read and write"]
+    source_terms: ["deslicing", "shared slice weights"]
+    operation: "For each point multiply the updated token values by its saved row of assignment weights and sum. Restore head channels and apply the output projection."
+    condition: "The input points receiving outputs must have the corresponding assignment rows. An unrelated target coordinate needs its own read rule. No second row normalization occurs in the original implementation."
+    evidence: "Original Eq. 4, Figures 2–3 and the pinned attention code."
+    section: "from-point-features-to-updated-point-features"
+  - id: attention-on-groups
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can distant points exchange information without comparing every point with every other point?"
+    purpose: "Concentrate the pairwise comparisons on learned group summaries."
+    keywords: ["global point interactions", "avoid all pairs", "group-to-group attention"]
+    source_terms: ["Physics-Attention", "scaled dot-product token attention"]
+    operation: "Build a query, key and value for each pooled token. Compute attention among the tokens and broadcast the updated values through each point's membership. Add the result to the point stream."
+    condition: "At fixed group count the mixing work scales linearly with point count plus a term quadratic in group count. Individual point values survive in the residual path. The full operator lacks a conservation guarantee."
+    evidence: "Section 3, Eqs. 1–6. Figure 6 and Table 10 compare particular devices and sizes."
+    section: "from-point-features-to-updated-point-features"
+  - id: head-routing-temperature
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can different groups of features use sharper or softer memberships?"
+    purpose: "Allow each head to set the scale of its own assignment logits."
+    keywords: ["soft assignment sharpness", "routing temperature", "shared projection", "per-head scale"]
+    source_terms: ["slice logits", "head temperature"]
+    operation: "Split routing and value channels by head. Share the slice-logit and token Q/K/V matrices across heads within a layer, but learn a separate scalar temperature per head. Divide logits before row softmax."
+    condition: "The irregular release uses a raw scalar initialized at 0.5. Its structured-grid class clips the scalar. The report's positive-temperature guard is a portable implementation choice."
+    evidence: "Released attention class lines 6–57 and structured variant lines 60–116."
+    section: "from-point-features-to-updated-point-features"
+  - id: grid-local-assignment
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When can neighboring input sites help decide how to group each observation?"
+    purpose: "Use the known grid layout to construct assignment and value features."
+    keywords: ["grid neighborhood", "local routing features", "spatial context before pooling"]
+    source_terms: ["structured Physics-Attention", "3 by 3 convolution"]
+    operation: "Restore the two-dimensional grid and use padded local convolutions for the two projection streams before pointwise slice scoring. Pool and return updates to the corresponding sites."
+    condition: "Row order must have the specified grid meaning. Arbitrary point order needs the pointwise branch instead. The structured release also bounds temperature before division."
+    evidence: "Appendix B.3 and linked structured class lines 60–116."
+    section: "from-point-features-to-updated-point-features"
+  - id: pointwise-stress-field
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one model use coordinates, with observed conditions when needed, to predict a value at each point of a new geometry?"
+    purpose: "Connect case-specific coordinates to scalar targets that preserve their point correspondence."
+    keywords: ["field prediction", "new geometry", "per-point target", "no new-case labels"]
+    source_terms: ["Elasticity", "pointwise readout", "learned placeholder"]
+    operation: "Map each position through the released two-layer input projection and add a shared offset. Apply pre-normalized mixing and feed-forward residual branches. Normalize each output row, read out normalized stress and convert to physical units."
+    condition: "The Elasticity configuration uses coordinates under the benchmark conditions. Extra material or load information must actually be available and the model configured for it. Preserve point correspondence."
+    evidence: "Elasticity launcher and model lines 40–158, distinguished from the paper's schematic linear maps."
+    section: "train-a-field-predictor-and-use-its-output"
+  - id: relative-case-loss
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should field errors on different cases contribute when their target magnitudes differ?"
+    purpose: "Fit each case using its error relative to its target norm in physical units."
+    keywords: ["case-normalized error", "field loss", "physical units", "target standardization"]
+    source_terms: ["relative L2", "LpLoss", "UnitTransformer"]
+    operation: "Fit mean and scale to training stress labels. Decode predictions with those frozen statistics and compute the Euclidean norm of the error divided by the target norm within each mesh. Sum the ratios over a batch and train the predictor."
+    condition: "Requires nonzero target norm and the correct units. The published point-count loss can change after duplicating point labels. Padding must be excluded in a padded implementation."
+    evidence: "Release exp_elas.py, normalizer and testloss plus Table 8. Targets are decoded in the training script."
+    section: "train-a-field-predictor-and-use-its-output"
+  - id: darcy-gradient-loss
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a field predictor be trained on spatial changes as well as point values?"
+    purpose: "Add supervision of spatial gradients on a regular field."
+    keywords: ["spatial derivatives", "gradient supervision", "field gradients"]
+    source_terms: ["Darcy", "gradient regularization", "Lg"]
+    operation: "Train the Darcy predictor using its relative field loss and an additional spatial-gradient error term with coefficient 0.1."
+    condition: "Requires a defined grid derivative and supervised fields. The coefficient comes from the Darcy recipe. No resulting improvement can be inferred from the Elasticity comparison."
+    evidence: "Table 8, Darcy row, inherited from ONO. The paragraph on task-specific losses identifies this additional term."
+    section: "train-a-field-predictor-and-use-its-output"
+  - id: surface-volume-loss
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training balance errors on a boundary with errors throughout a volume?"
+    purpose: "Keep supervision for surface and volume outputs separately weighted."
+    keywords: ["surface and volume", "mixed field targets", "boundary weight"]
+    source_terms: ["Shape-Net Car", "AirfRANS", "Ls", "Lv"]
+    operation: "Optimize the volume loss plus a weighted surface loss. Shape-Net Car weights the surface contribution by 0.5 and AirfRANS by one."
+    condition: "The field types, masks and reference targets must distinguish surface from volume. Using separate loss terms changes supervision. Differences between car drag and airfoil lift benchmarks do not isolate the surface weight."
+    evidence: "Original Table 8 lists both recipes. The Elasticity caller only implements its own loss."
+    section: "train-a-field-predictor-and-use-its-output"
+  - id: single-summary-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a single global summary provide enough information at every point?"
+    purpose: "Test a bottleneck shared by the entire sample."
+    keywords: ["global pooling baseline", "one group", "one token", "shared global context"]
+    source_terms: ["one slice", "M equals one"]
+    operation: "Set the slice count to one. Every point joins the same group, forming a global summary broadcast to all real points. Keep the pointwise residual path."
+    condition: "The group branch returns a common update, while the complete network can still produce distinct point outputs. More groups and more compute vary together in Table 4."
+    evidence: "Table 4 and report interpretation. Elasticity error was 0.0148 with one slice."
+    section: "read-the-figures-and-the-results-together"
+  - id: slice-count-sweep
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How many global summaries should represent the input points?"
+    purpose: "Choose a token budget that still separates useful local differences."
+    keywords: ["number of groups", "token budget", "compression capacity", "fine boundaries"]
+    source_terms: ["slice count", "Table 4", "M"]
+    operation: "Train field predictors with different slice counts and score field error together with runtime and memory. Keep benchmark and point count clear in comparisons."
+    condition: "More slices did not give monotonic improvement. The paper measured 0.0054 at 256 and 0.0068 at 1,024 for Elasticity. All comparisons also change execution cost."
+    evidence: "Table 4, Tables 9–10 and Figure 8."
+    section: "read-the-figures-and-the-results-together"
+  - id: regular-region-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can fixed spatial regions replace learned groups when the input already lies on a grid?"
+    purpose: "Test whether geometry alone determines useful group membership."
+    keywords: ["fixed local groups", "spatial partitions", "fixed patches", "content-independent grouping"]
+    source_terms: ["regular squares", "Darcy", "4 by 4"]
+    operation: "Replace learned slices with fixed regular square regions of size four by four in the published Darcy control and compare the field error."
+    condition: "Documented for the regular grid. Table 4 does not supply an equivalent unstructured-mesh implementation or a matched square-control runtime."
+    evidence: "Original Table 4, regular squares row, reports 0.0088 on Darcy. The report links the table in its scale comparison."
+    section: "read-the-figures-and-the-results-together"
+  - id: full-point-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When is it feasible to compare all input points directly?"
+    purpose: "Provide a dense comparison for the same field-prediction problem."
+    keywords: ["all pairs", "dense point attention", "small mesh"]
+    source_terms: ["full attention", "resolution sweep"]
+    operation: "Make point features the queries, keys and values, compute pairwise attention at the original point count and train the resulting predictor at the benchmark resolution."
+    condition: "Memory grows with the number of point pairs. Figure 8 retrains at each resolution, so it cannot establish how one checkpoint handles a new mesh resolution."
+    evidence: "The full-attention comparison in Table 10 and Figure 8. Darcy's ranking differs between 484 and 7,225 points."
+    section: "read-the-figures-and-the-results-together"
+  - id: physical-coefficient-ranking
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I evaluate which design to choose when a model predicts a field rather than one score per design?"
+    purpose: "Evaluate the derived physical quantity and the ordering it induces."
+    keywords: ["rank candidate geometries", "integral output", "field to forces", "absolute load versus rank"]
+    source_terms: ["Shape-Net Car", "Spearman rank correlation", "drag coefficient"]
+    operation: "For Shape-Net Car, fit the velocity and pressure fields given positions, signed distances and normals. At test time integrate pressure and wall shear along the drag axis using the geometry, reference area and inlet speed. Compare coefficients and ranks across designs."
+    condition: "A good ranking need not give small absolute error. The geometry and physical convention for the coefficient must accompany the field."
+    evidence: "Original Tables 2–3 and Appendix B.2. Shape-Net Car reports 0.0103 relative drag error and 0.9935 rank correlation."
+    section: "read-the-figures-and-the-results-together"
+  - id: multiscale-latent-queries
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can patches at several scales contribute to predictions on a physical field?"
+    purpose: "Route local coordinate features into latent summaries at multiple scales."
+    keywords: ["multiscale groups", "learned query pooling", "separate return map"]
+    source_terms: ["Latent Spectral Model", "LSM"]
+    operation: "Use learned queries to gather patch features into latent vectors, apply a spectral block, then project the features back through a second attention map."
+    condition: "The published predecessor uses patch scales and separate return maps. Transolver's pointwise irregular branch does not require those patches."
+    evidence: "Wu et al. 2023 section 3.1, Eqs. 3–4. The report compares the mechanisms directly."
+    section: "where-the-method-came-from"
+  - id: spatial-token-selection
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a large feature grid be represented by a few learned tokens?"
+    purpose: "Learn spatial selection maps and optionally learn a separate route back to the sites."
+    keywords: ["learned pooling", "select spatial features", "restore point features"]
+    source_terms: ["TokenLearner", "TokenFuser"]
+    operation: "Predict attention maps over spatial sites and aggregate the weighted features into tokens. The optional TokenFuser learns a mapping from updated tokens back to the grid."
+    condition: "This is the visual predecessor's design. Its spatial selection does not imply the original Transolver normalization or tied return map."
+    evidence: "Ryoo et al. sections 2.1–2.2 as contrasted in the predecessor section."
+    section: "where-the-method-came-from"
+  - id: untied-linear-read-write
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Must groups interact with each other before returning information to the input sites?"
+    purpose: "Allow separate point-to-group and group-to-point maps and remove token attention."
+    keywords: ["separate read and write", "no token attention", "global pooling"]
+    source_terms: ["LinearNO", "query and key maps"]
+    operation: "Learn different projections and normalizations for collecting and distributing features. Remove the intervening nonlinear token attention and train the resulting operator."
+    condition: "This changes the model and its parameters. A factorization of the old operator by itself supplies no accuracy or weight-compatibility result for the new model."
+    evidence: "Hu et al. Eqs. 7–9 and Appendix Table 10. The conditions distinguish the new operator from the equivalence argument."
+    section: "which-part-carries-the-global-information"
+  - id: remove-token-attention
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "What happens if learned groups still collect and distribute information but do not exchange updates?"
+    purpose: "Test the value of interaction among pooled groups."
+    keywords: ["remove group interactions", "identity token map", "ablate token attention"]
+    source_terms: ["Transolver without token attention", "identity matrix"]
+    operation: "Omit the middle token-attention operation and retain a route from points into group means and back. Compare field errors to the corresponding model with token attention."
+    condition: "Hu et al.'s tied-map control uses a point-axis softmax on the return map. It differs from mass division in the original release. Results depend on the task."
+    evidence: "Hu et al. Figure 1 and Appendix Table 10. The report gives opposite directions of change for Darcy and Airfoil."
+    section: "which-part-carries-the-global-information"
+  - id: tokenwise-channel-map
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can each group transform its own features without attending to other groups?"
+    purpose: "Assess an independent channel transform at the same backbone location."
+    keywords: ["per-group channel mixing", "remove pairwise interaction", "independent token transform"]
+    source_terms: ["Wen and Mishra", "token ablation"]
+    operation: "Replace token self-attention with a learned channel map applied separately to each token in an otherwise matched field predictor."
+    condition: "Both main variants used three seeds. Best validation relative absolute error was 0.127 for both on SHIFT-Wing volume and 0.096 for the per-token map versus 0.089 for the baseline on DrivAerML surface."
+    evidence: "Wen and Mishra section 3 and Table 1. SHIFT-Wing and DrivAerML surface have different comparisons."
+    section: "which-part-carries-the-global-information"
+  - id: adaptive-temperature
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can different points receive different routing sharpness?"
+    purpose: "Condition membership sharpness on local features in large meshes."
+    keywords: ["local routing temperature", "adaptive membership", "sharper groups"]
+    source_terms: ["Transolver++", "Ada-Temp", "Gumbel reparameterization"]
+    operation: "Compute the temperature from the point's local features when constructing slice assignments. Transolver++ combines this with Gumbel-based reparameterization and distributed pooling."
+    condition: "Later system trained with the changed routing. Its million-point results cover the combination and cannot isolate the role of temperature."
+    evidence: "Luo et al. sections 3–4 and Algorithm 1, cited in the factorization section."
+    section: "which-part-carries-the-global-information"
+  - id: parallel-graph-branch
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a local graph predictor also read a summary of distant points?"
+    purpose: "Add a global group-based path while retaining local message passing."
+    keywords: ["local and global information", "augment graph network", "particles", "long-range point interaction"]
+    source_terms: ["WaterDrop", "parallel Transolver layer", "GNS"]
+    operation: "Add a Transolver layer in parallel to the local graph path and use the combined predictor for particle positions. Compare against the graph model alone."
+    condition: "The 2,000-particle comparison predicts 994 future steps from six past steps after one million training iterations. Both branches and the graph remain necessary for reproducing this combined design. This experiment does not show that local neighborhoods can be discarded."
+    evidence: "Appendix E.4, Table 14, reports 0.0182 versus 0.0069 position mean squared error for 2,000 particles."
+    section: "cost-alternatives-and-remaining-limits"
+  - id: density-corrected-local-convolution
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can local filtering account for nonuniform sampling density?"
+    purpose: "Weight sampled contributions to a local convolution by their sampling density."
+    keywords: ["variable density", "uneven point sampling", "local filtering"]
+    source_terms: ["Monte Carlo convolution", "density correction"]
+    operation: "Estimate the sampling density for points in a neighborhood and correct their contributions in the Monte Carlo estimate of the local convolution."
+    condition: "Hermosilla et al. apply the correction to local kernels. A global slice mean with known surface areas is a different operator and a proposal in this report."
+    evidence: "Hermosilla et al. section 4 as cited in the proposed remeshing adaptation."
+    section: "adapt-pooling-when-the-mesh-sampling-density-changes"
+  - id: independent-spatial-return
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a model return updated tokens to a grid using a map learned specifically for readout?"
+    purpose: "Separate the selection that creates a token from the read rule at each output site."
+    keywords: ["separate read and write", "return map", "restore per-site outputs", "learned token reconstruction"]
+    source_terms: ["TokenFuser", "TokenLearner", "spatial return map"]
+    operation: "In Ryoo et al.'s TokenFuser, learn a separate map from updated tokens to pixel sites and use it to reconstruct a full-resolution feature grid. The spatial weighting that originally produced the tokens need not be reused for this return."
+    condition: "The visual system can use TokenLearner without TokenFuser if full-resolution features are unnecessary. The original 2024 Transolver instead reuses each point's original assignment row."
+    evidence: "Where the method came from, second predecessor paragraph; Ryoo et al. §§2.1–2.2, optional TokenFuser."
+    section: "where-the-method-came-from"
+  - id: layerwise-slice-budget
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should early and late layers use different numbers of global groups?"
+    purpose: "Reduce the number of groups later in the network and compare with fixed counts."
+    keywords: ["groups by layer", "multiscale grouping", "token budget", "vary bottleneck depth", "coarse versus fine summaries"]
+    source_terms: ["adaptive multiscale modeling", "64 then 32 slices", "Figure 20", "Table 11"]
+    operation: "Train an eight-block operator with 64 learned slices in its first four blocks and 32 in its final four. Compare with separate predictors using 64 everywhere and 32 everywhere. Each block still recomputes membership from its current points."
+    condition: "On Darcy the 64-to-32, constant-64 and constant-32 settings gave relative errors of 0.0056, 0.0059 and 0.0063. The multiscale arm did not lead on all tasks. Count and resource use both change."
+    evidence: "Figures/results section points to Appendix E. The saved figure inspection distinguishes panels of Fig. 20; Appendix E.2 and Table 11 specify the configurations and full comparisons."
+    section: "read-the-figures-and-the-results-together"
+  - id: operator-depth
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much does repeated nonlocal processing across layers help a field predictor?"
+    purpose: "Vary the depth of the predictor and measure the trade between capacity and error."
+    keywords: ["repeat global mixing", "network depth", "stacked pooling", "number of layers", "capacity scaling"]
+    source_terms: ["scalability", "Figure 8", "Figure 19", "8 and 40 layers"]
+    operation: "Train separate field predictors with different numbers of blocks, each rebuilding slice assignments and updating the point residual. Compare field errors with training data and resolution specified for each experiment."
+    condition: "The depth curves are task dependent. Appendix E.1 reports Elasticity 0.0064 at eight vs 0.0047 at 40 layers. Greater depth adds parameters and computation and does not test an architectural claim at matched capacity."
+    evidence: "Figures/results final bullet, Fig. 8 and cited Appendix E.1 Fig. 19; source inspection confirms retraining and nonmonotone curves."
+    section: "read-the-figures-and-the-results-together"
+  - id: local-graph-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How well can a predictor move interacting particles using only local graph messages?"
+    purpose: "Provide the local-only control before adding global context to a graph model."
+    keywords: ["local message passing", "local-only baseline", "particles", "neighbor interactions", "graph without global summaries"]
+    source_terms: ["WaterDrop", "GNN", "Graph Network Simulator", "Table 14"]
+    operation: "Use the cited graph simulator without the extra parallel Transolver path to predict future particle positions from their past. Update the network from the particle training data and compare rollouts with the combined local and global model."
+    condition: "Both Table 14 arms use 2,000 particles and one million training iterations. Prediction uses six history steps to roll out 994 future steps. The reported position mean squared errors were 0.0182 locally and 0.0069 for the combined system."
+    evidence: "Cost, alternatives and remaining limits, WaterDrop paragraph; Wu et al. Appendix E.4, Table 14, with the inherited Sanchez-Gonzalez et al. graph control."
+    section: "cost-alternatives-and-remaining-limits"
+  - id: stochastic-slice-routing
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a learned assignment vary across samples while retaining gradients through the choice?"
+    purpose: "Use a differentiable stochastic relaxation when assigning points to groups."
+    keywords: ["stochastic membership", "differentiable assignment", "soft routing", "randomized groups", "selection gradient"]
+    source_terms: ["Transolver++", "Rep-Slice", "Gumbel-Softmax", "Ada-Temp"]
+    operation: "In Luo et al.'s Transolver++, perturb slice logits with Gumbel noise from uniform random draws, divide by the local temperature and apply a softmax over slices. Use those weights to pool and return features while learning the routing projections."
+    condition: "This differs from the 2024 irregular release's unperturbed row softmax and per-head scalar. Reported large-geometry results cover the later system as a whole. The 2024 report does not specify a deployment random-state policy for it."
+    evidence: "Global information section, Transolver++ comparison and linked Luo et al. §4.1 Eqs. 3–4. The adaptive temperature already has its own entry."
+    section: "which-part-carries-the-global-information"
+  - id: parallel-slice-reduction
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can several devices compute the same group means when each device holds only some observations?"
+    purpose: "Combine partial weighted sums and group masses before calculating the global mean."
+    keywords: ["distributed pooling", "parallel weighted mean", "split mesh across devices", "global reduction", "group mass"]
+    source_terms: ["Transolver++", "parallel token reductions", "Algorithm 1", "all-reduce"]
+    operation: "In Luo et al.'s Transolver++, distribute a mesh's point rows, form local sums of weighted features and assignments, then aggregate corresponding sums across devices. Normalize the global summaries, update the relatively small token set and return its values to the point rows that each device owns."
+    condition: "All contributors must use compatible group indices and weights. Separately normalizing each device's local mean generally changes the operator. The 2024 single-mesh release does not supply these speed or capacity results."
+    evidence: "Global information section, Transolver++ paragraph, linked Luo et al. §4.2 and Algorithm 1; source inspection identifies the later parallel construction."
+    section: "which-part-carries-the-global-information"
+  - id: pointwise-only-control
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can the output at each location be predicted without information from any of the other locations?"
+    purpose: "Test whether the field task genuinely needs communication across points."
+    keywords: ["pointwise-only baseline", "local inputs only", "remove global mixing", "no interaction between points", "field prediction"]
+    source_terms: ["Wen and Mishra", "MlpOnly", "pointwise residual MLP"]
+    operation: "Wen and Mishra remove the complete attention branch and retain the stack of trainable pointwise residual networks. Fit on the same per-point input and field targets. Each prediction uses only the features available at that point."
+    condition: "Table 1 reports one seed for this ablation and three for the unchanged comparison. On DrivAerML surface the respective best validation relative absolute errors were 0.501 and 0.089. It is a later three-dimensional comparison."
+    evidence: "Global information section, Wen and Mishra paragraph, specifically its cited §3/Table 1 and the ablation definitions. The 2024 prose summarizes the NoTokenAttn pair; this further row is identified by the cited publication."
+    section: "which-part-carries-the-global-information"
+  - id: single-gather-return-control
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a model gather points once, do all later computation on the summaries and return to the original sites only at the end?"
+    purpose: "Test whether repeated exchanges and a persistent full-resolution stream are necessary."
+    keywords: ["single global pooling", "compress once", "one gather and return", "remove repeated global mixing", "latent-only processing"]
+    source_terms: ["Wen and Mishra", "SliceOnce", "Perceiver-style", "token transformer"]
+    operation: "Wen and Mishra pool the points once, apply the transformer's depth only to the resulting tokens, then return token values to the points once. Fit the resulting field predictor on the same tasks as the repeated-pooling backbone."
+    condition: "The change also removes the persistent point stream. One-seed SliceOnce reached 0.579 on DrivAerML surface against 0.089 for the three-seed baseline on the paper's validation relative absolute error."
+    evidence: "Global information section's Wen and Mishra reference; §3/Table 1 and variant definitions specify this independent comparison beyond the pair described in the report text."
+    section: "which-part-carries-the-global-information"
+  - id: reuse-first-memberships
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Must the model recompute group memberships after every point update?"
+    purpose: "Reuse the first layer's assignments while retaining repeated global exchange."
+    keywords: ["reuse grouping", "fixed memberships across depth", "avoid repeated routing", "adaptive group ablation"]
+    source_terms: ["Wen and Mishra", "FrozenSlice", "first-layer slice weights"]
+    operation: "Wen and Mishra obtain the assignment weights from the first layer and reuse those weights in every layer of the operator. Continue to update token and point features through the network and compare with recomputing routing at each layer."
+    condition: "The weights still depend on the current input. They are fixed across depth within that forward pass. Their DrivAerML surface result was 0.104 vs 0.089 for baseline, using one seed for FrozenSlice."
+    evidence: "Global information section's cited Wen and Mishra §3 and Table 1, FrozenSlice comparison. This is distinct from the paper's single-token and spatial-square controls."
+    section: "which-part-carries-the-global-information"
+  - id: independent-read-with-token-attention
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Does an independently learned return map help when pooled groups still attend to one another?"
+    purpose: "Untie only the read-side projection and temperature while retaining token interaction."
+    keywords: ["separate read and write", "independent return weights", "untie assignments", "preserve group attention"]
+    source_terms: ["Wen and Mishra", "Untied", "deslice projection", "deslice temperature"]
+    operation: "Wen and Mishra give deslicing its own projection and temperature in an otherwise matched Transolver-style model. Retain the middle self-attention and repeated point residual path and fit the field predictor as before."
+    condition: "This differs from Hu et al.'s LinearNO, which also changes normalization and removes token interaction. In Wen and Mishra's Table 1, the independent-return arm uses one seed and its results vary by task."
+    evidence: "Global information section's cited Wen and Mishra §3, ablation definitions and Table 1. The report prose names the per-token-map pair rather than this further publication row."
+    section: "which-part-carries-the-global-information"
+  - id: wide-pointwise-capacity-control
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "If a pointwise predictor fails, can more channel capacity make up for its missing cross-point information?"
+    purpose: "Measure the effect of widening a strictly local predictor while retaining the same input information."
+    keywords: ["wider pointwise network", "matched parameter budget", "capacity control", "no cross-point interaction"]
+    source_terms: ["Wen and Mishra", "MlpOnly-Wide", "112 percent of baseline parameters"]
+    operation: "Wen and Mishra widen the residual pointwise network that remains after removing physics attention, reaching 112 percent of the full baseline's parameter count. Retrain and compare with MlpOnly and with the globally connected baseline."
+    condition: "This is a width ablation on DrivAerNet++ surface and volume. Enlarging the model recovers at most 3 percent of the measured gap reported in §3; the widened function still has no cross-point input path."
+    evidence: "Global information section's citation to Wen and Mishra §3, its Figure 2(c) and ablation definitions; this specific capacity control is in the cited source."
+    section: "which-part-carries-the-global-information"
+  - id: tied-point-softmax-control
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can one set of memberships provide both read and write weights if the gather uses a separate normalization?"
+    purpose: "Test how the gathering axis changes a tied-map comparator."
+    keywords: ["tied read and write", "point-axis normalization", "shared memberships", "group pooling", "softmax across points"]
+    source_terms: ["Hu et al.", "LinearNO tied control", "Table 10", "point-axis softmax"]
+    operation: "In Hu et al.'s tied comparator, form the return map with softmax across groups for each point, then take a second softmax over the point axis to form the gather weights from that existing map. Pool with these weights before returning through the original map. Compare versions with and without the middle token interaction."
+    condition: "The 2024 irregular release instead divides each original column by its mass plus an offset. Table 10's comparison therefore cannot be treated as a numerical ablation on the unmodified original release."
+    evidence: "Global information section, Hu et al. paragraph, specifically the tied-map normalization in Appendix Table 10 and its contrast with 2024 mass division."
+    section: "which-part-carries-the-global-information"
+  - id: direct-point-decoder-baseline
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How well can per-site observations predict field values without learned communication between sites?"
+    purpose: "Provide a pointwise control on the same design-ranking benchmarks."
+    keywords: ["pointwise-only baseline", "local inputs only", "no interaction between points", "predict a field", "direct decoder"]
+    source_terms: ["simple MLP", "Shape-Net Car", "AirfRANS", "Table 3"]
+    operation: "Train a simple multilayer perceptron on the benchmark's per-point inputs and target fields. Apply it pointwise to the unseen geometry, then use the predicted fields and geometry for the same coefficient and ranking evaluations as the other models."
+    condition: "Unlike removing the coupling from Wen and Mishra's later matched residual backbone, this is Wu et al.'s benchmark comparator with its own implementation. Its Shape-Net Car drag error was 0.0307 and rank correlation 0.9496, versus 0.0103 and 0.9935 for Transolver."
+    evidence: "Figures/results Tables 2, 3 and 15 paragraph; original Table 3 Simple MLP row and Appendix B.3, Geometric deep models, identify the implemented baseline."
+    section: "read-the-figures-and-the-results-together"
+  - id: airfoil-lift-ranking
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can predicted pressure and velocity fields support ranking candidate airfoils under varying operating conditions?"
+    purpose: "Score absolute lift prediction and ordering across held-out designs."
+    keywords: ["rank candidate geometries", "field to force", "lift coefficient", "varying operating conditions", "geometry and inflow"]
+    source_terms: ["AirfRANS", "Spearman rank correlation", "lift coefficient", "volume and surface fields"]
+    operation: "Train the AirfRANS predictor using volume and surface field targets. From its held-out fields and geometry integrate surface pressure and wall-shear contributions along the lift direction with the prescribed flow normalization. Compare coefficients with reference values and rank test cases."
+    condition: "The benchmark changes airfoil shape, angle of attack and Reynolds number. Wu et al. evaluate lift; their paper identifies drag estimation as difficult for these data. A correct rank still permits errors in absolute load."
+    evidence: "Figures/results Tables 2, 3 and 15 paragraph and original Table 3, AirfRANS; Appendix B.1–B.2 Eq. 15. Transolver reports 0.1030 relative lift error and 0.9978 rank correlation."
+    section: "read-the-figures-and-the-results-together"
+  - id: held-out-operating-range
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How well do predicted loads and design rankings transfer outside the range of conditions used for training?"
+    purpose: "Compare a geometry-conditioned field model and baselines under held-out operating ranges."
+    keywords: ["outside training range", "Reynolds number", "operating condition shift", "lift prediction", "coefficient error", "extrapolation"]
+    source_terms: ["AirfRANS", "OOD Reynolds", "OOD angles", "Wu et al. Table 6"]
+    operation: "Fit the predictor on the central operating range, then compare lift errors and Spearman ranking on the held-out Reynolds-number or angle-of-attack split. Use geometry and operating inputs for each field prediction."
+    condition: "The original study compares this model with contemporary baselines. The later study retrains the model and compares it with LinearNO. Keep the two sets of results attached to their own experiments."
+    evidence: "The report’s Figures and results section identifies the coefficient and ranking measures and links the original paper. The split and figures here come specifically from Wu et al. Table 6 and Appendix E.3 Tables 12–13. In Table 6 the original Transolver Reynolds row has relative lift error 0.2996 and rank correlation 0.9896."
+    section: "read-the-figures-and-the-results-together"
+report_notes:
+  - id: factorized-point-mixing
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can I check the point-mixing operation without materializing a point-by-point matrix in production?"
+    purpose: "Identify which computations retain exactly the same output on a fixed input."
+    keywords: ["equivalent factorization", "low-rank mixing", "avoid dense matrix", "check algebra"]
+    source_terms: ["W A D inverse W transpose", "rank M"]
+    operation: "At evaluation compute pooled tokens with mass normalization, transform them with the same token attention, then distribute through the original weights. For a tiny mesh compare this product with the expanded dense point operator on the same activations."
+    condition: "The rank bound applies to a single fixed-input head. The nonlinear residual network as a whole need not have that rank. The original forward pass already computes through the groups."
+    evidence: "Report's factorization of the actual release, next to Hu et al.'s related equivalence. No faster compatible kernel was benchmarked here."
+    section: "which-part-carries-the-global-information"
+  - id: area-weighted-slices
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a learned group mean respect physical coverage when some regions are sampled much more densely?"
+    purpose: "Reduce dependence on how many rows represent each physical region."
+    keywords: ["uneven sampling density", "mesh refinement", "point area", "preserve area contribution"]
+    source_terms: ["tributary area", "area-weighted pooling"]
+    operation: "Weight each point's contribution to both the group numerator and group mass by its positive area. Preserve the original row weights used to read the updated group values. Normalize area weights to a fixed common reference count before adding the denominator offset."
+    condition: "Needs aligned, valid areas at prediction. Areas and volumes require different measures. The exact argument for coincident copies in evaluation does not extend to arbitrary new samples."
+    evidence: "Report proposal in the area-policy and split-cell example. The cited Monte Carlo convolution is evidence for a related local operation only."
+    section: "adapt-pooling-when-the-mesh-sampling-density-changes"
+  - id: area-ramp-continuation
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I introduce area weighting into a trained field predictor while preserving the starting predictions?"
+    purpose: "Control the change in the pooling measure during continued training."
+    keywords: ["continue from checkpoint", "gradual area weighting", "start unchanged", "remesh training"]
+    source_terms: ["area_policy", "successful update counter"]
+    operation: "Copy the compatible checkpoint and training statistics. Start with unit weights and ramp to full normalized area weights over accepted updates. Use fresh optimizer state for both the unchanged continuation and the candidate."
+    condition: "The old and new model agree initially for identical stochastic draws. Continue at full weight before evaluation. Distinct coordinate conventions or unavailable deployment areas invalidate this transfer."
+    evidence: "Proposed continuation protocol and analysis of first-update behavior."
+    section: "adapt-pooling-when-the-mesh-sampling-density-changes"
+  - id: remesh-paired-evaluation
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I test robustness to local remeshing independently of changes in the training objective?"
+    purpose: "Compare two samplings of the same held-out geometry and inspect physically important errors."
+    keywords: ["paired remeshing", "area-weighted evaluation", "boundary error", "original geometry split"]
+    source_terms: ["paired geometry validation", "area-weighted relative error"]
+    operation: "Split by original geometry, measure errors on paired remeshes and compare outputs at corresponding points. Keep the point-count training loss fixed in the first comparison and evaluate point-count and area-weighted errors separately."
+    condition: "Requires compatible correspondence and meaningful positive physical areas. Regions with small area may still dominate the user's risk or objective."
+    evidence: "Report's proposed held-out remeshing comparison, without a measured gain."
+    section: "adapt-pooling-when-the-mesh-sampling-density-changes"
+  - id: duplicate-cell-invariance
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Which artificial refinement should leave a weighted model's predictions unchanged?"
+    purpose: "Distinguish an exactly checkable property from generalization to a new mesh."
+    keywords: ["duplicate observation", "split cell", "invariance check", "sample multiplicity"]
+    source_terms: ["split one cell", "fixed area sum"]
+    operation: "Split an input point into identical copies with distinct IDs and the same total area. At full area weighting compare old point outputs and the two copy outputs to the unsplit case at matched settings."
+    condition: "Algebra holds in evaluation for a pointwise irregular branch and the same denominator offset. New coordinates, independent dropout and point-count losses do not generally preserve equality."
+    evidence: "Report's worked split-cell proof and two-point counterexample for equal-point pooling."
+    section: "adapt-pooling-when-the-mesh-sampling-density-changes"
+  - id: tributary-areas
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a triangulated field supply per-site integration weights when the sampling density varies?"
+    purpose: "Give each vertex its share of every adjacent triangle's physical area."
+    keywords: ["vertex integration weights", "triangle area", "unequal sampling density", "physical coverage", "mesh connectivity"]
+    source_terms: ["tributary area", "one third of each incident triangle", "area per vertex"]
+    operation: "For each triangular element, compute its area, allocate one third to each incident vertex and sum by vertex identifier. Align the positive weights with the point rows before using them in the proposed area-weighted numerator and denominator."
+    condition: "Requires a valid triangulation of the intended two-dimensional domain or surface, compatible units and correct vertex correspondence. Volume cells need a volume measure. The procedure has no measured field improvement in this study."
+    evidence: "Adapt pooling opening paragraph defines this available integration measure. The proposed Transolver application and its evaluation are report contributions."
+    section: "adapt-pooling-when-the-mesh-sampling-density-changes"
+  - id: matched-token-identity-test
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can an experiment isolate the value of token-to-token interactions in this particular trained architecture?"
+    purpose: "Remove the token interaction while holding the original routing and residual design fixed."
+    keywords: ["identity token interaction", "matched ablation", "remove group attention", "retain original normalization"]
+    source_terms: ["A equals identity", "mass-normalized W", "equal training budget"]
+    operation: "Compare training the original 2024 block with a version in which A is the identity, keeping its value path, mass-normalized pooling, tied deslicing, point residual and training budget comparable. Score the target mesh task and resource cost."
+    condition: "Hu et al.'s reported control uses a different gathering normalization, and Wen and Mishra use a learned per-token channel map on separate tasks. This is a proposed comparison for another task, without a measured result here."
+    evidence: "Global information section, Hu et al. paragraph explicitly proposes the controlled identity test; the opening fixed-input derivation explains why points can still communicate."
+    section: "which-part-carries-the-global-information"

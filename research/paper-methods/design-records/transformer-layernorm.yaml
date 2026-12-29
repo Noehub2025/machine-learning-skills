@@ -1,0 +1,705 @@
+report: ../transformer-layernorm-2020-normalization-placement.md
+choices:
+- id: post-normalized-residual
+  pass: full-report
+  problem: How can a residual Transformer normalize both the branch result and shortcut before passing them onward?
+  purpose: Use the original Transformer's post-add normalization.
+  keywords:
+  - residual normalization
+  - post-normalization
+  - shortcut gradient
+  - Transformer
+  source_terms:
+  - Post-LN
+  - Vaswani et al.
+  - Table 1
+  operation: Compute an attention or feed-forward branch from the incoming tokens, add its output to the unchanged residual
+    and then apply that site's token-wise LayerNorm. Continue with the normalized sum.
+  condition: The normalization derivative acts on the shortcut as well as branch gradients. The compared Pre-LN mode instead
+    includes an extra stack-final normalizer.
+  origin: paper-or-release
+  evidence: Inherited original Transformer, Section 2 and Table 1, examined by Xiong et al.
+  section: 1-place-layernorm-on-the-correct-side-of-every-residual-addition
+- id: pre-normalized-residual
+  pass: full-report
+  problem: How can a Transformer retain an identity gradient route through each residual addition?
+  purpose: Normalize only the input of each learned branch.
+  keywords:
+  - residual normalization
+  - pre-normalization
+  - identity shortcut
+  - stable deep training
+  source_terms:
+  - Pre-LN
+  - Nguyen and Salazar
+  - Table 1
+  operation: Normalize each branch input with its own token-wise LayerNorm, compute the branch, and add the output to the
+    original unnormalized residual stream. Normalize the final stack output before the head.
+  condition: In decoder cross-attention the branch normalizer acts on the decoder query; encoder memory already has its
+    own stack treatment. This design predates the subject paper.
+  origin: paper-or-release
+  evidence: Table 1 and Figure 1. Nguyen and Salazar are cited as earlier Pre-LN users.
+  section: 1-place-layernorm-on-the-correct-side-of-every-residual-addition
+- id: fairseq-stack-final-normalizers
+  pass: full-report
+  problem: How should a pre-normalized encoder–decoder expose its finished memory and decoder states?
+  purpose: Follow the historical fairseq stack-final normalization choices.
+  keywords:
+  - encoder final norm
+  - decoder final norm
+  - normalize memory
+  - cross-attention
+  source_terms:
+  - fairseq normalize-before
+  - final LayerNorm
+  operation: Enable normalization-before for both stacks and decoder final normalization. Normalize completed encoder memory
+    before cross-attention and the completed decoder output before the vocabulary projection.
+  condition: Each stack uses a distinct terminal normalizer. The theorem describes a single modeled stack, and the upstream
+    fairseq revision cannot authenticate Xiong et al.'s original training code.
+  origin: other-publication
+  evidence: Historical fairseq transformer.py linked after the stack reconstruction; Table 1 for the last modeled norm.
+  section: 1-place-layernorm-on-the-correct-side-of-every-residual-addition
+- id: uniform-attention-theorem-host
+  pass: full-report
+  problem: Under what initialization can the final feed-forward gradient bound be analyzed?
+  purpose: Use the simplified random host that makes attention uniform at initialization.
+  keywords:
+  - theoretical initialization
+  - gradient magnitude
+  - zero query and key
+  - depth dependence
+  source_terms:
+  - Theorem 1
+  - Xavier-normal
+  - final feed-forward output matrix
+  operation: Set query and key matrices to zero in square single-head layers. Draw other analyzed weights from independent
+    Xavier-normal laws, take Gaussian inputs, zero biases and unit LayerNorm gains. Analyze the Frobenius norm of the last
+    feed-forward output-matrix gradient.
+  condition: The reported bounds require regularity and concentration; the printed proof needs additional centered-norm
+    and lower-tail control. This host is not the practical initialization or a general convergence guarantee.
+  origin: paper-or-release
+  evidence: Theorem 1, Definition 1 and supplement proof issues identified in the construction section.
+  section: construction-and-development
+- id: gradient-mean-before-norm
+  pass: full-report
+  problem: How can I compare initialization gradients by layer without confounding their direction across minibatches?
+  purpose: Take the Frobenius norm of the elementwise mean gradient.
+  keywords:
+  - gradient measurement
+  - norm of mean
+  - early optimization
+  - matrix gradients
+  source_terms:
+  - Figure 3
+  - expected gradients
+  operation: Hold each model fixed, compute supervised gradients at the selected feed-forward matrices on minibatches, average
+    entrywise, then take the Frobenius norm. Repeat across initialization seeds. Probe gradients before clipping, momentum
+    or adaptation.
+  condition: The study reports ten initializations but no precise minibatch count. Different reduction order measures a
+    different quantity; the example's per-seed reporting is a portable choice.
+  origin: paper-or-release
+  evidence: Section 3.4 and Figure 3; reconstruction in Measure the gradient statistic.
+  section: 3-measure-the-gradient-statistic
+- id: probe-warmup-and-depth
+  pass: full-report
+  problem: How do gradient profiles change after warmup or as stack depth grows?
+  purpose: Compare measured gradients at specific layers and training stages.
+  keywords:
+  - depth sweep
+  - initialization versus post-warmup
+  - final feed-forward matrix
+  source_terms:
+  - Figure 3a–d
+  - 6–6 to 14–14 layers
+  operation: 'For each of six indexed layers measure both its first and second feed-forward matrices in newly initialized
+    Pre-LN and Post-LN models. Reprobe Post-LN after warmup: its initially top-heavy gradients become much smaller, while
+    freshly initialized Pre-LN has relatively level norms. In a separate depth sweep probe only the final output matrix.'
+  condition: In the depth plots Post-LN stays near 1.6 and Pre-LN declines, on different axes. Finite tests do not prove
+    the theorem assumptions or speak for all parameters.
+  origin: paper-or-release
+  evidence: Section 3.4 and Figure 3(a,b) for two matrices at six layer indices; Figure 3(c,d) for the final-matrix depth
+    sweep.
+  section: what-the-diagrams-establish
+- id: post-adam-no-warmup
+  pass: full-report
+  problem: Can a post-normalized model train if Adam starts at the tested peak and immediately begins decaying?
+  purpose: Use the paper's one-update convention for removing the ramp.
+  keywords:
+  - no warmup
+  - post-normalized attention
+  - inverse-square-root decay
+  - starts at peak
+  - full rate
+  - one-step ramp
+  source_terms:
+  - Figure 2
+  - one warmup step
+  - Adam
+  operation: On IWSLT14 use Adam moments 0.9 and 0.98, peaks 0.0005 or 0.001, set ramp length to one and apply inverse-square-root
+    decay after the first update. The best reported no-warmup score was 8.45 BLEU.
+  condition: This is not a constant-rate schedule. The maintained report does not assign the best value to a particular
+    peak. The comparison with about 34 BLEU uses actual warmed schedules.
+  origin: paper-or-release
+  evidence: Section 3.2 and Figure 2, IWSLT14 Post-LN sweep.
+  section: evidence-and-possible-causes
+- id: iwslt-post-short-low
+  pass: full-report
+  problem: What happens with a 500-step ramp to 0.0005 for a post-normalized translation Transformer?
+  purpose: Reproduce the specific peak and duration tested together.
+  keywords:
+  - Post-LN warmup
+  - IWSLT German–English
+  - short warmup
+  - peak rate
+  source_terms:
+  - Figure 2
+  - Adam
+  - 500 updates
+  operation: Train the six-layer-per-stack IWSLT model using Adam moments 0.9 and 0.98. Ramp for 500 updates to 0.0005 and
+    use inverse-square-root decay afterward. Reported BLEU was 31.16.
+  condition: Match the 4,096-token batch, four heads and paper scoring policy. The 500-step arms differ in peak; peak and
+    duration must be stated together.
+  origin: paper-or-release
+  evidence: Figure 2 and Section 3.2, IWSLT14 warmup sweep.
+  section: evidence-and-possible-causes
+- id: iwslt-post-short-high
+  pass: full-report
+  problem: What happens with a 500-step ramp to 0.001 for a post-normalized translation Transformer?
+  purpose: Reproduce the specific peak and duration tested together.
+  keywords:
+  - Post-LN warmup
+  - IWSLT German–English
+  - short warmup
+  - peak rate
+  source_terms:
+  - Figure 2
+  - Adam
+  - 500 updates
+  operation: Train the six-layer-per-stack IWSLT model using Adam moments 0.9 and 0.98. Ramp for 500 updates to 0.001 and
+    use inverse-square-root decay afterward. Reported BLEU was 2.77.
+  condition: Match the 4,096-token batch, four heads and paper scoring policy. The 500-step arms differ in peak; peak and
+    duration must be stated together.
+  origin: paper-or-release
+  evidence: Figure 2 and Section 3.2, IWSLT14 warmup sweep.
+  section: evidence-and-possible-causes
+- id: iwslt-post-warmed-adam
+  pass: full-report
+  problem: Which warmed post-normalized recipe served as the small translation baseline?
+  purpose: Retain the matched peak, duration and decay for the IWSLT placement comparison.
+  keywords:
+  - IWSLT translation
+  - 4000-step warmup
+  - post-normalization
+  - Adam
+  source_terms:
+  - Figure 4
+  - Post-LN
+  - inverse-square-root decay
+  operation: Use Adam moments 0.9 and 0.98 on six-layer encoder/decoder stacks of width 512 and four heads. Warm up for
+    4,000 updates to 0.0005 then decay with the inverse square root of update count. The model approaches about 34 BLEU
+    in the reported comparison.
+  condition: Batch 4,096 tokens, dropout 0.1, feed-forward width 1,024. Figure 2 also tested peak 0.001; the Figure 4 IWSLT
+    Pre-LN comparison uses 0.0005.
+  origin: paper-or-release
+  evidence: Sections 3.2 and 4.1–4.2, Figures 2 and 4, supplement 1.1.
+  section: evidence-and-possible-causes
+- id: iwslt-pre-full-rate
+  pass: full-report
+  problem: Which pre-normalized small translation model trained without initial warmup?
+  purpose: Use its full-rate start and epoch-based decay as one complete schedule.
+  keywords:
+  - IWSLT translation
+  - no warmup
+  - pre-normalization
+  - epoch decay
+  - full rate
+  - without a ramp
+  source_terms:
+  - Figure 4
+  - Pre-LN
+  - Adam
+  operation: With the same six-layer encoder/decoder, width, four heads, 4,096-token batch and Adam moments 0.9 and 0.98,
+    start at 0.0005, then multiply by 0.1 at epoch eight. The ninth checkpoint roughly matches the warmed Post-LN fifteenth
+    in loss and BLEU.
+  condition: Checkpoint count and epochs are not elapsed wall time. Warmup and subsequent schedule shape differ jointly
+    with placement.
+  origin: paper-or-release
+  evidence: Sections 4.1–4.2, Figure 4 and supplement 1.1.
+  section: evidence-and-possible-causes
+- id: small-post-rate-without-ramp
+  pass: full-report
+  problem: Can reducing the initial rate allow post-normalized translation to progress without warmup?
+  purpose: Use the supplementary low-rate comparison.
+  keywords:
+  - small learning rate
+  - post-normalization
+  - no warmup
+  - slower convergence
+  - without a ramp
+  - fixed small rate
+  source_terms:
+  - supplement Section 8
+  - IWSLT
+  operation: Train the Post-LN translation model at a constant rate of 0.0001 for the entire small-rate comparison, with
+    no warmup. Its validation loss reached roughly 4.3 after 27 epochs.
+  condition: This constant schedule differs from the single-ramp-step control, which decays immediately. It progressed more
+    slowly than the tuned warmup configuration.
+  origin: paper-or-release
+  evidence: Main Section 3.4 explicitly calls the rate fixed; supplement Section 8 and its final-page figure give the loss
+    and horizon.
+  section: what-the-diagrams-establish
+- id: post-sgd-warmup-control
+  pass: full-report
+  problem: Does the warmup benefit require an adaptive optimizer?
+  purpose: Compare plain stochastic gradient descent under the same post-normalized host.
+  keywords:
+  - warmup without Adam
+  - plain SGD
+  - optimizer explanation
+  - post-normalization
+  source_terms:
+  - Figure 2b
+  - SGD
+  operation: Use plain SGD at tested peaks 0.001 or 0.005 on IWSLT14. Compare no ramp with a 4,000-step ramp, using inverse-square-root
+    decay after the ramp. Warmup also improved the SGD comparison.
+  condition: The absolute SGD scores were worse than Adam. This challenges an Adam-only explanation but does not establish
+    why each individual run benefits.
+  origin: paper-or-release
+  evidence: Section 3.2 and Figure 2b.
+  section: evidence-and-possible-causes
+- id: radam-post-no-warmup
+  pass: full-report
+  problem: Can a different optimizer train the post-normalized translation baseline without warmup?
+  purpose: Use Rectified Adam with the paper's linear-decay comparison.
+  keywords:
+  - adaptive optimizer
+  - no warmup
+  - Post-LN
+  - variance rectification
+  source_terms:
+  - RAdam
+  - Figure 4
+  - IWSLT14
+  operation: Train the IWSLT14 Post-LN model using Rectified Adam and linear decay without an initial ramp, holding other
+    settings as in the Section 4 translation experiments. The authors report it trained successfully.
+  condition: Its displayed curve did not remove the observed Pre-LN advantage. This changes optimizer and schedule, not
+    just LayerNorm position.
+  origin: paper-or-release
+  evidence: Sections 4.1–4.2 and Figure 4.
+  section: evidence-and-possible-causes
+- id: radam-pre-no-warmup
+  pass: full-report
+  problem: Does Rectified Adam improve the warmup-free pre-normalized translation model over Adam?
+  purpose: Compare the alternative optimizer in the already pre-normalized host.
+  keywords:
+  - Rectified Adam
+  - Pre-LN
+  - no warmup
+  - optimizer comparison
+  source_terms:
+  - RAdam
+  - IWSLT14
+  - Figure 4
+  operation: Use Rectified Adam with linear decay in the IWSLT14 pre-normalized host. Compare the reported trajectory with
+    the ordinary warmup-free Pre-LN Adam run; the authors describe little difference.
+  condition: The baseline uses its stated epoch-eight decay, so optimizer and decay are not isolated. No exact effect size
+    is reported here.
+  origin: paper-or-release
+  evidence: Sections 4.1–4.2 and Figure 4, RAdam comparison.
+  section: evidence-and-possible-causes
+- id: wmt-pre-0007
+  pass: full-report
+  problem: How did the pre-normalized WMT model train at rate 0.0007?
+  purpose: Reproduce the selected WMT14 English–German placement and schedule.
+  keywords:
+  - WMT translation
+  - pre-normalization
+  - matched peak
+  - warmup duration
+  source_terms:
+  - Figure 4
+  - Adam
+  - WMT14
+  operation: Use six encoder and decoder layers, width 512, eight heads and 8,192 tokens per GPU across 16 P40s. With Adam
+    moments 0.9 and 0.98 start at 0.0007 without a ramp, change rate at epoch six and follow inverse-square-root decay.
+  condition: The WMT pre-normalized epoch-six multiplier is unspecified. The paired schedules differ before and after warmup;
+    curves show earlier progress for selected Pre-LN recipes and competitive final results without a per-arm numeric result
+    here.
+  origin: paper-or-release
+  evidence: Section 4.1, Figure 4 and supplement 1.1, WMT14 placement comparison.
+  section: evidence-and-possible-causes
+- id: wmt-pre-0015
+  pass: full-report
+  problem: How did the pre-normalized WMT model train at rate 0.0015?
+  purpose: Reproduce the selected WMT14 English–German placement and schedule.
+  keywords:
+  - WMT translation
+  - pre-normalization
+  - matched peak
+  - warmup duration
+  source_terms:
+  - Figure 4
+  - Adam
+  - WMT14
+  operation: Use six encoder and decoder layers, width 512, eight heads and 8,192 tokens per GPU across 16 P40s. With Adam
+    moments 0.9 and 0.98 start at 0.0015 without a ramp, change rate at epoch six and follow inverse-square-root decay.
+  condition: The WMT pre-normalized epoch-six multiplier is unspecified. The paired schedules differ before and after warmup;
+    curves show earlier progress for selected Pre-LN recipes and competitive final results without a per-arm numeric result
+    here.
+  origin: paper-or-release
+  evidence: Section 4.1, Figure 4 and supplement 1.1, WMT14 placement comparison.
+  section: evidence-and-possible-causes
+- id: wmt-post-0007
+  pass: full-report
+  problem: How did the post-normalized WMT model train at rate 0.0007?
+  purpose: Reproduce the selected WMT14 English–German placement and schedule.
+  keywords:
+  - WMT translation
+  - post-normalization
+  - matched peak
+  - warmup duration
+  source_terms:
+  - Figure 4
+  - Adam
+  - WMT14
+  operation: Use six encoder and decoder layers, width 512, eight heads and 8,192 tokens per GPU across 16 P40s. With Adam
+    moments 0.9 and 0.98 warm up for 4,000 updates to 0.0007 and then apply inverse-square-root decay.
+  condition: The WMT pre-normalized epoch-six multiplier is unspecified. The paired schedules differ before and after warmup;
+    curves show earlier progress for selected Pre-LN recipes and competitive final results without a per-arm numeric result
+    here.
+  origin: paper-or-release
+  evidence: Section 4.1, Figure 4 and supplement 1.1, WMT14 placement comparison.
+  section: evidence-and-possible-causes
+- id: wmt-post-0015
+  pass: full-report
+  problem: How did the post-normalized WMT model train at rate 0.0015?
+  purpose: Reproduce the selected WMT14 English–German placement and schedule.
+  keywords:
+  - WMT translation
+  - post-normalization
+  - matched peak
+  - warmup duration
+  source_terms:
+  - Figure 4
+  - Adam
+  - WMT14
+  operation: Use six encoder and decoder layers, width 512, eight heads and 8,192 tokens per GPU across 16 P40s. With Adam
+    moments 0.9 and 0.98 warm up for 4,000 updates to 0.0015 and then apply inverse-square-root decay.
+  condition: The WMT pre-normalized epoch-six multiplier is unspecified. The paired schedules differ before and after warmup;
+    curves show earlier progress for selected Pre-LN recipes and competitive final results without a per-arm numeric result
+    here.
+  origin: paper-or-release
+  evidence: Section 4.1, Figure 4 and supplement 1.1, WMT14 placement comparison.
+  section: evidence-and-possible-causes
+- id: bert-post-warmup
+  pass: full-report
+  problem: How did the warmed post-normalized BERT pretraining baseline set its peak rate?
+  purpose: Use the original-config BERT baseline with its own schedule.
+  keywords:
+  - BERT pretraining
+  - post-normalization
+  - 10000-step ramp
+  - Adam
+  source_terms:
+  - Post-LN BERT
+  - Figure 5
+  operation: Train the twelve-layer width-768 twelve-head model using the Devlin et al. optimizer configuration and warm
+    up 10,000 steps to 0.0001. Use the approximately 3.4-billion-word pretraining collection and document split 199:1.
+  condition: The comparison with Pre-LN also changes peak and ramp. The report's explicit warmup/linear endpoint convention
+    is a reconstruction; the exact original model code was not located.
+  origin: paper-or-release
+  evidence: Section 4.1 and Figure 5a, BERT pretraining evidence.
+  section: evidence-and-possible-causes
+- id: bert-pre-no-warmup
+  pass: full-report
+  problem: Which pre-normalized BERT recipe made earlier pretraining progress?
+  purpose: Retain the larger initial rate and full linear decay schedule in the tested model.
+  keywords:
+  - BERT pretraining
+  - pre-normalization
+  - no warmup
+  - linear decay
+  source_terms:
+  - Pre-LN BERT
+  - Figure 5
+  operation: Train the twelve-layer, twelve-head encoder at width 768 on the same pretraining corpus. Start immediately
+    at 0.0003 and linearly decay; compare the validation-loss curve with the warmed Post-LN baseline.
+  condition: The graph supports earlier progress by update count. The text reverses model labels for the cited 500,000/700,000-loss
+    example, so the claimed 40% and its denominator remain unresolved. Wall-clock times are unavailable.
+  origin: paper-or-release
+  evidence: Sections 4.1–4.2 and Figure 5a; report flags the text/plot discrepancy.
+  section: evidence-and-possible-causes
+- id: bert-post-higher-peak-failure
+  pass: full-report
+  problem: Can the higher BERT learning rate be transferred directly to the post-normalized architecture?
+  purpose: Retain the reported unstable large-rate control.
+  keywords:
+  - failed training
+  - large learning rate
+  - Post-LN BERT
+  source_terms:
+  - Section 4.1
+  - divergence
+  operation: Try the larger 0.0003 learning rate in the post-normalized BERT experiment. The authors report divergence.
+  condition: The paper identifies the higher rate but does not separately specify every schedule setting for that failed
+    run. It cannot identify placement alone as the source of the full difference.
+  origin: paper-or-release
+  evidence: Section 4.1, BERT pretraining evidence.
+  section: evidence-and-possible-causes
+- id: translation-decoder-evaluation
+  pass: full-report
+  problem: How should the translation evaluation decode candidates so a normalization comparison stays comparable?
+  purpose: Use the IWSLT beam and length penalty that produced the evaluation.
+  keywords:
+  - beam search
+  - translation scoring
+  - decoding comparability
+  source_terms:
+  - beam width five
+  - length penalty 1.2
+  operation: Evaluate the IWSLT models using five beam hypotheses and length penalty 1.2, retaining a common vocabulary
+    and preprocessing policy. Disable training randomness for predictions.
+  condition: The report's one-hypothesis teaching loop is not the published evaluator. The cited fairseq collator reuses
+    end-of-sentence as the start token; exact original implementation is unavailable.
+  origin: paper-or-release
+  evidence: Supplement Section 1.1 and the decoding notes in the training section.
+  section: 2-drive-training-inference-and-the-comparison-schedule
+- id: bert-masked-token-head
+  pass: full-report
+  problem: How can an encoder normalization comparison preserve masked-token supervision?
+  purpose: Keep the original BERT embedding and masked-token head operations separate from residual norms.
+  keywords:
+  - masked token loss
+  - tied vocabulary projection
+  - pretraining head
+  - independent normalization
+  source_terms:
+  - Devlin et al.
+  - masked language modeling
+  operation: Normalize the sum of token, position and segment embeddings before dropout. At selected masked positions use
+    dense projection, GELU, head-specific LayerNorm and a tied vocabulary classifier. Average the weighted masked loss by
+    active positions with the historical count stabilizer.
+  condition: This original BERT host behavior grounds the report's reconstruction; Xiong et al.'s paper-specific implementation
+    was unavailable. Keep corruption, target positions and masks fixed between arms.
+  origin: other-publication
+  evidence: Devlin et al. Section 3.1 and pinned original BERT implementation in the source record.
+  section: 2-drive-training-inference-and-the-comparison-schedule
+- id: bert-sentence-pair-head
+  pass: full-report
+  problem: How can sentence-pair supervision be kept comparable during pretraining and transfer?
+  purpose: Use the original BERT pooled classification-token head.
+  keywords:
+  - next-sentence prediction
+  - classification token
+  - pooled features
+  - sentence-pair fine-tuning
+  source_terms:
+  - Devlin et al.
+  - NSP
+  - pooler
+  operation: Apply a learned tanh pooler to the first token and train a binary next-sentence classifier alongside masked-token
+    loss. For a new pair-classification task retain the pooler, replace the task head and train on its labels.
+  condition: The example follows original BERT as a host reference, not retrieved code of the Xiong experiments. The sentence
+    loss is averaged per example, not per masked token.
+  origin: other-publication
+  evidence: Original BERT sources cited in the training section and supporting source record.
+  section: 2-drive-training-inference-and-the-comparison-schedule
+- id: mrpc-checkpoint-transfer
+  pass: full-report
+  problem: How did pretraining placement affect downstream paraphrase accuracy over checkpoints?
+  purpose: Fine-tune checkpoint representations on paraphrase labels with repeated seeds.
+  keywords:
+  - paraphrase classification
+  - checkpoint selection
+  - downstream validation
+  - MRPC
+  source_terms:
+  - MRPC
+  - Figure 5b
+  operation: Fine-tune each selected pretrained checkpoint with a fresh sentence-pair classification head, then compare
+    MRPC validation accuracy over fine-tuning seeds. The reported search used rates 0.00001–0.0001 and 3–8 epochs.
+  condition: The supplement gives batch choices 16/32, six fine-tuning seeds and 95% intervals. These do not measure six
+    independent pretraining runs.
+  origin: paper-or-release
+  evidence: Supplement Section 1 and Figure 5b.
+  section: evidence-and-possible-causes
+- id: rte-checkpoint-transfer
+  pass: full-report
+  problem: How did pretraining placement affect downstream entailment accuracy over checkpoints?
+  purpose: Compare pretrained checkpoints through fine-tuning on entailment labels.
+  keywords:
+  - entailment classification
+  - downstream validation
+  - repeated fine-tuning
+  - RTE
+  source_terms:
+  - RTE
+  - Figure 5c
+  operation: Apply a fresh sentence-pair classifier, fine-tune encoder and head on entailment supervision and compare RTE
+    validation accuracy by pretraining checkpoint. Search reported rates 0.00001–0.0001 and 3–8 epochs.
+  condition: The supplement gives batch choices 16/32, six fine-tuning seeds and 95% intervals. RTE labels and evaluation
+    are distinct from MRPC paraphrase detection.
+  origin: paper-or-release
+  evidence: Supplement Section 1 and Figure 5c.
+  section: evidence-and-possible-causes
+- id: earlier-prenorm-translation
+  pass: full-report
+  problem: What earlier low-resource recipe considered normalization position together with initialization and rate decay?
+  purpose: Retain the predecessor's warmup-free translation route.
+  keywords:
+  - pre-normalized residual branches
+  - warmup-free translation
+  - validation decay
+  source_terms:
+  - Nguyen and Salazar
+  - PreNorm
+  operation: Use Nguyen and Salazar's low-resource translation host with branch pre-normalization, normalized tied embeddings
+    and ScaleNorm. In their NOWARMUP run start at 0.0003 and lower the rate by a factor of 0.8 when development BLEU fails
+    to improve over three evaluations.
+  condition: The warmed and unwarmed procedures achieved comparable development BLEU on English–Vietnamese; the warmup-free
+    setting performed worse on Galician–English. The schedule differs from Xiong et al.'s epoch-eight rule.
+  origin: other-publication
+  evidence: Nguyen and Salazar (2019), Sections 3.2–3.3 and Table 4, linked from Use and adapt the method.
+  section: use-and-adapt-the-method
+- id: translation-smoothed-objective
+  pass: full-report
+  problem: What supervision should stay fixed when comparing placement on machine translation?
+  purpose: Train with the same token-normalized smoothed translation loss.
+  keywords:
+  - label smoothing
+  - causal translation
+  - nonpadding token mean
+  - fixed supervision
+  source_terms:
+  - IWSLT14
+  - label-smoothed cross-entropy
+  operation: Use shifted teacher inputs, score only nonpadding target positions and apply smoothing 0.1. In the report's
+    detailed caller the smoothing term averages log probabilities across the vocabulary and the total loss is divided by
+    the count of valid tokens.
+  condition: The supplement specifies the smoothing factor and token batches. The exact backend handling of vocabulary masks
+    in the original training code was not recovered.
+  origin: paper-or-release
+  evidence: Supplement Section 1.1 and translation_step in the report.
+  section: 2-drive-training-inference-and-the-comparison-schedule
+- id: predecessor-small-attention-initializer
+  pass: full-report
+  problem: How can smaller attention weights stabilize another low-resource Transformer without changing its residual layout?
+  purpose: Use the predecessor's reduced standard deviation for attention projections.
+  keywords:
+  - small initialization
+  - attention projections
+  - low-resource optimization
+  - warmup sensitivity
+  source_terms:
+  - Nguyen and Salazar
+  - SMALLINIT
+  - Table 2
+  operation: Draw the attention projection weights with standard deviation $\sqrt{2/(5d)}$ at width $d$ instead of $1/\sqrt
+    d$. Compare against Xavier-normal initialization under the same placement and chosen warmup. Nguyen and Salazar found
+    the smaller draws restored PostNorm convergence in their English–Vietnamese setup.
+  condition: The earlier study tests several warmup lengths; its observations concern that translation host. Xiong et al.'s
+    practical placement results do not isolate this initializer.
+  origin: other-publication
+  evidence: Nguyen and Salazar (2019), Section 3.1 and Table 2, cited in the report's discussion of initialization and decay.
+  section: use-and-adapt-the-method
+report_notes:
+- id: theorem-proof-limits
+  pass: full-report
+  problem: Can the initial last-matrix gradient bounds justify omitting warmup in an arbitrary model?
+  purpose: Separate the printed theorem from unsupported model-specific inference.
+  keywords:
+  - gradient theorem
+  - centered norm
+  - lower tail
+  - initialization proof
+  source_terms:
+  - Theorem 1
+  - concentration
+  - supplement Equations 27–29
+  operation: Examine whether hidden vectors have sufficient centered-norm lower bounds and the required lower-tail concentration.
+    The report identifies a centered-versus-raw norm substitution and a mismatch between the stated one-sided condition
+    and a stronger proof step.
+  condition: The reported upper orders concern the last feed-forward output matrix at initialization. They do not order
+    every realized gradient, imply a matching lower bound or establish training convergence.
+  origin: report-analysis
+  evidence: Report analysis of Theorem 1 and supplement Equations 27–29, 40–43 and 51 with counterexamples.
+  section: construction-and-development
+- id: factorial-placement-and-warmup
+  pass: full-report
+  problem: How can I isolate normalization placement from the peak rate and decay trajectory?
+  purpose: Run placement-by-warmup comparisons before independent retuning.
+  keywords:
+  - matched warmup
+  - matched peak
+  - token budget
+  - causal comparison
+  source_terms:
+  - placement-by-warmup experiment
+  - optimizer displacement
+  operation: Hold initialization, masks, dropout, token exposure, seeds, optimizer and decay after a fixed update boundary
+    constant. Cross placement with warmup at a common peak; then allow equal tuning budgets. Log raw gradients and actual
+    displacements separately.
+  condition: Validate time to a specified quality and failure rates. Equal gradient norms need not produce equal Adam steps.
+    Identical update count does not establish equivalent wall time.
+  origin: report-proposal
+  evidence: Report proposal after the evidence table and in Use and adapt the method.
+  section: use-and-adapt-the-method
+- id: direct-copy-placement
+  pass: full-report
+  problem: How can I initialize a pre-normalized student from a trained post-normalized checkpoint?
+  purpose: Copy corresponding parameters and evaluate the direct conversion as a control.
+  keywords:
+  - checkpoint conversion
+  - norm relocation
+  - preserve parameter shapes
+  - final norm
+  source_terms:
+  - direct-copy control
+  - Pre-LN student
+  operation: Copy embeddings, projections, affine norms and prediction head, move each sublayer norm to its branch input
+    and add a fresh stack-final norm. Compare its immediate logits with the old model before fine-tuning.
+  condition: The new terminal norm with unit gain and zero bias still centers and rescales; moving an existing norm generally
+    changes the function, even with identical shapes.
+  origin: report-proposal
+  evidence: Report direct-copy discussion and three-coordinate counterexample.
+  section: use-and-adapt-the-method
+- id: gradual-logit-transfer
+  pass: full-report
+  problem: How can a change in residual normalization preserve predictions at handoff and gradually shift to a new model?
+  purpose: Blend aligned teacher/student logits over a finite transition.
+  keywords:
+  - preserve predictions
+  - trained checkpoint
+  - gradual conversion
+  - shared decoding prefix
+  source_terms:
+  - frozen teacher
+  - logit mixture
+  operation: Use the original evaluation-mode teacher alone at the first handoff, skipping any optimizer or scheduler tick.
+    Gradually increase the independent student's logit weight, train the student on mixed-logit loss and use the student
+    alone at completion. For decoding select each next token once from the mixture and share its history.
+  condition: Requires aligned class IDs, prediction positions and extra forward budget. Rebuild changed caches and track
+    teacher/student identity and counters. Standalone final agreement and task quality require measurement.
+  origin: report-proposal
+  evidence: Report proposal in prepare/adapt and shared-prefix decoding example.
+  section: use-and-adapt-the-method
+- id: centered-signal-interface
+  pass: full-report
+  problem: What information can consumers of intermediate states lose when normalization is moved?
+  purpose: Analyze what happens to a token's mean and scale at each residual boundary.
+  keywords:
+  - hidden-state interface
+  - scale recovery
+  - cache validity
+  - centering
+  source_terms:
+  - positive epsilon
+  - within-token mean
+  operation: Post-add centering removes a shared offset. With known nonzero gains and inside-root epsilon, the centered
+    input variance can in principle be inferred from output variance, but recovery becomes ill-conditioned at large variance.
+    Pre-LN carries the raw sum to the next addition.
+  condition: A head consuming intermediate features, a pooler or a key/value cache may observe a changed interface. Rebuild
+    cached states after changing placement.
+  origin: report-analysis
+  evidence: Report derivation and contrasting finite-epsilon example in Specific limits.
+  section: specific-limits-and-candidate-improvements

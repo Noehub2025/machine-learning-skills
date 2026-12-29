@@ -1,0 +1,880 @@
+report: ../lejepa-2025-self-supervised-learning.md
+choices:
+- id: masked-context-prediction
+  pass: full-report
+  problem: How can I learn features by predicting representations of regions hidden from a learner?
+  purpose: Use visible spatial context to predict features for masked regions instead of matching complete crop embeddings.
+  keywords:
+  - masked feature prediction
+  - visible context
+  - target regions
+  - self-supervised image encoder
+  source_terms:
+  - I-JEPA
+  - joint-embedding predictive architecture
+  operation: Build a predictor for representations of masked spatial regions from visible image context.
+  condition: The input exposes spatial positions and enough context to infer missing region features. This predecessor uses
+    a predictor; the crop-matching LeJEPA baseline can omit one.
+  origin: other-publication
+  evidence: The construction section attributes this design to I-JEPA and contrasts it with the crop-invariance objective.
+  section: how-the-method-was-constructed
+- id: variance-covariance-regularization
+  pass: full-report
+  problem: How can I prevent collapse in paired-view features using only first and second moments?
+  purpose: Give each feature a variance floor while reducing correlation between distinct coordinates.
+  keywords:
+  - collapse prevention
+  - per-coordinate variance floor
+  - covariance off-diagonal penalty
+  - paired augmented views
+  source_terms:
+  - VICReg
+  - variance-invariance-covariance regularization
+  operation: Match paired view features, impose a variance floor per coordinate across samples, and penalize nonzero off-diagonal
+    feature covariance.
+  condition: The moments allow many joint laws even when covariance is isotropic. Full Gaussianity is a separate criterion.
+  origin: other-publication
+  evidence: The construction section attributes these constraints to VICReg. Its crossing-lines example has standard marginals
+    and identity covariance while failing oblique Gaussian projections.
+  section: how-the-method-was-constructed
+- id: global-mean-all-views
+  pass: full-report
+  problem: How can I use high-coverage views as a joint target for several smaller views without a separate teacher?
+  purpose: Teach a shared encoder which content should survive mixing global and local views.
+  keywords:
+  - multicrop self-supervision
+  - global-view center
+  - mean target
+  - gradients through target
+  - no separate teacher
+  source_terms:
+  - LeJEPA Algorithm 2
+  - center
+  - MSE
+  operation: Compute a differentiable centroid from the projected global outputs for each object. Minimize mean squared
+    discrepancy of every view with that centroid and update the shared encoder and projector. Export the backbone for downstream
+    inference.
+  condition: Keep view and object rows aligned. The crops must preserve intended information. The mean includes gradients
+    through the center and divides by projected width. A distribution penalty is needed to discourage a constant solution.
+  origin: paper-or-release
+  evidence: Algorithm 2 and the three-output example establish target gradients. The minimal release example computes the
+    stack once. Table 1 independently varies the count of global crops.
+  section: 3-train-the-shared-encoder-and-export-the-backbone
+- id: global-all-pairwise
+  pass: full-report
+  problem: What changes if every global view supervises each output independently instead of using one center per object?
+  purpose: Retain a penalty that also pulls global views toward each other.
+  keywords:
+  - pairwise global-to-local matching
+  - pairwise view consistency
+  - global dispersion
+  - centroid alternative
+  source_terms:
+  - LeJEPA Eq. 5
+  - Appendix B.6 Eq. 21
+  operation: Average squared pairwise distances from each global output to all outputs for the same object. For a common
+    set of global outputs this equals the squared center distance plus global-view dispersion in compatible units.
+  condition: The paper's Algorithm 2 uses the centroid version and averages over feature coordinates. The pairwise expression
+    is presented by the paper and has no isolated benchmark in this report.
+  origin: paper-or-release
+  evidence: Equation 5 describes the pairwise choice. The trace gives pairwise 14/3 versus center 11/3 and demonstrates
+    the dropped term in the printed appendix equivalence.
+  section: 3-train-the-shared-encoder-and-export-the-backbone
+- id: fresh-unit-directions
+  pass: full-report
+  problem: How can I detect distribution defects in feature directions that a fixed probe bank might miss?
+  purpose: Refresh random slices during feature regularization.
+  keywords:
+  - resample random projections
+  - fixed projection bank
+  - shared directions across workers
+  - unit sphere
+  source_terms:
+  - LeJEPA Figure 7
+  - GRID_AND_SLICES
+  - SIGReg
+  operation: Draw independent Gaussian direction vectors, normalize each to unit length, and share the same matrix across
+    views and workers within an update. Draw again for each update in the paper algorithm.
+  condition: Dimensionality must match projector output. Workers need the same matrix. The release library instead advances
+    a counter per forward call; one view stack per step maintains shared directions.
+  origin: paper-or-release
+  evidence: Algorithm 1 specifies sampling. Figure 7's direct optimization of points supports refresh over a larger fixed
+    bank and gives no downstream semantic comparison.
+  section: 1-draw-the-directions-and-define-the-test-grid
+- id: sliced-characteristic-loss
+  pass: full-report
+  problem: How can I penalize a feature distribution's departure from a standard Gaussian beyond variance and covariance?
+  purpose: Use differentiable scalar projection tests on raw feature batches.
+  keywords:
+  - Gaussian feature regularization
+  - characteristic function
+  - higher moments
+  - oblique projections
+  - collapse avoidance
+  - per-view discrepancy
+  source_terms:
+  - Sketched Isotropic Gaussian Regularization
+  - SIGReg
+  - Epps–Pulley
+  - Algorithm 1
+  operation: Project raw features onto shared random directions. For each view and frequency, take global means of cosine
+    and sine and score their squared distance from the standard-normal characteristic function. Integrate by Gaussian-weighted
+    trapezoid quadrature, average views and slices, and multiply by global image count.
+  condition: Keep view distributions separate and use no per-batch centering, whitening, or row normalization. The finite
+    slice and frequency budget samples discrepancy. The regularizer works with a positive invariance term when correspondence
+    matters.
+  origin: paper-or-release
+  evidence: Algorithms 1–2 and the two-view counterexample show that pooling views before the square can conceal deviations.
+    The crossing-lines example motivates oblique tests.
+  section: 2-measure-gaussianity-separately-for-each-view
+- id: distributed-statistic-before-square
+  pass: full-report
+  problem: How can I compute a nonlinear feature distribution loss across machines without gathering every feature row?
+  purpose: Communicate additive trigonometric statistics before forming the squared error.
+  keywords:
+  - distributed feature regularization
+  - all-reduce sufficient statistics
+  - mean before squaring
+  - shared slices
+  source_terms:
+  - GLOBAL_SUM
+  - Epps–Pulley
+  - Algorithms 1–2
+  operation: For each view, direction and frequency reduce local cosine and sine means across the worker group. Form the
+    squared characteristic-function discrepancy afterward. The paper algorithm uses local count times worker count for the
+    loss multiplier.
+  condition: Use disjoint equal-sized image shards and identical directions across workers. Preserve separate view statistics.
+    The count-aware unequal-shard adaptation and its gradient contract are specified by the report as a separate choice.
+  origin: paper-or-release
+  evidence: Algorithms 1–2 and the release statistic specify the reduction stage. The two-rank example shows that squaring
+    separately overestimates the discrepancy by one at the illustrated frequency.
+  section: 2-measure-gaussianity-separately-for-each-view
+- id: mean-directional-training
+  pass: full-report
+  problem: How can I give the optimizer a signal across many random projections in the same update?
+  purpose: Choose an aggregation rule suited to continuous gradient updates.
+  keywords:
+  - average projected discrepancies
+  - max directional statistic
+  - training gradients
+  - goodness of fit
+  source_terms:
+  - LeJEPA §§4.1–4.3
+  - mean slice loss
+  - rejection statistic
+  operation: Average the projected discrepancies across slices and differentiate the mean when training the encoder and
+    projector.
+  condition: The finite direction and frequency budget determines the observed discrepancies. A small mean does not establish
+    fitness on every projection. A maximum statistic is a separate choice for test rejection.
+  origin: paper-or-release
+  evidence: The distribution-to-loss paragraph distinguishes rejection by a maximum from training by an average. Algorithm
+    1 implements the mean.
+  section: how-the-method-was-constructed
+- id: sliced-moment-control
+  pass: full-report
+  problem: Can I replace full characteristic-function matching with a simpler penalty on projected means and variances?
+  purpose: Compare a second-order distribution control with one that probes higher-order structure.
+  keywords:
+  - sliced mean and variance
+  - second-order moments
+  - cheaper feature regularization
+  - Gaussian target comparison
+  source_terms:
+  - LeJEPA §5.2
+  - Appendix B.14
+  - VICReg-like penalty
+  operation: Project the representation and penalize mismatches in projected mean and variance rather than the full characteristic
+    function.
+  condition: Second-order information leaves distinct feature distributions indistinguishable. Its finite objective and
+    weights differ from direct VICReg covariance regularization.
+  origin: paper-or-release
+  evidence: Section 5.2 and Appendix B.14 relate the sliced moment control to VICReg-like constraints. The crossing-lines
+    example establishes a higher-order gap.
+  section: how-the-method-was-constructed
+- id: frequency-range-and-count
+  pass: full-report
+  problem: What is the effect of widening the frequency window in a characteristic-function feature loss?
+  purpose: Vary the integration range while holding slice count and knot count fixed.
+  keywords:
+  - Fourier frequency range
+  - quadrature interval
+  - grid spacing
+  - frequency bound
+  - characteristic function
+  source_terms:
+  - LeJEPA Table 1a
+  - 17 knots
+  - sketched Gaussian regularizer
+  operation: Vary the symmetric integration window of the characteristic-function discrepancy while keeping the same number
+    of directions and 17 knots.
+  condition: Changing the range necessarily changes grid spacing when the knot count is fixed. This reported comparison
+    holds direction count at 512.
+  origin: paper-or-release
+  evidence: Table 1a reports 74.21% on [-5,5] and 72.13% on [-1,1] at 512 directions and 17 knots in its tested model.
+  section: what-the-figures-and-experiments-establish
+- id: one-sided-frequency-grid
+  pass: full-report
+  problem: Can I evaluate only nonnegative frequencies when regularizing real-valued features?
+  purpose: Exploit the even discrepancy to avoid evaluating mirrored frequency points.
+  keywords:
+  - half-grid quadrature
+  - nonnegative characteristic frequencies
+  - even discrepancy
+  - release grid
+  source_terms:
+  - Epps–Pulley
+  - n_points
+  - '[0,3]'
+  operation: Evaluate the trapezoid on nonnegative frequencies and double its weights to represent the mirrored range. The
+    library defaults to 17 knots on [0,3].
+  condition: At a fixed bound, Q nonnegative knots match a symmetric grid with 2Q−1 knots. Changing the default range or
+    spacing changes the approximation. The release wrapper advances directions per call.
+  origin: paper-or-release
+  evidence: The released settings section distinguishes the library class from the symmetric 17-knot paper algorithm and
+    the minimal example.
+  section: use-and-adapt-the-method
+- id: global-crop-count-control
+  pass: full-report
+  problem: Can I increase the number of target views while holding the overall crop count fixed?
+  purpose: Vary which outputs enter the shared object target separately from the total number encoded.
+  keywords:
+  - global views versus local views
+  - fixed crop count
+  - centroid quality
+  - multicrop policy
+  source_terms:
+  - LeJEPA Table 1
+  - number of global views
+  operation: With ten total crops per example, designate one, two or four as global views for computing the per-object target.
+    Compare the resulting frozen representation scores.
+  condition: Same dataset and backbone in the published sweep. Global and local image sizes can change total encoder compute
+    even at the same crop count.
+  origin: paper-or-release
+  evidence: Table 1 uses a large vision transformer for 100 epochs on ImageNet-1K and reports 68.97%, 74.06% and 75.08%
+    for one, two and four global views.
+  section: what-the-figures-and-experiments-establish
+- id: images-per-distribution-control
+  pass: full-report
+  problem: How many independent images should contribute to each per-view Gaussian test?
+  purpose: Vary the image count driving the minibatch feature-law estimate.
+  keywords:
+  - batch size sweep
+  - images per statistic
+  - finite-sample noise
+  - per-view count
+  source_terms:
+  - LeJEPA Table 1
+  - batch count multiplier
+  - ViT-Large
+  operation: Vary the number of images per update while applying the same per-view statistic and rule for its count multiplier.
+  condition: The batch size changes sample accuracy and loss scaling. The reported ordering depends on the benchmark, backbone
+    and protocol.
+  origin: paper-or-release
+  evidence: The separate ImageNet-1K sweep shows 72.20%, 74.15%, 74.72%, and 74.07% for 128, 256, 512, and 1,024 images.
+  section: what-the-figures-and-experiments-establish
+- id: balance-invariance-and-law
+  pass: full-report
+  problem: How do I trade off agreement within an object and diversity across objects during training?
+  purpose: Tune the balance under a fixed view policy and loss reduction.
+  keywords:
+  - invariance weight
+  - distribution regularizer weight
+  - view count interaction
+  - collapse
+  source_terms:
+  - LeJEPA lambda
+  - Figure 8
+  - Table 4
+  operation: Train on one minus lambda times the coordinate-mean view-invariance loss plus lambda times the batch-scaled
+    sliced distribution penalty. Sweep the scalar while holding the view and reduction choices fixed for that comparison.
+  condition: Zero regularization permits a constant view-matching solution. Complete removal of invariance removes the incentive
+    for object-wise correspondence. The same weight need not suit different view counts.
+  origin: paper-or-release
+  evidence: The ImageNet-100 grid in Figure 8 peaks at 84.68% for four views at 0.02 and 84.32% for eight at 0.05 in the
+    stated setup.
+  section: what-the-figures-and-experiments-establish
+- id: optional-ema-target
+  pass: full-report
+  problem: Can stochastic weight averaging on the center encoder help view matching without adding a predictor?
+  purpose: Select the reported averaged target arm independently of predictor use.
+  keywords:
+  - stochastic weight averaging
+  - weight-averaged target
+  - self-supervision
+  - optional center encoder
+  - no predictor
+  source_terms:
+  - LeJEPA Table 4
+  - SWA
+  - Equation 7
+  - predictor off
+  operation: Apply the paper's stochastic weight averaging to the encoder that produces the global-view center for the prediction
+    loss, with no train-time predictor. Evaluate the frozen backbone.
+  condition: The quoted cells use a three-layer projector. The paper identifies the averaging target and switch without
+    specifying an exact capture cadence or averaging coefficients.
+  origin: paper-or-release
+  evidence: Section 6.1 and Table 4 report 84.12% for ViT-Small and 83.50% for ResNet-50 with a three-layer projector, averaging
+    enabled, and predictor off.
+  section: what-the-figures-and-experiments-establish
+- id: unlabeled-loss-ranking
+  pass: full-report
+  problem: Can a pretraining loss rank candidate encoders before downstream labels become available?
+  purpose: Use a scalar loss proxy under comparable training settings.
+  keywords:
+  - label-free model selection
+  - rank encoders
+  - pretraining loss proxy
+  - frozen linear probe
+  - lambda normalization
+  source_terms:
+  - LeJEPA Eq. 8
+  - Spearman correlation
+  - loss divided by lambda to alpha
+  operation: Rank candidate runs by a lower mean training loss divided by the regularizer weight raised to a prespecified
+    exponent. Validate proxy ranks against frozen readout accuracy where labels are available.
+  condition: Use comparable loss scaling, image count, crop policy and frequency settings. Estimating the exponent from
+    downstream labels uses supervision. The report's portable implementation resolves the sign ambiguity and separates fit,
+    selection and test.
+  origin: paper-or-release
+  evidence: Section 6.2 reports the diagnostic. Eq. 8 and Figures 10–11 compare rank correlation with an exponent near 0.4
+    in some sweeps.
+  section: 4-compare-candidate-encoders-under-a-fixed-readout
+- id: backbone-only-readout
+  pass: full-report
+  problem: Which pretrained features can I export when the distribution loss uses a separate projection head?
+  purpose: Reuse one-image backbone features and omit training-only regularization machinery.
+  keywords:
+  - discard projector
+  - frozen backbone
+  - class token concatenation
+  - average patch tokens
+  - linear probe
+  source_terms:
+  - LeJEPA release evaluation
+  - last two class tokens
+  - layer normalization
+  operation: Run the trained backbone in evaluation mode and give its chosen readout to the downstream probe. In the release
+    vision transformer recipe concatenate the final two class tokens and apply layer normalization, or use averaged patch
+    tokens for models without class tokens.
+  condition: Preserve matching preprocessing and buffers. Hold the readout and probe fitting budget fixed in transfer tests.
+    The regularizer was trained on projected features and need not use downstream width.
+  origin: paper-or-release
+  evidence: The release evaluation recipe and blocks 3–4 distinguish the exported backbone from the train-time projector.
+  section: use-and-adapt-the-method
+- id: local-centered-ball-matching
+  pass: full-report
+  problem: How can I compare one centered uniform-ball constraint with the global Gaussian reference on the same small vision
+    transformer?
+  purpose: Test the later study's reference-law-and-centering change using one neighborhood.
+  keywords:
+  - local feature distribution
+  - centered uniform ball
+  - multiple neighborhoods
+  - global Gaussian alternative
+  source_terms:
+  - LocaLeJEPA
+  - Tandon et al. Table 2
+  - local uniform-ball matching
+  operation: Center a selected neighborhood and match its feature distribution to the uniform-ball reference with one neighborhood
+    in the later protocol.
+  condition: This changes centering and reference law together. It does not isolate either factor. The reported comparison
+    uses a 128-pixel small vision transformer and matched retuned Gaussian baseline.
+  origin: other-publication
+  evidence: Tandon et al. Table 2 reports 59.7±0.22% with one neighborhood versus 51.6±0.28% for retuned Gaussian matching.
+  section: what-the-figures-and-experiments-establish
+- id: debiasing-suggestions
+  pass: full-report
+  problem: Can I remove the diagonal self-pairs that bias minibatch characteristic-function matching?
+  purpose: Choose the published suggestion of an unbiased distinct-pair estimator.
+  keywords:
+  - finite-sample bias
+  - U-statistic
+  - diagonal self-pair
+  - projected characteristic statistic
+  source_terms:
+  - LeJEPA Theorem 6
+  - U-statistic debiasing
+  - sample splitting
+  operation: Estimate the nonlinear quadratic term with a U-statistic of distinct images rather than counting same-image
+    self-pairs.
+  condition: The authors propose this option without a measured comparison in the study. The report's explicit count-aware
+    diagonal-exclusion formula is its separate development.
+  origin: paper-or-release
+  evidence: The paragraph after Theorem 6 proposes U-statistic debiasing and sample splitting. The reported training uses
+    the original squared cell.
+  section: specific-limits-and-candidate-improvement
+- id: fixed-directions-control
+  pass: full-report
+  problem: Can I keep a fixed bank of feature projections instead of redrawing directions during training?
+  purpose: Use a reusable sampled bank as the comparison against fresh projections.
+  keywords:
+  - fixed random directions
+  - fixed projection bank
+  - direction refresh ablation
+  - untested directions
+  source_terms:
+  - LeJEPA Figure 7
+  - fixed bank
+  - direct point optimization
+  operation: Draw a set of projection directions once and reuse it during optimization. Assess the resulting features with
+    new directions held out from that bank.
+  condition: The published test directly optimizes data points. A large fixed bank can leave defects in unseen directions.
+    This does not establish encoder transfer or the best bank size in a new model.
+  origin: paper-or-release
+  evidence: Figure 7 shows resampling outperforming a much larger fixed bank when evaluating on new directions.
+  section: what-the-figures-and-experiments-establish
+- id: max-directional-rejection
+  pass: full-report
+  problem: How can I reject a candidate feature distribution if any one sampled projection disagrees strongly with the reference?
+  purpose: Use the largest directional statistic as a distribution test.
+  keywords:
+  - maximum directional statistic
+  - worst sampled direction
+  - Gaussian rejection
+  - goodness of fit
+  source_terms:
+  - LeJEPA §§4.1–4.3
+  - max test statistic
+  - Cramér–Wold
+  operation: Evaluate each sampled one-dimensional projection under the reference test and combine them with a maximum for
+    rejection.
+  condition: The sampled maximum does not see omitted directions. The paper uses mean discrepancy for optimization instead
+    of this rejection statistic.
+  origin: paper-or-release
+  evidence: The distribution-to-loss paragraph and paper §§4.1–4.3 distinguish maximum rejection from mean-loss training.
+  section: how-the-method-was-constructed
+- id: projection-count-sweep
+  pass: full-report
+  problem: How many random projections should I test per update at a fixed frequency grid?
+  purpose: Trade sampled direction coverage against computation while keeping the frequency settings stable.
+  keywords:
+  - number of slices
+  - projection budget
+  - fixed frequency grid
+  - compute-quality tradeoff
+  source_terms:
+  - LeJEPA Table 1a
+  - 512 versus 2048
+  - 17 knots
+  operation: Vary random projection count while using the same 17 knots on the symmetric interval [-5,5]. Compare frozen
+    accuracy after training.
+  condition: This is a change in directional sampling, not quadrature grid spacing. Fix the model and separate it from the
+    frequency-range sweep.
+  origin: paper-or-release
+  evidence: Table 1a reports 74.21% for 512 slices and 74.80% for 2,048 under this grid.
+  section: what-the-figures-and-experiments-establish
+- id: multiple-local-ball-neighborhoods
+  pass: full-report
+  problem: Does fitting several local feature distributions help beyond using one neighborhood?
+  purpose: Compare four centered neighborhood distributions against a single reference region.
+  keywords:
+  - four neighborhood feature regularization
+  - local geometry
+  - centered uniform ball
+  - neighborhood count
+  source_terms:
+  - LocaLeJEPA
+  - Tandon et al. Table 2
+  - four neighborhoods
+  operation: Match centered features within four neighborhoods to the uniform-ball reference and evaluate with the same
+    small model and frozen linear probe protocol.
+  condition: Increasing neighborhood count also changes effective regularizer strength. The later study presents a weight
+    control. The result does not isolate all differences from a global Gaussian baseline.
+  origin: other-publication
+  evidence: Tandon et al. Table 2 reports 62.1±0.27% for four neighborhoods versus 59.7±0.22% for one.
+  section: what-the-figures-and-experiments-establish
+- id: retune-global-gaussian-baseline
+  pass: full-report
+  problem: Can I test whether a local feature objective improves on a strong Gaussian baseline before changing the target
+    distribution?
+  purpose: Retune optimization while keeping the LeJEPA global objective intact.
+  keywords:
+  - retune global Gaussian control
+  - matched backbone
+  - optimizer settings
+  - objective versus optimization
+  source_terms:
+  - LocaLeJEPA
+  - Tandon et al. Table 2
+  - retuned LeJEPA
+  operation: Train the same 128-pixel small vision transformer with the Gaussian loss under the later study's altered optimization
+    settings. Compare it with the published-settings Gaussian baseline before changing the reference law.
+  condition: Both arms retain the original objective. The small model comparisons use three pretraining seeds and one probe
+    seed.
+  origin: other-publication
+  evidence: Tandon et al. report 44.6±0.23% with the published settings and 51.6±0.28% with the new settings.
+  section: what-the-figures-and-experiments-establish
+- id: split-samples-for-discrepancy
+  pass: full-report
+  problem: Can separate sample groups help remove same-data products in a nonlinear distribution statistic?
+  purpose: Test the authors' proposed sample splitting alternative to the plug-in discrepancy.
+  keywords:
+  - sample splitting
+  - separate image groups
+  - projected distribution estimation
+  - self-pair bias
+  source_terms:
+  - LeJEPA §5.1
+  - Theorem 6
+  - sample splitting
+  operation: Use separate subsets of images to form the factors for a nonlinear discrepancy estimate, as suggested after
+    the gradient-bias result.
+  condition: The paper identifies sample splitting as unexplored. It does not specify a finalized loss, partition ratio
+    or measurement. The report develops only the distinct-pair route explicitly.
+  origin: paper-or-release
+  evidence: The discussion after Theorem 6 names sample splitting separately from U-statistic debiasing.
+  section: specific-limits-and-candidate-improvement
+- id: reuse-global-outputs-for-center
+  pass: full-report
+  problem: Should global views be encoded once and reused when creating the target for all views?
+  purpose: Use one view stack so the center and global-view loss use the same current features.
+  keywords:
+  - reuse global forward
+  - cached centroid inputs
+  - one stacked encoder pass
+  - shared dropout draws
+  source_terms:
+  - LeJEPA MINIMAL.md
+  - cached center
+  - global views
+  operation: Forward the same-resolution view stack once and take its first global rows for the differentiable per-object
+    center. Use those very output rows in the all-view alignment and distribution loss.
+  condition: This matches the minimal release. With mixed resolutions, declare batching groups and preserve view identity.
+    It can differ from a repeated forward when stochastic layers or batch statistics differ.
+  origin: paper-or-release
+  evidence: The minimal caller and the report's Algorithm 2 comparison explain why the common-output choice affects random
+    and normalization state.
+  section: 3-train-the-shared-encoder-and-export-the-backbone
+- id: recompute-global-center-separately
+  pass: full-report
+  problem: Can I encode global views separately when reproducing the training algorithm as printed?
+  purpose: Identify the separate forward calls and when repeated computation changes the target.
+  keywords:
+  - separate global forward
+  - global centroid recomputation
+  - stochastic depth
+  - batch-dependent normalization
+  source_terms:
+  - LeJEPA Algorithm 2
+  - global and all-view calls
+  - reuse comment
+  operation: Compute the center from a forward on global views, then use a separate forward to obtain all-view outputs for
+    alignment and regularization, following the listing literally.
+  condition: Algorithm 2 comments that outputs can be reused for identical view sets. With stochastic operations or changing
+    batching, the center's global features can differ from the global rows in the loss. There is no isolated result in the
+    report.
+  origin: paper-or-release
+  evidence: The algebraic-discrepancy discussion distinguishes the two-forward listing from the release minimal caller's
+    one-stack implementation.
+  section: 3-train-the-shared-encoder-and-export-the-backbone
+- id: shared-target-no-weight-average
+  pass: full-report
+  problem: Can the online encoder generate the view target without an averaged teacher?
+  purpose: Keep both source views and target-center construction on the shared encoder.
+  keywords:
+  - no weight average
+  - online global target
+  - teacher-free view matching
+  - stochastic weight averaging off
+  source_terms:
+  - LeJEPA Table 4
+  - predictor off SWA off
+  - Equation 7
+  operation: Compute the object center from the shared encoder's global-view outputs. Use the prediction and sliced Gaussian
+    losses without a second set of averaged encoder weights.
+  condition: In the reported cell, the predictor is also off and the projector has three layers. Frozen evaluation uses
+    the backbone.
+  origin: paper-or-release
+  evidence: Table 4 reports 81.07% for ViT-Small and 83.93% for ResNet-50 in this no-predictor, no-averaging cell.
+  section: what-the-figures-and-experiments-establish
+- id: predictor-on-with-online-target
+  pass: full-report
+  problem: Can a train-time predictor help while the view target still comes from the online encoder?
+  purpose: Test adding a prediction head at matched projector depth and without target averaging.
+  keywords:
+  - enable predictor
+  - prediction head ablation
+  - same view target
+  - no weight averaging
+  source_terms:
+  - LeJEPA Table 4
+  - predictor true SWA false
+  - ViT-Small
+  operation: Include the paper's optional predictor in the prediction path during pretraining and compute the global target
+    from the online encoder. Retain the Gaussian penalty and evaluate the frozen backbone.
+  condition: The three-layer projector, ViT-Small and no-averaging protocol stay fixed in the matched example. The paper
+    does not identify an exact standalone predictor architecture for this ablation.
+  origin: paper-or-release
+  evidence: Table 4 reports 81.91% with the predictor and no averaging, versus 81.07% for the matched predictor-free run.
+  section: what-the-figures-and-experiments-establish
+- id: predictor-and-averaged-target
+  pass: full-report
+  problem: What happens if a view-prediction model uses both a predictor and an averaged encoder target?
+  purpose: Keep the interaction between the two architectural switches attached to its tested combination.
+  keywords:
+  - predictor plus SWA
+  - joint teacher predictor
+  - averaged center
+  - factorial arm
+  source_terms:
+  - LeJEPA Table 4
+  - predictor true SWA true
+  - three-layer projector
+  operation: Enable the optional predictor in the prediction path and use the paper's stochastic weight averaging procedure
+    on the encoder that produces the global-view center.
+  condition: This arm changes both switches relative to the online predictor-free baseline. Its score concerns the named
+    model and three-layer projector with both options enabled.
+  origin: paper-or-release
+  evidence: Table 4 reports 82.58% for ViT-Small and 82.82% for ResNet-50 with the three-layer projector and both switches
+    enabled.
+  section: what-the-figures-and-experiments-establish
+- id: quadrature-knot-count-control
+  pass: full-report
+  problem: How many frequency knots are needed to evaluate the feature-distribution discrepancy?
+  purpose: Vary quadrature resolution at fixed frequency bounds and direction count.
+  keywords:
+  - frequency knot count
+  - quadrature resolution
+  - number of integration points
+  - fixed slice budget
+  source_terms:
+  - LeJEPA Table 1a
+  - config/bstat_n_points
+  - 5 17 41 knots
+  operation: Use 5, 17, or 41 equally spaced nodes for the symmetric trapezoid grid while keeping the window and slice count
+    fixed. Train and compare frozen-probe accuracy.
+  condition: Table 1a uses ViT-Large/14, ImageNet-1K, and 100 epochs. Its resolution sweep changes the frequency spacing
+    within the same window.
+  origin: paper-or-release
+  evidence: At 512 slices on [-5,5], Table 1a reports 73.71%, 74.21%, and 74.15% for 5, 17, and 41 knots. Table 6 separately
+    studies loss computation time.
+  section: what-the-figures-and-experiments-establish
+- id: total-crops-at-fixed-global-count
+  pass: full-report
+  problem: How many local observations should I encode while keeping the number of views in the target fixed?
+  purpose: Separate the training view budget from the number of global crops that define the center.
+  keywords:
+  - total crop count
+  - number of local views
+  - two fixed global views
+  - view compute budget
+  source_terms:
+  - LeJEPA Table 1b
+  - 4 6 8 10 views
+  - Vg=2
+  operation: Keep two designated global crops per image and vary the number of local crops to reach 4, 6, 8, or 10 views
+    in the shared prediction and regularization losses.
+  condition: The comparison uses 100-epoch ImageNet-1K pretraining with ViT-Large/14 and a frozen linear probe. View count
+    changes encoder workload and the view average.
+  origin: paper-or-release
+  evidence: Table 1b at two global views reports 72.26%, 73.07%, 74.24%, and 74.06% for 4, 6, 8, and 10 total views.
+  section: what-the-figures-and-experiments-establish
+- id: projector-dimension-control
+  pass: full-report
+  problem: How should I choose the width on which the distribution penalty is applied?
+  purpose: Vary the projector dimension while keeping the configured embedding width and direction count fixed.
+  keywords:
+  - projector output width
+  - Gaussian penalty dimension
+  - fixed embedding width
+  - output projection bottleneck
+  source_terms:
+  - LeJEPA Table 1d
+  - proj. dim.
+  - 64 to 1024
+  operation: Vary the projected dimension across the tested 64, 128, 256, 512, and 1,024 choices. Fit the same objectives
+    to the resulting projection outputs and evaluate the frozen backbone.
+  condition: Compare cells in the same Table 1d column so the slice count and the separately reported embedding dimension
+    are unchanged.
+  origin: paper-or-release
+  evidence: At 1,024 slices and embedding dimension 512, Table 1d reports 75.29% for projector dimension 64 and 73.65% for
+    projector dimension 1,024.
+  section: what-the-figures-and-experiments-establish
+- id: embedding-dimension-control
+  pass: full-report
+  problem: Can I widen the embedding configuration while holding the projector and number of sampled slices fixed?
+  purpose: Separate embedding capacity from the projected dimension and statistics budget.
+  keywords:
+  - embedding width
+  - embedding capacity
+  - fixed projector dimension
+  - fixed slice count
+  source_terms:
+  - LeJEPA Table 1d
+  - emb. dim.
+  - 512 versus 2048
+  operation: Choose the embedding-dimension setting labeled 512 or 2,048 in the paper, keeping the projector dimension and
+    number of slices fixed within each comparison.
+  condition: The table treats embedding and projector dimensions as separate settings and evaluates frozen linear top-1
+    on ImageNet-1K. Retain the matched columns when comparing results.
+  origin: paper-or-release
+  evidence: At projector dimension 64 and 1,024 slices, Table 1d gives 75.29% with embedding dimension 512 and 75.32% with
+    2,048.
+  section: what-the-figures-and-experiments-establish
+- id: vision-register-token-control
+  pass: full-report
+  problem: Can a vision encoder omit learnable register tokens when trained with a feature-distribution penalty?
+  purpose: Test the number of extra tokens independently of direction count.
+  keywords:
+  - register token count
+  - zero register tokens
+  - learned extra tokens
+  - no-register vision encoder
+  source_terms:
+  - LeJEPA Table 1e
+  - reg_tokens
+  - 0 1 2 4 8
+  operation: Append the chosen number of learnable register tokens to the vision transformer sequence, or use the zero-token
+    control. Keep the feature loss and slice count unchanged.
+  condition: Register tokens change the encoder's sequence and compute. Keep them distinct from global and local image crops,
+    and compare the same Table 1e row.
+  origin: paper-or-release
+  evidence: At 1,024 slices Table 1e reports 75.14%, 75.18%, 75.08%, 75.34%, and 75.23% for 0, 1, 2, 4, and 8 registers.
+  section: what-the-figures-and-experiments-establish
+- id: unscaled-training-loss-ranking
+  pass: full-report
+  problem: Can I rank candidate frozen encoders by the plain training loss before fitting a linear readout?
+  purpose: Keep the unscaled diagnostic as the comparator for the weight-corrected loss.
+  keywords:
+  - plain training loss
+  - no lambda scaling
+  - label-free rank correlation
+  - raw proxy
+  source_terms:
+  - LeJEPA Figure 11
+  - alpha=0
+  - Eq. 8 in report version
+  operation: Rank candidates by lower training loss, using the same window and reductions. Compare ranks with frozen linear-probe
+    accuracy only for validation of the diagnostic.
+  condition: This is the zero-exponent case. Keep loss reductions and data comparable, especially when the model or crop
+    policy changes.
+  origin: paper-or-release
+  evidence: Section 6.2 and Figure 11 report the plain-loss rank-correlation baseline separately from the empirically adjusted
+    exponent.
+  section: 4-compare-candidate-encoders-under-a-fixed-readout
+- id: projector-depth-1-no-auxiliary-model
+  pass: full-report
+  problem: How does a 1-layer projector perform with online targets and no predictor?
+  purpose: Compare one published projection-head depth without changing predictor or target averaging.
+  keywords:
+  - projector depth 1
+  - 1-layer projector
+  - no predictor
+  - no averaged target
+  source_terms:
+  - LeJEPA Table 4
+  - ViT-Small
+  - projector 1 layer
+  operation: Train the backbone and a 1-layer projector with the same center-based prediction and Gaussian losses, using
+    neither the optional predictor nor an averaged target encoder.
+  condition: The compared Table 4 cells use ViT-Small on ImageNet-100 for 400 epochs with both switches off. The frozen
+    linear classifier reads backbone features.
+  origin: paper-or-release
+  evidence: Table 4 reports 76.59% for this complete setting.
+  section: what-the-figures-and-experiments-establish
+- id: projector-depth-2-no-auxiliary-model
+  pass: full-report
+  problem: How does a 2-layer projector perform with online targets and no predictor?
+  purpose: Compare one published projection-head depth without changing predictor or target averaging.
+  keywords:
+  - projector depth 2
+  - 2-layer projector
+  - no predictor
+  - no averaged target
+  source_terms:
+  - LeJEPA Table 4
+  - ViT-Small
+  - projector 2 layer
+  operation: Train the backbone and a 2-layer projector with the same center-based prediction and Gaussian losses, using
+    neither the optional predictor nor an averaged target encoder.
+  condition: The compared Table 4 cells use ViT-Small on ImageNet-100 for 400 epochs with both switches off. The frozen
+    linear classifier reads backbone features.
+  origin: paper-or-release
+  evidence: Table 4 reports 80.77% for this complete setting.
+  section: what-the-figures-and-experiments-establish
+- id: projector-depth-3-no-auxiliary-model
+  pass: full-report
+  problem: How does a 3-layer projector perform with online targets and no predictor?
+  purpose: Compare one published projection-head depth without changing predictor or target averaging.
+  keywords:
+  - projector depth 3
+  - 3-layer projector
+  - no predictor
+  - no averaged target
+  source_terms:
+  - LeJEPA Table 4
+  - ViT-Small
+  - projector 3 layer
+  operation: Train the backbone and a 3-layer projector with the same center-based prediction and Gaussian losses, using
+    neither the optional predictor nor an averaged target encoder.
+  condition: The compared Table 4 cells use ViT-Small on ImageNet-100 for 400 epochs with both switches off. The frozen
+    linear classifier reads backbone features.
+  origin: paper-or-release
+  evidence: Table 4 reports 81.07% for this complete setting.
+  section: what-the-figures-and-experiments-establish
+report_notes:
+- id: explicit-diagonal-exclusion
+  pass: full-report
+  problem: How can I remove self-pairs using only the communicated sine and cosine means?
+  purpose: Use a count-aware correction without enumerating every distinct pair.
+  keywords:
+  - diagonal exclusion formula
+  - unbiased training cell
+  - negative estimate
+  - same communicated sums
+  source_terms:
+  - DEBIASED_CELL
+  - cross term
+  - global N
+  operation: For N at least two replace squared empirical magnitude with (N times the squared magnitude minus one) divided
+    by N minus one. Retain the linear real-mean term, target square, quadrature and count multiplier.
+  condition: Requires independent within-view images for unbiasedness. Negative cell estimates are valid. Compare with fixed
+    N and repeat training seeds, auditing both models with the same original statistic and fresh slices.
+  origin: report-proposal
+  evidence: The explicit formula is the report's development of the first published suggestion. The two-image example produces
+    −1+e⁻¹ instead of e⁻¹.
+  section: specific-limits-and-candidate-improvement
+- id: matched-mixed-scale-trial
+  pass: full-report
+  problem: How can I test whether local crops preserve morphology needed on new acquisition sites?
+  purpose: Compare same-scale and mixed crops under specimen-disjoint evaluation.
+  keywords:
+  - microscopy transfer
+  - site holdout
+  - specimen grouping
+  - crop policy
+  - rare morphology
+  source_terms:
+  - LeJEPA matched trial
+  - in-domain VICReg
+  - frozen baseline
+  operation: Split by specimen and site. Compare fixed frozen, in-domain variance-covariance regularized and Gaussian-regularized
+    encoders under matched data, architecture and downstream readout. Compare all-global with mixed-scale crops and measure
+    rare and site-level outcomes.
+  condition: Use crops that preserve the intended morphology. Report sample and compute budgets separately if view policies
+    make matching both impossible. The trial has no measured result.
+  origin: report-proposal
+  evidence: The matched trial paragraph specifies controls, audit features and the change criterion when local crops hurt
+    transfer.
+  section: use-and-adapt-the-method
+- id: count-aware-unequal-shards
+  pass: full-report
+  problem: How can I compute global feature distribution loss when machines hold unequal numbers of images?
+  purpose: Reduce count-weighted trigonometric sums and preserve exact shared gradients.
+  keywords:
+  - unequal worker shards
+  - global count-aware gradients
+  - distributed feature regularization
+  - sufficient statistics
+  source_terms:
+  - LeJEPA report GLOBAL_SUM
+  - true global sample count
+  - SLICED_LOSS
+  operation: Reduce each rank's raw sums and image count, divide once by the actual global count, and differentiate one
+    logical objective with the equivalent summed chain-rule contributions into shared parameters.
+  condition: This is the report's extension. The paper's local-means and local-count-times-workers policy assumes equal
+    shards. All workers must use the same direction and frequency grid and participate in collectives.
+  origin: report-proposal
+  evidence: Block 2 explains equal-shard assumptions and gives the count-aware alternative, along with a counterexample
+    to squaring local discrepancies.
+  section: 2-measure-gaussianity-separately-for-each-view

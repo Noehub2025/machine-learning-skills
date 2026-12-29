@@ -1,0 +1,542 @@
+report: ../autoformer-2021-visual-transformer-search.md
+choices:
+  - id: shared-coordinate-prefixes
+    pass: full-report
+    origin: paper-or-release
+    problem: How can candidate models of different widths share weights while producing outputs with their own dimensions?
+    purpose: Train many candidate architectures in one supernet and reuse the same learned coordinates in smaller models.
+    keywords: ["share weights", "shared weights", "weight sharing", "rank candidate architectures", "train many candidates once", "nested widths", "inherit weights"]
+    source_terms: ["weight entanglement", "front portion", "supernet", "component-wise slices"]
+    operation: At each depth, read leading input columns and output rows of the same query, key, value, output and two feed-forward matrices. Slice biases, embedding, classifier and normalization parameters to the chosen dimensions. Backpropagate the sampled classifier loss into the owning shared coordinates.
+    condition: Corresponding operations must have compatible meanings. Opposing head and hidden widths can give incomparable whole blocks. Different depths own different weights. Table 2 measures the training and search combination.
+    evidence: Main Figure 5 and Section 3.2; this section gives dimensions and the counterexample to whole-block nesting. With evolution near 23M parameters Table 2 gives 81.7% inherited versus 71.5% with independent choices.
+    section: 2-allocate-and-initialize-shared-parameters-once
+  - id: independent-weight-choices
+    pass: full-report
+    origin: paper-or-release
+    problem: How can candidates use separate weights for different layer choices yet still train inside one shared search model?
+    purpose: Compare weight sharing across widths with alternatives that learn their own parameters whenever their branch is sampled.
+    keywords: ["share weights", "shared weights", "weight sharing", "independent branches", "separate weights", "candidate architectures", "single path"]
+    source_terms: ["classical weight sharing", "Single Path One-Shot", "SPOS", "separate block weights"]
+    operation: Allocate separate parameters for the different Transformer options at the same layer. Sample and train a route, reuse a particular option across routes that contain it, then rate candidates with inherited option weights. Table 2 pairs this with random search or evolution and with fresh retraining.
+    condition: A separate feed-forward width has its own matrix. Branch exposure and training compute matter. The near-23M evolution comparison used 500 supernet epochs and 300 scratch epochs.
+    evidence: Main Figure 5 and Table 2, classical weight sharing rows; Section 4.2 explains the adapted SPOS control. Evolution yields 71.5% inherited and 80.4% retrained; random yields 69.7% and 80.1%.
+    section: what-the-inspected-diagrams-and-results-establish
+  - id: sample-one-path
+    pass: full-report
+    origin: paper-or-release
+    problem: How can one batch train a family of candidate models without running every candidate?
+    purpose: Choose one discrete architecture per update and reuse its gradient across architectures that overlap it.
+    keywords: ["sample one candidate", "single path", "one architecture per batch", "train many candidates once", "weight sharing", "sample subnet", "shared weights"]
+    source_terms: ["single-path training", "sample_configs", "Algorithm 1", "uniform sampling"]
+    operation: Sample active depth and embedding width, then heads and expansion for each active layer. Compute supervised class loss on the active path and update its shared weights. Freeze the trained supernet before scoring paths with inherited weights.
+    condition: Uniform draws for each factor give individual deeper architectures less probability. No teacher or differentiable architecture parameters are used in core training. Release tensor-level optimizer state can move unsliced coordinates.
+    evidence: Release sampling paragraph and Section 4 on update ownership; supplement Algorithm 1 and pinned supernet_engine.py sample_configs.
+    section: 1-establish-data-shapes-and-the-finite-search-space
+  - id: prefix-depth
+    pass: full-report
+    origin: paper-or-release
+    problem: How can candidate networks vary depth while sharing all earlier layers?
+    purpose: Choose the number of consecutive layers to execute and omit the suffix from the exported model.
+    keywords: ["change depth", "shared prefix", "early layers", "skip later layers", "shorter model", "elastic depth"]
+    source_terms: ["active prefix depth", "elastic depth", "Table 1"]
+    operation: Use only the first d Transformer blocks in the shared bank, then final normalization and classifier. Short and long candidates both train the earlier blocks when drawn. Export only the selected prefix.
+    condition: The space cannot delete arbitrary middle layers. Depth choices differ by family and later layers have fewer opportunities for task gradients.
+    evidence: Main Table 1, Figure 3 and supplement Algorithm 1; step 1 defines d and step 5 specifies export.
+    section: 1-establish-data-shapes-and-the-finite-search-space
+  - id: embedding-and-hidden-width
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a model change the width of its features and the capacity of individual feed-forward layers independently?
+    purpose: Choose one residual width and a hidden expansion for each layer while keeping additions shape-compatible.
+    keywords: ["embedding width", "feature width", "feed-forward width", "hidden expansion", "vary width by layer", "parameter budget"]
+    source_terms: ["embedding dimension", "MLP ratio", "elastic width", "feed-forward expansion"]
+    operation: Use one embedding width e throughout a sampled model. Select a per-layer ratio r, project e features to floor(e*r) hidden units, apply GELU, and project back to e before residual addition. Slice the same owning matrices when changing either dimension.
+    condition: Width and per-layer ratio must be in the declared trained family. Main and supplementary Tiny options disagree. Figure 2 varies factors separately with a fixed recipe.
+    evidence: Main Figures 2–3, Table 1; steps 1–3 define the active matrices and Small example.
+    section: 1-establish-data-shapes-and-the-finite-search-space
+  - id: fixed-head-width
+    pass: full-report
+    origin: paper-or-release
+    problem: How can changing the number of attention heads change compute while preserving the size of each head?
+    purpose: Search the total attention width separately from the residual width.
+    keywords: ["head count", "fixed head width", "attention width", "attention capacity", "allocate compute", "more heads"]
+    source_terms: ["elastic query/key/value dimension", "64-dimensional heads", "Q-K-V"]
+    operation: Choose the head count per layer and retain width 64 per head. Slice projections to a total width of 64 times the count, run attention over those heads, then project back to the selected residual width.
+    condition: Increasing head count adds projection dimensions and work. Different family tables permit different counts. Figure 2's fixed-total-width control addresses a different question.
+    evidence: Step 1 defines q and the independent residual width; step 3 traces 448 attention dimensions with 320 residual dimensions. Main Section 3 and Table 1.
+    section: 1-establish-data-shapes-and-the-finite-search-space
+  - id: fixed-total-attention-width
+    pass: full-report
+    origin: paper-or-release
+    problem: How can I vary the number of attention heads without increasing the total projection width?
+    purpose: Isolate a new partition of the same attention channels from an increase in model size.
+    keywords: ["head count", "fixed total width", "repartition attention", "same parameter count", "constant attention capacity"]
+    source_terms: ["Figure 2", "fixed Q-K-V dimension", "number of heads", "HAT"]
+    operation: Hold total query, key and value width fixed and divide that width among the chosen number of heads. Compare resulting models under the same training recipe.
+    condition: Each head needs a valid share of the fixed width. AutoFormer's Figure 2 tests this factor; its searched models instead hold head width fixed. HAT used fixed total width in its own search.
+    evidence: Main Figure 2 caption and report's Figures 1–2 row; method coverage cites HAT Sections 2.1–2.2.
+    section: what-the-inspected-diagrams-and-results-establish
+  - id: patch-embedding
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a model turn a regular feature grid into a sequence of local patches while allowing token width to vary across candidates?
+    purpose: Reuse the same patch projection for narrow and wide vision Transformer candidates.
+    keywords: ["image patches", "patch tokens", "patch embedding", "nonoverlapping patches", "shared input projection"]
+    source_terms: ["Vision Transformer", "patch projection", "class token", "absolute positions"]
+    operation: Flatten nonoverlapping patches in raster order and project each with shared patch weights sliced to the active embedding width. Prepend the learned class token and add learned absolute positions at that width.
+    condition: The published setting uses 16-by-16 patches. The same token order and positions are needed on export. The class token participates even when only patches feed the classifier.
+    evidence: ViT inheritance in method coverage; step 3 SELECTED_FORWARD and step 1's 224-by-224 example.
+    section: 3-compute-one-selected-classifier
+  - id: relative-key-and-value-positions
+    pass: full-report
+    origin: paper-or-release
+    problem: How can attention use the relative position of two grid cells when assigning weight and when passing features?
+    purpose: Make row and column displacement affect both which sites receive attention and the values they contribute.
+    keywords: ["relative position", "spatial offsets", "grid distance", "position in attention", "relative values", "relative keys", "use relative displacement in the attention score"]
+    source_terms: ["2-D relative position embedding", "clipped horizontal and vertical tables", "relative key/value"]
+    operation: Sum learned row and column lookup vectors for each ordered patch pair. Add the relative key to the content key for the query score and the relative value to the transmitted value. The release also adds learned absolute positions to input tokens.
+    condition: Offsets are clipped; pairs with a class token use reserved index zero. Tables are shared across heads within a layer. Supplement reports an approximate 0.6-point effect in its setting.
+    evidence: Step 3 attention equation and supplement A.3 Position Embedding; pinned implementation distinguishes the four key/value tables from a scalar score bias.
+    section: 3-compute-one-selected-classifier
+  - id: patch-mean-readout
+    pass: full-report
+    origin: paper-or-release
+    problem: How should a classifier combine its final sequence of feature vectors into one prediction?
+    purpose: Use all ordinary tokens for the class head while letting a special token participate in attention.
+    keywords: ["global average pooling", "mean pooling", "average tokens", "pool patch features", "sequence readout", "global representation"]
+    source_terms: ["patch-mean pooling", "normalized patch tokens", "classification head", "global average pooling"]
+    operation: Apply final layer normalization to each token, average only patch tokens, and pass the mean through the selected classifier. The class token still participates in all attention layers.
+    condition: The supplement's same-size ImageNet comparison moves from 81.4% with class-token readout to 81.7% with patch pooling at up to 23M parameters.
+    evidence: Step 3 final pseudocode lines and following paragraph; supplement A.3 Classification Head gives the actual comparison.
+    section: 3-compute-one-selected-classifier
+  - id: class-token-readout
+    pass: full-report
+    origin: paper-or-release
+    problem: How can one designated token collect a sequence into the feature used for a prediction?
+    purpose: Use the class token as the sole classifier input instead of averaging patch outputs.
+    keywords: ["summary token", "class token", "classification token", "single-token readout", "sequence readout"]
+    source_terms: ["ViT class embedding", "Classification Head", "class-token readout"]
+    operation: Prepend a learned class token to the patch sequence and update it with patch tokens through attention. Give only its final embedding to the classification head.
+    condition: Inherited ViT choice is the supplement's comparator. The selected release uses normalized patch means, and the class token still participates there.
+    evidence: Report row on supplement readout and the Figure 3 caveat; supplement A.3 Classification Head describes both inputs and the 81.4% versus 81.7% bounded comparison.
+    section: what-the-inspected-diagrams-and-results-establish
+  - id: residual-stochastic-depth
+    pass: full-report
+    origin: paper-or-release
+    problem: How can one regularize residual branches in a family of models with different numbers of layers?
+    purpose: Drop residual branch contributions during training while retaining every selected branch at prediction.
+    keywords: ["stochastic depth", "drop path", "skip residual branch", "residual shortcut", "regularize short and deep models"]
+    source_terms: ["drop_path", "stochastic depth", "pre-normalization"]
+    operation: Normalize the active features before each attention or feed-forward branch, then add its output to the unchanged residual stream. During training randomly zero or rescale branch outputs per image; use full branch outputs at evaluation.
+    condition: The reference schedule grows with position in the maximum-depth bank, so shortening a prefix does not renumber its probabilities. Ordinary dropout is zero in the default release.
+    evidence: Step 3 SELECTED_FORWARD and its stochastic-depth paragraph; main Table 3 specifies the maximum drop-path rate.
+    section: 3-compute-one-selected-classifier
+  - id: mixup-targets
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a model train on interpolated examples when each input has a class label?
+    purpose: Mix class targets in the same proportions as the inputs so the sampled candidate has a defined supervised loss.
+    keywords: ["mix examples", "mix labels", "convex interpolation", "soft targets", "training augmentation"]
+    source_terms: ["Mixup", "DeiT", "soft-target cross-entropy"]
+    operation: Blend a batch of images with a random permutation using one coefficient and blend their smoothed class distributions with the same coefficient. Train the sampled subnet on the resulting soft class targets.
+    condition: This is an inherited augmentation in the joint recipe. The release chooses between Mixup and CutMix; the paper does not isolate the effect of Mixup here.
+    evidence: Step 4 first two paragraphs and main Section 4.1/Table 3.
+    section: 4-train-with-explicit-update-ownership
+  - id: cutmix-targets
+    pass: full-report
+    origin: paper-or-release
+    problem: How should labels follow a training example formed by replacing part of one input with another?
+    purpose: Use the actual area replaced to assign class supervision for a mixed image.
+    keywords: ["mix examples", "mix labels", "replace region", "patch mixing", "area-weighted labels"]
+    source_terms: ["CutMix", "DeiT", "soft-target cross-entropy"]
+    operation: Copy a rectangle from a paired image and mix their class distributions in proportion to the retained and replaced image areas after clipping. Train the sampled subnet on that target.
+    condition: Spatial area must be meaningful for label mixing. The release chooses between this operation and Mixup. The simplified tutorial excludes CutMix.
+    evidence: Step 4 augmentation paragraph; main Section 4.1 identifies CutMix in the published shared-training recipe.
+    section: 4-train-with-explicit-update-ownership
+  - id: evolution-on-inherited-scores
+    pass: full-report
+    origin: paper-or-release
+    problem: How can I select a candidate architecture under a resource budget without training every candidate separately?
+    purpose: Search discrete models with inherited weights and concentrate proposals on candidates with high validation accuracy.
+    keywords: ["rank candidate architectures", "select architecture", "resource budget", "weight sharing", "shared weights", "without retraining", "evolutionary search", "rank candidate networks", "rank designs", "inherited validation accuracy"]
+    source_terms: ["evolution search", "mutation", "crossover", "SPOS", "Algorithm 2"]
+    operation: After shared training, evaluate feasible candidates using the weights for their active paths. Choose high-scoring parents, mutate depth or layer choices and cross parent choices, then rate feasible children and retain the best scored architecture.
+    condition: This search needs labels for validation; the gate used model size. A parameter limit alone cannot establish device latency. Historical split membership is unresolved and the release also logs final-set results.
+    evidence: Supplement Algorithm 2 and main Section 4.1; step 5 separates released settings from tutorial retries, tie handling and equal-depth fallback.
+    section: 5-search-select-export-and-predict
+  - id: random-feasible-search
+    pass: full-report
+    origin: paper-or-release
+    problem: How can random selection establish whether a search procedure improves on sampling architectures that fit the budget?
+    purpose: Use feasible random candidates as a control, with or without a pretrained shared model.
+    keywords: ["random search", "random architecture", "random baseline", "resource budget", "rank candidate architectures", "shared weights", "rank candidate networks"]
+    source_terms: ["random search", "classical weight sharing plus random search", "weight entanglement plus random search"]
+    operation: Sample budget-feasible architectures and evaluate candidate paths with their existing independent-choice or entangled supernet weights, without breeding top-scoring parents. The random search with entangled weights isolates the proposal strategy when compared with evolution using the same shared training.
+    condition: The reported random results are best of three runs. Independent retraining provides an additional assessment; the standalone no-supernet control has its own entry.
+    evidence: Main Table 2 and Section 4.2; entangled random gives 81.3% inherited and 81.4% retrained, compared with 81.7% for both under evolution.
+    section: what-the-inspected-diagrams-and-results-establish
+  - id: direct-inherited-export
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a selected candidate become a standalone model without retraining or shipping the whole search model?
+    purpose: Deploy inherited weights directly and preserve the prediction function of the selected path.
+    keywords: ["direct deployment", "no retraining", "inherit weights", "shared weights", "weight sharing", "export subnet", "standalone model", "selected model", "weights for the selected network"]
+    source_terms: ["inherited weights", "weight entanglement", "interleaved query/key/value"]
+    operation: Use only the chosen depth, width, heads and hidden units with the selected embedding, positions, normalization and classifier. For a released checkpoint take every third fused projection weight row per map but contiguous bias groups at the active width. Preserve pooling and prediction transforms.
+    condition: The target of equivalence is the frozen selected path. Direct inherited evaluation was published; the report's independent compact-array exporter and its same-input logit check were specified but not executed.
+    evidence: Step 5 export paragraphs; main Table 4 evaluates inherited classifiers, and the pinned sampler gives the checkpoint-specific weight and bias layouts.
+    section: 5-search-select-export-and-predict
+  - id: fine-tune-inherited-subnet
+    pass: full-report
+    origin: paper-or-release
+    problem: What if the selected architecture can receive more training before deployment?
+    purpose: Use the selected weights as an initialization and update the compact classifier on its task.
+    keywords: ["fine-tune selected model", "recovery training", "inherit weights", "additional training", "selected architecture", "weights for the selected network"]
+    source_terms: ["fine-tuned subnet", "Table 4", "40 epochs"]
+    operation: Select a subnet with shared weights and continue training that fixed model on labelled images. Deploy the resulting weights. Compare against the same architecture with direct inheritance or training from scratch.
+    condition: Main Table 4 uses 40 fine-tuning epochs for the three selected models. These comparisons cannot certify ranking of arbitrary recovered candidates.
+    evidence: Report Table 4 paragraph and main Table 4, inherited versus fine-tuned Tiny/Small/Base 74.7/81.7/82.4 versus 74.9/81.8/82.6%.
+    section: what-the-inspected-diagrams-and-results-establish
+  - id: retrain-selected-model
+    pass: full-report
+    origin: paper-or-release
+    problem: How can the final classifier depend on the selected architecture without depending on its inherited weights?
+    purpose: Train the winner from scratch and compare its final task accuracy with the proxy used in search.
+    keywords: ["retrain selected architecture", "train from scratch", "fresh weights", "independent training", "rank candidate architectures", "weights for the selected network"]
+    source_terms: ["retrained subnet", "Table 2", "Table 4", "ranking correlation"]
+    operation: Keep the selected dimensions and connections, initialize the fixed subnet independently, and train its own classifier. Compare its final labelled accuracy with inherited-weight scores for that same architecture.
+    condition: The 300-epoch retrains and 500-epoch supernet do not equalize total cost or per-coordinate exposure. Five examples preserve their order in the supplement; arbitrary candidate ranks remain unknown.
+    evidence: Main Tables 2 and 4, supplement Table 1; report distinguishes selected models from population-wide ranking.
+    section: what-the-inspected-diagrams-and-results-establish
+  - id: fixed-teacher-hard-labels
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a trained teacher supply an extra training target for a selected classifier?
+    purpose: Combine the teacher's predicted class with the ordinary task supervision, then deliver the student alone.
+    keywords: ["knowledge distillation", "hard teacher labels", "teacher supervision", "student only", "fixed teacher", "no teacher at inference"]
+    source_terms: ["RegNetY-32GF", "hard labels", "teach_loss", "DeiT"]
+    operation: Take the fixed teacher's top class on the student's augmented image. In the release combine the ordinary task loss and the teacher-label loss with equal weights. Only student parameters receive task gradients; the teacher is discarded at prediction.
+    condition: Teacher and student need compatible classes. The release smooths the hard teacher class for its teacher-loss term. The optional fixed-model teacher serves a different purpose from the largest shared path supervising smaller ones.
+    evidence: Main §4.4 reports Tiny/Small/Base 74.7/81.7/82.4% without and 75.7/82.4/82.9% with the RegNetY teacher. Pinned supernet_engine.py and supernet_train.py show topk(1), equal loss weights and the smoothed teacher criterion. The tutorial specifies an unsmoothed teacher term.
+    section: optional-fixed-model-distillation
+  - id: transfer-fine-tuning
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a selected network be adapted to a new classification task or a finer input grid?
+    purpose: Fine-tune the selected backbone on labelled target examples with the target class head and evaluation geometry.
+    keywords: ["transfer learning", "fine-tune backbone", "higher resolution", "new labels", "new classification task"]
+    source_terms: ["AutoFormer-S", "ImageNet pretrained", "downstream classification", "384 resolution"]
+    operation: Start from the selected ImageNet-pretrained AutoFormer-S and fine-tune at the target resolution and task. The supplement describes the 384-pixel ImageNet run and dataset-specific downstream training at 224 or 384.
+    condition: The reported tasks are CIFAR, Pets, Flowers and Cars with different optimizers or resolutions. The report's specific interpolation, grayscale adaptation and frozen-head alternatives are separate choices.
+    evidence: Main Section 4.4 and Table 6, supplement A.3 Transfer Learning Details; the report's transfer section identifies target-dependent inputs and head.
+    section: change-image-resolution-or-transfer-to-another-target
+  - id: hat-hardware-search
+    pass: full-report
+    origin: other-publication
+    problem: How can a search over shared candidate models account for a target device's latency?
+    purpose: Rank sampled configurations with shared weights, constrain selection by device cost and retrain the selected architecture.
+    keywords: ["weight sharing", "shared weights", "rank candidate architectures", "target device", "latency constraint", "resource budget", "hardware-aware search"]
+    source_terms: ["Hardware-Aware Transformers", "HAT", "SuperTransformer", "latency predictor"]
+    operation: HAT trains candidates with shared front portions and prefix depth, maintains total attention projection width as heads vary, then searches under a hardware latency constraint and retrains the selected architecture.
+    condition: HAT's original setting is translation. AutoFormer's supplementary visual-space HAT comparison reports inherited and retrained scores under that comparison's resource settings, not a measured speed guarantee on a new device.
+    evidence: Method coverage opening, HAT Sections 2.1–2.2 and Figures 3/5; AutoFormer supplement A.3 HAT row near 23M.
+    section: method-coverage-and-development
+  - id: bignas-sandwich-training
+    pass: full-report
+    origin: paper-or-release
+    problem: How can several model sizes share one update while training the extremes of a search space?
+    purpose: Train the largest and smallest models alongside interior samples so boundary widths also receive explicit supervision.
+    keywords: ["weight sharing", "shared weights", "sample largest and smallest", "sandwich training", "multiple paths per batch", "in-place distillation"]
+    source_terms: ["BigNAS", "sandwich rule", "inplace distillation"]
+    operation: BigNAS trains the largest child with class labels and supervises smaller sampled children using predictions from the largest. The supplement applies the bundled sandwich and in-place distillation recipe in AutoFormer's Transformer search space.
+    condition: The visual-space comparison reports 76.7% inherited and 80.6% retrained near 23M. It does not isolate sampling from distillation or test the report's teacher-free three-pass variant.
+    evidence: Supplement A.3 Comparison with HAT and BigNAS; report's coverage-training discussion distinguishes original BigNAS, transferred comparison and proposed teacher-free control.
+    section: shared-exposure-and-incompatible-learning-objectives
+  - id: bignas-direct-child
+    pass: full-report
+    origin: other-publication
+    problem: How can one trained family deliver different sized classifiers directly from shared weights?
+    purpose: Deploy a selected child with its inherited parameters without an individual training phase.
+    keywords: ["direct deployment", "no retraining", "shared weights", "inherit weights", "weight sharing", "selected model", "weights for the selected network"]
+    source_terms: ["BigNAS", "single-stage model", "child models"]
+    operation: In BigNAS a trained single-stage convolutional model contains children at different resource points. Select a child and evaluate or deploy it with its own active shared weights.
+    condition: This predecessor demonstrates direct inheritance for convolutional children. AutoFormer evaluates the related objective for vision Transformers using another training recipe.
+    evidence: Method coverage BigNAS paragraph and its primary abstract; supplement A.3 identifies the separate comparison after transferring its training recipe to Transformers.
+    section: method-coverage-and-development
+  - id: darts-continuous-search
+    pass: full-report
+    origin: other-publication
+    problem: How can a validation signal learn which architecture choices to keep during training?
+    purpose: Make competing operations differentiable and update their preferences separately from model weights.
+    keywords: ["rank candidate architectures", "gradient-based search", "continuous relaxation", "validation gradient", "learn operation choices"]
+    source_terms: ["DARTS", "continuous architecture logits", "bilevel optimization"]
+    operation: In DARTS mix candidate operations using continuous architecture weights, update network parameters with training loss and architecture preferences with validation loss, then select a discrete architecture.
+    condition: This predecessor is the comparison to post-training search. AutoFormer's core procedure has no trainable architecture logits or validation-based architecture update.
+    evidence: Method coverage closing comparison and its linked DARTS report, construction of the relaxed search and discrete result.
+    section: method-coverage-and-development
+  - id: tanglenas-superposition
+    pass: full-report
+    origin: other-publication
+    problem: How can a gradient-based architecture search reuse the same weights across choices of different sizes?
+    purpose: Learn architecture preferences for overlapping choices instead of running a separate evolutionary search after weight training.
+    keywords: ["weight sharing", "shared weights", "rank candidate architectures", "gradient-based search", "differentiable width", "overlapping weights"]
+    source_terms: ["TangleNAS", "weight entanglement", "weight superposition"]
+    operation: TangleNAS uses architecture preferences to superpose entangled weight choices and optimize a differentiable search. Evaluate selected discrete candidates separately with inherited, fine-tuned or retrained weights.
+    condition: The AutoFormer-space comparisons change budget and training treatment. They do not isolate equal-cost superiority or guarantee that a ranking survives recovery training.
+    evidence: Closing paragraph of report results; TangleNAS Sections 3 and 4.3.1, Tables 5–6.
+    section: what-the-inspected-diagrams-and-results-establish
+  - id: random-with-fresh-weights
+    pass: full-report
+    origin: paper-or-release
+    problem: How can I test an architecture search against randomly chosen models trained independently from scratch?
+    purpose: Measure what the resource-constrained space yields without using any shared weights to choose or initialize the model.
+    keywords: ["random architecture", "random search", "train from scratch", "no shared weights", "resource budget", "independent baseline", "rank candidate networks"]
+    source_terms: ["random search standalone", "Table 2 first row"]
+    operation: Draw feasible architectures at random under the model size limit and train fixed candidates from fresh weights. Compare the resulting trained classifier with search-selected architectures of similar size.
+    condition: This control has no inherited score. The authors report the best of three random runs and 79.4% top-1 near 23M parameters. The random rows with trained supernets answer a different question.
+    evidence: Main Table 2 first row and Section 4.2; report identifies the random search runs and separate inheritance comparisons.
+    section: what-the-inspected-diagrams-and-results-establish
+  - id: inheritance-ranking-check
+    pass: full-report
+    origin: paper-or-release
+    problem: How can I test whether ranking candidates by their shared weights predicts performance after independent training?
+    purpose: Compare inherited and independently retrained scores on the same architectures before trusting the proxy.
+    keywords: ["rank candidate architectures", "ranking correlation", "shared weights", "proxy ranking", "train from scratch", "independent validation"]
+    source_terms: ["supplement Table 1", "five randomly sampled subnetworks", "inherited rank", "retrain rank"]
+    operation: Take five comparably sized architectures from the Small family, rate each with inherited weights, train each independently and compare their top-1 ordering. Separately assess inherited, fine-tuned and retrained outcomes of the selected models.
+    condition: Their ordering agrees on the five sampled candidates only; these measurements do not establish rank preservation over the full space or after a different training budget.
+    evidence: Report's supplement Table 1 row and Table 4 paragraph; supplementary Table 1 lists all five inherited and scratch ranks.
+    section: what-the-inspected-diagrams-and-results-establish
+  - id: smooth-class-targets
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I soften a known class target for each sampled architecture?"
+    purpose: "Avoid assigning all target probability to the observed label during weight training."
+    keywords: ["label smoothing", "soften targets", "soft labels", "class supervision"]
+    source_terms: ["Table 3", "label smoothing 0.1", "soft-target cross-entropy"]
+    operation: "Mix each one-hot label with the uniform class distribution using smoothing 0.1. When inputs are combined by Mixup or CutMix, mix their class distributions in the corresponding proportions. Update the single sampled subnet's shared weights."
+    condition: "Applies to supervised weight training. The core supernet has no teacher. Published accuracy measures the complete training and search recipe. The optional fixed teacher supplies an additional target."
+    evidence: "Main Table 3 and release supernet_train.py smoothing criterion and mixup_fn, explained in step 4."
+    section: 4-train-with-explicit-update-ownership
+  - id: repeat-augmented-examples
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should different augmented versions of one example occupy slots in the training sampler?"
+    purpose: "Change how often one example contributes independently transformed views during shared-weight training."
+    keywords: ["repeated augmentation", "sample views", "example repetition", "distributed sampling"]
+    source_terms: ["Repeated Augmentation", "RASampler", "Table 3"]
+    operation: "Main Table 3 disables repeated augmentation for supernet training. The public trainer instead enables its repeated-augmentation sampler by default on distributed runs, drawing multiple occurrences of an image with independently sampled training transformations."
+    condition: "This is a published recipe versus a released default. No isolated comparison or proof of the sampler used for historical results is supplied. Random transforms remain available without repeated sampling."
+    evidence: "Step 4 training settings and Table 3; release supernet_train.py selects RASampler when repeated_aug is enabled."
+    section: 4-train-with-explicit-update-ownership
+  - id: region-erasing
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I train a classifier when a contiguous region of the input may be missing but the target stays the same?"
+    purpose: "Erase a region during labelled shared-weight training."
+    keywords: ["random erasing", "region masking", "occlusion augmentation", "hide a patch"]
+    source_terms: ["Random Erasing", "DeiT recipe", "reprob"]
+    operation: "Apply the configured random-erasing transform to training images in the published augmentation recipe, keeping their labels. The release delegates the random region to the image-transform library with probability 0.25 by default."
+    condition: "This is input augmentation for a sampled path, distinct from replacing a region with another labelled example in CutMix. Exact historical sampler details and standalone accuracy effects are unknown."
+    evidence: "Step 4 historical versus tutorial augmentation paragraphs, pinned lib/datasets.py training transform and supernet_train.py erasing flags."
+    section: 4-train-with-explicit-update-ownership
+  - id: randaugment-policy
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier train with randomly selected image transformations under a shared strength setting?"
+    purpose: "Diversify the inputs seen by sampled architectures without training an augmentation controller."
+    keywords: ["random augmentation", "image transforms", "augmentation strength", "label-preserving inputs"]
+    source_terms: ["RandAugment", "DeiT", "rand-m9-mstd0.5-inc1"]
+    operation: "Use the published RandAugment policy as part of supervised supernet training. The release passes its policy string to the training transform to select random image operations and their strengths for each input."
+    condition: "The permitted transformations must preserve the target. The report does not recover every historical library choice or an independent RandAugment effect. The simplified tutorial omits this policy."
+    evidence: "Step 4 historical augmentation paragraph and pinned lib/datasets.py and supernet_train.py training policy option."
+    section: 4-train-with-explicit-update-ownership
+  - id: supernet-optimizer
+    origin: paper-or-release
+    pass: full-report
+    problem: "What does a tensor-level optimizer update when a sampled architecture uses only part of a parameter matrix?"
+    purpose: "Distinguish missing gradients for whole layers from zero task gradients outside an active slice."
+    keywords: ["inactive parameters", "optimizer state", "decoupled weight decay", "zero gradient", "AdamW"]
+    source_terms: ["tensor-level AdamW", "PyTorch 1.7.0", "coordinate freeze"]
+    operation: "Apply AdamW to participating parameter tensors under the shared supervised training schedule. A wholly unused tensor with no gradient is skipped. In an active tensor, coordinates outside the sampled slice can still move through retained moments or decoupled weight decay."
+    condition: "The precise behavior depends on gradient clearing, parameter grouping and optimizer state. The paper describes freezing inactive weights. The report's per-coordinate optimizer and counters implement a different, stronger freeze."
+    evidence: "Step 4 release-versus-coordinate-mask discussion, pinned public optimizer and main Table 3."
+    section: 4-train-with-explicit-update-ownership
+  - id: pre-normalized-branches
+    origin: paper-or-release
+    pass: full-report
+    problem: "Where should normalization act when a residual block can operate at different feature widths?"
+    purpose: "Normalize the features that actually participate before each branch while keeping the bypass intact."
+    keywords: ["pre-normalization", "residual stream", "active feature width", "normalize before attention"]
+    source_terms: ["pre-norm", "LayerNormSuper", "residual branches"]
+    operation: "At each active block normalize the selected embedding coordinates of each token before attention, project to residual width and add to the bypass. Repeat pre-normalization for the feed-forward branch. Preserve final normalization and the readout."
+    condition: "Normalization across a padded maximum width changes its moments. The release supports normalization placement switches; this entry describes the pre-normalized classifier in the report. The original comparison does not isolate placement."
+    evidence: "Step 3 selected forward and main Fig. 3 reconciliation; step 2 specifies normalization over the active coordinates."
+    section: 3-compute-one-selected-classifier
+  - id: absolute-token-positions
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a sequence encoder retain each patch's absolute grid location alongside relative-offset attention?"
+    purpose: "Add a learned location vector before the first attention layer."
+    keywords: ["absolute position", "learned position embedding", "spatial location", "patch grid"]
+    source_terms: ["absolute positions", "class position", "abs_pos"]
+    operation: "At the image input add the learned absolute-position vector for each patch index and class token using the selected embedding width. The inspected visual classifier also uses per-layer relative-key and relative-value tables."
+    condition: "Absolute input vectors depend on patch order and grid geometry. The reported relative-position improvement cannot establish the standalone effect of absolute positions. Export retains both kinds of position parameters."
+    evidence: "Step 3 selected forward and step 2 shared parameter allocation, with supplement A.3 position comparison."
+    section: 3-compute-one-selected-classifier
+  - id: fixed-resolution-finetune
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I use a pretrained classifier on a finer input grid while keeping its labels and selected architecture?"
+    purpose: "Adapt the same classifier to higher-resolution inputs before prediction."
+    keywords: ["resolution transfer", "larger input image", "fine-tune at higher resolution", "same task"]
+    source_terms: ["AutoFormer-S ↑384", "30 epochs", "Table 6"]
+    operation: "Initialize from the selected ImageNet 224-pixel Small model and fine-tune at 384 pixels, using AdamW for 30 epochs at batch 64 with the reported low starting rate, cosine decay, no warmup and the same augmentation family."
+    condition: "This is same-task supervised adaptation, separate from a new label set and separate from evaluating larger inputs without fitting. Resolution also increases arithmetic cost. The report's grid-transfer details are explicitly proposed."
+    evidence: "Supplement A.3 Transfer Learning Details and main Table 6, as located by the report's transfer section and diagram table."
+    section: change-image-resolution-or-transfer-to-another-target
+  - id: visual-hat-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Does a previously published shared-weight Transformer recipe give comparable inherited and retrained classifiers in the same visual search space?"
+    purpose: "Run the HAT comparison inside AutoFormer's visual candidate family."
+    keywords: ["same search space", "comparison with hardware-aware search", "shared weights", "retrain selected model"]
+    source_terms: ["HAT", "supplementary visual-space comparison"]
+    operation: "Apply the Hardware-Aware Transformers comparison to AutoFormer's visual search space, measure the selected architecture with inherited weights, then train it anew. The supplement reports 80.5% inherited and 81.2% retrained at 22.8M parameters."
+    condition: "This experimental instance differs from HAT's original translation application with a measured hardware latency constraint. The supplement gives a visual-space application, not a target-device benchmark proving a speed advantage."
+    evidence: "Supplement A.3 comparison with HAT and BigNAS; report §Method coverage explains HAT's original fixed total attention width and retraining."
+    section: what-the-inspected-diagrams-and-results-establish
+  - id: in-place-child-distillation
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the largest candidate teach smaller candidates that share its weights during the same training update?"
+    purpose: "Use predictions of a trained path as supervision for the other sampled model sizes."
+    keywords: ["in-place distillation", "largest path teacher", "train smaller subnet", "teacher within supernet"]
+    source_terms: ["BigNAS", "sandwich rule", "inplace distillation"]
+    operation: "In the BigNAS recipe evaluated in AutoFormer's visual space, train the largest child on class labels and use its predictions to supervise sampled smaller children. The teacher is a path of the shared model. Return the selected classifier independently of a teacher at prediction."
+    condition: "The transferred comparison combined this supervision with sandwich sampling. The 76.7% inherited and 80.6% retrained values do not identify the effect of changing only the distillation term. AutoFormer's core single-path training has no teacher."
+    evidence: "Supplement A.3 BigNAS row and the report's shared-exposure discussion. BigNAS is the source of the inherited bundled design."
+    section: shared-exposure-and-incompatible-learning-objectives
+  - id: component-initialization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I initialize a searchable bank of candidate layers without restarting a branch every time it is sampled?"
+    purpose: "Give every selectable coordinate a persistent initial value appropriate to the component."
+    keywords: ["shared weight initialization", "patch projection", "no reinitialization", "transformer weights"]
+    source_terms: ["truncated normal", "patch convolution constructor"]
+    operation: "Initialize linear parameters and learned class and position vectors with the documented truncated normal scale 0.02, use zero linear biases and unit normalization scales, and rely on the convolution constructor's fan-in uniform rule for the patch map. Draw once for the shared bank."
+    condition: "New draws occur at shared allocation, not every time a candidate is sampled. Different depths own different tensors. The selected model inherits the participating learned coordinates."
+    evidence: "Step 2 initialization paragraph and pinned supernet_transformer.py. No experiment separates initialization from sharing."
+    section: 2-allocate-and-initialize-shared-parameters-once
+report_notes:
+  - id: literal-coordinate-freeze
+    pass: full-report
+    origin: report-proposal
+    problem: How can an inactive weight remain exactly unchanged during sampled-width training?
+    purpose: Prevent stale momentum or decay from moving coordinates outside the selected slice.
+    keywords: ["freeze inactive weights", "coordinate masking", "optimizer state", "shared weights", "zero gradients"]
+    source_terms: ["coordinate-masked AdamW", "per-coordinate counters"]
+    operation: Advance moments, step counters and decay only for selected coordinates. For every other coordinate leave weights and optimizer state untouched for that update.
+    condition: The paper specifies freezing the inactive part, but the pinned implementation uses tensor-level updates. The explicit per-coordinate optimizer is a tutorial construction with added state costs.
+    evidence: Step 4 AdamW equations and PyTorch source comparison; no experiment compares the two policies.
+    section: 4-train-with-explicit-update-ownership
+  - id: controlled-coverage
+    pass: full-report
+    origin: report-proposal
+    problem: How can I test whether rarely activated dimensions lose accuracy because they receive too few updates?
+    purpose: Compare three random passes with mandatory smallest, largest and random passes at equal compute.
+    keywords: ["unequal exposure", "rarely active weights", "multiple paths", "coverage", "weight sharing"]
+    source_terms: ["three-pass coverage", "sandwich-style remedy"]
+    operation: Average three supervised losses on the same batch and make one shared-weight update with no teacher. Compare equal-cost random passes and measure exported accuracy and exposure.
+    condition: Changing which sizes are sampled changes the objective. Improved coverage may not improve the deployed model; the published BigNAS comparison also changed distillation.
+    evidence: Report's three-pass pseudocode and control comparison in the shared-exposure section.
+    section: shared-exposure-and-incompatible-learning-objectives
+  - id: widen-hidden-with-zero-output
+    pass: full-report
+    origin: report-proposal
+    problem: How can I widen a fixed feed-forward layer without changing its initial outputs?
+    purpose: Give added hidden units a route to learn while reproducing the original map at conversion.
+    keywords: ["widen pretrained network", "function-preserving expansion", "add hidden units", "zero output columns"]
+    source_terms: ["new feed-forward rows", "zero columns", "delayed gradients"]
+    operation: Keep the old input and output matrices. Initialize independent new input rows and zero the matching new output columns. Those columns learn first, followed by the new input rows.
+    condition: Requires fixed residual width. Widening the normalized embedding dimension changes normalization statistics and has no equivalent guarantee here.
+    evidence: Report's fixed-checkpoint expansion, opening paragraph; algebraic proposal, not a measured result.
+    section: extend-attention-width-hidden-width-or-depth-beyond-a-fixed-checkpoint
+  - id: append-heads-or-blocks
+    pass: full-report
+    origin: report-proposal
+    problem: How can I add attention heads or a residual block to a pretrained network while matching its initial predictions?
+    purpose: Start new transformations with zero output contributions and let the output maps learn before their inputs.
+    keywords: ["function-preserving expansion", "add attention head", "append residual block", "identity initialization", "pretrained weights"]
+    source_terms: ["zero output columns", "new 64-dimensional heads", "pre-normalized block"]
+    operation: For extra heads, initialize independent queries, keys and values and append zero output columns. For added depth, initialize branch inputs normally and both output maps to zero so the residual path initially passes through.
+    condition: Start from a fixed canonical layout with the original residual width. Extending raw release biases can change old head roles. The exact statements concern conversion in evaluation, not later accuracy.
+    evidence: Report's fixed-checkpoint head and depth paragraphs, including the first-gradient argument.
+    section: extend-attention-width-hidden-width-or-depth-beyond-a-fixed-checkpoint
+  - id: adapt-position-grid
+    pass: full-report
+    origin: report-proposal
+    problem: How can a pretrained grid model change resolution while retaining its position parameters?
+    purpose: Initialize a new patch grid and relative-distance table from old coordinates.
+    keywords: ["change resolution", "position interpolation", "relative offsets", "new grid size"]
+    source_terms: ["bicubic interpolation", "offset clipping radius", "class position"]
+    operation: Hold the class position fixed, interpolate patch absolute positions on the old 2D grid, and use actual row widths to compute new offsets. To expand the radius, reindex old relative vectors and initialize additional distances from boundary entries.
+    condition: Offset reindexing preserves old offsets only. Interpolating positions or changing the input does not preserve all logits. Recheck memory and train at the target geometry.
+    evidence: Report transfer section, first two paragraphs; the exact conversion and boundary initialization are tutorial choices.
+    section: change-image-resolution-or-transfer-to-another-target
+  - id: new-task-and-input
+    pass: full-report
+    origin: report-proposal
+    problem: How can a selected visual backbone support a changed label space or a single-channel input?
+    purpose: Replace the task head or fold replicated input channels into one patch kernel.
+    keywords: ["new task head", "frozen backbone", "grayscale input", "single-channel checkpoint", "class mapping"]
+    source_terms: ["head-only training", "joint fine-tuning", "channel-summed patch kernel"]
+    operation: For new labels initialize a new classifier and compare head-only with joint training. For a scalar channel replicated after identical normalization, sum the three patch-kernel channel slices and retain the bias.
+    condition: Summing kernels preserves only that replicated input reference. Group by patient or specimen if applicable and validate target-preserving crops. These proposed details were not evaluated on medical images.
+    evidence: Report's new classifier, single-channel and transfer-limit paragraphs.
+    section: change-image-resolution-or-transfer-to-another-target
+  - id: device-measured-gate
+    pass: full-report
+    origin: report-proposal
+    problem: How can I reject candidates that fit the size budget but miss actual latency or memory limits?
+    purpose: Measure completed inference on the intended device before accepting a candidate.
+    keywords: ["target device", "inference latency", "peak memory", "resource budget", "measure candidate models"]
+    source_terms: ["runtime-specific measurement", "warm-up", "hardware feasibility"]
+    operation: Prepare each candidate under fixed runtime, batch shape and precision; warm up, synchronize and measure repeated completed forwards plus peak memory. Cache by configuration, then remeasure finalists.
+    condition: Requires the target device or trusted measurements. HAT motivates device constraints, while this exact measurement procedure is report-proposed and unbenchmarked.
+    evidence: Report's device feasibility section, including its separate cheap size filter and failed-measurement policy.
+    section: parameter-budgets-do-not-enforce-deployment-constraints
+  - id: recover-then-rerank
+    pass: full-report
+    origin: report-proposal
+    problem: How can I rank candidate architectures when deployment will include additional training?
+    purpose: Choose the winner using recovered candidate checkpoints under comparable training budgets.
+    keywords: ["rank candidate architectures", "recovery training", "retrain finalists", "rerank", "final artifact"]
+    source_terms: ["recovered selection scores", "random controls"]
+    operation: Keep promising feasible inherited candidates and random controls, reset optimizers, allow equal recovery and tuning, then select and save the actual checkpoint with the best recovered score.
+    condition: The ranking is conditional on the recovery allowance and adds selection exposure. Published Table 4 fine-tunes selected winners; it does not validate this reranking proposal.
+    evidence: Report's shared-score limitation and ranked-recovery alternative.
+    section: a-shared-score-can-optimize-the-wrong-final-artifact
+  - id: shared-coordinate-exposure
+    pass: full-report
+    origin: report-analysis
+    problem: Why might a sampled shared-weight model favor the coordinates in its smallest candidates?
+    purpose: Distinguish unequal update exposure from a regularization or gradient-agreement explanation.
+    keywords: ["weight sharing", "shared weights", "coordinate exposure", "gradient conflict", "unequal updates"]
+    source_terms: ["prefix coordinates", "entanglement", "Figure 5"]
+    operation: Count draws that include each coordinate and compare shared-coordinate gradient agreement with independent choices under matched data and compute. Earlier coordinates appear in more sampled candidates.
+    condition: Frequent updating follows from overlapping prefixes, but the sign of gradient interactions and a dropout-like effect are not established. Matching epochs need not match exposure.
+    evidence: Report's explanation following Table 2 explicitly separates author conjectures from the derived exposure mechanism.
+    section: what-the-inspected-diagrams-and-results-establish
+  - id: time-frequency-grid-transfer
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a grid model learn from observations indexed by both time and frequency?"
+    purpose: "Choose patch sizes and transformations for spectral features using the physical meanings of both axes."
+    keywords: ["spectrogram", "time-frequency grid", "spectral frames", "sound", "frequency bands", "sound history", "audio window", "time-frequency patches"]
+    source_terms: ["spectrogram", "patch geometry", "signal-valid transforms"]
+    operation: "Choose patch geometry according to the time and frequency resolution. Replace image augmentations that would invalidate the signal or its label, then retrain and reassess candidate rankings on the new task."
+    condition: "The report proposes using this grid for a discriminative task. It supplies neither an online step with bounded state nor a next-frame regression head. For forecasting, keeping future observations out of each input and specifying a regression output would be additional design work."
+    evidence: "The final paragraph of the report’s transfer section discusses the spectrogram, axis meanings and the need to retrain and rerank. The AutoFormer paper did not evaluate audio forecasting."
+    section: change-image-resolution-or-transfer-to-another-target

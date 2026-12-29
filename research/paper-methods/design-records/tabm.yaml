@@ -1,0 +1,454 @@
+report: ../tabm-2025-parameter-efficient-tabular-ensembling.md
+choices:
+  - id: single-mlp
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What is a fair single-model baseline for an ensemble of tabular predictors?"
+    purpose: "Use one tuned model with the same kind of input and target."
+    keywords: ["single predictor", "no ensemble", "one member baseline", "plain tabular network"]
+    source_terms: ["MLP", "tuned MLP", "Figure 2"]
+    operation: "Fit one multilayer perceptron to labeled encoded rows and select its configuration on validation. Return its one head's probabilities or scalar regression prediction, with no member averaging."
+    condition: "The 46-dataset comparison expresses each tuned ensemble score relative to its dataset's tuned MLP; the ratio depends on the baseline value. Use an embedding-matched MLP when evaluating embedding effects."
+    evidence: "Construction table, ordinary ensemble tuning; What the evaluation establishes, Figure 2 denominator, and Build the predictor final paragraph on an embedding-matched comparison."
+    section: "what-changed-from-earlier-ensembles"
+  - id: independent-ensemble
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can several full predictors be averaged without shared weights or collective checkpoint selection?"
+    purpose: "Train and stop each member independently and combine predictions on matching rows."
+    keywords: ["independent models", "deep ensemble", "average predictions", "separate checkpoints", "unshared weights", "average predictions from independently trained models"]
+    source_terms: ["ordinary deep ensemble", "32 independent MLPs"]
+    operation: "Tune a single-model configuration, fit separately initialized full-width networks with separately shuffled training rows, and select each checkpoint on its own validation score. Average member probabilities or regression values for the same input at inference."
+    condition: "All hidden and output parameters are separate. Figure 2 reports +0.96% mean relative to the tuned single MLP for 32 members on 46 datasets; this is not an accuracy-point gain."
+    evidence: "What changed from earlier ensembles, ordinary deep ensemble row; What the evaluation establishes, Fig. 2 and definition of relative scores."
+    section: "what-changed-from-earlier-ensembles"
+  - id: packed-ensemble
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can independent full-width members train in parallel while validation chooses the whole ensemble?"
+    purpose: "Keep separate weights and heads but tune and stop on the aggregate prediction."
+    keywords: ["parallel independent networks", "disjoint parameters", "collective validation", "full-width members", "ensemble checkpoint"]
+    source_terms: ["TabM-packed", "Packed-Ensembles", "Figure 2"]
+    operation: "Put a disjoint full-width MLP and output head at each member index, train them in parallel on individual labeled rows, and choose hyperparameters and checkpoint from the ensemble's average on identical validation rows. At inference average outputs in prediction space."
+    condition: "This is Laurent et al.'s packed design in a full-width special case. Collective tuning, checkpointing and joint clipping can all differ from independent training. No reduction from sharing backbone matrices."
+    evidence: "Construction table and note after Fig. 1, Laurent et al. §3; Fig. 2/§3.3–3.5: +1.42% relative mean versus +0.96% independent in 46 datasets."
+    section: "what-changed-from-earlier-ensembles"
+  - id: naive-rank-one
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an ensemble vary each hidden transformation while storing just one dense matrix per layer?"
+    purpose: "Modulate shared hidden weights with member-specific input and output factors."
+    keywords: ["share backbone weights", "rank one modulation", "private scales", "parameter efficient ensemble", "average predictions", "one set of shared matrices", "private factors around shared weights"]
+    source_terms: ["TabM-naive", "BatchEnsemble", "random signs"]
+    operation: "For each labeled row/member, scale input coordinates, apply the shared matrix, scale output coordinates, add private bias, then ReLU and dropout. Initialize multiplicative factors throughout with random signs; train private heads, factors, and shared matrices on member errors. At evaluation average same-row predictions."
+    condition: "Wen et al. introduced rank-one modulation. Only the modulation has rank at most one. Matrices are stored once but each evaluated member still performs dense multiplication. Figure 2 gives +1.86% relative mean on 46 datasets."
+    evidence: "Construction table, Fig. 1/§3.3 and BatchEnsemble §3.1; Build the predictor, effective weight formula and bias order; Fig. 2 in evaluation section."
+    section: "what-changed-from-earlier-ensembles"
+  - id: mini-first-input
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much of an ensemble can share a backbone if branches still need to differ before feature mixing?"
+    purpose: "Keep only the first input scale and the output head private."
+    keywords: ["share hidden weights", "input only adaptation", "early feature diversity", "minimum member parameters", "ensemble predictions", "cheap ensemble with one shared set of hidden matrices", "one set of shared matrices", "reduce storage for ensemble predictions"]
+    source_terms: ["TabM-mini", "first input scale", "private heads"]
+    operation: "For each branch, multiply encoded inputs by a private trainable vector before the first shared matrix. Use shared hidden matrices and biases thereafter, with separate terminal heads, member-level supervision and same-row mean prediction at inference."
+    condition: "Raw inputs use random signs per raw feature section; embedded mode uses normal draws and shared numerical embeddings. Copies of a section's initial draw can later learn independently. No private output scales or hidden biases in mini."
+    evidence: "Construction table/ Fig. 1 mini row and Build the predictor initialize/forward. Fig. 2 raw mini +1.96% on average relative to tuned MLP; embedded mini has a distinct result."
+    section: "what-changed-from-earlier-ensembles"
+  - id: selective-initialization
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can early feature diversity coexist with later layers that start close to shared behavior?"
+    purpose: "Randomize only the first input factors and leave other trainable scales at identity initially."
+    keywords: ["identity initialization", "diversify first layer", "shared backbone", "member specific scales", "parameter efficient ensemble", "shared matrices across prediction paths"]
+    source_terms: ["TabM", "selective initialization", "BatchEnsemble"]
+    operation: "Keep full per-layer input/output factors and private biases on shared matrices. Give the first input scales a member-specific draw by feature, initialize all remaining multiplicative factors to one, and train all factors, biases, heads and shared weights on member errors. Mean probabilities or regressions serve each matched row."
+    condition: "Identity applies at initialization only. Later scales and private bias copies learn separately. The +2.15% mean relative result for tuned full TabM includes its training recipe; naive with random signs throughout scored +1.86%."
+    evidence: "Construction table final row and Fig. 1; Build the predictor initialization and Fig. 2/Fig. 3 evaluation paragraphs."
+    section: "what-changed-from-earlier-ensembles"
+  - id: omit-first-scale
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can later member-specific transformations and heads compensate for having no private scale before the first mixing layer?"
+    purpose: "Remove the initial input modulation from an otherwise naive shared-matrix ensemble."
+    keywords: ["no first scale", "omit input diversity", "ablation", "shared input path", "late variation"]
+    source_terms: ["naive ensemble without first scale", "Figure 2"]
+    operation: "Remove the first input scale in TabM-naive. Retain the remaining naive hidden-layer modulation, private biases and output heads, ensemble training and combined predictions."
+    condition: "This control removes first-input modulation but can still differentiate members at later operations. Figure 2 gives +1.00% mean relative to tuned MLP versus +1.86% for naive. These are dataset-level relative scores."
+    evidence: "What the evaluation establishes, Figure 2 removal row; construction table defines the other components of naive."
+    section: "what-the-evaluation-establishes"
+  - id: single-best-member
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training retain the shared ensemble but deployment evaluate only one path?"
+    purpose: "Use the member with the strongest validation score."
+    keywords: ["one prediction path", "best single head", "prune all but one", "minimum inference work"]
+    source_terms: ["best individual member", "Figure 6"]
+    operation: "Score each member on the same labeled validation rows of the trained ensemble, choose the best and serve only its private head and matching adapter rows with the shared backbone."
+    condition: "This still trains all members. In Figure 6 the chosen individual averaged −0.06% relative to MLP; it is also the starting point for the separate greedy ensemble algorithms."
+    evidence: "What the evaluation establishes, Figure 6 and Appendix D.6; Reduce inference work after training, first-index selection."
+    section: "what-the-evaluation-establishes"
+  - id: ensemble-size
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How many member paths should a shared-weight ensemble train and evaluate at a given hidden width?"
+    purpose: "Vary member count jointly with capacity and tune the learning rate for each size."
+    keywords: ["ensemble size", "number of branches", "member count", "narrow backbone", "compute budget"]
+    source_terms: ["Figure 7", "K", "width", "17 datasets"]
+    operation: "Compare networks with different numbers of ensemble members at selected widths/depths; tune learning rate at each K, train member losses and evaluate the aggregate. Each extra evaluated member uses dense computation and activation storage."
+    condition: "Figure 7 covers 17 datasets, distinct from the 46-dataset benchmark. Some narrow configurations deteriorated as K grew. Neither monotonic improvement nor an optimal universal member count follows."
+    evidence: "What the evaluation establishes, Figure 7 and Appendices D.5–D.7; next bullet separates storage and dense work."
+    section: "what-the-evaluation-establishes"
+  - id: compiled-shared-batches
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a large table model train faster when shared input batches and lower precision are available?"
+    purpose: "Combine shared batches, mixed-precision training and compilation for the large-data run."
+    keywords: ["training time", "mixed precision", "compile network", "shared batch", "large data"]
+    source_terms: ["compiled mixed-precision shared-batch variant", "Maps Routing", "Table 2"]
+    operation: "Give all members the same batch so one input encoding can be reused, train with mixed precision and compile the calculation. Evaluate the served aggregate prediction in the large Maps Routing comparison."
+    condition: "A combined setting, with no isolated speed or accuracy effect established for each component. Baseline and conventional embedded-mini times and errors use the same large-dataset table."
+    evidence: "What the evaluation establishes, last bullet, Table 2: optimized embedded mini 0.1583 root mean squared error in 2 h versus 0.1582 in 13.5 h without the bundle and plain MLP 0.1592 in 15 min."
+    section: "what-the-evaluation-establishes"
+  - id: raw-numeric
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a tabular ensemble consume numeric features without learning a separate embedding for each column?"
+    purpose: "Give the first layer one transformed scalar per numeric column."
+    keywords: ["unembedded numeric input", "scalar features", "raw mode", "simpler encoder"]
+    source_terms: ["raw numeric features", "one coordinate", "TabM"]
+    operation: "Fit the chosen numeric transform on training rows and append one scalar per retained numerical feature, followed by categorical encodings. Use the same column layout for every member at training and prediction."
+    condition: "Raw mode avoids embedding parameters; models can still transform values before the backbone. Constant numeric columns are removed in the runner. Compare within the same backbone when isolating embedding effects."
+    evidence: "Build the predictor, first two paragraphs and encode raw branch; Fig. 2 raw mini and evaluation paragraph on stronger embedded comparisons."
+    section: "build-the-predictor"
+  - id: piecewise-embedding
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model learn nonlinear representations of continuous columns without allocating a separate encoder to every member?"
+    purpose: "Share one learned piecewise-linear embedding per numerical feature."
+    keywords: ["continuous feature embeddings", "quantile bins", "nonlinear scalar encoding", "shared feature encoder", "piecewise extrapolation"]
+    source_terms: ["piecewise-linear embeddings", "version B", "TabM-mini with embeddings"]
+    operation: "Fit quantile edges on transformed training values, remove duplicates, then add learned interval coefficients to a trainable per-column affine projection. Clip internal interval fractions on their bounded sides; outer intervals extrapolate. Coefficients start at zero, an affine path remains, and all members train the same embedding."
+    condition: "The pinned version B uses no extra activation. Drop constants; the requested bin count must exceed one and be below training-row count. Embedded mini also uses a different first-scale initialization, so its Fig. 2 +2.92% mean is for the combination."
+    evidence: "Inputs to encoding, encode and paragraph after it, Gorishniy et al. embedding predecessor §3, TabM wrapper and tagged 0.0.11 library; evaluation section Fig. 2/3."
+    section: "build-the-predictor"
+  - id: categorical-sections
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should a fixed-schema model represent categorical and binary fields, including unseen values?"
+    purpose: "Encode each retained categorical field in a fixed, train-fitted block."
+    keywords: ["unseen categories", "binary columns", "one hot", "stable feature order", "feature sections"]
+    source_terms: ["one-hot encoding", "training dictionary", "binary-feature path"]
+    operation: "Build category dictionaries from training, one-hot encode known categories and use all zeros in that section for an unseen category. Append nonconstant 0/1 binary columns to the categorical fields in the release; concatenate after numeric features."
+    condition: "Apply the same dictionary and ordering at prediction. Each raw column is a feature section and can supply a common initial scale to its coordinates. The encoding alone does not assign calibrated probabilities to unseen values."
+    evidence: "Build the predictor, preprocessing and encode paragraphs, appendix D.8 and linked One-hot encoding release lines 96–130."
+    section: "build-the-predictor"
+  - id: featurewise-scale-init
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an ensemble perturb raw features consistently when each expands into several encoded coordinates?"
+    purpose: "Share an initial perturbation across the coordinates of a raw column within each member."
+    keywords: ["same initial draw per feature", "blockwise initialization", "diversity before mixing", "untied later"]
+    source_terms: ["first input scale", "feature section", "random sign", "standard normal"]
+    operation: "For full/mini sample a first-layer input scale for each raw feature and member, copy it across all encoded coordinates of that section, then let its entries train independently. Draw a random sign without numerical embeddings and a standard normal when embeddings are enabled."
+    condition: "This binds initial values only. Mini and full retain their own layer-sharing/bias conventions; each branch has its own trained head."
+    evidence: "Build the predictor initialize pseudocode, first-scale loop and pinned Initialization and branches. Fig. 2 compares wider architecture/initialization bundles; no isolated score reported for grouping the draw."
+    section: "build-the-predictor"
+  - id: numeric-transforms
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the tabular predictor stabilize differently distributed numeric fields without leaking validation data?"
+    purpose: "Fit a numeric transform on training rows and use it unchanged at evaluation."
+    keywords: ["training only preprocessing", "quantile to normal", "skewed columns", "standardization", "no transform"]
+    source_terms: ["quantile transform", "small fitting noise", "Appendix D.2"]
+    operation: "Usually fit quantile-to-normal with small noise on fitting data, then apply the stored map to unperturbed values. The runner makes transformed nonfinite entries finite and removes columns constant on training."
+    condition: "Some datasets use standardization or no transformation; preprocessing also applies before fitting embedding bins. A portable missing-value rule must yield finite values. The comparison does not isolate these choices."
+    evidence: "Build the predictor first paragraph, Appendix D.2, Data transforms and Binary columns and bin fitting links."
+    section: "build-the-predictor"
+  - id: separate-member-batches
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can members learn from different examples in the same update without pairing predictions to the wrong labels?"
+    purpose: "Independently permute training rows for each member and align every slot to its own label."
+    keywords: ["different examples per member", "independent permutations", "batch diversity", "row identity", "per member supervision"]
+    source_terms: ["separate batches", "position-major member-minor", "ID grid"]
+    operation: "Each epoch independently shuffle the full training rows for each member. Flatten row/member slots in a consistent order; gather each feature and its target with that ID. Average individual losses across bK slots, jointly clip/update, and use identical query rows across members at evaluation."
+    condition: "Different members at the same slot position may have different labels. Do not average these outputs during training. Preserve full-step normalization and member grouping under chunking; a March 2025 fix removed a faulty path."
+    evidence: "Train_one_epoch and flattening paragraph, archived model.py 574–605; March fix and authors' statement on archived runs."
+    section: "train-on-member-errors-predict-on-matched-rows"
+  - id: shared-member-batches
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can all branches see the same training row and reuse its feature encoding?"
+    purpose: "Broadcast one shuffled batch to every member while retaining separate errors."
+    keywords: ["shared examples", "same batch", "reuse input embedding", "shared minibatch", "ensemble training"]
+    source_terms: ["shared batches", "shared-batch full", "Figure 2"]
+    operation: "Repeat the same row permutation across members. Shared embeddings can be computed once per row with gradients connected; branch paths remain separate and each member's own loss is averaged before one update. At prediction average probabilities or regression values for that row."
+    condition: "Matching inputs does not switch the objective to loss of the mean. Each branch still requires hidden multiplication/activations. Fig. 2 shared-batch full scored +2.07% relative mean versus +2.15% for full with separate batches."
+    evidence: "Train_one_epoch shared branch and vectorization paragraph; What the evaluation establishes second bullet, Fig. 2."
+    section: "train-on-member-errors-predict-on-matched-rows"
+  - id: individual-loss
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should an average-prediction ensemble train each member to predict its own example correctly?"
+    purpose: "Minimize mean individual losses rather than applying the loss only after mixing predictions."
+    keywords: ["per-member loss", "target alignment", "supervise each branch", "average member errors", "separate training and inference"]
+    source_terms: ["member losses", "cross-entropy", "standardized squared error"]
+    operation: "Compute cross-entropy of each member's logits against the class of its actual row or squared error against that row's standardized target. Average over all bK slots, backpropagate shared contributions and private-head contributions, then update together."
+    condition: "Separate batches can contain different rows at a position. Even on shared rows the squared error of the mean can have zero gradient where private predictions still disagree. Validation uses same-row aggregate predictions."
+    evidence: "Train_one_epoch, worked 1/−1 shared-regression example, archived loss/optimizer and training/checkpointing links."
+    section: "train-on-member-errors-predict-on-matched-rows"
+  - id: prediction-mean
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should several predictive heads return one probability or regression estimate for the same case?"
+    purpose: "Combine predictions in the output space the caller consumes."
+    keywords: ["average predictions", "probability averaging", "combine ensemble outputs", "restore target scale", "same input", "reduce errors by averaging predictions", "combine model probabilities"]
+    source_terms: ["mean prediction", "softmax probabilities", "regression mean", "binary ROC"]
+    operation: "Pass the same ordered row through every requested member with dropout disabled. For classification softmax each member then average class probabilities (class-one probability for binary scoring). For regression reverse the training target standardization and average member values."
+    condition: "Do not average logits or align unrelated rows. List multiplicities count if a selection policy returns repeats. The report preserves request ID order including duplicates. A posterior interval or coverage guarantee does not follow from member spread."
+    evidence: "Predict pseudocode and 0.5/0.9 example in Train on member errors; archived prediction conversion lines 486–549. What one model predicts distinguishes training from serving."
+    section: "train-on-member-errors-predict-on-matched-rows"
+  - id: collective-selection
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should tuning and early stopping select the model that will actually be served by averaging members?"
+    purpose: "Choose each ensemble checkpoint and its hyperparameters by aggregate validation predictions."
+    keywords: ["ensemble early stopping", "collective checkpoint", "joint hyperparameter tuning", "validation objective", "model selection"]
+    source_terms: ["ensemble criterion", "validation patience 16", "packed baseline"]
+    operation: "After an epoch, run every member on identical validation rows, average probabilities or original-unit regressions and evaluate the task metric. Save the best ensemble checkpoint and stop after 16 nonimproving epochs; tune the model against the ensemble criterion."
+    condition: "Ordinary independent baseline tunes one MLP and stops members separately. Packed changes hyperparameter selection and stopping together; joint clipping can also couple its disjoint weights, so Fig. 2 cannot isolate the source of its gain."
+    evidence: "Fit pseudocode, archived training/checkpointing lines 574–666; construction table and evaluation second bullet on collective selection versus independent."
+    section: "train-on-member-errors-predict-on-matched-rows"
+  - id: optimizer-groups
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should an ensemble with shared matrices and numerical embeddings clip gradients and apply weight decay?"
+    purpose: "Scale all member losses in one step and apply the archived parameter-group rules."
+    keywords: ["joint clipping", "parameter groups", "decoupled weight decay", "constant learning rate", "embedding regularization"]
+    source_terms: ["AdamW", "global gradient clipping", "version B", "Table 7"]
+    operation: "From the mean per-slot losses clip the joint gradient norm to one and update with constant-rate AdamW. Exempt biases and version B's affine slope/intercept from decay; apply configured decay to interval coefficients, matrices and scales."
+    condition: "Joint clipping can couple otherwise disjoint packed members. Tune rates under the architecture and data rather than inheriting the published package defaults; dataset search ranges can differ from Table 7."
+    evidence: "Train_one_epoch and last training paragraph; Appendix D.2, Tables 6–7 and pinned parameter groups in deep.py 387–437."
+    section: "train-on-member-errors-predict-on-matched-rows"
+  - id: paper-unique-selection
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a trained ensemble select distinct members when it must compare the reduced prediction with the full ensemble?"
+    purpose: "Use the publication's greedy distinct-member criterion on labeled validation predictions."
+    keywords: ["prune ensemble", "select distinct heads", "lower inference cost", "subset selection", "compare full score", "choose how many ensemble members to serve", "reduce per-example ensemble cost"]
+    source_terms: ["Appendix D.6", "greedy ensemble pruning", "unique members"]
+    operation: "Score cached same-row predictions, start with the strongest individual and consider adding unused members to the aggregate. The appendix describes stopping only when no candidate improves its score and the current ensemble already beats the full one. Serve the selected distinct paths."
+    condition: "The report completes the case with no improvement while still below/equal to full by taking the best remaining and stopping at exhaustion. The code instead can repeat later heads. Figure 6 counts cannot identify the number of distinct paths in every run."
+    evidence: "Reduce inference work first two paragraphs, §5.2, Fig. 6 and Appendix D.6. Fig. 6 reports 8.8 selected entries of 32 and +2.02% relative mean vs +2.15% full; attribution to a unique-only implementation is unresolved."
+    section: "reduce-inference-work-after-training"
+  - id: released-list-selection
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the archived ensemble selector be reproduced when the same member may be chosen more than once?"
+    purpose: "Use the runner's strict-gain stopping and preserve repeated heads as integer prediction weights."
+    keywords: ["prune ensemble", "repeated members", "weighted prediction", "greedy selection", "lower inference work", "choose how many ensemble members to serve", "reduce per-example ensemble cost"]
+    source_terms: ["released scorer", "ordered list", "selection loop", "repeated head"]
+    operation: "Cache validation predictions from the best checkpoint, start with the individually best member, exclude only that starting index and test each append against the current aggregate. Stop at the first lack of strict gain or the size limit. Serve the list mean with repetitions."
+    condition: "Requires labeled validation and a defined finite score. Later choices can repeat; equal validation predictions stop at the first member. A count of list entries need not be a count of distinct heads."
+    evidence: "Selection loop lines 717–788 and saved indices 739–790, comparison with Appendix D.6 and three-way tie example. Physical compaction is a separate report proposal."
+    section: "reduce-inference-work-after-training"
+  - id: mothernets-warm-start
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a trained network give several independent networks a function-preserving starting point?"
+    purpose: "Transfer a trained common function before fitting each target separately."
+    keywords: ["branch pretrained network", "unchanged starting prediction", "function preserving ensemble", "independent continuation"]
+    source_terms: ["MotherNets", "hatched members", "Figure 2"]
+    operation: "Wasay et al.'s MotherNets first trains a common model, transfers its fitted function to target networks, then continues training each target independently."
+    condition: "The downstream branches have independent continued training. The TabM proposal instead keeps a common backbone trainable; MotherNets supplies no validation of that shared-backbone conversion."
+    evidence: "Transfer opening and MotherNets Fig. 2/§3 link. The completed report documents this predecessor at the function-transfer and subsequent-training level."
+    section: "transfer-and-an-adaptation-for-an-existing-mlp"
+  - id: embedded-mini
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an input-only ensemble share a trainable nonlinear representation of numerical columns?"
+    purpose: "Combine shared numerical embeddings with early private input scales and separate heads."
+    keywords: ["shared numerical embeddings", "input only ensemble", "piecewise numeric features", "share backbone weights", "average predictions"]
+    source_terms: ["TabM-mini with piecewise-linear embeddings", "embedded mini", "Figure 3"]
+    operation: "Fit per-column training quantile bins and a shared version-B piecewise-linear embedding. Give each mini member a normal initial scale draw per feature section, followed by the shared hidden matrices and biases and a private head. Train individual errors and average same-row probabilities or regression values."
+    condition: "Compared across 46 tabular datasets with validation tuning. The mean relative score reflects embeddings, their associated scale initialization and the mini architecture together. The parameter/compute budget differs from unembedded mini."
+    evidence: "Evaluation Fig. 2 +2.92% versus +1.96% for raw mini, Fig. 3 mean tier 1.7; Build the predictor, Inputs to encoding and initialize specify the inherited embedding and initialization."
+    section: "what-the-evaluation-establishes"
+  - id: standardized-numeric
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a tabular model scale numeric inputs without learning a quantile map?"
+    purpose: "Use training-set standardization as a documented preprocessing alternative."
+    keywords: ["standardize features", "normalize numeric columns", "mean and variance", "avoid quantile transform"]
+    source_terms: ["standardization", "Appendix D.2"]
+    operation: "For datasets using standardization, use training-fitted location and scale to standardize numeric columns, then apply the same stored transform to other rows and pass scalar or embedded features to the network."
+    condition: "The report states that some datasets used this alternative. It does not isolate a quality gain or identify every dataset's exact fit. Constant columns are removed in the pinned preprocessing path."
+    evidence: "Build the predictor opening paragraph, Appendix D.2 and linked data transforms. The regression target's separately stored scale serves a different purpose."
+    section: "build-the-predictor"
+  - id: identity-numeric
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When should a table model retain numeric values on their original scale before encoding?"
+    purpose: "Use the documented no-transform alternative for numeric features."
+    keywords: ["no normalization", "untransformed values", "identity preprocessing", "numeric features"]
+    source_terms: ["no transformation", "Appendix D.2"]
+    operation: "Leave numeric values on their original scale at preprocessing, then use the selected numeric encoding and fit the predictor. The release handles nonfinite values and removes training-constant columns."
+    condition: "Some datasets used this path. Raw scalar versus learned embedding and identity versus fitted preprocessing are different decisions. No controlled effect is supplied."
+    evidence: "Build the predictor opening paragraph distinguishes quantile-to-normal, standardization and no transformation, citing Appendix D.2 and data.py."
+    section: "build-the-predictor"
+  - id: validation-tier-rank
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can many tuned models be summarized across datasets while allowing near-equal seed scores to share a rank?"
+    purpose: "Use the published reference-model standard-deviation tier procedure."
+    keywords: ["compare many models", "across seed variation", "tier ranks", "benchmark ranking"]
+    source_terms: ["mean tier rank", "Appendix D.3", "Figure 3"]
+    operation: "Within a dataset order models by their mean scores. Keep lower-scoring models in the reference model's tier while the gap is within the reference's across-seed standard deviation; otherwise start the next tier. Summarize tiers across datasets."
+    condition: "A reference-specific descriptive rule on these benchmarks, not a pairwise significance test or a fixed advantage per dataset. The relative means in Fig. 2 use a different metric."
+    evidence: "First evaluation bullet, Fig. 3 and Appendix D.3: mean tier ranks 1.7 for embedded mini and 2.8 for full TabM."
+    section: "what-the-evaluation-establishes"
+  - id: embedded-single-mlp
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much does a richer numerical input encoding buy before adding ensemble branches?"
+    purpose: "Use a single predictor with the same learned encoding as a control."
+    keywords: ["matched numerical encoding", "single model baseline", "compare feature encodings"]
+    source_terms: ["MLP†", "piecewise-linear embeddings", "Figure 3"]
+    operation: "Fit piecewise-linear numerical embeddings and train a single multilayer perceptron on the encoded columns. Use one prediction head for all rows."
+    condition: "The encoder learned on fitting data must be used on held-out rows. A fair local comparison also matches search and stopping opportunities."
+    evidence: "TabM Figure 3 and Appendix D.10, MLP†. The report describes the embedded single-MLP comparator at the end of Build the predictor and the comparison under What the evaluation establishes."
+    section: "what-the-evaluation-establishes"
+  - id: inactive-unit-measurement
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Are hidden units ever activated on the observations used to compare differently sized ensembles?"
+    purpose: "Count the fraction of hidden units with no positive activations on a fixed set of rows."
+    keywords: ["dead units", "hidden activation coverage", "never active"]
+    source_terms: ["dead neurons", "2048 training rows"]
+    operation: "At the best validation checkpoint run the same 2,048 training rows and count units that never activate, using the member paths evaluated for that architecture. Compare counts across ensemble sizes."
+    condition: "More paths give each shared unit more opportunities to activate. This diagnostic cannot isolate the cause of an accuracy change."
+    evidence: "TabM §5.4 as described in the third evaluation bullet, 0.29 versus 0.14 average inactive fraction for one versus 32 paths."
+    section: "what-the-evaluation-establishes"
+report_notes:
+  - id: variance-and-activation
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Can the reported decrease in inactive hidden units explain improved validation scores?"
+    purpose: "Interpret changes in activation counts when one shared unit is evaluated along many paths."
+    keywords: ["activation diagnostic", "hidden feature use", "interpret dead units"]
+    source_terms: ["Figure 5", "dead ReLU", "population variance", "Figure 6"]
+    operation: "Compare the reported fractions while accounting for the extra opportunities each shared unit has to activate across different member paths. Separate this change in the observation procedure from a causal claim about prediction quality."
+    condition: "A falling ensemble loss does not establish uncorrelated errors or interval coverage. In §5.4 dead fractions on 2,048 rows were 0.29 at one member and 0.14 at 32; this does not isolate a cause for validation gains."
+    evidence: "Report interpretation of TabM §5.4 in the third evaluation bullet. The source measures activation and reports benchmark outcomes separately."
+    section: "what-the-evaluation-establishes"
+  - id: matched-comparisons
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Does sharing weights help after matching the compute available to alternatives?"
+    purpose: "Compare a shared-weight ensemble against a wider single network and a packed ensemble at comparable budgets."
+    keywords: ["compute-matched baseline", "wider single model", "test weight sharing", "equal validation budget"]
+    source_terms: ["packed", "independent", "matched clipping", "wider MLP"]
+    operation: "On the target data compare the shared model with a matched-width multilayer perceptron, a wider compute-matched single model and disjoint packed members. Match validation opportunity and record actual work."
+    condition: "Packed and independent arms changed multiple decisions. Separately tuned trajectories also affect naive/full differences; Figure 2 alone cannot allocate all gains to selection or weight sharing."
+    evidence: "Report proposal in the third evaluation bullet, informed by Figure 7. The published cost and accuracy comparisons do not isolate the benefit of sharing."
+    section: "what-the-evaluation-establishes"
+  - id: portable-training-fallback
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a tabular training caller return usable outputs after a constant target or invalid update?"
+    purpose: "Declare recovery behavior and a finite constant predictor for degenerate training labels."
+    keywords: ["constant regression target", "invalid validation", "recover best checkpoint", "ordered row ids"]
+    source_terms: ["fit_and_use", "portable nonfinite guards", "constant-target fallback"]
+    operation: "For a constant finite training target return that constant for each requested row. Reject nonfinite training/validation states and use a previous valid best snapshot when available. Preserve schema, class/target metadata and row order."
+    condition: "The runner directly divides by target deviation and scores invalid predictions at the worst value before stopping. These fallback and pre-update checks belong to the report; no empirical result is claimed."
+    evidence: "Fit_and_use and paragraph contrasting portable checks with the archived model.py 551–567."
+    section: "train-on-member-errors-predict-on-matched-rows"
+  - id: physical-pruning
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can a reduced ensemble run only its unique selected paths while preserving an ordered-list prediction?"
+    purpose: "Compact matched adapter/head rows and use multiplicity weights in the final mean."
+    keywords: ["physical pruning", "duplicate head weights", "compact ensemble", "inference latency", "preserve predictions"]
+    source_terms: ["selected indices", "multiplicity", "integer weight"]
+    operation: "Keep the shared backbone and one copy of every distinct selected head and its corresponding adapters. Compute each selected path once and weight its output by its frequency divided by total list length. Compare against evaluating the original list."
+    condition: "Works for the released list mean on identical deterministic prediction rows. Training, selection and full validation predictions have already been paid for. Real serving savings depend on future query volume; physical speed was not measured."
+    evidence: "Three-head tie example and closing paragraph of Reduce inference work after training, alongside the released scorer. Compaction is the report's deduction."
+    section: "reduce-inference-work-after-training"
+  - id: distinct-strict-gain
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can pruning forbid repeats and also stop at the first local maximum?"
+    purpose: "Combine distinct candidates with strict-gain stopping as a third selector."
+    keywords: ["unique member selection", "first local maximum", "stop on tie", "no duplicate heads"]
+    source_terms: ["unique strict-gain selector", "Appendix D.6"]
+    operation: "Starting from the best validation member, consider only unused heads and add one only when its inclusion improves the current same-row aggregate validation score; otherwise stop."
+    condition: "Neither the appendix's two-condition stop nor the pinned runner's repeatable list implements this combination. No reported quality, size or cost for it."
+    evidence: "Closing Reduce inference work paragraph calls this a third policy; compare the two published/released policies above it."
+    section: "reduce-inference-work-after-training"
+  - id: function-preserving-mini
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can an ensemble grow from a fitted network without changing its predictions at the instant of conversion?"
+    purpose: "Create trainable branches that initially reproduce the old prediction and then specialize."
+    keywords: ["preserve starting predictions", "branch a fitted model", "reuse weights", "function preserving initialization", "new heads", "shared backbone"]
+    source_terms: ["branch_and_fit", "TabM-mini conversion", "fresh AdamW"]
+    operation: "Reuse a compatible host's fitted schema, target scale and hidden parameters; initialize each first input scale to ones and private output heads to independent copies of the host head. Verify each pre-update output, reset optimizer moments, retain the initial ensemble checkpoint, and continue on separate row orders."
+    condition: "Needs matching schema, output ordering, block operations and deterministic plain unnormalized backbone. Shared weights remain trainable, coupling future members. Equal initial probabilities or regressions do not guarantee an improved final mean."
+    evidence: "Transfer and an adaptation, proposal, branch_and_fit and post-conversion analysis. MotherNets is an independent-training precedent. No TabM warm-start result was measured."
+    section: "transfer-and-an-adaptation-for-an-existing-mlp"
+  - id: branch-first-gradient
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "When can initially identical prediction paths diverge on their first optimizer step?"
+    purpose: "Determine which shared and private parameters receive different training signals."
+    keywords: ["symmetry breaking", "first update", "identical branches", "shared gradient cancellation"]
+    source_terms: ["two-member step", "private head gradients", "separate permutations"]
+    operation: "For cloned equal paths evaluate matched versus different row assignments and masks. Different labels/rows may give opposite private head and scale gradients while the two contributions to the shared matrix cancel; weight decay may still move it."
+    condition: "Different order enables, but does not ensure, divergence. Always identical data and dropout masks under deterministic equal updates preserve tying. The example assumes fresh moments and specific scalar inputs."
+    evidence: "Transfer post-pseudocode paragraph, two standardized targets zero and two with predictions one; analytic example only."
+    section: "transfer-and-an-adaptation-for-an-existing-mlp"
+  - id: matched-continuation
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a fitted-network ensemble conversion be tested against simply continuing the original model?"
+    purpose: "Compare initial equality, learning dynamics, serving cost and held-out quality at the same resource allowance."
+    keywords: ["continued pretrained control", "unchanged learning rate", "matched retuning", "tied branches", "latency"]
+    source_terms: ["continued host", "scratch mini", "tied-branch control"]
+    operation: "Resume host and converted model with fresh moments, same stable constant rate, clipping, decay and validation cadence. Then allow equal tuning, compare scratch mini and tied branches, and measure held-out error, disagreement, time, memory and inference latency."
+    condition: "If retention of the previous function matters, check logits at epoch zero. Separate permutations may need sufficient training to create diversity. No claim of superiority without target-specific validation."
+    evidence: "Transfer closing paragraph describes the proposed control sequence and rejection criteria."
+    section: "transfer-and-an-adaptation-for-an-existing-mlp"
+  - id: schema-and-target-reuse
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "What has to match when reusing a tabular architecture or checkpoint on a new supervised task?"
+    purpose: "Distinguish a reusable architecture from compatible learned encodings and outputs."
+    keywords: ["fixed-schema transfer", "ordered features", "temporal split", "calibrated interval", "row independence"]
+    source_terms: ["TabM architecture reuse", "target scale", "class order"]
+    operation: "Reuse the architecture for labeled fixed numerical and categorical columns with a suitable regression or probability head. Fit encoder on training rows and choose a deployment-matched held-out period where needed. Reuse a checkpoint only if schema, encodings and output semantics match."
+    condition: "Cross-row attention and calibrated prediction intervals need additional machinery. The ensemble treats each query row separately and member spread alone cannot establish coverage."
+    evidence: "Transfer and an adaptation, Architecture reuse paragraph and Appendix A.4; transaction/measurement examples are the report's transfer analysis."
+    section: "transfer-and-an-adaptation-for-an-existing-mlp"
+  - id: same-row-loss-gap
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can I quantify disagreement among regression predictions for the same example?"
+    purpose: "Use the gap between average member squared error and the squared error of the ensemble mean."
+    keywords: ["prediction disagreement", "member variance", "ensemble loss gap", "averaging errors across ensemble members", "diversity of predictions on the same sample"]
+    source_terms: ["mean individual loss", "loss of the averaged prediction"]
+    operation: "Evaluate all members on each identical row. Subtract squared error of their arithmetic mean from their mean squared error on its target. The difference equals population variance of their predictions on that row."
+    condition: "Requires matching rows and equal weights. The identity concerns squared loss, and it does not calibrate predictive intervals."
+    evidence: "Report analysis of the Figure 5 loss comparison, third evaluation bullet and the scalar example under Train on member errors."
+    section: "what-the-evaluation-establishes"
+  - id: matched-ensemble-clocks
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Does choosing checkpoints collectively help independently parameterized members?"
+    purpose: "Test ensemble checkpoint selection separately from changing the ensemble architecture."
+    keywords: ["ensemble stopping", "matched selection budget", "individual vs collective checkpoint"]
+    source_terms: ["packed versus independent", "collective hyperparameter selection"]
+    operation: "Keep the disjoint candidate runs, fitted weights and configurations available. Compare individual checkpoint selection to selecting the ensemble checkpoint jointly. Then give competing methods equal ensemble-aware tuning budgets."
+    condition: "The published packed comparison changed stopping and tuning together. Joint clipping can also couple the supposedly independent arms."
+    evidence: "Report proposal in the second evaluation bullet, informed by TabM §§3.3–3.5."
+    section: "what-the-evaluation-establishes"

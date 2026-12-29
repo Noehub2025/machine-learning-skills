@@ -1,0 +1,963 @@
+report: ../pissa-2024-principal-singular-adaptation.md
+choices:
+- id: principal-factor-residual-split
+  pass: full-report
+  problem: Can a low-rank adapter start in the strongest pretrained directions without changing the initial linear map?
+  purpose: Put leading singular components into the trainable branch and subtract their product from the frozen weight.
+  keywords:
+  - spectral initialization
+  - exact starting function
+  - principal factors
+  source_terms:
+  - PiSSA
+  - singular value decomposition
+  - Equations 2–5
+  operation: Split leading singular roots across up and down factors with the configured multiplier, subtract the scaled
+    product from the pretrained matrix, freeze the remainder and train both factors.
+  condition: Requires original floating weights, aligned orientation, positive scale and zero branch dropout for exact per-example
+    training initialization. Zero singular slots can have zero gradients.
+  origin: paper-or-release
+  evidence: Equations 2–5 and the release give the split and explain how its first gradients differ from random/zero initialization.
+  section: what-changes-in-a-linear-layer
+- id: exact-singular-solver
+  pass: full-report
+  problem: Can spectral initialization select the true leading rank component of each target matrix?
+  purpose: Use an economy decomposition of the original floating weight.
+  keywords:
+  - exact SVD
+  - minimum reconstruction error
+  - spectral initialization
+  source_terms:
+  - PiSSA exact
+  - economy SVD
+  - Table 6
+  operation: Compute singular triplets in descending order, keep the requested leading set, form the balanced factors, and
+    subtract that exact product.
+  condition: Exact leading triplets minimize residual Frobenius energy. The setup requires dense factorization time and
+    memory; tied values may give differing bases.
+  origin: paper-or-release
+  evidence: Equation 2, split procedure and Appendix B Table 6 specify the exact solver and its resource comparison.
+  section: build-the-trainable-and-frozen-parts
+- id: randomized-singular-solver
+  pass: full-report
+  problem: Can a spectral start avoid a full matrix factorization while preserving its initial prediction map?
+  purpose: Estimate leading components with a smaller randomized subspace.
+  keywords:
+  - fast spectral initialization
+  - randomized SVD
+  - subspace iterations
+  source_terms:
+  - pissa_niter
+  - low-rank range finder
+  - Table 6
+  operation: Use a seeded Gaussian range, alternate orthogonalization through the matrix and its transpose, factor the projected
+    small matrix, and subtract the resulting scaled product from the frozen weight.
+  condition: Approximate factors can leave principal energy in the residual but reconstruct the same unquantized initial
+    sum. At rank 128 the paper compares four and sixteen iterations with exact initialization.
+  origin: paper-or-release
+  evidence: Appendix B, Table 6 and the pinned PEFT initialization support the solver and setup tradeoff.
+  section: build-the-trainable-and-frozen-parts
+- id: gaussian-lora-control
+  pass: full-report
+  problem: Can an adaptation baseline preserve original logits using random input directions?
+  purpose: Start Gaussian down factors with a zero up projection.
+  keywords:
+  - random and zero start
+  - Gaussian LoRA
+  - identity initialization
+  source_terms:
+  - LoRA Gaussian
+  - Table 2
+  - PEFT gaussian
+  operation: Use a random Gaussian down factor, set the matching up projection to zero, and keep the original frozen matrix
+    instead of a spectral residual.
+  condition: The pinned library uses standard deviation inverse rank. First-step down data gradients vanish while up gradients
+    can be nonzero.
+  origin: paper-or-release
+  evidence: Table 2 distinguishes the Gaussian baseline and the PEFT section identifies its initialization.
+  section: build-the-trainable-and-frozen-parts
+- id: kaiming-lora-control
+  pass: full-report
+  problem: Can a low-rank comparator initialize according to input fan-in rather than adapter rank?
+  purpose: Use a Kaiming-uniform down projection and a zero up projection.
+  keywords:
+  - Kaiming LoRA
+  - fan-in initialization
+  - zero starting update
+  source_terms:
+  - PEFT default
+  - Table 2
+  - Kaiming uniform
+  operation: Initialize the down projection uniformly within plus or minus inverse square root of input width, set the up
+    projection to zero and leave the original matrix fixed.
+  condition: Preserves the starting linear map, with gradients to the zero-output projection when the signal is nonzero.
+    The two random controls are separately tabulated.
+  origin: paper-or-release
+  evidence: Table 2 and the pinned reset_lora_parameters distinguish Kaiming from Gaussian initialization.
+  section: build-the-trainable-and-frozen-parts
+- id: direct-quantization-qlora-control
+  pass: full-report
+  problem: Can low-bit adaptation quantize the original matrix and start with a zero correction?
+  purpose: Keep a fixed low-bit base with a separately trained low-rank update.
+  keywords:
+  - quantize original weights
+  - zero adapter
+  - low-bit baseline
+  source_terms:
+  - QLoRA
+  - NormalFloat 4-bit
+  - Figure 1
+  operation: Quantize the complete pretrained weight with the chosen codec, attach random down and zero up factors, and
+    train the branch using higher precision.
+  condition: Match the codec and policy for untargeted modules when comparing to quantized residual methods. The initial
+    output already includes quantization error.
+  origin: other-publication
+  evidence: QLoRA §3 supplies the codec and baseline; PiSSA Figure 1 distinguishes the whole original matrix from the residual.
+  section: which-quantity-is-quantized
+- id: quantize-after-principal-split
+  pass: full-report
+  problem: Can low-bit adaptation protect a leading weight component in higher precision?
+  purpose: Remove the strongest component before quantizing the remaining matrix.
+  keywords:
+  - quantize residual
+  - high precision branch
+  - reduce initial error
+  source_terms:
+  - QPiSSA
+  - one split
+  - Table 8
+  operation: Build a low-rank split from original floating weights, keep its trainable factors at high precision, and quantize
+    the residual with the fixed codec.
+  condition: Residual Frobenius energy is lower, but block ranges determine quantization errors and no uniform prediction
+    gain follows. Requires original floating weights.
+  origin: paper-or-release
+  evidence: Equations 6–8, Figure 1 and Table 8 describe one-pass QPiSSA and measured initial errors.
+  section: which-quantity-is-quantized
+- id: alternating-quantization-refinement
+  pass: full-report
+  problem: Can repeated offline decomposition and quantization reduce reconstruction error beyond a single split?
+  purpose: Refit the branch to the difference from the current decoded residual.
+  keywords:
+  - alternating quantization
+  - iterative low-rank correction
+  - offline refinement
+  source_terms:
+  - QPiSSA
+  - five passes
+  - Appendix E
+  - Table 8
+  operation: Start the first factorization from the original weight; at each round quantize original minus the new factor
+    product and use original minus decoded residual as the next factor target.
+  condition: Use factors and frozen codes from the same round. These are neither subspace iterations nor task gradient updates.
+    Public re-encoding and compression settings can change codes.
+  origin: paper-or-release
+  evidence: Appendix E, venue supplement and public initializer resolve the printed loop; Table 8 compares one and five
+    rounds.
+  section: which-quantity-is-quantized
+- id: quantization-first-error-fit
+  pass: full-report
+  problem: Can a low-rank branch directly recover directions lost when an original matrix is quantized?
+  purpose: Quantize first and initialize the trainable branch from its error.
+  keywords:
+  - fit quantization error
+  - alternating residual
+  - initial correction
+  source_terms:
+  - LoftQ
+  - Section 3.2
+  - Table 8
+  operation: Begin with zero branch, quantize the original matrix, fit a rank-limited correction to original minus decoded
+    weight, and optionally alternate using the updated branch.
+  condition: The first fit is the quantization error rather than the original matrix. Match codec, rank and pass count across
+    comparisons.
+  origin: other-publication
+  evidence: LoftQ §3.2 and the PiSSA comparison describe the quantization-first order and five-pass control.
+  section: which-quantity-is-quantized
+- id: supervised-gradient-factor-start
+  pass: full-report
+  problem: Can adapter directions reflect the new task's actual supervision at initialization?
+  purpose: Initialize the subspace from a supervised weight gradient.
+  keywords:
+  - task-informed initialization
+  - gradient-based low rank
+  - calibration examples
+  source_terms:
+  - LoRA-GA
+  - Algorithm 1
+  - supervised layer gradient
+  operation: Compute a task weight gradient from supervised samples and use it to select the initial low-rank directions.
+  condition: Requires task inputs and supervision during initialization. Principal weight decomposition instead uses the
+    pretrained matrix alone.
+  origin: other-publication
+  evidence: The report cites LoRA-GA Algorithm 1 and distinguishes the information needed by each start.
+  section: what-changes-in-a-linear-layer
+- id: middle-singular-component-control
+  pass: full-report
+  problem: Do the most prominent pretrained weight directions help more than components from the middle of the spectrum?
+  purpose: Initialize the trainable branch with a middle band and subtract the same product from the base.
+  keywords:
+  - middle spectrum
+  - spectral component ablation
+  - weight initialization
+  source_terms:
+  - Figure 8
+  - middle singular components
+  operation: Select an equally sized middle band of the pretrained matrix's ordered triplets, factor their product as the
+    starting branch and retain its complementary residual.
+  condition: Changes both directions and singular scales. Figure 8 reports three math-tuned models, so it does not isolate
+    task-relevant direction alone.
+  origin: paper-or-release
+  evidence: Figure 8 compares leading, middle and trailing bands under the paper recipe.
+  section: reading-the-figures-against-their-claims
+- id: trailing-singular-component-control
+  pass: full-report
+  problem: Can a task adapt weaker pretrained directions while retaining the strongest directions in the frozen matrix?
+  purpose: Initialize from trailing singular components and compare to leading components.
+  keywords:
+  - trailing spectrum
+  - minor-component start
+  - frozen principal directions
+  source_terms:
+  - Figure 8
+  - trailing singular components
+  - PiSSA ablation
+  operation: Select a trailing band of singular triplets, initialize its trainable product and subtract it from the frozen
+    base.
+  condition: This changes both orientation and component scales. The later recipe reversal means the reported ordering is
+    conditional.
+  origin: paper-or-release
+  evidence: Figure 8 gives the three-band comparison and the next section documents the recipe dependence.
+  section: reading-the-figures-against-their-claims
+- id: minor-component-retention-control
+  pass: full-report
+  problem: How do minor, principal and ordinary low-rank adapters compare under the PiSSA training recipe?
+  purpose: Index the PiSSA-recipe half of the MiLoRA matched exposure comparison.
+  keywords:
+  - PiSSA recipe
+  - principal versus minor components
+  - matched rank and exposure
+  source_terms:
+  - MiLoRA Table 9
+  - PiSSA hyperparameter setup
+  - MetaMathQA-100K
+  operation: Compare minor-component, principal-component and ordinary low-rank variants for one epoch on MetaMathQA-100K
+    at rank 128 on LLaMA 2-7B. Use the Appendix A.3 PiSSA recipe with batch 128, AdamW at 0.00002, cosine schedule, 3% warmup,
+    zero adapter dropout and seven target projections.
+  condition: Mean GSM8K/MATH exact-match values in Table 9 are 22.6 minor, 29.4 principal and 23.6 ordinary. These outcomes
+    apply to this recipe. Table 8 teacher cross-entropy is separately indexed.
+  origin: other-publication
+  evidence: MiLoRA Section 5.5, Table 9 and Appendix A.3 Table 12 define the PiSSA-recipe comparison in Why the recipe changes
+    the decision.
+  section: why-the-recipe-changes-the-decision
+- id: quantization-nuclear-error-diagnostic
+  pass: full-report
+  problem: How can initial low-bit fidelity be measured independently from fine-tuning outcomes?
+  purpose: Compare the nuclear norm of the actual initialized weight error with direct quantization.
+  keywords:
+  - initial quantization error
+  - nuclear norm
+  - projection-specific reduction
+  source_terms:
+  - Equations 6–8
+  - Table 8
+  - projection types
+  operation: Subtract the decoded residual plus initialized scaled branch from the float original, sum singular values of
+    the error, and compare with the same calculation for direct quantization.
+  condition: A zero direct error makes percentage reduction undefined. The historical within-type weighting script is unavailable
+    and output accuracy is a different metric.
+  origin: paper-or-release
+  evidence: Equations 6–8, Appendix H and the aggregator discussion qualify the measurement.
+  section: which-quantity-is-quantized
+- id: all-projection-generation-targets
+  pass: full-report
+  problem: Can spectral tuning adapt both a decoder's attention and feed-forward operations?
+  purpose: Split and train factors at seven distinct projections per block.
+  keywords:
+  - all-linear adaptation
+  - decoder-only layers
+  - gradient through frozen weights
+  source_terms:
+  - LLaMA math launch
+  - query key value output gate up down
+  operation: Replace each targeted projection with the frozen residual and trainable branch, retaining the original bias,
+    causal attention and other host operations.
+  condition: The public recipe uses separate untied projections. Fused or routed expert models require identifying actual
+    storage and executed paths.
+  origin: paper-or-release
+  evidence: Author examples and §5 give the generation targets and launch; the report's native forward calls the actual
+    target paths.
+  section: from-a-supervised-batch-to-a-saved-model
+- id: response-only-math-fit
+  pass: full-report
+  problem: Can instruction tuning learn the response while treating the request as context?
+  purpose: Mask the prompt out of the next-token loss and fit only response targets.
+  keywords:
+  - answer-only supervision
+  - ignore prompt tokens
+  - next-token math tuning
+  source_terms:
+  - Alpaca-style header
+  - response marker
+  - MetaMathQA
+  operation: Serialize each instruction with a fixed header and response marker, pass both prompt and answer to the causal
+    model, and exclude prompt and padded targets from loss.
+  condition: The released path infers prompt length from separately tokenized prefix and can change boundary masking. The
+    portable alternative separately encodes segments and tracks true lengths.
+  origin: paper-or-release
+  evidence: The linked train script and venue examples establish the release behavior; the report distinguishes its portable
+    reconstruction.
+  section: from-a-supervised-batch-to-a-saved-model
+- id: greedy-marker-math-evaluation
+  pass: full-report
+  problem: How can generated arithmetic answers be scored consistently across adaptation methods?
+  purpose: Use a fixed greedy decoder and a benchmark-specific marker parser.
+  keywords:
+  - strict numeric answer parsing
+  - greedy evaluation
+  - fixed prompt bytes
+  source_terms:
+  - GSM8K
+  - The answer is
+  - released generation
+  operation: Generate greedily from the stored evaluation instruction, parse the first numeric match after the last answer
+    marker and compare the rounded result with the reference.
+  condition: Pin model and tokenizer, parser, end token and context policy. The release's rounding and literal zero-denominator
+    behavior belong to this evaluator.
+  origin: paper-or-release
+  evidence: The linked generation and scoring scripts specify defaults and the report distinguishes training wrappers from
+    stored evaluation prompts.
+  section: read-predictions-and-choose-an-endpoint
+- id: native-residual-serving
+  pass: full-report
+  problem: Can a spectral adapter serve without converting its frozen residual back to the original checkpoint?
+  purpose: Store the task factors alongside its exact residual or packed state.
+  keywords:
+  - native PiSSA serving
+  - frozen residual
+  - quantized factors
+  source_terms:
+  - native split
+  - weights-only loading
+  - residual digest
+  operation: Load the frozen residual or actual quantization codes with the trained factors and use their sum for each targeted
+    linear operation.
+  condition: A disabled branch exposes the residual rather than the pretrained map. Quantized checkpoints must carry the
+    codec and other actual low-bit weights.
+  origin: paper-or-release
+  evidence: Appendix C and the native export path give the format and serving dependence.
+  section: export-switch-tasks-and-verify-the-original-base
+- id: merged-dense-serving
+  pass: full-report
+  problem: Can a spectral adaptation be deployed without an extra prediction branch?
+  purpose: Materialize the final effective dense weights in a separate task checkpoint.
+  keywords:
+  - merge residual and factors
+  - ordinary dense serving
+  - no branch
+  source_terms:
+  - PiSSA merge
+  - R plus scaled product
+  - dense export
+  operation: Add the trained scaled factor product to the frozen residual and store the resulting weight in its original
+    layout while removing the adapter branch.
+  condition: Quantized deployments must materialize the actual runtime residual and any other quantized layers. Rounding
+    or changed kernels require parity checks.
+  origin: paper-or-release
+  evidence: Appendix C and the dense export procedure show the operation and quantized boundary.
+  section: export-switch-tasks-and-verify-the-original-base
+- id: signed-rank-double-export
+  pass: full-report
+  problem: Can an unquantized spectral adapter share the unchanged pretrained base after training?
+  purpose: Represent the change as a signed difference of trained and initial factor products.
+  keywords:
+  - unmodified base
+  - adapter export to original base
+  - original shared base
+  - convert PiSSA to LoRA
+  - rank doubling
+  source_terms:
+  - Appendix C
+  - concatenated signed factors
+  - alpha twice
+  operation: Concatenate trained and sign-negated initial up factors and stack their corresponding down factors; preserve
+    the true scale when the rank doubles and attach to the pristine base.
+  condition: Requires the saved initial factors and reconstruction of the original float base; unchanged untargeted state
+    and bias. Multiplying factor differences would add wrong cross terms.
+  origin: paper-or-release
+  evidence: Appendix C and pinned PEFT export define the signed construction and conversion restrictions.
+  section: export-switch-tasks-and-verify-the-original-base
+- id: magnitude-direction-variant
+  pass: full-report
+  problem: Can magnitude learning complement spectral initialization?
+  purpose: Combine the principal split with independent weight-magnitude treatment.
+  keywords:
+  - magnitude and direction
+  - spectral adapter variant
+  - decomposed weights
+  source_terms:
+  - PiSSA with DoRA
+  - Appendix A
+  - Table 5
+  operation: Use the principal initialization together with DoRA-style magnitude handling and evaluate the joint adaptation
+    recipe.
+  condition: The measured gain is for LLaMA 3-8B GSM8K. The row evaluates the combination, not the independent contribution
+    of initialization or magnitude.
+  origin: paper-or-release
+  evidence: Appendix A and Table 5 document the combined result.
+  section: what-the-experiments-establish
+- id: singular-value-orthogonality-variant
+  pass: full-report
+  problem: Can spectral tuning preserve an explicit singular-value parameter and encourage orthogonal factors during fitting?
+  purpose: Run the tested fixed-rank combination of separate amplitudes and orthogonality loss.
+  keywords:
+  - explicit singular values
+  - orthogonality penalty
+  - structured adapter
+  source_terms:
+  - AdaLoRA-inspired PiSSA
+  - Appendix A
+  - Table 5
+  operation: Train a separate singular-value vector with the factored branch and add an orthogonality regularizer to the
+    objective.
+  condition: The reported variant omits dynamic rank pruning. Table 5 gives 78.59% mean GSM8K accuracy for this combined
+    PiSSA recipe on LLaMA-3-8B. The two component entries describe operations without attributing this score to either.
+  origin: paper-or-release
+  evidence: Appendix A and Table 5 identify the extra objective and variant result.
+  section: what-the-experiments-establish
+- id: rank-sweep-by-target-task
+  pass: full-report
+  problem: How wide should the spectral branch be when training loss and held-out quality can disagree?
+  purpose: Sweep ranks and measure held-out accuracy and resource cost separately.
+  keywords:
+  - choose spectral rank
+  - rank ablation
+  - held-out selection
+  source_terms:
+  - Figure 7
+  - ranks 1 to 128
+  - MetaMathQA-100K
+  operation: Vary rank in powers of two up to 128 under the one-epoch math recipe and compare training loss, downstream
+    scores and initialization outcomes separately.
+  condition: Gemma may lose held-out performance at larger ranks despite lower training loss. Precision and host size also
+    matter in the broader comparison.
+  origin: paper-or-release
+  evidence: Figure 7 and Figures 15–17 document model-specific rank effects.
+  section: what-the-experiments-establish
+- id: native-sequence-head-transfer
+  pass: full-report
+  problem: Can principal adaptation transfer to classification or regression with no autoregressive answer decoder?
+  purpose: Use the native encoder task head and supervised sequence-level labels.
+  keywords:
+  - encoder transfer
+  - sentence classification
+  - regression readout
+  source_terms:
+  - DeBERTa-v3
+  - GLUE
+  - Appendix L
+  - query key value
+  operation: Train spectral factors at the stated attention projections with the native downstream classification or regression
+    path and score with task-specific metrics.
+  condition: Published count does not reconcile with the named factor-only path; exact historical head and training mask
+    are unknown. Do not carry generation hyperparameters into this recipe.
+  origin: paper-or-release
+  evidence: Table 3 and Appendix L identify the encoder tasks, head needs, width and count discrepancy.
+  section: what-the-experiments-establish
+- id: ordinary-adapter-compression-precedent
+  pass: full-report
+  problem: Can ordinary low-rank adapters be compressed for a service with many tasks?
+  purpose: Factor and truncate existing task updates before deployment.
+  keywords:
+  - adapter compression
+  - multi-adapter serving
+  - truncate weights
+  source_terms:
+  - Independent adapter compression
+  - Section 2.1
+  operation: Use singular decomposition to compress trained low-rank task updates for multi-adapter serving.
+  condition: This precedent starts with ordinary adapters. The report's rank-cap proposal instead compresses the signed
+    change from the spectral initializer and validates the reopened artifact.
+  origin: other-publication
+  evidence: The related compression paper §2.1 is credited separately from the proposed PiSSA application.
+  section: deployment-adaptation-under-a-rank-cap
+- id: four-iteration-randomized-initialization
+  pass: full-report
+  problem: Can approximate principal initialization reduce setup time enough for a fixed downstream budget?
+  purpose: Use the benchmark's cheaper four-iteration range-finder option.
+  keywords:
+  - four power iterations
+  - initialization latency
+  - fast spectral start
+  source_terms:
+  - Appendix B Table 6
+  - niter 4
+  - rank 128
+  operation: Estimate the rank-128 initialization with four randomized subspace iterations and subtract that computed product
+    from the frozen weight.
+  condition: The cited setting took 11.41 seconds and ended at training loss 0.2271. Those results do not validate held-out
+    quality or a timing on another device.
+  origin: paper-or-release
+  evidence: Table 6 compares four and sixteen subspace iterations with exact decomposition.
+  section: practical-boundaries-and-remaining-evidence
+- id: sixteen-iteration-randomized-initialization
+  pass: full-report
+  problem: Can a more refined approximate singular start recover training loss closer to exact decomposition at lower cost?
+  purpose: Use more randomized subspace iterations before constructing the residual.
+  keywords:
+  - sixteen power iterations
+  - approximation quality
+  - setup tradeoff
+  source_terms:
+  - Appendix B Table 6
+  - niter 16
+  - rank 128
+  operation: Estimate the rank-128 initialization with sixteen subspace iterations before subtracting the resulting factor
+    product.
+  condition: The cited setting took 22.67 seconds with terminal training loss 0.2266, versus 435.84 seconds and 0.2264 for
+    the exact start.
+  origin: paper-or-release
+  evidence: Table 6 reports the higher-iteration approximate alternative.
+  section: practical-boundaries-and-remaining-evidence
+- id: bfloat16-full-tuning-control
+  pass: full-report
+  problem: What performance does a full model achieve when adapted using the main reduced-precision recipe?
+  purpose: Train all weights at bfloat16 and compare precision-specific results.
+  keywords:
+  - reduced precision
+  - full fine-tuning
+  - match dtype
+  source_terms:
+  - Appendix D Table 7
+  - bfloat16
+  - GSM8K
+  operation: Train the complete language model with the paper's bfloat16 full-tuning route and evaluate GSM8K.
+  condition: The reported bfloat16 scores are 63.15 for LLaMA 2-7B and 73.09 for Mistral-7B. This was the main paper's full-tuning
+    precision.
+  origin: paper-or-release
+  evidence: Appendix D Table 7 and §5 give the values and method-specific dtype.
+  section: what-the-experiments-establish
+- id: float32-full-tuning-control
+  pass: full-report
+  problem: Can full-parameter tuning at floating-point precision change comparisons with float adapter recipes?
+  purpose: Train all weights using the matched 32-bit dtype control.
+  keywords:
+  - float32 full model
+  - precision ablation
+  - matched precision
+  source_terms:
+  - Appendix D Table 7
+  - float32
+  - GSM8K
+  operation: Train the complete language model at float32 and evaluate the same reported math task.
+  condition: The reported float32 scores are 68.31 for LLaMA 2-7B and 65.88 for Mistral-7B. The direction of the precision
+    effect differs between hosts.
+  origin: paper-or-release
+  evidence: Appendix D Table 7 gives the full float32 comparator separately.
+  section: what-the-experiments-establish
+- id: one-pass-low-bit-initialization
+  pass: full-report
+  problem: Can one principal split offer a useful low-bit starting point when offline construction time is tight?
+  purpose: Quantize one residual rather than iterating quantization and factorization.
+  keywords:
+  - one-pass QPiSSA
+  - initial quantization error
+  - low setup cost
+  source_terms:
+  - Table 8
+  - rank 128
+  - LLaMA 2-7B
+  operation: Compute principal factors from the original matrix and quantize the resulting residual once.
+  condition: The reported average reduction is 10.7% relative to directly quantizing the original under this setting. It
+    is an initial matrix diagnostic.
+  origin: paper-or-release
+  evidence: Table 8 and the scope section distinguish one pass from the five-pass result.
+  section: which-quantity-is-quantized
+- id: five-pass-low-bit-initialization
+  pass: full-report
+  problem: Can additional offline quantization refinement improve the initial weight approximation?
+  purpose: Run five coupled residual quantization and low-rank fitting passes.
+  keywords:
+  - five-pass QPiSSA
+  - iterative initialization
+  - weight fidelity
+  source_terms:
+  - Table 8
+  - rank 128
+  - 19.4 percent
+  operation: Start from the original weight and repeat the fit and residual encoding order for five rounds, retaining the
+    final matched factors and codes.
+  condition: Reported average error reduction is 19.4% for LLaMA 2-7B versus 14.6% for the five-pass LoftQ control. Task
+    improvement needs separate evidence.
+  origin: paper-or-release
+  evidence: Table 8 and Appendix E report the iterative choice and comparison.
+  section: which-quantity-is-quantized
+- id: nf4-weight-error-control
+  pass: full-report
+  problem: How closely does NormalFloat 4-bit encoding reconstruct the initialized weight matrix?
+  purpose: Measure the initial NormalFloat 4-bit weight error independently.
+  keywords:
+  - NormalFloat 4-bit
+  - weight reconstruction
+  - nuclear error
+  source_terms:
+  - Table 9
+  - NF4
+  - nuclear norm
+  operation: Apply the reported NormalFloat 4-bit weight encoding. Evaluate the difference between the original floating
+    matrix and the initialized quantized representation using the sum of the error matrix’s singular values.
+  condition: Use the declared codec and layout. The matrix error is distinct from the separate GPTQ perplexity result.
+  origin: paper-or-release
+  evidence: Table 9 includes a separately labeled NF4 encoding and nuclear-norm diagnostic.
+  section: what-the-experiments-establish
+- id: int8-weight-error-control
+  pass: full-report
+  problem: How closely does 8-bit integer encoding reconstruct the initialized weight matrix?
+  purpose: Measure the initial 8-bit integer weight error independently.
+  keywords:
+  - 8-bit integer
+  - weight reconstruction
+  - nuclear error
+  source_terms:
+  - Table 9
+  - INT8
+  - nuclear norm
+  operation: Apply the reported 8-bit integer weight encoding. Evaluate the difference between the original floating matrix
+    and the initialized quantized representation using the sum of the error matrix’s singular values.
+  condition: Use the declared codec and layout. The matrix error is distinct from the separate GPTQ perplexity result.
+  origin: paper-or-release
+  evidence: Table 9 includes a separately labeled INT8 encoding and nuclear-norm diagnostic.
+  section: what-the-experiments-establish
+- id: gptq-perplexity-comparison
+  pass: full-report
+  problem: Can a quantization comparison measure language predictions rather than matrix reconstruction?
+  purpose: Assess the quantized model with perplexity on the named corpus.
+  keywords:
+  - perplexity under quantization
+  - end-to-end score
+  - corpus-level measure
+  source_terms:
+  - Table 9
+  - GPTQ
+  - WikiText-2
+  operation: Evaluate the reported GPTQ models on WikiText-2 and report perplexity separately from layer-level quantization
+    errors.
+  condition: Perplexity and the nuclear norm differ in units and cannot be pooled. The comparison is limited to the reported
+    settings.
+  origin: paper-or-release
+  evidence: Table 9 explicitly uses perplexity for the GPTQ comparison.
+  section: what-the-experiments-establish
+- id: initializer-uncompressed-statistics
+  pass: full-report
+  problem: How does the public initializer encode its residual before the training loader runs?
+  purpose: Reproduce the setup with uncompressed block statistics.
+  keywords:
+  - no double quantization
+  - initializer codec
+  - residual preprocessing
+  source_terms:
+  - init_qpissa.py
+  - statistic compression disabled
+  - saved float residual
+  operation: Quantize during the public initialization loop without compressing scale statistics and save the residual as
+    decoded floating tensors.
+  condition: A later loader can re-encode and produce different bits. Preserve actual runtime metadata when checking parity.
+  origin: paper-or-release
+  evidence: The pinned initializer and discussion identify its statistics setting and floating artifact.
+  section: which-quantity-is-quantized
+- id: training-loader-double-quantization
+  pass: full-report
+  problem: Can training use a different scale-storage codec from the offline refinement stage?
+  purpose: Load the saved residual under the training configuration that defaults to quantized statistics.
+  keywords:
+  - double quantization
+  - training codec
+  - re-encode residual
+  source_terms:
+  - public PiSSA train.py
+  - decoded initializer residual
+  - default compression
+  operation: Read the saved residual under the configured low-bit training loader, whose public recipe defaults to double
+    quantization of statistics.
+  condition: Its actual codes can differ from offline initialization. The portable loop instead retains its packed state.
+  origin: paper-or-release
+  evidence: The initializer and training sections distinguish the two releases' codec behavior.
+  section: which-quantity-is-quantized
+- id: public-final-endpoint-evaluation
+  pass: full-report
+  problem: Which checkpoint does the author math launch evaluate when it has no development selector?
+  purpose: Evaluate the completed training endpoint under the declared decoder.
+  keywords:
+  - final endpoint
+  - no early selection
+  - public math launch
+  source_terms:
+  - PiSSA math scripts
+  - final only
+  - GSM8K
+  operation: Train the public math recipe to its final prescribed endpoint and generate benchmark answers with its evaluation
+    path.
+  condition: There is no separate development-set checkpoint selector in this launch. The report proposes a different split-safe
+    selection procedure.
+  origin: paper-or-release
+  evidence: The opening scoring paragraph distinguishes the author endpoint from the report selection policy.
+  section: read-predictions-and-choose-an-endpoint
+- id: general-text-teacher-drift-probe
+  pass: full-report
+  problem: Can a teacher distribution detect behavior drift outside the specialization task?
+  purpose: Compare general-text cross-entropy after fitting different spectral starts.
+  keywords:
+  - general-language retention
+  - teacher cross-entropy
+  - drift diagnostic
+  source_terms:
+  - MiLoRA Table 8
+  - PiSSA 6.07
+  - MiLoRA 2.54
+  operation: After math tuning, score each adapted model's behavior against the same teacher distribution on general text.
+  condition: The cited results describe that probe distribution only and do not imply all original behavior is retained.
+    Table 9's recipe comparison is separate.
+  origin: other-publication
+  evidence: MiLoRA Table 8 and the recipe section document the general-text diagnostic.
+  section: why-the-recipe-changes-the-decision
+- id: train-explicit-singular-amplitudes
+  pass: full-report
+  problem: Can spectral fine-tuning update each singular component's magnitude as its own parameter?
+  purpose: Keep trainable singular amplitudes outside both vector factors.
+  keywords:
+  - explicit singular amplitudes
+  - diagonal coefficient vector
+  - unfolded singular values
+  source_terms:
+  - PiSSA Appendix A
+  - independent S parameter
+  - singular vectors
+  operation: Initialize the two direction factors with the extracted principal singular vectors and store the principal
+    singular values in a separate trainable vector. Multiply the left factor, diagonal amplitude vector and right factor
+    to form the trainable part. Freeze the complementary pretrained residual.
+  condition: This is a parameterization choice. Separately selecting orthogonality regularization changes the loss. Table
+    5 gives the result for using both on LLaMA-3-8B.
+  origin: paper-or-release
+  evidence: PiSSA Appendix A describes keeping S independent instead of multiplying it into the factors. Table 5 tests the
+    combined adapter.
+  section: what-the-experiments-establish
+- id: orthogonality-loss-on-direction-factors
+  pass: full-report
+  problem: Can spectral fine-tuning penalize loss of orthogonality as the principal directions move?
+  purpose: Add a Gram-to-identity penalty on the unscaled direction factors.
+  keywords:
+  - direction orthogonality loss
+  - Gram identity
+  - regularize spectral vectors
+  source_terms:
+  - PiSSA Appendix A
+  - orthogonal regularization
+  - AdaLoRA-inspired objective
+  operation: Add direction-factor orthogonal regularization to the task objective while fitting the unscaled vectors. The
+    cited AdaLoRA precedent penalizes deviation of their rank-axis Gram matrices from identity.
+  condition: The Appendix A recipe starts with orthogonal singular vectors and leaves scales in a separate explicit vector.
+    Absorbing magnitudes into the penalized factors would change the target of the penalty. There is no component-specific
+    score or dynamic rank pruning in this comparison.
+  origin: paper-or-release
+  evidence: PiSSA Appendix A reports orthogonal regularization and cites AdaLoRA's Gram form. PiSSA's exact penalty norm
+    and weight remain unrecovered. Table 5 reports only the combined variant with trainable amplitudes.
+  section: what-the-experiments-establish
+- id: math-symbolic-string-scoring
+  pass: full-report
+  problem: How can generated answers with fractions or roots be compared using the released MATH evaluator?
+  purpose: Normalize symbolic answer strings before equality testing.
+  keywords:
+  - symbolic math answer
+  - normalize roots and fractions
+  - MATH evaluation
+  source_terms:
+  - MATH
+  - released string scoring
+  - response marker
+  operation: Take the completion suffix after the last answer marker, remove a trailing sentence period as prescribed, apply
+    the released normalization for forms such as fractions and roots, and compare with the normalized reference string.
+  condition: This protocol can retain nonintegral or symbolic forms that the separate GSM8K rounded-number evaluator cannot
+    score faithfully. Pin the marker, normalizer and decoding policy.
+  origin: paper-or-release
+  evidence: Read predictions and choose an endpoint describes the MATH script and links the pinned PiSSA utils.
+  section: read-predictions-and-choose-an-endpoint
+- id: human-eval-cleaned-code-execution
+  pass: full-report
+  problem: How can an adapter's generated function completions be evaluated against HumanEval tests?
+  purpose: Clean generated code and score test success on the pinned function-completion benchmark.
+  keywords:
+  - HumanEval code cleanup
+  - function completion evaluation
+  - generated code correctness
+  source_terms:
+  - PiSSA Table 2
+  - HumanEval
+  - released code launch
+  operation: Generate a completion for the HumanEval prompt, run the released code cleanup, then use the benchmark evaluator
+    to check the resulting function against its tests.
+  condition: Use the matching prompt and evaluator version. Scores in Table 2 belong to the specific model, fine-tuning
+    recipe and benchmark, and are separate from MBPP outcomes.
+  origin: paper-or-release
+  evidence: Read predictions and choose an endpoint links the release code evaluation and reports cleanup before both tests.
+    Table 2 keeps HumanEval separate.
+  section: read-predictions-and-choose-an-endpoint
+- id: mbpp-cleaned-code-execution
+  pass: full-report
+  problem: How can generated solutions to short programming problems be graded on the MBPP protocol?
+  purpose: Clean answers before executing the MBPP tests.
+  keywords:
+  - MBPP evaluation
+  - short programming problems
+  - generated code cleanup
+  source_terms:
+  - PiSSA Table 2
+  - MBPP
+  - released code launch
+  operation: Generate an MBPP solution using its task prompt, apply released code cleanup and pass the cleaned solution
+    to the MBPP test evaluator.
+  condition: Use MBPP examples, prompt construction and test cases. HumanEval's separate function-completion inputs and
+    tests are a different benchmark.
+  origin: paper-or-release
+  evidence: Read predictions and choose an endpoint links the code evaluation. PiSSA Table 2 reports MBPP and HumanEval
+    separately.
+  section: read-predictions-and-choose-an-endpoint
+- id: mt-bench-conversation-judge
+  pass: full-report
+  problem: How can multi-turn adaptation quality be checked with a conversation judge?
+  purpose: Evaluate generated dialogue turns under an explicit judge policy.
+  keywords:
+  - MT-Bench evaluation
+  - conversation judge
+  - multi-turn instruction following
+  source_terms:
+  - PiSSA Table 2
+  - MT-Bench
+  - released conversation launch
+  operation: Generate responses to the benchmark conversations and score them using the conversation judge. Retain the prompt,
+    evaluator version and sample count with the results.
+  condition: The published table gives a separate MT-Bench outcome under conversation instruction tuning. The released launch
+    does not recover every historical judge and decoding setting.
+  origin: paper-or-release
+  evidence: Read predictions and choose an endpoint describes the conversation judge and its open reproduction details.
+    Table 2 gives the observed outcomes.
+  section: read-predictions-and-choose-an-endpoint
+- id: llm-adapters-recipe-component-comparison
+  pass: full-report
+  problem: Do principal and minor spectral components change order under the LLM-Adapters recipe?
+  purpose: Index the alternative full recipe at the same model, rank, data and one-epoch exposure.
+  keywords:
+  - LLM-Adapters recipe
+  - minor principal ordering reversal
+  - crossed recipe comparison
+  source_terms:
+  - MiLoRA Table 9
+  - Appendix A.2
+  - LLaMA 2-7B
+  operation: Compare minor-component, principal-component and ordinary low-rank variants for one epoch on MetaMathQA-100K
+    at rank 128. Apply the published alternative recipe family with higher rate, smaller batch, linear schedule and query,
+    key, value, feed-forward up and feed-forward down placement.
+  condition: Mean GSM8K/MATH exact-match values are 35.1 minor, 30.8 principal and 33.7 ordinary. Several settings co-vary.
+    Appendix A.2 gives family defaults including 0.05 dropout and adapter-dependent scaling. Section 5.5 overrides the family
+    rank and epoch settings for Table 9.
+  origin: other-publication
+  evidence: MiLoRA Section 5.5, Table 9 and Appendix A.2 Table 10 describe this comparison. The report explains recipe dependence
+    separately from the teacher probe.
+  section: why-the-recipe-changes-the-decision
+report_notes:
+- id: quantized-original-base-correction
+  pass: full-report
+  problem: Why can the floating shared-base conversion fail for a quantized spectral branch?
+  purpose: Account for the frozen quantization error separately from the trained branch change.
+  keywords:
+  - quantized conversion error
+  - original base mismatch
+  - signed update
+  source_terms:
+  - QPiSSA
+  - decoded residual
+  - Appendix C boundary
+  operation: Express the native weight as the decoded residual and trained branch, then compare with the original plus the
+    signed branch change to identify the additional initialization error matrix.
+  condition: The extra error can have high rank, and quantizing the original changes the reference again. A native quantized
+    or materialized dense export retains the actual runtime weight.
+  origin: report-analysis
+  evidence: The report derives the residual correction and illustrates it with a small matrix; the linked PEFT warning supports
+    applicable restrictions.
+  section: export-switch-tasks-and-verify-the-original-base
+- id: scale-matched-direction-comparison
+  pass: full-report
+  problem: Can the choice of pretrained directions be tested separately from the size of the initial factors?
+  purpose: Initialize opposite spectral directions at the same singular scales and verify matching starting predictions.
+  keywords:
+  - control factor norm
+  - spectral direction
+  - sweep learning rates
+  source_terms:
+  - trailing vectors with leading values
+  - exact residual subtraction
+  - matched update
+  operation: Give top and trailing directions the same component scales, subtract their actual products, then compare under
+    the same optimization and independently allocated rate search.
+  condition: This is a matched orientation experiment, not a decomposition into true trailing singular components. Preserve
+    head, input and recipe controls.
+  origin: report-proposal
+  evidence: The report's comparison paragraph explicitly proposes the scale-matched control.
+  section: why-the-recipe-changes-the-decision
+- id: rank-capped-serving-compression
+  pass: full-report
+  problem: Can a converted spectral adapter fit below its exact serving rank without exceeding a task-quality limit?
+  purpose: Compress the signed update using a small-core factorization and choose by reopened artifact results.
+  keywords:
+  - rank truncation under a serving cap
+  - adapter rank cap
+  - SVD compression
+  - shared original base
+  - deployment quality
+  source_terms:
+  - thin QR
+  - signed factor product
+  - compact_for_serving
+  operation: Factor the two exported matrices with thin QR, decompose their small scaled core, truncate singular values
+    and serialize each eligible candidate against the same original base.
+  condition: Use exact unquantized conversion as reference; validate decoded answers on disjoint development data. Rounded
+    weight error alone does not enforce prediction quality.
+  origin: report-proposal
+  evidence: The proposed serving workflow specifies ranking by size, the accuracy allowance and its quantization boundary.
+  section: deployment-adaptation-under-a-rank-cap
+- id: development-only-math-selection
+  pass: full-report
+  problem: How can a new math adaptation choose its checkpoint without searching final test answers?
+  purpose: Select a complete generation recipe on an independent development split.
+  keywords:
+  - development-only selection
+  - exact artifact
+  - generation completeness
+  source_terms:
+  - select_math
+  - final_math
+  - raw prompt contract
+  operation: Train candidate configurations, require every development generation to complete, select by fixed decoded accuracy
+    and evaluate the chosen model once on the held-out manifest.
+  condition: Hold tokenizer, numeric parser, prompt bytes and decoding limits constant. This is a report design, separate
+    from final-only author launch behavior.
+  origin: report-proposal
+  evidence: The proposed selection routines distinguish invalid attempts and final evaluation.
+  section: read-predictions-and-choose-an-endpoint
+- id: requantize-merged-serving-model
+  pass: full-report
+  problem: Can a dense merged spectral model be repacked for a low-bit service?
+  purpose: Treat post-merge quantization as a separate approximation requiring evaluation.
+  keywords:
+  - requantize after merge
+  - low-bit deployment
+  - changed kernels
+  source_terms:
+  - QPiSSA dense merge
+  - second quantization
+  - runtime parity
+  operation: Materialize the final dense weights, quantize the merged result with the desired codec and compare the reopened
+    model to the native served reference.
+  condition: This changes the numerical representation again and can alter logits; it is separate from the exact floating
+    conversion.
+  origin: report-proposal
+  evidence: The export discussion states the additional approximation and its need for separate evaluation.
+  section: export-switch-tasks-and-verify-the-original-base

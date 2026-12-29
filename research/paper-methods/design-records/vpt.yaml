@@ -1,0 +1,1204 @@
+report: ../vpt-2022-visual-prompt-tuning.md
+choices:
+- id: shallow-visual-prompts
+  pass: full-report
+  problem: Can one learned task bank influence every later layer without adding a bank at each depth?
+  purpose: Insert prompt input rows once and carry their image-dependent states.
+  keywords:
+  - shallow prompts
+  - single bank
+  - task-specific tokens
+  source_terms:
+  - VPT-Shallow
+  - Figure 2
+  - Equations 4–8
+  operation: Add trainable rows after the pretrained class and patch position assignment, keep their states in subsequent
+    blocks, and jointly fit the task head under supervised loss.
+  condition: Frozen blocks need derivatives to prompt inputs. At later layers shallow prompt outputs depend on the image
+    and cannot be precomputed as fixed keys and values.
+  origin: paper-or-release
+  evidence: Figure 2 and Equations 4–8 show the propagated prompt rows.
+  section: construction-and-development
+- id: deep-visual-prompts
+  pass: full-report
+  problem: Can a task learn an independent prompt at each frozen block?
+  purpose: Replace prior prompt rows with a new learned bank while retaining the updated input rows.
+  keywords:
+  - deep prompts
+  - per-layer prompt replacement
+  - frozen transformer
+  source_terms:
+  - VPT-Deep
+  - Figure 2
+  - Equations 4–8
+  operation: At each layer append new learned task rows, discard the previous prompt outputs, and carry class and patch
+    rows into the next block. Train banks and the new prediction head.
+  condition: The default classifier reads the final class token. Earlier prompts affect later layers through surviving ordinary
+    states; block input gradients must remain enabled.
+  origin: paper-or-release
+  evidence: Figure 2 contrasts reinserted banks with carried prompt states; Tables 1–5 report task and checkpoint limits.
+  section: construction-and-development
+- id: language-input-soft-prompt
+  pass: full-report
+  problem: Can a frozen text model be adapted using learned continuous inputs?
+  purpose: Optimize task-specific input vectors alongside the ordinary tokens.
+  keywords:
+  - soft prompt
+  - task-specific input embeddings
+  - frozen language model
+  source_terms:
+  - Lester et al.
+  - prompt tuning
+  operation: Append or prepend learned continuous task inputs to a fixed model's sequence and optimize them using the task
+    supervision.
+  condition: Unlike the visual case, the precursor's host and readout are a language model. It establishes the continuous-input
+    operation.
+  origin: other-publication
+  evidence: The construction section attributes the earlier soft-input method to Lester et al.
+  section: construction-and-development
+- id: language-projected-prefix
+  pass: full-report
+  problem: Can a frozen attention model access extra task information without requiring additional token outputs?
+  purpose: Learn a prefix that supplies extra keys and values.
+  keywords:
+  - key-value prefix
+  - trainable task memory
+  - frozen attention
+  source_terms:
+  - Li and Liang
+  - prefix tuning
+  operation: Supply optimized task prefix states as projected attention memory for a frozen language model's existing queries.
+  condition: The precursor conditions language generation. Visual deep-prompt compilation is a separate exact conversion
+    with a readout condition.
+  origin: other-publication
+  evidence: The construction section cites Li and Liang as the key/value prefix predecessor.
+  section: construction-and-development
+- id: low-dimensional-prompt-projection
+  pass: full-report
+  problem: Can learned input rows use a different width from the transformer?
+  purpose: Map each task row to the host width with a trainable affine projection.
+  keywords:
+  - project prompts
+  - prompt width
+  - affine expansion
+  source_terms:
+  - optional prompt projection
+  - Kaiming normal
+  - d to D
+  operation: Learn a bank with native width d and optionally apply an affine projection into block width D before broadcast
+    and dropout.
+  condition: When d equals D the default is identity. A configured affine projection has a bias and belongs in the task
+    bundle.
+  origin: paper-or-release
+  evidence: ViT implementation and pinned model configuration describe the identity and projected paths.
+  section: implement-the-supervised-vit
+- id: prompt-dropout
+  pass: full-report
+  problem: Can stochastic regularization apply only to the learned inputs while the backbone remains deterministic?
+  purpose: Enable prompt dropout during fitting and disable it at prediction.
+  keywords:
+  - prompt regularization
+  - frozen backbone evaluation mode
+  - dropout
+  source_terms:
+  - deep VPT dropout 0.1
+  - prompt projection
+  - pinned wrapper
+  operation: Project the task rows, expand them across the batch and apply element dropout on the active banks during supervised
+    fitting while the host remains in evaluation mode.
+  condition: The paper uses 0.1 for deep VPT; the generic config defaults to zero. The later Swin banks instead draw before
+    batch expansion.
+  origin: paper-or-release
+  evidence: Pinned ViT training modes, paper setting and generic configuration distinguish these choices.
+  section: implement-the-supervised-vit
+- id: class-token-readout
+  pass: full-report
+  problem: Can learned inputs adapt a classifier without themselves entering the final pooling operation?
+  purpose: Read only the frozen backbone's final class token after adaptation.
+  keywords:
+  - classification readout
+  - exclude prompt rows
+  - class token
+  source_terms:
+  - ViT CLS
+  - class-token convention
+  - MoCo v3 original
+  operation: Pass the final normalized class-token vector to the trainable class head after prompts have influenced it through
+    attention.
+  condition: The original supervised and MoCo v3 routes use this readout. Prompt outputs are dispensable at the last layer
+    if the next layer also discards them.
+  origin: paper-or-release
+  evidence: The supervised implementation and MoCo wrapper locate the final class representation.
+  section: implement-the-supervised-vit
+- id: image-only-pooling
+  pass: full-report
+  problem: Can classification use the image patch states without averaging learned prompt output rows?
+  purpose: Pool only ordinary image patches with the host's normalization order.
+  keywords:
+  - image-only pooling
+  - exclude prompt outputs
+  - patch average
+  source_terms:
+  - Figure 8
+  - mean image patches
+  - MAE image-only variant
+  operation: Average only patch states, applying normalization before or after the average according to the chosen checkpoint
+    path, and fit the task head on the pooled feature.
+  condition: Output rows for the class token and prompts are excluded. Retain the selected normalization policy when importing
+    a checkpoint.
+  origin: paper-or-release
+  evidence: Figure 8 and the ViT readout discussion compare image-only averaging and class-token readout.
+  section: implement-the-supervised-vit
+- id: mae-prompt-inclusive-pooling
+  pass: full-report
+  problem: Can final learned-row states contribute directly to the classifier feature?
+  purpose: Pool prompt outputs together with image states.
+  keywords:
+  - include prompt outputs
+  - mean pooling
+  - MAE final pooling
+  source_terms:
+  - MAE original
+  - Swin final pooling
+  - Figure 8
+  operation: Average final non-class rows, including the prompt rows and image patches, then apply the checkpoint's final
+    pooling normalization.
+  condition: The original masked autoencoder readout consumes final prompt queries, which rules out removing them from the
+    final block. The supervised pooling comparison is separately scoped.
+  origin: paper-or-release
+  evidence: The pinned vit_mae.py original readout is identified in the supervised ViT implementation section.
+  section: implement-the-supervised-vit
+- id: compiled-deep-prompt-prefix
+  pass: full-report
+  problem: Can fitted layerwise prompts be served without computing the unused output rows?
+  purpose: Precompute per-layer prompt keys and values and run queries for ordinary rows only.
+  keywords:
+  - inference caching
+  - remove prompt queries
+  - exact deep prompt conversion
+  source_terms:
+  - Figure 19
+  - prefix implementation
+  - prompt keys and values
+  operation: Project and normalize the fixed bank for each layer, cache aligned keys and values, then evaluate ordinary
+    queries with a single softmax over original and extra keys.
+  condition: Requires discarded prompt outputs and an ordinary-row readout in the supported global attention form. Shallow
+    propagated states and prompt-inclusive readouts require prompt queries.
+  origin: paper-or-release
+  evidence: Appendix B Figures 18–19 compare the deep-prompt prefix mechanism and its inference cost. The broader key, fixture
+    and reloading procedure is a separate report proposal.
+  section: remove-unused-deep-prompt-queries-at-inference-or-add-a-trainable-contribution
+- id: visual-query-side-path
+  pass: full-report
+  problem: Can a task learn to read earlier image features without changing ordinary states?
+  purpose: Use added query rows to read intermediate features into a separate output path.
+  keywords:
+  - query-only tuning
+  - frozen ordinary states
+  - intermediate features
+  source_terms:
+  - Visual Query Tuning
+  - Tu et al.
+  - CVPR 2023
+  operation: Train extra query rows that access intermediate backbone states and accumulate their results for a separate
+    prediction path.
+  condition: Use when the task needs a new readout rather than changing the features delivered between backbone layers.
+  origin: other-publication
+  evidence: The serving section cites Tu et al. for visual queries and contrasts their information flow with VPT.
+  section: remove-unused-deep-prompt-queries-at-inference-or-add-a-trainable-contribution
+- id: swin-window-prompt-adaptation
+  pass: full-report
+  problem: How can learned input tokens work with local window attention?
+  purpose: Expose every window to an image's prompt rows and combine its window outputs.
+  keywords:
+  - local attention prompts
+  - window pooling
+  - Swin adaptation
+  source_terms:
+  - Swin VPT
+  - Table 2
+  - stage banks
+  operation: Add task rows to each local window, preserve relative bias and shift penalties on patch pairs, use zero corresponding
+    terms on prompt pairs, and average window outputs for the prompt state while keeping spatial patch layout.
+  condition: Deep banks have stage-specific width. The pinned regrouping can mix images in multi-image multi-window batches;
+    the report's corrected implementation is separate.
+  origin: paper-or-release
+  evidence: Section 4.2, Table 2 and the published window implementation document this version and identified layout issue.
+  section: swin-windows-and-convolutional-inputs
+- id: swin-prompt-across-merge
+  pass: full-report
+  problem: How can carried prompt rows survive a hierarchy that merges image patches and changes feature width?
+  purpose: Repeat each prompt's channels and apply the same width-changing merge layers.
+  keywords:
+  - hierarchical prompt widths
+  - stage boundary
+  - patch merge
+  source_terms:
+  - Swin shallow
+  - four prompt copies
+  - merge normalization
+  operation: Concatenate each prompt's channels four times before the same merge normalization and linear reduction used
+    for spatial patch groups.
+  condition: Prompts have no 2-by-2 spatial neighborhood. Later deep banks replace them at the next stage, while shallow
+    prompts remain carried.
+  origin: paper-or-release
+  evidence: The release path after the window pseudocode explains prompt channel copying and stage replacement.
+  section: swin-windows-and-convolutional-inputs
+- id: conv-rgb-border
+  pass: full-report
+  problem: Can a frozen encoder without a token input accept a trainable task-specific signal?
+  purpose: Add learned pixels around each image and optimize them with a new readout.
+  keywords:
+  - learnable image border
+  - pixel prompting
+  - convolutional transfer
+  source_terms:
+  - ConvNeXt
+  - ResNet
+  - Table 5
+  - border width
+  operation: Learn channelwise border pixels around the normalized image, normalize those pixels using the same RGB statistics,
+    and update border arrays and head while the convolutional weights stay fixed.
+  condition: The border enlarges the input and affects boundary receptive fields. Match fixed crop geometry and choose width
+    on validation.
+  origin: paper-or-release
+  evidence: The ResNet/ConvNeXt release and Table 5 define the padding experiment distinct from vision transformer placement
+    ablations.
+  section: swin-windows-and-convolutional-inputs
+- id: validation-refit-all-labeled
+  pass: full-report
+  problem: Can a small labeled sample select an adaptation recipe and still be used for the final fit?
+  purpose: Validate settings on a fixed internal split and retrain the winner on all labeled development rows.
+  keywords:
+  - small-data selection
+  - validation refit
+  - post-selection retraining
+  source_terms:
+  - VTAB-1k
+  - 800–200
+  - final validation epoch
+  - lower-rate tie break
+  operation: Score candidate rate and decay for a configured prompt count on the 800/200 split at the final validation epoch,
+    prefer lower rate on ties, and refit chosen settings on the full 1,000 before the held-out test.
+  condition: The published main results use three runs; the uncertainty appendix and release list five final seeds. Any
+    selection across prompt counts also belongs on validation.
+  origin: paper-or-release
+  evidence: Appendix A and the pinned tune_vtab driver identify selection, refitting and final-run scope.
+  section: fit-select-and-reload-a-task
+- id: prompt-length-sweep
+  pass: full-report
+  problem: How much additional attention context should be reserved for task parameters?
+  purpose: Search prompt length separately for each task and insertion layout.
+  keywords:
+  - prompt length
+  - per-task tuning
+  - attention memory budget
+  source_terms:
+  - Figure 6
+  - Table 14
+  - ViT counts 1 to 200
+  - Swin counts 1 to 50
+  operation: Sweep prompt rows per bank with validation-based hyperparameter selection and profile training or inference
+    at the selected count.
+  condition: The ViT grid is 1, 5, 10, 50, 100 and 200. Swin uses 1, 5, 10 and 50. Long prompts can exceed full tuning's
+    measured memory or time.
+  origin: paper-or-release
+  evidence: Figure 6 and Tables 12 and 14 distinguish task-specific performance and runtime.
+  section: fit-select-and-reload-a-task
+- id: linear-head-only
+  pass: full-report
+  problem: Can the frozen output representation already solve the new task without attention inputs?
+  purpose: Train only the affine head on the checkpoint's original pooled features.
+  keywords:
+  - linear probe
+  - unchanged backbone
+  - no prompt tokens
+  source_terms:
+  - head only
+  - Linear
+  - Tables 1–5
+  operation: Keep the original feature path and fit the supervised affine readout without prompt inputs.
+  condition: The visual checkpoint's native readout and task validation must match its own baseline. Encoder features can
+    be cached only when their preprocessing and view policy are fixed.
+  origin: paper-or-release
+  evidence: Tables 1–5 and the unprompted host path distinguish linear probing from prompt training.
+  section: evidence-controls-and-cost
+- id: last-block-fine-tuning
+  pass: full-report
+  problem: Can a task adapt the final representation with updates localized near the output?
+  purpose: Update the final backbone block and final normalization with the prediction head.
+  keywords:
+  - last layer tuning
+  - partial fine-tuning
+  - MAE baseline
+  source_terms:
+  - last-block tuning
+  - encoder block 11
+  - encoder_norm
+  operation: Use the unprompted host and update only the declared last block, final normalization and head.
+  condition: The release maps these paths for the supervised ViT-B. Baseline memory and optimizer differ from prompt tuning;
+    match the target task and checkpoint.
+  origin: paper-or-release
+  evidence: The fitting section identifies the exact ViT-B paths and Table 4 shows this MAE control.
+  section: fit-select-and-reload-a-task
+- id: full-fine-tuning
+  pass: full-report
+  problem: How much can allowing every original feature layer to adapt improve the task?
+  purpose: Compare a new head plus full backbone updates with restricted methods.
+  keywords:
+  - full model fine-tuning
+  - unprompted control
+  - baseline
+  source_terms:
+  - Full
+  - Tables 1–5
+  - Table 12
+  operation: Fit the new head and update all backbone parameters under supervised classification or dense loss with no prompt
+    rows.
+  condition: Compare within the same checkpoint and task. Source corpus, readout, resolution and memory differ across architecture
+    rows.
+  origin: paper-or-release
+  evidence: Tables 1–5 and 12 provide separate accuracy and resource results for full tuning.
+  section: evidence-controls-and-cost
+- id: bottleneck-adapter-control
+  pass: full-report
+  problem: Can a frozen checkpoint adapt through inserted modules instead of additional input tokens?
+  purpose: Compare an adapter-based supervised fit with the prompt route.
+  keywords:
+  - bottleneck adapter
+  - frozen feature weights
+  - classifier control
+  source_terms:
+  - adapter baseline
+  - Table 8
+  - AdamW
+  operation: Fit backbone adapters and the classification head using the adaptation baseline's native feature path.
+  condition: The report identifies a distinct AdamW-rate grid and batch 128 for ViT-B, but does not reproduce the full adapter
+    design in this section.
+  origin: paper-or-release
+  evidence: Appendix A and Table 8 list the adapter baseline, training conditions and comparison.
+  section: fit-select-and-reload-a-task
+- id: fixed-extra-token-control
+  pass: full-report
+  problem: Does adding token positions help even if their values cannot learn?
+  purpose: Freeze the additional token rows while fitting the classifier.
+  keywords:
+  - constant tokens
+  - sequence length control
+  - prompt learning ablation
+  source_terms:
+  - Figure 11
+  - fixed extra tokens
+  operation: Insert extra frozen token rows at the compared sequence length and fit the task head; compare with learned
+    rows on the same task.
+  condition: The fixed-token result is close to linear probing in the reported comparison. Keep insertion count and tap
+    policy fixed when evaluating learning.
+  origin: paper-or-release
+  evidence: Figure 11 controls the existence of extra tokens separately from their learning.
+  section: evidence-controls-and-cost
+- id: trainable-class-token-control
+  pass: full-report
+  problem: Can updating the existing readout token substitute for adding one trainable input token?
+  purpose: Learn the class token with no extra prompt row.
+  keywords:
+  - train class token
+  - no extra sequence length
+  - one-token control
+  source_terms:
+  - Figure 11
+  - trainable class token
+  - 1 prompt
+  operation: Train the original class token and classifier while keeping other backbone parameters frozen, and compare with
+    a single added prompt.
+  condition: The cited comparison can compete with one learned row; it does not establish substitutability for long or deep
+    banks.
+  origin: paper-or-release
+  evidence: The ablations paragraph cites Figure 11 for the trainable class-token control.
+  section: evidence-controls-and-cost
+- id: latent-addition-control
+  pass: full-report
+  problem: Can an additive prompt at the first block adapt the representation without adding rows?
+  purpose: Test shallow addition at fixed image sequence length.
+  keywords:
+  - latent additive prompt
+  - fixed sequence length
+  - embedding intervention
+  source_terms:
+  - Figure 5
+  - latent Add
+  - latent Prepend
+  operation: Learn positionwise prompt vectors and add them to the original patch embeddings before the first Transformer
+    block. Train the vectors and task head while freezing the image backbone.
+  condition: The additive prompt has the patch embeddings' layout and adds no attention rows. This is the shallow addition
+    arm on supervised ViT-B/16.
+  origin: paper-or-release
+  evidence: Paper Figure 5 reports 74.0%, 78.0% and 38.6% mean test accuracy for the shallow Add arm on VTAB Natural, Specialized
+    and Structured.
+  section: evidence-controls-and-cost
+- id: pixel-space-vit-controls
+  pass: full-report
+  problem: Can learnable RGB patch tokens enter through the existing frozen patch projection?
+  purpose: Prepend pixel-space prompts before the original embedding.
+  keywords:
+  - prepend pixel
+  - RGB patch prompts
+  - frozen patch projection
+  - pixel-space alternative
+  source_terms:
+  - Figure 5
+  - Prepend-pixel
+  - VTAB Natural
+  operation: Create learnable image-patch-shaped pixel prompts and prepend them to the image patch sequence before the original
+    frozen Embed projection. Train the pixel prompts and classification head while keeping the backbone frozen.
+  condition: The shallow Prepend-pixel variant scores 71.5 on the Natural subgroup. The frozen projection keeps the original
+    channel interface. Concatenating an image channel has its own entry.
+  origin: paper-or-release
+  evidence: Jia et al. Figure 5 depicts the frozen Embed layer and reports this placement as a separate ViT ablation.
+  section: evidence-controls-and-cost
+- id: select-prompted-depths
+  pass: full-report
+  problem: Can fitting prompts at a subset of blocks save work while retaining task information?
+  purpose: Choose which depths receive learnable input rows.
+  keywords:
+  - early versus late layers
+  - sparse prompt insertion
+  - depth selection
+  source_terms:
+  - Figures 7 and 14
+  - insertion depth
+  - supervised ViT
+  operation: Change the prompted layer set while preserving the ordinary backbone, and reselect prompt length for each placement
+    under the same validation protocol.
+  condition: Earlier layers tended to help in the supervised model. The best depth and length can differ by checkpoint.
+  origin: paper-or-release
+  evidence: Figures 7 and 14 vary depth and show its interaction with prompt count.
+  section: evidence-controls-and-cost
+- id: share-prompt-bank-across-depth
+  pass: full-report
+  problem: Can one trainable bank be reinserted across layers instead of storing independent banks?
+  purpose: Tie prompt parameters across depth and retune length.
+  keywords:
+  - parameter sharing
+  - same bank across layers
+  - storage tradeoff
+  source_terms:
+  - Figure 12
+  - shared prompts
+  - VPT-Deep
+  operation: Reuse a single trainable task bank at several insertion sites rather than learning separate matrices for each
+    layer.
+  condition: Tie the input bank, not the carried prompt output. Retuning prompt length is part of the reported competitiveness
+    comparison.
+  origin: paper-or-release
+  evidence: Figures 12–13 distinguish sharing and initialization ablations.
+  section: evidence-controls-and-cost
+- id: class-centroid-prompt-start
+  pass: full-report
+  problem: Can known training classes provide starting directions for task input vectors?
+  purpose: Compare prompts initialized from training class centroids with random vectors.
+  keywords:
+  - class prototype initialization
+  - supervised prompt start
+  - random control
+  source_terms:
+  - Figure 13
+  - training-class centroids
+  - initialization ablation
+  operation: Start learned prompts from class-centroid features computed from training examples and compare against random
+    prompt initialization.
+  condition: Use only training labels and features when constructing centroids. The reported comparison indicates random
+    initialization generally works well.
+  origin: paper-or-release
+  evidence: Figures 12–13 compare parameter sharing and training-class centroid starts.
+  section: evidence-controls-and-cost
+- id: bias-only-tuning
+  pass: full-report
+  problem: Can bias adaptation improve dense predictions without changing all pretrained weights?
+  purpose: Train biases and the dense decoder while keeping other backbone weights fixed.
+  keywords:
+  - bias-only tuning
+  - segmentation adaptation
+  - fixed main weights
+  source_terms:
+  - Table 3
+  - Bias
+  - ADE20K
+  operation: Use the dense decoder and update the specified backbone biases on pixel supervision without learned prompt
+    rows.
+  condition: Table 3 reports single and multiscale validation mean intersection-over-union; the evaluation views and task
+    decoder affect how this control compares.
+  origin: paper-or-release
+  evidence: ADE20K Table 3 distinguishes bias-only, head-only, mixed and full controls.
+  section: transfer-from-a-classifier-to-dense-segmentation
+- id: bias-plus-deep-prompts
+  pass: full-report
+  problem: Can bias updates complement deep prompts for a classification readout?
+  purpose: Train selected backbone biases with deep prompts and a classification head.
+  keywords:
+  - bias plus prompts
+  - combined adaptation
+  - validation comparison
+  source_terms:
+  - Table 9
+  - VTAB
+  - VPT plus Bias
+  operation: Fit deep prompt banks, selected backbone biases and the image classification head together.
+  condition: In the Table 9 classification setting the combined recipe reduces all three group means versus deep prompts
+    alone. The score for the separate dense segmentation recipe has distinct evidence.
+  origin: paper-or-release
+  evidence: Jia et al. Appendix B Table 9 supplies the classification comparison.
+  section: evidence-controls-and-cost
+- id: dense-patch-tap-decoder
+  pass: full-report
+  problem: Can prompted transformer features drive pixel labels without emitting labels for prompt rows?
+  purpose: Adapt the encoder with prompts and route only image patches to a progressive decoder.
+  keywords:
+  - patch-only segmentation
+  - progressive upsampling
+  - dense intermediate taps
+  source_terms:
+  - ADE20K
+  - SETR-PUP
+  - ViT-L/16 deltas
+  operation: Train prompt banks and segmentation decoder together under pixel supervision; remove the classification readout
+    and reshape only image-patch states at decoder taps into grids.
+  condition: Keep prompted paths inside attention and the positional coordinates of patches. Pinned OpenMMLab taps and auxiliary
+    details are a compatible reference, not authenticated training settings.
+  origin: paper-or-release
+  evidence: Appendix A.2 and Table 3 report this dense architecture adaptation and its comparison.
+  section: transfer-from-a-classifier-to-dense-segmentation
+- id: dense-decoder-rate-multiplier
+  pass: full-report
+  problem: Can changing the task decoder's relative update size improve a sparse encoder adaptation recipe?
+  purpose: Use the 1x decoder rate for the published prompted segmentation setup.
+  keywords:
+  - decouple decoder learning rate
+  - match backbone rate
+  - segmentation tuning
+  source_terms:
+  - Appendix A.2
+  - PUP decoder multiplier
+  - sparse protocols
+  operation: Set the decoder's learning-rate multiplier to one in the prompted segmentation recipe rather than the earlier
+    tenfold multiplier and select base rate on validation.
+  condition: The report cites a four-rate sweep and 0.005 for sparse protocols. Treat these as ADE20K recipe settings.
+  origin: paper-or-release
+  evidence: Appendix A.2 documents the chosen decoder multiplier and rate candidates.
+  section: transfer-from-a-classifier-to-dense-segmentation
+- id: segmentation-ignored-pixel-reduction
+  pass: full-report
+  problem: Should excluded pixels count toward the denominator of a dense classification loss?
+  purpose: Reproduce the reference implementation's all-position denominator.
+  keywords:
+  - void target
+  - masked loss denominator
+  - pixelwise cross-entropy
+  source_terms:
+  - OpenMMLab v0.20.2
+  - ADE20K
+  - ignore index 255
+  operation: Set ignored pixel loss terms to zero and average across all target pixels; exclude ignored sites from the evaluation
+    confusion matrix.
+  condition: This specifies the cited external reference. With an all-void batch task gradients vanish, while optimizer
+    state or normalization buffers can still move.
+  origin: other-publication
+  evidence: The linked pixel loss and reduction code and numeric example specify this denominator.
+  section: transfer-from-a-classifier-to-dense-segmentation
+- id: sliding-window-segmentation
+  pass: full-report
+  problem: How can a fixed-size dense decoder cover images larger than a single inference window?
+  purpose: Average overlapping window logits within one geometric view.
+  keywords:
+  - sliding-window inference
+  - overlap average
+  - tiled dense logits
+  - within-view stitching
+  source_terms:
+  - OpenMMLab SETR-PUP
+  - 512 crop
+  - stride 341
+  operation: Accumulate logits and coverage counts from all cropped windows at their view coordinates, divide by overlap
+    counts and return the stitched view prediction.
+  condition: Use a declared window size, stride, coverage and label map. View-scale selection and alignment or aggregation
+    of different views are independent of within-view tiling.
+  origin: other-publication
+  evidence: The pinned reference and predictable dense pseudocode provide the window and aggregation rules.
+  section: transfer-from-a-classifier-to-dense-segmentation
+- id: joint-prompts-and-backbone
+  pass: full-report
+  problem: Do learned input tokens still help when the backbone is also allowed to adapt?
+  purpose: Provide a joint-update comparison without requiring backbone freezing.
+  keywords:
+  - unfreeze backbone with prompts
+  - co-train
+  - shared budget comparison
+  source_terms:
+  - Han et al.
+  - mixed update
+  - VTAB
+  operation: Fit prompt vectors together with the backbone and head on the same supervised targets.
+  condition: The later study changes capacity and optimization; its results do not isolate the effect of freezing.
+  origin: other-publication
+  evidence: Han et al. Tables 1–2 and §5 give the re-evaluation and joint-update control.
+  section: evidence-controls-and-cost
+- id: full-then-prompt-tuning
+  pass: full-report
+  problem: Can a model learn general task features before restricting updates to learned inputs?
+  purpose: Apply full fine-tuning first, then prompt tuning as a separate stage.
+  keywords:
+  - sequential adaptation
+  - full then prompts
+  - two-stage budget
+  source_terms:
+  - Han et al.
+  - 200-epoch comparison
+  - VTAB
+  operation: First fully adapt the original network, then fit task prompt rows under the follow-up prompt protocol.
+  condition: The cited 200-epoch comparison changes the update budget and parameter access. A matched schedule is needed
+    for causal interpretation.
+  origin: other-publication
+  evidence: Han et al. Tables 1–2 and §5 compare this sequential control with prompt and full routes.
+  section: evidence-controls-and-cost
+- id: gate-prompt-state-propagation
+  pass: full-report
+  problem: Can a model choose how learned prompt states propagate through layers on a self-supervised checkpoint?
+  purpose: Learn propagation gates and evaluate alternative insertion depths.
+  keywords:
+  - prompt propagation gate
+  - late insertion
+  - self-supervised vision
+  source_terms:
+  - Yoo et al.
+  - ICML 2023
+  - self-supervised ViT
+  operation: Introduce gates for prompt state propagation and test whether later layers are a better insertion site for
+    self-supervised vision checkpoints.
+  condition: The learned propagation gate differs from this report's interpolation between ordinary and augmented attention.
+    Keep the checkpoint-specific readout and tuning effort visible.
+  origin: other-publication
+  evidence: Yoo et al. is cited for later-layer usefulness and learned propagation gates.
+  section: evidence-controls-and-cost
+- id: prompt-head-ensemble
+  pass: full-report
+  problem: Can combining several supervised prompt fits improve the prediction of one shared pretrained checkpoint?
+  purpose: Serve an ensemble of matched prompt–head pairs.
+  keywords:
+  - ensemble task prompts
+  - multiple seeded heads
+  - shared checkpoint storage
+  source_terms:
+  - Figure 15
+  - five prompt–head pairs
+  - single-run comparison
+  operation: Train five prompt–head pairs separately and combine their predictions for the held-out score.
+  condition: Each pair must match its own head and mapping. Five prompt-conditioned feature paths still need evaluation;
+    the paper does not specify the exact fusion rule.
+  origin: paper-or-release
+  evidence: Figure 15 compares the ensemble against average and best single runs.
+  section: evidence-controls-and-cost
+- id: native-ade-mask-codec
+  pass: full-report
+  problem: How can raw semantic labels avoid indexing the wrong classifier channel?
+  purpose: Map native labels once and retain void locations through preprocessing and metrics.
+  keywords:
+  - label offset
+  - ignore pixel labels
+  - dataset codec
+  source_terms:
+  - ADE20K
+  - raw 0 and 255
+  - OpenMMLab mask loader
+  operation: Map raw pixel codes 0 and 255 to the ignore label, and map raw codes 1 through 150 to classifier indices 0
+    through 149.
+  condition: Only apply to raw native masks. An already-remapped dataset needs an explicitly different codec.
+  origin: other-publication
+  evidence: The report's ADE loader source and decode_ade_mask show the native mapping and ignore rules.
+  section: transfer-from-a-classifier-to-dense-segmentation
+- id: adamw-effective-decay-groups
+  pass: full-report
+  problem: Can requested optimizer settings differ from the actual baseline update?
+  purpose: Record and reproduce the pinned implementation's positive-decay grouping.
+  keywords:
+  - effective optimizer parameters
+  - weight decay exemption
+  - trainable baseline
+  source_terms:
+  - pinned AdamW
+  - '0.01'
+  - bias and LayerNorm
+  operation: When positive decay selects the AdamW branch, assign 0.01 to eligible weights and exempt the named bias and
+    normalization parameters.
+  condition: This is specific to the inspected revision and grouping. Requested positive values can produce the same effective
+    decay.
+  origin: paper-or-release
+  evidence: The fitting section and pinned optimizer identify the effective groups.
+  section: fit-select-and-reload-a-task
+- id: adamw-zero-decay-fallback
+  pass: full-report
+  problem: Which optimizer does the released baseline execute when its requested adaptive recipe has zero decay?
+  purpose: Identify the released fallback before interpreting a comparison.
+  keywords:
+  - optimizer fallback
+  - zero weight decay
+  - reproduce released behavior
+  source_terms:
+  - VPT optimizer
+  - AdamW request
+  - SGD fallback
+  operation: In the pinned implementation, a zero-decay request named AdamW takes the stochastic gradient descent branch.
+  condition: Retain requested and effective optimizer names when comparing results. This behavior is revision-specific.
+  origin: paper-or-release
+  evidence: The fitting section describes the positive-decay condition and zero-decay fallthrough.
+  section: fit-select-and-reload-a-task
+- id: swin-prompt-inclusive-pooling
+  pass: full-report
+  problem: Can a hierarchical windowed network use its final prompt summaries directly in classification?
+  purpose: Average both ordinary and prompt rows after final normalization.
+  keywords:
+  - window summary readout
+  - Swin mean pooling
+  - include learned rows
+  source_terms:
+  - Swin wrapper
+  - final norm
+  - prompts and patches
+  operation: Normalize the final combined sequence and average prompt and patch rows for the task head.
+  condition: This path consumes final prompt outputs; the global ViT prefix conversion cannot discard them. Keep image ownership
+    in window pooling.
+  origin: paper-or-release
+  evidence: The pinned Swin implementation and report's swin_feature path specify the final pooling rule.
+  section: swin-windows-and-convolutional-inputs
+- id: labeled-data-fraction-control
+  pass: full-report
+  problem: How can a transfer study assess sensitivity to the amount of labeled target data?
+  purpose: Vary the labeled training fraction and compare adaptation routes.
+  keywords:
+  - few labels
+  - data fraction sweep
+  - compare prompts and full tuning
+  source_terms:
+  - Figures 3, 4 and 20
+  - VPT
+  - fine-tuning
+  operation: Repeat adaptation comparisons across the reported labeled-data fractions under the same task families.
+  condition: Correlated trends do not establish whether data scarcity or explicit additional attention participants cause
+    the gain.
+  origin: paper-or-release
+  evidence: The evidence paragraph identifies the data-volume comparisons separately from varying model scale.
+  section: evidence-controls-and-cost
+- id: host-scale-comparison
+  pass: full-report
+  problem: Does a change in pretrained model size alter the tradeoff between prompt tuning and full tuning?
+  purpose: Measure both adaptation routes across the reported model scales.
+  keywords:
+  - model size control
+  - scale pretrained host
+  - adaptation comparison
+  source_terms:
+  - Figures 3, 4 and 20
+  - model scale
+  - visual prompts
+  operation: Apply compared adaptation routes to the reported host size variants and compare their task results.
+  condition: Changing host size changes representation and computation. This comparison does not isolate the cause of any
+    generalization advantage.
+  origin: paper-or-release
+  evidence: The causal-evidence discussion distinguishes model-scale and label-fraction results.
+  section: evidence-controls-and-cost
+- id: concat-learned-image-channel
+  pass: full-report
+  problem: Can a learned extra input channel adapt how a vision transformer embeds image patches?
+  purpose: Learn a channel alongside an embedding that accepts the expanded input.
+  keywords:
+  - concat channel prompt
+  - extra RGB channel
+  - train expanded patch embedding
+  source_terms:
+  - Figure 5
+  - Concat-channel
+  - VTAB Natural
+  operation: Append a trainable channel alongside the original image channels. Embed the expanded patches with the modified,
+    trainable embedding and train the classifier while leaving the subsequent backbone frozen.
+  condition: Figure 5's Concat-channel variant scores 47.2 on Natural. It changes the patch embedding's input width and
+    trainability as well as the prompt. The score does not isolate either change.
+  origin: paper-or-release
+  evidence: Jia et al. Figure 5 shows the additional channel and modified Embed layer, independently from Prepend-pixel.
+  section: evidence-controls-and-cost
+- id: final-prompt-only-pooling
+  pass: full-report
+  problem: Can the learned prompt rows supply the entire final classification feature?
+  purpose: Average final prompt outputs without pooling image or class rows.
+  keywords:
+  - prompt-only pooling
+  - final prompt readout
+  - supervised ViT
+  source_terms:
+  - Figure 8
+  - Prompt-pool
+  - VPT-deep
+  operation: Average only the final transformed prompt rows and send the pooled feature to the classifier.
+  condition: This ablation depends on retained prompt query outputs. The compiled prefix path that drops those outputs is
+    ineligible. Figure 8 gives 75.3 on VTAB Natural for this protocol.
+  origin: paper-or-release
+  evidence: Jia et al. Figure 8 and the Final Output discussion distinguish prompt-only, image-only and global pooling.
+  section: implement-the-supervised-vit
+- id: global-class-patch-prompt-pooling
+  pass: full-report
+  problem: Can a classifier pool all final rows of a prompted transformer?
+  purpose: Average class, image patch and prompt outputs together.
+  keywords:
+  - global pooling
+  - all class patch prompt rows
+  - supervised ViT readout
+  source_terms:
+  - Figure 8
+  - Global-pool
+  - VPT-deep
+  operation: Average the final class token, all image patch representations and all prompt outputs for the classification
+    head.
+  condition: Retain final prompt query outputs. This supervised ViT ablation scores 70.2 on VTAB Natural. The self-supervised
+    masked-autoencoder path has a separately defined pool.
+  origin: paper-or-release
+  evidence: Jia et al. Figure 8's pooling diagram shows the included row groups and reports the separate comparison.
+  section: implement-the-supervised-vit
+- id: semantic-segmentation-decoder-only
+  pass: full-report
+  problem: How much dense transfer can the segmentation head deliver with a fixed feature extractor?
+  purpose: Establish the dense decoder-only baseline.
+  keywords:
+  - train segmentation head only
+  - frozen segmentation encoder
+  - PUP baseline
+  source_terms:
+  - ADE20K
+  - SETR-PUP
+  - Table 3 Head Only
+  operation: Freeze all ViT-L/16 encoder parameters and fit the progressive-upsampling decoder on dense pixel labels without
+    prompts.
+  condition: ADE20K validation means are 35.12 at single scale and 37.46 at multiple scales, with 13.18M tunable parameters.
+    A pooled image classification head is a different readout.
+  origin: paper-or-release
+  evidence: Jia et al. Table 3 and the semantic segmentation experiment specify the head-only control.
+  section: transfer-from-a-classifier-to-dense-segmentation
+- id: full-vit-segmentation-fine-tuning
+  pass: full-report
+  problem: What is the fully tunable dense counterpart to a prompted ViT segmentation model?
+  purpose: Jointly fit the ViT encoder and progressive-upsampling decoder on pixel labels.
+  keywords:
+  - full dense fine-tuning
+  - update segmentation encoder and decoder
+  - SETR-PUP baseline
+  source_terms:
+  - ADE20K
+  - Table 3 Full
+  - ViT-L/16
+  operation: Train the entire ViT-L/16 encoder and its convolutional progressive-upsampling decoder on segmentation labels.
+  condition: The published SETR control reports 48.31 single-scale and 50.07 multiscale validation mIoU with 318.31M tunable
+    parameters. Both scores are for this dense recipe.
+  origin: paper-or-release
+  evidence: Jia et al. Table 3 cites the SETR Full counterpart and distinguishes the separate DeepLab control.
+  section: transfer-from-a-classifier-to-dense-segmentation
+- id: full-convolutional-segmentation-control
+  pass: full-report
+  problem: How does a fully adapted convolutional segmentation model compare on the same label set?
+  purpose: Index the inherited DeepLab-style ResNet segmentation reference.
+  keywords:
+  - ResNet-101 segmentation
+  - DeepLab v3+ control
+  - ADE20K convolutional baseline
+  source_terms:
+  - ADE20K
+  - Jia et al. Table 3
+  - DeepLab v3+
+  operation: Adapt the ResNet-101 DeepLab v3+ segmentation system fully and score on ADE20K validation under its single-
+    and multiscale settings.
+  condition: The cited column reports 45.47 single-scale and 46.27 multiscale mIoU with 63.0M trainable parameters. Architecture,
+    decoder and tuning scope can differ from the ViT variants.
+  origin: other-publication
+  evidence: Jia et al. Table 3 imports the full ResNet-101 comparison from the DeepLab v3+ reference.
+  section: transfer-from-a-classifier-to-dense-segmentation
+- id: single-scale-mask-evaluation
+  pass: full-report
+  problem: Can a segmentation checkpoint be evaluated using one image scale?
+  purpose: Measure the single-scale view without multi-scale aggregation.
+  keywords:
+  - single-scale segmentation
+  - one inference scale
+  - validation mIoU
+  source_terms:
+  - ADE20K Table 3
+  - mIoU-SS
+  operation: Predict the mask at one declared input scale using the checkpoint's segmentation inference path and compute
+    validation mIoU.
+  condition: Sliding-window tiling can still occur within the view and has a distinct implementation. Keep the scale and
+    geometry consistent across candidates.
+  origin: paper-or-release
+  evidence: Jia et al. Table 3 separately reports single-scale scores for each trained setting.
+  section: transfer-from-a-classifier-to-dense-segmentation
+- id: multi-scale-mask-evaluation
+  pass: full-report
+  problem: Can several resized views improve predictions from one segmentation checkpoint?
+  purpose: Ensemble mask predictions across scales and score the aggregated result.
+  keywords:
+  - multi-scale segmentation
+  - view aggregation
+  - validation mIoU
+  source_terms:
+  - ADE20K Table 3
+  - mIoU-MS
+  - segmentation test-time augmentation
+  operation: Run the same fitted mask model at several declared scales, align predictions to the original image coordinates
+    and combine them before decoding the mask.
+  condition: The published scale and flip list is unrecovered. The report's OpenMMLab reference uses aligned per-view probabilities.
+    Window tiling inside a view and the training method can be chosen independently.
+  origin: paper-or-release
+  evidence: Jia et al. Table 3 reports multiscale scores separately. The dense prediction section documents a concrete reference
+    procedure.
+  section: transfer-from-a-classifier-to-dense-segmentation
+- id: dense-bias-prompts-and-decoder
+  pass: full-report
+  problem: Can dense transfer train backbone biases along with deep prompt banks and the pixel decoder?
+  purpose: Compare the published combined segmentation update.
+  keywords:
+  - prompt and bias segmentation
+  - deep prompt banks
+  - ADE20K pixel decoder
+  source_terms:
+  - ADE20K Table 3
+  - VPT plus Bias
+  - SETR-PUP
+  operation: Jointly fit the deep visual prompts, selected backbone biases and the pixel decoder. Route only image patch
+    features to the decoder and keep the remaining backbone weights frozen.
+  condition: The tested bundle has 15.79M trainable parameters and gives 44.04 single-scale and 45.63 multiscale validation
+    mIoU. These scores describe the combination.
+  origin: paper-or-release
+  evidence: Jia et al. Table 3 gives the dense VPT plus Bias control.
+  section: transfer-from-a-classifier-to-dense-segmentation
+- id: frozen-feature-mlp-three-layer-baseline
+  pass: full-report
+  problem: How does a three-layer supervised readout perform when upstream visual features stay frozen?
+  purpose: Compare a stronger classification readout with visual prompt tuning.
+  keywords:
+  - three-layer classification head
+  - multilayer probe
+  - frozen visual features
+  source_terms:
+  - Mlp-3
+  - VPT Table 1
+  - ViT-B/16
+  operation: Use the original frozen vision feature extractor and replace its linear class head with a trainable three-layer
+    multilayer perceptron. Fit the head for the downstream labels and use it during evaluation.
+  condition: Table 1 evaluates supervised ImageNet-21k ViT-B/16. Appendix A.1 gives the readout optimizer and selection
+    protocol. Additional multilayer readouts use other depths.
+  origin: paper-or-release
+  evidence: Paper Section 4.1 and Table 1 report 79.80% mean fine-grained accuracy and 67.80%, 72.83% and 30.62% mean test
+    accuracy on the three VTAB-1k groups for this arm.
+  section: evidence-controls-and-cost
+- id: frozen-feature-mlp-two-layer-baseline
+  pass: full-report
+  problem: Can a two-layer classification head adapt frozen visual features to a target label set?
+  purpose: Test the shallow nonlinear readout from the supplementary comparison.
+  keywords:
+  - two-layer classification head
+  - nonlinear probe
+  - frozen feature extractor
+  source_terms:
+  - Mlp-2
+  - VPT Appendix D Tables 13–14
+  operation: Keep the pretrained feature extractor fixed and fit a two-layer multilayer perceptron to its output for the
+    target classes.
+  condition: The choice changes head depth while leaving prompt and backbone training out of this arm. Match the classification
+    hosts and evaluation protocol.
+  origin: paper-or-release
+  evidence: Appendix D Tables 13–14 report 80.28% for fine-grained classification and 67.70%, 75.86% and 32.47% on VTAB
+    Natural, Specialized and Structured.
+  section: evidence-controls-and-cost
+- id: frozen-feature-mlp-five-layer-baseline
+  pass: full-report
+  problem: Can a five-layer readout improve the downstream task without changing frozen representations?
+  purpose: Compare a deeper classification readout under the paper's feature contract.
+  keywords:
+  - five-layer classification head
+  - frozen features
+  - readout depth
+  source_terms:
+  - Mlp-5
+  - VPT Appendix D Tables 13–14
+  operation: Use frozen visual features and fit a five-layer multilayer perceptron as the only task-specific readout.
+  condition: The reported supplementary comparison concerns ViT-B/16 and its classification protocol. The capacity belongs
+    to the head.
+  origin: paper-or-release
+  evidence: Appendix D Tables 13–14 report 78.71% for fine-grained classification and 65.98%, 74.31% and 29.23% on VTAB
+    Natural, Specialized and Structured.
+  section: evidence-controls-and-cost
+- id: frozen-feature-mlp-nine-layer-baseline
+  pass: full-report
+  problem: What happens when the downstream classification readout becomes nine layers deep?
+  purpose: Compare the longest tested head while preserving the frozen feature extractor.
+  keywords:
+  - nine-layer classification head
+  - depth sweep
+  - frozen representation
+  source_terms:
+  - Mlp-9
+  - VPT Appendix D Tables 13–14
+  operation: Use the original frozen features and fit a nine-layer multilayer perceptron readout for downstream classes.
+  condition: This changes the supervised head and its compute. It uses the supplementary ViT-B/16 classification setup.
+  origin: paper-or-release
+  evidence: Appendix D Tables 13–14 report 77.31% for fine-grained classification and 61.90%, 73.49% and 26.15% on VTAB
+    Natural, Specialized and Structured.
+  section: evidence-controls-and-cost
+- id: side-network-interpolation-baseline
+  pass: full-report
+  problem: Can a second trainable visual path complement a fixed pretrained representation before classification?
+  purpose: Compare a side network with prompt tuning at its own storage and execution cost.
+  keywords:
+  - side tuning
+  - interpolate pretrained and trainable features
+  - parallel visual classifier
+  source_terms:
+  - Sidetune
+  - VPT Table 1
+  - Appendix A.1
+  operation: Train a side network on the downstream task, linearly interpolate its features with the fixed backbone features,
+    and feed the mixture to the classifier.
+  condition: The output features must admit the interpolation. This route serves both networks to compute predictions. The
+    Table 1 counts cover all 24 tasks.
+  origin: paper-or-release
+  evidence: Paper Section 4.1 attributes the method to Zhang et al. and reports the ViT-B/16 baseline in Table 1. Fine-grained
+    average accuracy is 78.35%, with 58.21%, 68.12% and 23.41% on the three VTAB-1k groups.
+  section: evidence-controls-and-cost
+- id: additive-prompts-at-every-block
+  pass: full-report
+  problem: Can each block have an independent additive prompt while retaining the original sequence length?
+  purpose: Test deep positionwise addition without adding attention rows.
+  keywords:
+  - deep additive prompt
+  - per-block feature addition
+  - keep token count
+  source_terms:
+  - VPT-deep Add
+  - Figure 5
+  - Appendix B
+  operation: Learn separate positionwise prompt vectors for each block and add them to its incoming image-token embeddings.
+    Optimize the prompt tensors and task head while freezing the host block parameters.
+  condition: This is the deep Add arm of the supervised ViT-B/16 classification comparison. Positionwise additions need
+    the image sequence layout.
+  origin: paper-or-release
+  evidence: Paper Figure 5 reports 77.5%, 80.2% and 43.2% mean test accuracy on VTAB Natural, Specialized and Structured.
+  section: evidence-controls-and-cost
+- id: bias-only-image-classification-control
+  pass: full-report
+  problem: Can image classification adapt using pretrained biases and a task head with no visual prompts?
+  purpose: Preserve the classification bias baseline as a separate arm.
+  keywords:
+  - bias-only classification
+  - frozen nonbias weights
+  - no prompt training
+  source_terms:
+  - Bias
+  - VPT Table 1
+  - ViT-B/16
+  operation: Train pretrained backbone biases and the target classification head while keeping other backbone parameters
+    fixed. Run the ordinary unprompted path at inference.
+  condition: Table 1 uses supervised ImageNet-21k ViT-B/16. Dense ADE20K Bias and joint prompt-plus-bias have separate objectives
+    and results.
+  origin: paper-or-release
+  evidence: Paper Section 4.1 and Table 1 give 88.41% fine-grained mean and 73.30%, 78.25% and 44.09% for VTAB Natural,
+    Specialized and Structured.
+  section: evidence-controls-and-cost
+- id: prompt-length-versus-image-resolution
+  pass: full-report
+  problem: Can a default-resolution image use added prompt rows to reach a similar Transformer sequence length to a higher-resolution
+    image?
+  purpose: Compare prompt tokens with additional image patches as distinct sources of sequence length.
+  keywords:
+  - effective sequence length
+  - resolution control
+  - 380 prompt rows
+  source_terms:
+  - VPT Table 11
+  - ViT-B/16
+  - 224 versus 384
+  operation: Feed 224-square images with 380 learned prompt rows, or feed 384-square images under the named higher-resolution
+    comparison. In each arm retain its original task-training and prompt protocol.
+  condition: Equal nominal sequence length does not supply equal pixel evidence. The controlled resource is sequence length
+    in the Transformer, while the table evaluates complete training configurations.
+  origin: paper-or-release
+  evidence: Paper Appendix B, Effect of image resolution, Table 11 identifies each resolution and prompt configuration.
+  section: evidence-controls-and-cost
+report_notes:
+- id: probability-average-prompt-ensemble
+  pass: full-report
+  problem: How can independently fitted prompt–head pairs produce one classification distribution?
+  purpose: Align class mappings and average class probabilities.
+  keywords:
+  - probability fusion
+  - label alignment
+  - prompt ensemble
+  source_terms:
+  - five prompt–head pairs
+  - Figure 15
+  - portable fusion
+  operation: Run each matched prompt–head pair, align all class indices, and average their softmax vectors.
+  condition: The original ensemble is published but its exact score-fusion rule is unspecified. Serving still requires a
+    separate prompted forward per pair.
+  origin: report-proposal
+  evidence: The report's ensemble paragraph labels probability averaging as a concrete serving policy.
+  section: evidence-controls-and-cost
+- id: zero-gain-prompt-conversion
+  pass: full-report
+  problem: Can deeper prompt adaptation begin at the exact outputs of a fitted frozen-backbone classifier?
+  purpose: Learn a per-layer gain on the difference between prompted and ordinary attention.
+  keywords:
+  - preserve starting logits
+  - zero-initialized gain
+  - exact endpoint test
+  source_terms:
+  - gain_attention
+  - Ubase plus gain times difference
+  - copied linear head
+  operation: Copy the fitted head and add random banks, blending ordinary and deep-prompt attention via scalar gains initialized
+    to zero. Train the gains, banks and head on the same task.
+  condition: Shared preprocessing, checkpoint, readout and label mapping are required. At gain zero the banks initially
+    have zero task gradient; a nonzero gain opens their path.
+  origin: report-proposal
+  evidence: The report gives conversion pseudocode, parity fixtures, and endpoints at zero and one.
+  section: remove-unused-deep-prompt-queries-at-inference-or-add-a-trainable-contribution
+- id: correct-swin-window-ownership
+  pass: full-report
+  problem: Can different examples be batched without mixing their learned window summaries?
+  purpose: Track image identity through partitioning, pooling and restoration.
+  keywords:
+  - batch-invariant window attention
+  - preserve sample boundaries
+  - correct window regrouping
+  source_terms:
+  - image-major correction
+  - Swin
+  - window-major view
+  operation: Carry image and window IDs when replicating each prompt and average outputs only across windows of the originating
+    image.
+  condition: The pinned release uses conflicting flattening orders. The mismatch is hidden with one image or one window.
+    Published Swin scores do not test this correction.
+  origin: report-proposal
+  evidence: The report derives the two-image counterexample and gives image-major pseudocode.
+  section: swin-windows-and-convolutional-inputs
+- id: validated-compiled-prompt-artifact
+  pass: full-report
+  problem: How can a compiled prompt cache be checked when serving a new task version?
+  purpose: Bind projected keys and values to exact model metadata and inspect restored predictions.
+  keywords:
+  - cache invalidation
+  - serving parity
+  - verified prompt compilation
+  source_terms:
+  - convert_for_serving
+  - host and task digest
+  - ordinary-row readout
+  operation: Save the cache with host and task identity, shape, normalization, dtype and runtime metadata, reload it, and
+    compare raw outputs on fixed fixtures.
+  condition: Keep class ordering and preprocessing. A dense reader additionally preserves decoder state and view policy.
+    Readouts that use prompt outputs are ineligible.
+  origin: report-proposal
+  evidence: The report proposes a portable build, reload and parity path around the published prefix mechanism.
+  section: remove-unused-deep-prompt-queries-at-inference-or-add-a-trainable-contribution

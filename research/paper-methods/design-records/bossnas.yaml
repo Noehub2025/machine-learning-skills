@@ -1,0 +1,663 @@
+report: ../bossnas-2021-self-supervised-hybrid-search.md
+choices:
+  - id: hybrid-operators-and-strides
+    pass: full-report
+    origin: paper-or-release
+    problem: How can I search where a network should downsample and where it should use convolution or attention?
+    purpose: Allow a candidate architecture to choose both the operator and its output resolution at successive layers.
+    keywords: ["rank candidate architectures", "architecture search", "downsample location", "hybrid network", "local or global operations", "resolution schedule", "choose stage operators"]
+    source_terms: ["HyTra", "ResConv", "ResAtt", "fabric", "BossNet"]
+    operation: Group sixteen choice layers into four search blocks. Choose convolution at strides 4, 8, 16 or 32, or attention at strides 16 or 32. Later layers stay at their current resolution or halve it. Shape-matched shortcuts carry the other residual branch.
+    condition: First choices differ across paper and release. The paper's attention-only layout can jump directly to stride 16; the released restricted first-block table starts at stride 4 or 8. Only legal paths and interfaces qualify.
+    evidence: P1 Figures 3–5 and Appendix Figure 10; step 2 gives reachable scales, stage-dependent banks, shortcut geometry and first-choice discrepancy.
+    section: 2-construct-hytra-operators-and-legal-paths
+  - id: hytra-transition-sharing
+    pass: full-report
+    origin: paper-or-release
+    problem: When candidates at the same layer arrive from different resolutions, which weights can they share?
+    purpose: Share the body that sees the same output scale while keeping each entry transformation compatible with its input.
+    keywords: ["share weights", "shared weights", "weight sharing", "candidate architectures", "downsampling", "shared body", "different resolutions"]
+    source_terms: ["HyTra", "stay/reduce", "separate projections", "shared operator body"]
+    operation: At a given layer, operator type and output scale, allocate separate input projections, depthwise positional convolutions, first normalization and shortcuts for staying or reducing. Reuse the subsequent body across those two routes. Shared weights receive updates from each route that uses them.
+    condition: Different layer positions and operator types have separate bodies. The final HyTra classifier is freshly trained from its selected architecture. A parameter-sharing rule during search does not deliver the learned search weights.
+    evidence: Step 2's second paragraph and C1 HyTra operators; step 6 documents final supervised retraining.
+    section: 2-construct-hytra-operators-and-legal-paths
+  - id: depthwise-position
+    pass: full-report
+    origin: paper-or-release
+    problem: How can both convolution and attention paths receive local spatial information before mixing features?
+    purpose: Use a learned per-channel spatial convolution shared as a design pattern across both operator types.
+    keywords: ["position encoding", "spatial information", "relative position", "local neighborhood", "depthwise convolution", "downsample"]
+    source_terms: ["positional depthwise convolution", "ResConv", "ResAtt"]
+    operation: After a channel-reducing pointwise projection apply a 3-by-3 depthwise convolution at the selected transition stride, followed by normalization and activation. Feed its output to a standard convolution or to attention; use the residual shortcut around the whole operator.
+    condition: This is not an added position table or a residual addition around the positional convolution itself. A first-layer adapter may already have performed reduction, so the following positional convolution uses stride one.
+    evidence: P1 Figures 3–4; step 2's residual operation and stride-16 example with the pinned operator files.
+    section: 2-construct-hytra-operators-and-legal-paths
+  - id: attention-orientation
+    pass: full-report
+    origin: paper-or-release
+    problem: How should a spatial attention operator combine values when tensor storage is channel first?
+    purpose: Preserve each query's outgoing weights when converting token-major attention into a channel-major calculation.
+    keywords: ["spatial attention", "query-key attention", "attention direction", "transpose attention", "attention weights", "spatial mixing"]
+    source_terms: ["ResAtt", "query-row softmax", "attention correction", "channel-first values"]
+    operation: In corrected retraining, form query-key scores, normalize each query over keys and use its row to weight the values. With channel-first values multiply by the transposed row-normalized attention matrix. Restore the original grid.
+    condition: The pinned search operator uses the untransposed matrix and computes a different map. The correction applies to retraining; historical checkpoint provenance is unknown. Attention still has quadratic spatial cost.
+    evidence: Step 2 equation, numeric counterexample, C1 search hytra_ops.py and December correction to the retraining operator.
+    section: 2-construct-hytra-operators-and-legal-paths
+  - id: hytra-manual-and-random-layouts
+    pass: full-report
+    origin: paper-or-release
+    problem: What controls test whether search improves on a manually chosen or randomly chosen layout in the same space?
+    purpose: Compare full convolution-only, attention-only, mixed and randomly selected hybrid architectures.
+    keywords: ["random search", "random architecture", "manual architecture", "fixed layout", "hybrid network", "rank candidate architectures", "choose stage operators"]
+    source_terms: ["R50-T", "ViT-T/16", "ViT-T/32", "BoT50-T", "Random-T", "HyTra"]
+    operation: Choose complete paths by fixed designs or random sampling in HyTra. Train and evaluate their classifiers along with the searched hybrid. The attention-only designs require an initial jump to a coarse spatial stride.
+    condition: These are different complete architectures at different compute points. Random-T is one reported baseline; Table 1's time includes forward and backward work and does not give inference latency.
+    evidence: P1 Table 1, Figures 5 and 10, as located by the report's diagram table; manual top-1 scores include 78.2% R50-T, 76.5% ViT-T/16, 79.5% BoT50-T, and 76.7% Random-T.
+    section: what-the-diagrams-establish
+  - id: common-projection-interface
+    pass: full-report
+    origin: paper-or-release
+    problem: How can paths with different channel counts and spatial resolutions predict targets in the same feature space?
+    purpose: Map each candidate's endpoint to a common width so its prediction can be compared with the other paths.
+    keywords: ["shared representation", "different feature widths", "multi-resolution input", "common output space", "endpoint adapter", "projection head"]
+    source_terms: ["HyTra projector", "boss_necks", "2048 channels", "256-dimensional projection"]
+    operation: Resize low-stride endpoint features with depthwise reduction, project to 2048 channels and normalize as required, pool spatially and pass through a shared multilayer projector to 256 features. The online branch additionally predicts in that space. Each search stage has its own head.
+    condition: At the reference geometry the adapter outputs a 7-by-7 map; stride 32 is already at the desired width. These search heads and predictor are discarded before final classifier training.
+    evidence: Step 1 final paragraph and C1 boss_necks.py; step 7 gives different mobile and width-search adapters.
+    section: 1-specify-images-population-and-the-shared-representation-interface
+  - id: same-image-paired-views
+    pass: full-report
+    origin: paper-or-release
+    problem: How can different candidate models learn from multiple observations of the same unlabelled example?
+    purpose: Align image identities across paths and create two families of augmentations for cross-view targets.
+    keywords: ["paired views", "same example", "self-supervised training", "multiple views", "unlabelled data", "cross-view prediction"]
+    source_terms: ["two augmented views", "two view families", "path sampling", "target shuffling"]
+    operation: Draw several distinct paths, assign each path two augmented views of each source image, align any shuffled targets by image ID, then compare online predictions with targets from the other view family for that same image.
+    condition: The sampled paths may see different crops of an image. The search uses task-preserving augmentations; rating instead uses fixed paired views across candidates. Final supervised training uses labels.
+    evidence: P1 Figure 2 and Eq. 3; step 1 explains image/path/view grouping and C1 transform settings.
+    section: 1-specify-images-population-and-the-shared-representation-interface
+  - id: ensemble-bootstrap
+    pass: full-report
+    origin: paper-or-release
+    problem: How can several candidate architectures train with shared weights when search labels and a pretrained teacher are unavailable?
+    purpose: Give all sampled paths the same cross-view target from peer architectures on the same example.
+    keywords: ["rank candidate architectures", "weight sharing", "shared weights", "without labels", "unlabeled data", "unlabelled data", "self-supervised architecture search", "ensemble target", "no pretrained teacher"]
+    source_terms: ["ensemble bootstrapping", "EMA supernet", "population target", "BYOL", "Unsupv. EB"]
+    operation: For each image and view family, average individually normalized target projections over sampled paths and normalize the mean. Each online predictor regresses the detached center for the opposite family. Update the online stem, selected prefix, active paths, projector and predictor. The target backbone/projector follows by moving average.
+    condition: Training uses sampled paths and normalized target vectors, unlike ranking over raw projections of the whole population. The search heads supply a ranking signal and are discarded before fresh supervised training. Mobile Table 5 couples training with a chosen rating method.
+    evidence: Step 4 center/loss equations, P1 Figure 2 and Table 5, C1 training processor. Ensemble training with ensemble rating gives Kendall 0.65 over 23 mobile architectures.
+    section: 4-compute-the-ensemble-objective-and-commit-one-update
+  - id: ema-target-weights
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a model create stable training targets across architectures without optimizing the target network by gradients?
+    purpose: Maintain a slowly changing teacher for cross-view regression while the online model learns from its predictions.
+    keywords: ["moving average", "averaged weights", "target network", "teacher supervision", "stop gradient", "self-supervised architecture search", "unlabeled data"]
+    source_terms: ["exponential moving average", "EMA teacher", "BYOL", "moving-target regression"]
+    operation: Copy matching online backbone and projector parameters into a target network and update them by exponential moving average after optimizer steps. Targets receive no task gradients; only the online branch has a predictor. The selected online prefix is trainable while its target prefix follows the moving weights.
+    condition: Training normalization buffers belong to their own branches. Released NATS omits separately stored endpoint adapters from the EMA traversal. Search targets serve population rating and are discarded before supervised retraining.
+    evidence: P1 Fig. 2 and step 4's EMA update; release's C2 byol_hook and section 7 on the NATS-specific omission. This is distinct from averaging the final classifier.
+    section: 4-compute-the-ensemble-objective-and-commit-one-update
+  - id: single-path-bootstrap
+    pass: full-report
+    origin: paper-or-release
+    problem: What if each sampled architecture learns from its own moving target instead of its peers?
+    purpose: Test whether the common target across paths contributes to candidate ranking.
+    keywords: ["self-supervised architecture search", "unlabeled data", "one-path target", "self-distillation", "moving average", "weight sharing", "rank candidate architectures"]
+    source_terms: ["naive bootstrapping", "Unsupv. bootstrap.", "corresponding paths", "Table 5"]
+    operation: Keep the paired online/target networks and opposite augmented views, but let each online subnetwork predict its corresponding moving-average path. Keep the unsupervised population-based evaluator for the mobile comparison.
+    condition: The training target is path-specific. P1 Table 5 reports Kendall 0.12 versus 0.65 for ensemble training under that same rating method, across the 23-model mobile set.
+    evidence: Evidence table's naive bootstrapping row plus P1 Section 5.4/Table 5 and Section 3.2 definition of the corresponding-path update.
+    section: evidence-and-possible-causes
+  - id: fixed-teacher-block-distillation
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a pretrained teacher supervise candidate blocks independently of the preceding student choices?
+    purpose: Learn local transformations using teacher features at both block boundaries and rate how well each block imitates the teacher.
+    keywords: ["teacher supervision", "knowledge distillation", "teacher features", "rank candidate architectures", "blockwise search", "fixed teacher", "shared weights"]
+    source_terms: ["DNA", "blockwise supervised NAS", "relative absolute error", "Supv. distill."]
+    operation: In DNA feed the frozen teacher's preceding features to a sampled student block and regress the next teacher features. Rate block errors relative to teacher scale, then combine compatible choices under a resource bound. P1 also tests teacher distillation on mobile and adapts it to HyTra with pooled projections.
+    condition: Needs a pretrained teacher with usable boundary features. P1's mobile teacher choice changes Kendall correlation from 0.23 (MobileNetV1) to 0.62 (EfficientNet). The resulting architecture can be trained beyond the teacher's performance.
+    evidence: Report predecessor paragraph cites DNA Sections 3.1–3.4; P1 Tables 3/5 and Appendix A.2 give the compared uses. This is the teacher-guided control.
+    section: construction-and-development
+  - id: supervised-block-classification
+    pass: full-report
+    origin: paper-or-release
+    problem: How can task labels train and rate architecture candidates at intermediate blocks?
+    purpose: Use block-level classification supervision to test whether the candidates learn useful features for labelled prediction.
+    keywords: ["rank candidate architectures", "task labels", "supervised architecture search", "class labels", "blockwise search", "classification accuracy"]
+    source_terms: ["Supv. class.", "supervised classification", "Table 5"]
+    operation: Train the blockwise supernet using the real image labels as the block supervision; use supervised classification to rate its candidates. Table 5 measures agreement with the ranking of independently evaluated mobile architectures.
+    condition: Requires labels during search. Table 5 pairs supervised training and supervised evaluation, so its Kendall 0.46 cannot identify the effect of changing only one of them. This is not the CE predictor in the NATS comparison.
+    evidence: Report Table 5 discussion links to P1 Section 5.4 and Table 5, row 2; P1 describes block labels without specifying all head or fitting settings.
+    section: evidence-and-possible-causes
+  - id: frozen-linear-rating
+    pass: full-report
+    origin: paper-or-release
+    problem: How can labels rate candidates after their shared features have been trained without labels?
+    purpose: Freeze the shared feature extractor and fit a simple task head for architecture rating.
+    keywords: ["linear probe", "linear evaluation", "freeze features", "supervised scoring", "rank candidate architectures", "shared weights", "classifier head", "rank candidate networks"]
+    source_terms: ["Supv. linear eval", "weight-sharing linear classifier", "Table 5"]
+    operation: Keep the ensemble-trained supernet weights fixed, fit a shared linear classifier using labels and rate the candidate paths by classification performance. Compare with the label-free population evaluator on the same training treatment.
+    condition: Requires labels for fitting and rating the classifier. The rating head is not the final deployed classifier. On the 23 mobile architectures Table 5 gives Kendall 0.55 versus 0.65 for unsupervised rating.
+    evidence: Evidence row on supervised linear rating; P1 Section 5.4 describes the frozen feature weights and shared linear head in the fourth row.
+    section: evidence-and-possible-causes
+  - id: rank-all-paths
+    pass: full-report
+    origin: paper-or-release
+    problem: How can candidate architectures be ranked on held-out examples without labels or training each one separately?
+    purpose: Compare every candidate with the same representation target over a fixed population.
+    keywords: ["rank candidate architectures", "shared weights", "weight sharing", "unlabeled validation", "without labels", "score candidates", "compare predictions", "proxy ranking", "rank candidate networks", "rank designs", "unlabeled model selection", "select without target labels"]
+    source_terms: ["population-center search", "traversal evaluation", "unsupervised rating", "ensemble center"]
+    operation: Freeze the stage and fix two views per validation image for all paths. Evaluate every path's raw target projection, average them and normalize that mean. Rate each normalized online prediction against the opposite-view center and prefer lower distance. Released HyTra uses the target prefix to feed both evaluation branches.
+    condition: The candidate participates in its own center. Changing the population or views changes all scores. Low distance is a proxy; it is not final classifier accuracy. This differs from training on means of unit vectors from a sampled subset.
+    evidence: Step 5 scoring equations; P1 Eqs. 5–6 and C1 val_hook/model. Table 5 gives 0.65 mobile Kendall correlation only for the full ensemble training/rating combination.
+    section: 5-calibrate-score-select-and-advance-stages
+  - id: candidate-batchnorm-calibration
+    pass: full-report
+    origin: paper-or-release
+    problem: How can inherited candidate weights be rated when their feature statistics vary with the chosen route?
+    purpose: Recalibrate batch-normalization buffers for the candidate before measuring its frozen representation.
+    keywords: ["batch normalization", "recalibrate statistics", "shared weights", "rank candidate architectures", "candidate calibration"]
+    source_terms: ["update_bn_stats", "momentum one", "running statistics", "val_hook"]
+    operation: For each rated route, C1 resets live running statistics, sets batch-normalization momentum to one and forwards calibration inputs before validation. Candidate weights need not be refitted to refresh these statistics.
+    condition: The release mutates shared live buffers and later returns to training without restoring that momentum. Isolated per-candidate copies and layerwise calibration belong to the tutorial proposal. Ranking buffers are not the final retrained classifier.
+    evidence: Comparison row on scoring state and C1 val_hook.py update_bn_stats; step 5 contrasts C1 with the tutorial's deterministic offline policy.
+    section: reconcile-paper-and-release-before-implementation
+  - id: greedy-prefix-selection
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a search select candidate blocks one stage at a time when later choices depend on earlier ones?
+    purpose: Fix the current best route and build the next stage at its chosen boundary.
+    keywords: ["rank candidate architectures", "greedy search", "blockwise search", "select best prefix", "conditional ranking", "shared weights"]
+    source_terms: ["conditional greedy search", "HyTra", "ValBestPathHook", "winning prefix"]
+    operation: In released HyTra, choose the best current block under its population rating, append its identity to the selected prefix, then restrict the next population to the resulting boundary. Preserve trained prefix weights in the online/target searches; the online prefix continues learning.
+    condition: Earlier choices change inputs and reachable candidates. The route returns an architecture and conditional scores; final supervised weights are trained afresh. Reusing a score table under another prefix is unjustified.
+    evidence: Report's conditional greedy paragraph and comparison of P1 Eq. 6 with C1 HyTra; the numerical two-block example is report analysis.
+    section: 5-calibrate-score-select-and-advance-stages
+  - id: weighted-block-scores
+    pass: full-report
+    origin: paper-or-release
+    problem: How can resource-constrained selection combine ratings for separately evaluated candidate blocks?
+    purpose: Search complete compatible architectures using a sum of block-quality scores.
+    keywords: ["rank candidate architectures", "blockwise search", "combine block scores", "resource budget", "constrained search", "additive scoring"]
+    source_terms: ["P1 Eq. 6", "weighted sum", "block score tables"]
+    operation: P1 Eq. 6 scores a whole architecture by an explicitly weighted sum of its blocks' evaluation losses. Select a complete configuration with the best proxy under the applicable resource bound. Earlier DNA combines block errors under a cost constraint.
+    condition: Independent recombination needs compatible boundaries, reference states and scales across the tables. The released HyTra greedy route changes later tables with the prefix. Full-device latency is not generally additive.
+    evidence: Step 5 paragraph on the fixed-boundary alternative and Eq. 6; enumeration, tie policy and pruning are the report's implementation details.
+    section: 5-calibrate-score-select-and-advance-stages
+  - id: supervised-single-path-rating
+    pass: full-report
+    origin: paper-or-release
+    problem: Can an entire candidate architecture be scored by the accuracy of its inherited weights after training one route at a time?
+    purpose: Use a conventional supervised shared-weight model as an architecture-ranking baseline.
+    keywords: ["rank candidate architectures", "shared weights", "weight sharing", "inherit weights", "single path", "supervised scoring", "rank candidate networks"]
+    source_terms: ["SPOS", "Single Path One-Shot", "weight-sharing rating"]
+    operation: Train a shared model by sampling a single complete path and using class supervision, then evaluate each candidate with the selected path's trained weights. Compare that ranking against the measured accuracies of the mobile candidates.
+    condition: Needs labels during supernet training and scoring. On P1's 23 mobile architectures its Kendall correlation is -0.18. This is a whole-path comparator, separate from supervised block classification in Table 5.
+    evidence: Report evidence row for P1 Table 3 and Figure 1 full-path supervision; P1 Sections 3.1 and 5.2 describe the comparator and ranking set.
+    section: evidence-and-possible-causes
+  - id: donna-accuracy-predictor
+    pass: full-report
+    origin: other-publication
+    problem: How can a search learn how block-level errors predict the final accuracy of complete candidates?
+    purpose: Calibrate block-quality measurements against known task results before selecting full architectures.
+    keywords: ["rank candidate architectures", "accuracy predictor", "blockwise search", "known model accuracies", "learn block interactions", "resource budget", "rank candidate networks"]
+    source_terms: ["DONNA", "full-network predictor", "second-order terms"]
+    operation: DONNA measures a candidate block's ability to match reference features. Fit an accuracy predictor to block errors and the measured accuracies of full architectures, including interactions when specified, and use predictions to guide constrained selection.
+    condition: Requires task labels and measured full-model examples for calibration. It is a different source of supervision from the population target and was not compared head-to-head in the BossNAS ablation.
+    evidence: Construction and development paragraph on DONNA citing its Sections 3.2–3.3; the beam-proposal paragraph distinguishes it from conditional scoring.
+    section: construction-and-development
+  - id: pinas-cross-path-contrast
+    pass: full-report
+    origin: other-publication
+    problem: How can different candidate paths learn consistent representations while still distinguishing different examples?
+    purpose: Train cross-path predictions with a moving target and a contrastive objective.
+    keywords: ["shared weights", "weight sharing", "cross-path consistency", "moving average", "negative examples", "rank candidate architectures"]
+    source_terms: ["Pi-NAS", "cross-path learning", "nontrivial mean teacher", "contrastive learning"]
+    operation: Pi-NAS selects different paths and augmented views of the same image for the positive pairing and separates representations of different examples with negatives. The target follows a moving average. Its ranking experiment also studies shared downsampling.
+    condition: Negative examples change the objective and may include false negatives. Pi-NAS's 13-architecture comparison does not identify the cause of the BossNAS mobile ranking result.
+    evidence: Report construction paragraph and specific limits on negatives; Pi-NAS Sections 3.2, 4.2 and 4.5/Table 7.
+    section: construction-and-development
+  - id: pinas-downsample-sharing
+    pass: full-report
+    origin: other-publication
+    problem: Can candidate blocks at the same layer share a downsampling branch to reduce disagreement during training?
+    purpose: Use the same transition module across candidate blocks and assess the effect on architecture ranking.
+    keywords: ["share weights", "shared weights", "weight sharing", "downsampling", "shared shortcut", "rank candidate architectures"]
+    source_terms: ["Pi-NAS", "downsample-sharing", "DS"]
+    operation: Pi-NAS shares a bottleneck's downsampling operation across the competing blocks in the same layer. Its ablation removes this sharing while retaining cross-path learning and the nontrivial mean teacher.
+    condition: Only applies where the alternatives can use the same transition interface. Pi-NAS reports Kendall 0.79 with all components versus 0.40 without shared downsampling on its 13-network comparison, not on BossNAS's 23 mobile networks.
+    evidence: Report construction paragraph points to Pi-NAS Sections 4.2, 4.5 and Table 7; distinguish C1 mobile shortcut sharing and the distinct HyTra entry/body rule.
+    section: construction-and-development
+  - id: nats-contrastive-predictor
+    pass: full-report
+    origin: paper-or-release
+    problem: How can prior task accuracies help predict the quality of candidate widths before fitting every new architecture?
+    purpose: Use architecture embeddings and measured performance to fit a supervised accuracy predictor as a search baseline.
+    keywords: ["rank candidate architectures", "accuracy predictor", "known model accuracies", "candidate widths", "architecture embeddings", "rank candidate networks"]
+    source_terms: ["CE", "Contrastive Embeddings for Neural Architectures", "Hesslow and Poli", "NATS-Bench"]
+    operation: In the comparator attributed to Hesslow and Poli, contrastively encode architecture signatures from input Jacobians across initializations and use architecture accuracies to train the predictor that rates candidates. P1 compares these ratings with benchmark accuracies.
+    condition: P1 reports CIFAR-100 Kendall 0.43 for CE and 0.59 for BossNAS. The report's Evidence table expands CE incorrectly as cross-entropy. This is distinct from Table 5's real-label classification experiment.
+    evidence: "Evidence row on Tables 4/6, corrected against P1 Section 5.3 and reference 27 (Hesslow and Poli, arXiv:2102.04208); Table 6 also gives the CIFAR-10 comparison."
+    section: evidence-and-possible-causes
+  - id: fresh-selected-classifier
+    pass: full-report
+    origin: paper-or-release
+    problem: What should be delivered when a shared model was trained to rank architectures on unlabelled data?
+    purpose: Train only the final selected architecture with task labels and deliver that ordinary classifier.
+    keywords: ["train from scratch", "retrain selected architecture", "shared weights", "selected model", "no search heads", "unlabeled search", "standalone model", "weights for the selected network"]
+    source_terms: ["BossNet", "ImageNet retraining", "global average pooling", "fresh initialization"]
+    operation: Decode the winning operators, widths and strides, discard the search projector, predictor and moving-average target, and train a fresh backbone and classifier with labels. Pool the final feature map and classify it. Deploy the freshly trained model.
+    condition: Search returns path identities rather than a ready classifier. Some deployed BossNet variants change shortcuts or activations. P1's NATS size-space accuracy instead comes from benchmark lookup.
+    evidence: Step 6 opening and release constructors; P1 Appendix A.2 supervises final ImageNet models from scratch, distinct from search.
+    section: 6-materialize-the-architecture-and-train-the-returned-classifier
+  - id: supervised-classifier-ema
+    pass: full-report
+    origin: paper-or-release
+    problem: How can averaging training weights supply a final classifier for evaluation after its architecture has been selected?
+    purpose: Keep a smoothed copy during supervised retraining and evaluate that predictor separately from the search teacher.
+    keywords: ["moving average", "averaged weights", "average model parameters", "final classifier", "evaluation weights", "inference model"]
+    source_terms: ["model EMA", "BossNet-T", "0.99996", "supervised EMA"]
+    operation: During supervised BossNet-T training, maintain an exponential moving average of classifier model parameters across updates. The resulting model can supply the classifier used for evaluation. The earlier search target has already been discarded.
+    condition: P1 specifies the supervised EMA setting. The report's exact successful-step buffer-copy and checkpoint-selection conventions are tutorial policies; historical buffer handling and individual contribution to accuracy are not established.
+    evidence: Step 6 supervised training paragraph and P1 Appendix A.2 state the EMA coefficient; report's following checkpoint paragraph separates the two averages.
+    section: 6-materialize-the-architecture-and-train-the-returned-classifier
+  - id: gated-and-ungated-classifiers
+    pass: full-report
+    origin: paper-or-release
+    problem: Should the selected classifier use input-dependent channel gates or a simpler residual branch?
+    purpose: Compare a squeeze-and-excitation model with an ungated model and track the accompanying activation change.
+    keywords: ["channel gating", "channel attention", "squeeze and excitation", "global pooling", "gate channels", "ungated baseline"]
+    source_terms: ["BossNet-T0", "T0_nose", "SiLU", "ReLU", "SE"]
+    operation: In the released T0 constructor, the convolutional choice blocks receive channel gates computed from pooled spatial features. Change the block activations to SiLU. T0_nose uses ReLU and omits the gates. Freshly train the resulting fixed classifiers after architecture search.
+    condition: The base HyTra search operators have no gate. P1 Table 1 reports 80.8% versus 80.5% ImageNet top-1 for the two final variants, jointly changing gating and activation. Mobile search spaces have a separate gated/ungated choice.
+    evidence: Step 6 and the release's bossnet_T0, bossnet_T0_nose and make_boss_blocks select the activation for both block types and pass the SE option to ResConv only. P1 Table 1 compares complete retrained variants.
+    section: 6-materialize-the-architecture-and-train-the-returned-classifier
+  - id: retain-last-resolution
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a selected classifier keep more spatial detail near its output without changing its sequence of operator types?
+    purpose: Keep the same convolution and attention choices but remove the last spatial reduction.
+    keywords: ["higher resolution", "remove last downsampling", "preserve spatial detail", "inference resolution", "reuse weights"]
+    source_terms: ["BossNet-T1", "BossNet-T0 up-arrow", "last downsampling", "directly tested"]
+    operation: The T1 architecture retains T0's operator sequence and omits its last downsampling, so the final operators run on a finer grid. Train the resulting selected architecture under the final classification recipe.
+    condition: T1 changes architecture, while the up-arrow rows change evaluation geometry. Table 1's time column includes backward training computation, not measured inference latency at those sizes.
+    evidence: Step 6 T0/T1 constructor paragraph, report Evidence section on higher-resolution rows and P1 Table 1 caption.
+    section: 6-materialize-the-architecture-and-train-the-returned-classifier
+  - id: mobile-kernel-expansion-and-shortcut
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a mobile architecture vary receptive field and expansion while sharing the transition between competing routes?
+    purpose: Choose a depthwise kernel and bottleneck expansion at each layer, and reuse the residual projection for compatible candidates.
+    keywords: ["kernel size", "hidden expansion", "share weights", "shared weights", "weight sharing", "projected shortcut", "mobile architecture search"]
+    source_terms: ["MBConv", "inverted bottleneck", "expansion three or six", "depthwise kernel three or five"]
+    operation: In five searched mobile blocks, choose expansion three or six and kernel three or five at each layer. Each choice owns its main body; the four choices at a layer share the transition shortcut and its normalization. Reductions use pooled/projected residuals. Stage heads pool to a common projection for search.
+    condition: The release operation dictionary is gated. P1 reports both gated and ungated mobile variants, which define different spaces. The final fixed stage is outside the 18 searched layers. Its exact wrapper is not reconstructed.
+    evidence: Step 7 mobile table and operator-sharing paragraph; C1 mbconv_ops.py and mbconv_supernet.py; P1 Table 2 and mobile Table 3's 23 architectures.
+    section: 7-alternate-spaces-and-cost-accounting
+  - id: nats-sliced-widths
+    pass: full-report
+    origin: paper-or-release
+    problem: How can one model share weights across candidate channel widths while ranking them without class labels?
+    purpose: Train width sequences with overlapping convolution weights and give each width its own normalization state.
+    keywords: ["share weights", "shared weights", "weight sharing", "elastic width", "channel width", "rank candidate architectures", "unlabeled data", "nested widths"]
+    source_terms: ["NATS-Bench size space", "slimmable convolutions", "width-specific batch normalization", "fair-path hook"]
+    operation: Choose five widths from eight values. Each proxy convolution reads the leading input and output channels of its own maximum tensor. Each site selects an independent normalization module for its output width. Endpoint-specific projections map candidates to a common search representation.
+    condition: Share only within an edge or layer. Earlier widths can affect statistics despite a separate normalization module. C1 uses different CIFAR partitions and omits target endpoint adapters from EMA updates after initial copy. Classifier accuracy comes from benchmark lookup.
+    evidence: Step 7 NATS proxy and width-specific state paragraphs, C1 nats_ops.py and siamese_supernets_nats.py; P1 Section 5.3.
+    section: 7-alternate-spaces-and-cost-accounting
+  - id: width-specific-normalization
+    pass: full-report
+    origin: paper-or-release
+    problem: How can candidate feature widths share filters without sharing incompatible activation statistics?
+    purpose: Give each width its own batch-normalization parameters and running state.
+    keywords: ["batch normalization", "width-specific statistics", "switchable normalization", "share weights", "shared weights", "channel widths"]
+    source_terms: ["NATS proxy", "separate affine parameters", "running statistics", "width-specific batch normalization"]
+    operation: At each normalization site allocate a complete module per allowed output width. Select its scale, offset and running statistics when that width executes; only convolution weight axes are prefix-sliced. Use width-specific endpoint adapters for common search outputs.
+    condition: A given output width can still follow different incoming distributions, so per-candidate calibration can remain relevant. Paper benchmark lookup does not export these search buffers as a ready classifier.
+    evidence: Step 7 NATS maximum-width convolution paragraph and C1 nats_ops.py; this choice differs from computing normalization over an active vector with sliced shared affine weights.
+    section: 7-alternate-spaces-and-cost-accounting
+  - id: benchmark-lookup
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a search evaluate a chosen architecture when a benchmark already contains independent training results?
+    purpose: Look up the outcome for the selected configuration instead of interpreting shared-weight scores as final accuracy.
+    keywords: ["lookup model accuracy", "benchmark lookup", "rank candidate architectures", "independent training results", "selected widths"]
+    source_terms: ["NATS-Bench SS", "32,768 width sequences", "benchmark accuracy"]
+    operation: Map the five chosen widths to the benchmark architecture and use the matching dataset, split and training-budget entry to obtain the recorded independently trained accuracy. Compare proxy ranking and these measured outcomes.
+    condition: Applies only to configurations and protocols present in that benchmark. It returns a recorded result rather than a classifier from the proxy weights. CIFAR-10 full-space and 3,000-model figure panels are distinct.
+    evidence: Step 7 final NATS paragraphs and P1 Sections 5.3/A.3; Tables 4/6 and Figures 6/8 use different datasets and candidate sets.
+    section: 7-alternate-spaces-and-cost-accounting
+  - id: proxy-ranking-agreement
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a search check whether a proxy ranks candidate architectures like an independent task evaluation?
+    purpose: Measure ranking agreement between candidate scores and known final accuracies on the same candidate set.
+    keywords: ["rank candidate architectures", "ranking correlation", "shared weights", "proxy ranking", "independent validation", "compare candidate models"]
+    source_terms: ["Kendall tau", "Spearman rho", "Pearson R", "23 mobile architectures", "NATS-Bench"]
+    operation: Pair each of 23 mobile candidate scores with its known task accuracy, reverse the sign of costs for higher-is-better comparison, and report rank and linear correlations. Separately compare size-space rankings and independently trained benchmark entries.
+    condition: The mobile comparison cannot be transferred to all HyTra paths. The CIFAR-10 full-space analysis and Figure 8 samples differ. Correlations need both proxy scores and reference accuracies; labels can be absent from search itself.
+    evidence: Evidence table and diagram row for P1 Table 3/Figure 6; P1 Section 5.2 reports the mobile reference set and Section 5.3/Appendix A.3 describes the width set.
+    section: evidence-and-possible-causes
+  - id: direct-higher-resolution-test
+    pass: full-report
+    origin: paper-or-release
+    problem: How can I evaluate a trained model at a larger input size without additional training?
+    purpose: Test whether the selected classifier benefits from a denser input grid at prediction.
+    keywords: ["higher resolution", "inference resolution", "no retraining", "no fine-tuning", "direct evaluation", "larger input"]
+    source_terms: ["up-arrow", "BossNet-T0", "BossNet-T1", "directly tested"]
+    operation: Use the same trained T0 weights on 288-pixel inputs or the trained T1 weights on 256-pixel inputs and evaluate directly. P1 reports the higher-resolution evaluations separately from the base-resolution rows.
+    condition: T1 independently omits the last reduction. This comparison changes the prediction geometry and work. The table's step times include backward computation and do not measure deployment latency.
+    evidence: P1 Table 1 caption and rows, cited in the report's evidence Table 1 row and its inference-time caveat.
+    section: evidence-and-possible-causes
+  - id: unnas-rotation-control
+    pass: full-report
+    origin: paper-or-release
+    problem: How can I rank designs before human labels are available, using a known transformation of each input as the target?
+    purpose: Use recognition of a known transformation as a separate architecture-search baseline.
+    keywords: ["self-supervised architecture search", "without labels", "rotation prediction", "pretext task", "rank candidate architectures", "rank candidate networks", "rank designs", "unlabeled model selection", "select without target labels"]
+    source_terms: ["UnNAS-T", "Rot", "rotation prediction"]
+    operation: For the UnNAS comparator, rotate the images and use the applied rotations as labels during architecture search. Train the shared HyTra model on this pretext task, with three additional stride-two input convolutions to reduce resolution and two supernet epochs. The selected fixed architecture is evaluated as an ImageNet classifier.
+    condition: The NAS proxy is rotation prediction, distinct from agreement between two views. The altered stem and training budget also differ, so the 79.8% result does not isolate the target choice.
+    evidence: The report summarizes Table 1 without spelling out this comparator. BossNAS Table 1 and Appendix A.2 identify UnNAS-T and its rotation task; the original UnNAS paper (Liu et al., ECCV 2020, Sections 3–4) explains why architecture search can use the applied transformations without human labels.
+    section: what-the-diagrams-establish
+  - id: convolution-only-layout
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I use a fully convolutional layout as a control in a hybrid architecture family?"
+    purpose: "Evaluate the local-operator end of the design space under the same classification setup."
+    keywords: ["all convolution", "no attention", "manual architecture", "convolution-only control", "choose stage operators"]
+    source_terms: ["ResNet50-T", "R50-T", "Figure 10"]
+    operation: "Build a ResNet-50-like stage layout using only HyTra residual convolution operators and the scale transitions of the manual path. Fit its image classifier as a complete model and compare with searched hybrids."
+    condition: "R50-T gives 78.2% ImageNet top-one in Table 1 versus 77.7% for the original ResNet-50 comparator. Its operators and training context matter. No single operator ablation follows from this result."
+    evidence: "Paper §5.1 Table 1, Appendix A.4 Fig. 10a, located by the report's diagram rows."
+    section: what-the-diagrams-establish
+  - id: attention-only-layout
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I choose a coarse starting resolution and use attention throughout the rest of the network?"
+    purpose: "Evaluate global mixing in the same hybrid search family at two initial sampling scales."
+    keywords: ["all attention", "no spatial convolution body", "initial stride", "fixed patch scale", "choose stage operators"]
+    source_terms: ["ViT-T/16", "ViT-T/32", "attention-only HyTra"]
+    operation: "Use the input stem and initial scale transition to get to stride 16 or 32 before using only ResAtt choice blocks. Train the resulting classifiers and compare their fixed layouts."
+    condition: "The paper reports 76.5% top-one at stride 16 and 74.5% at stride 32. The convolutional stem and positional convolutions still participate. Such initial jumps belong to the broader paper fabric, not the pinned restricted first-block sampler."
+    evidence: "Paper §5.1, Table 1, Appendix Fig. 10b, located by report diagram table and first-choice discussion."
+    section: what-the-diagrams-establish
+  - id: manual-late-attention
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I keep early spatial processing local and introduce attention only in late blocks?"
+    purpose: "Use a manually specified hybrid as a complete-network control before spending resources on search."
+    keywords: ["late attention", "hybrid backbone", "early convolutions", "hand-built baseline", "choose stage operators"]
+    source_terms: ["BoT50-T", "BoTNet-T", "Figure 10c"]
+    operation: "Follow the bottleneck Transformer layout within HyTra, using ResConv in early layers and ResAtt late at coarse resolution; train and evaluate this manually constructed complete path."
+    condition: "Table 1 gives 79.5% top-one for BoT50-T and 78.3% for the original BoT50 baseline. These rows include different block definitions. Their step times measure a full training step."
+    evidence: "Paper §5.1, Table 1 and Appendix Fig. 10c, linked by the report diagram table."
+    section: what-the-diagrams-establish
+  - id: random-hybrid-path
+    origin: paper-or-release
+    pass: full-report
+    problem: "How well does a randomly selected complete architecture perform without a learned proxy ranking?"
+    purpose: "Set a simple control for the cost of searching the same operator family."
+    keywords: ["random search", "random architecture", "no architecture ranking", "independently trained candidate", "choose stage operators"]
+    source_terms: ["Random-T", "hybrid", "Table 1"]
+    operation: "Use a randomly selected complete hybrid layout from HyTra, train its ImageNet classifier and compare with the selected and manual architectures in that space."
+    condition: "The one reported Random-T reached 76.7% top-one at 3.7B multiply-adds. This does not measure the distribution over random paths or the performance of selecting the best of many independently trained draws."
+    evidence: "Paper §5.1 Table 1 and Fig. 5, covered by the report diagram table."
+    section: what-the-diagrams-establish
+  - id: projected-teacher-hybrid
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a fixed teacher supervise blocks whose candidate spatial resolutions differ from the teacher's?"
+    purpose: "Align intermediate features before computing a block distillation loss."
+    keywords: ["teacher intermediate features", "teacher distillation", "different spatial resolutions", "align feature dimensions"]
+    source_terms: ["DNA-T", "ResNet-50 teacher", "HyTra"]
+    operation: "Use a fixed ResNet-50 teacher for the four-block HyTra search. Globally pool and project student and teacher intermediate features with a fully connected layer before distillation; train each four-layer block for 20 epochs. Retrain the resulting fixed classifier."
+    condition: "This is BossNAS's own HyTra adaptation of DNA, distinct from the two teachers in its 23-candidate mobile rating comparison. The selected DNA-T gave 80.3% ImageNet top-one with the complete procedure."
+    evidence: "Paper Appendix A.2, Re-implementation of other NAS methods on HyTra, and Table 1; the report identifies fixed teacher supervision and the shape interface."
+    section: construction-and-development
+  - id: gated-mobile-space
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can input-dependent channel gates be included throughout a mobile architecture search?"
+    purpose: "Let every candidate stage recalibrate its channels while selecting kernel sizes and expansion ratios."
+    keywords: ["channel gating", "channel attention", "squeeze and excitation", "gated mobile search space", "input-dependent channel weight"]
+    source_terms: ["BossNet-M2", "MBConv with SE", "squeeze ratio 0.25"]
+    operation: "After each mobile candidate's expanded depthwise spatial transform, pool spatially, reduce through a learned map and SiLU, expand with a sigmoid, multiply the features channelwise, and then project to the output width. Search this gated family and freshly train the chosen classifier."
+    condition: "Release dictionary uses ratio 0.25. Exact historical hidden-width rounding is unresolved. At a 405M multiply-add limit M2 gives 77.4% top-one at 403M. The ungated study has a different budget and selected architecture."
+    evidence: "Paper §5.2 and Table 2; report step 7 mobile operator, gate, and dictionary paragraphs."
+    section: 7-alternate-spaces-and-cost-accounting
+  - id: ungated-mobile-space
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I search a family of mobile bottlenecks without any channel-gating overhead?"
+    purpose: "Retain spatial filtering, pointwise mixing and transition shortcuts while omitting all channel gates."
+    keywords: ["ungated baseline", "remove channel attention", "no squeeze and excitation", "mobile search"]
+    source_terms: ["BossNet-M1 w/o SE", "MBConv"]
+    operation: "Use the mobile inverted bottlenecks with expansion, depthwise filtering, SiLU, output projection and the applicable residual shortcut, but omit squeeze-and-excitation from the candidate family. Search and retrain the resulting model."
+    condition: "M1 in this family gives 76.2% top-one at 475M multiply-adds. Comparing with gated M2 changes the selected path and cost regime, so it does not isolate gate value. The inspected released dictionary is gated."
+    evidence: "Paper §5.2 Table 2 and report step 7 mobile ungated-space paragraph."
+    section: 7-alternate-spaces-and-cost-accounting
+  - id: mobile-shortcut-sharing
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which part of competing mobile blocks can share parameters even when their main filters differ?"
+    purpose: "Use one learned transition for compatible candidate operators at the same layer."
+    keywords: ["share shortcut", "shared downsampling", "weight sharing", "competing candidates", "projection shortcut"]
+    source_terms: ["MBConv transition shortcut", "four mobile alternatives"]
+    operation: "At one mobile layer allocate a single shortcut and its normalization for the four kernel/expansion alternatives. Reduce spatial resolution by average pooling and project channels where required. Keep separate main bodies for the alternatives."
+    condition: "This sharing applies within the layer at matching interfaces. The identity case has no learned projection. The final classifier trains anew. In HyTra it is instead the later body shared across stay/reduce cases."
+    evidence: "Release mbconv_ops.py and mbconv_supernet.py, report step 7 paragraph identifying shared transition state."
+    section: 7-alternate-spaces-and-cost-accounting
+  - id: mobile-final-optimizer
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should a selected mobile architecture inherit the hybrid classifier's final training optimizer?"
+    purpose: "Fit the separately selected mobile model with its own evaluated recipe."
+    keywords: ["mobile final training", "optimizer choice", "RMSprop", "learning rate decay"]
+    source_terms: ["BossNet-M", "RMSProp", "EfficientNet-style retraining"]
+    operation: "For supervised fresh mobile model training on ImageNet use RMSProp with momentum 0.9 and initial rate 0.256 at batch 4096, decaying by factor 0.97 every 2.4 epochs. Use the chosen ungated or gated mobile architecture."
+    condition: "This paper recipe is distinct from the hybrid BossNet-T AdamW and EMA recipe. Only full-model results were measured; Table 2 is not an optimizer comparison."
+    evidence: "Paper Appendix A.2 Training details and report step 6, paragraph distinguishing mobile RMSProp."
+    section: 6-materialize-the-architecture-and-train-the-returned-classifier
+  - id: smooth-class-targets
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I soften class supervision when freshly fitting an architecture found using unlabelled data?"
+    purpose: "Train the selected backbone and class head on softened target distributions."
+    keywords: ["label smoothing", "soften targets", "soft labels", "supervised retraining"]
+    source_terms: ["BossNet-T", "DeiT-style augmentation", "label smoothing"]
+    operation: "Mix a one-hot class target with the uniform class distribution. The pinned hybrid trainer defaults to smoothing 0.1 and fits the fresh final classifier by cross-entropy, with the corresponding soft targets when mixing examples."
+    condition: "Labels and smoothing apply to final supervised training. Search training and candidate rating use no class labels in the proposed method. Table 1 does not measure smoothing alone."
+    evidence: "Paper Appendix A.2 refers to DeiT regularization; released retraining_hytra/main.py smoothing and mixing defaults, explained in report step 6."
+    section: 6-materialize-the-architecture-and-train-the-returned-classifier
+  - id: mixed-labelled-images
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I train on interpolated examples when each input has a class label?"
+    purpose: "Match class supervision to an interpolated input during independent supervised refitting."
+    keywords: ["mix examples", "mix labels", "convex interpolation", "soft targets", "training augmentation"]
+    source_terms: ["Mixup", "BossNet-T", "final retraining"]
+    operation: "Blend labelled training images and their target distributions by the same coefficient and update the newly initialized BossNet-T backbone and classifier. The release supports batch mixing with Mixup concentration 0.8."
+    condition: "This is a final classifier augmentation, not mixing alternate-path targets or pairing views in the label-free search. It was part of the broader DeiT-style training recipe."
+    evidence: "Paper Appendix A.2 and release retraining_hytra/main.py Mixup setup, step 6 supervised training paragraph."
+    section: 6-materialize-the-architecture-and-train-the-returned-classifier
+  - id: patch-mixed-labels
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should labels follow a training example formed by replacing part of one input with another?"
+    purpose: "Assign supervised target mass according to the visible area from each image."
+    keywords: ["mix examples", "mix labels", "replace region", "patch mixing", "area-weighted labels"]
+    source_terms: ["CutMix", "BossNet-T", "final retraining"]
+    operation: "Use a patch from a partner image to replace a region of a labelled training image. Mix targets by the actual replaced area and fit the freshly initialized fixed classification model using cross-entropy."
+    condition: "Released defaults support batch-level CutMix with concentration one and equal switching probability when Mixup is also enabled. This choice has no part in the unlabelled architecture score. No standalone gain was tested."
+    evidence: "Paper Appendix A.2's DeiT recipe, pinned retraining_hytra/main.py mixing setup and report step 6 supervised loss paragraph."
+    section: 6-materialize-the-architecture-and-train-the-returned-classifier
+  - id: lars-search-weights
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which optimizer fits shared candidate weights when the representation-learning batch is large?"
+    purpose: "Scale updates by layer during unlabelled search before moving the target network."
+    keywords: ["layer-wise adaptive rate scaling", "large batch", "trust ratio", "shared-weight training"]
+    source_terms: ["LARS", "batch 4096", "ensemble bootstrapping"]
+    operation: "Use layer-wise adaptive rate scaling for the online search network with warmup followed by cosine decay, then update the matched target by moving average. The published ImageNet setting used rate 4.8 at effective batch size 4096, four sampled paths and 20 epochs per block."
+    condition: "The gradient accumulates over paths and both directions. Reported optimizer hyperparameters depend on that loss scale. The report's exact trust-ratio fallback, finiteness and transactional policies are its implementation choices. The released six-epoch HyTra config differs."
+    evidence: "Paper Appendix A.2 Training details, report step 4 optimizer context and reconciliation of training configurations."
+    section: 4-compute-the-ensemble-objective-and-commit-one-update
+  - id: differentiable-mobile-rating
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a continuous shared model provide a useful ranking of independently trained mobile candidates?"
+    purpose: "Measure a differentiable architecture-search proxy against known task outcomes."
+    keywords: ["rank candidate architectures", "shared weights", "differentiable architecture search", "architecture ranking correlation", "rank candidate networks"]
+    source_terms: ["DARTS", "mobile search", "Figure 6"]
+    operation: "Use the published DARTS comparator, which learns architecture preferences for competing operations in a shared network, and compare its candidate ratings with the known ImageNet accuracies of 23 mobile architectures."
+    condition: "The DARTS row has Kendall correlation 0.08 in Table 3. The paper identifies the method but does not specify the complete comparator training and scoring implementation. The report supplies no evidence that this transfers to all hybrid candidates."
+    evidence: "BossNAS §5.2 Fig. 6/Table 3 and Appendix A.1 classify the gradient-based method; the original DARTS reference supplies the relaxation."
+    section: evidence-and-possible-causes
+  - id: multi-trial-mobile-rating
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can training candidate architectures in separate trials supply a better ranking than inherited shared weights?"
+    purpose: "Evaluate an independent-trial proxy on a fixed reference panel of mobile models."
+    keywords: ["independent candidate training", "multi-trial search", "rank candidate architectures", "mobile resource budget", "rank candidate networks"]
+    source_terms: ["MnasNet", "Figure 6", "multi-trial method"]
+    operation: "Use the MnasNet multi-trial comparator's candidate scores and compare their order against known ImageNet accuracies for the 23 mobile candidates. This baseline evaluates separate candidate trials in place of a single shared model's inherited predictions."
+    condition: "The Table 3 row has Kendall correlation 0.61. The reported 288 TPU-days and BossNAS's ten GPU-days use different hardware. The exact replay settings behind the comparison are not specified."
+    evidence: "BossNAS §5.2, Fig. 6 and Table 3, the report's mobile correlation discussion and cited MnasNet reference."
+    section: evidence-and-possible-causes
+  - id: vicreg-variance-objective
+    origin: other-publication
+    pass: full-report
+    problem: "How can an unlabelled representation-learning objective discourage constant features across examples?"
+    purpose: "Penalize dimensions whose batch standard deviation falls below a floor."
+    keywords: ["avoid representation collapse", "variance floor", "per-dimension variation", "nonconstant embeddings"]
+    source_terms: ["VICReg", "variance term", "embedding variance"]
+    operation: "In VICReg compute each embedding coordinate's standard deviation across examples in each branch and penalize deficits below the chosen floor. Combine with the original method's invariance and covariance terms to train its embeddings."
+    condition: "This is VICReg's published embedding-space operation. BossNAS did not evaluate it. The report separately proposes moving the penalty onto raw online predictor outputs per path/view. A positive penalty at exact equality need not give a restoring gradient."
+    evidence: "VICReg v3 §4.1, linked in the report under Population agreement can reward the wrong function, and the separate report equation for the proposed placement."
+    section: specific-limits-and-candidate-improvements
+report_notes:
+  - id: isolated-scoring-statistics
+    pass: full-report
+    origin: report-proposal
+    problem: How can a search recalibrate each candidate without changing the weights or running statistics used for further training?
+    purpose: Give each candidate a reproducible evaluation function on fixed calibration data.
+    keywords: ["shared weights", "rank candidate architectures", "batch normalization", "isolated calibration", "running statistics"]
+    source_terms: ["layerwise calibration", "candidate-specific buffers"]
+    operation: Copy the frozen model. Calibrate normalization layers in input-to-output order on fixed examples, using already calibrated predecessors. Use the same calibrated target prefix for target and online scoring and private buffers for both routes.
+    condition: Calibration adds passes per normalization layer. C1 resets the live statistics on one batch instead. The proposed policy was not run or compared experimentally.
+    evidence: Step 5 second paragraph and ranking pseudocode, contrasted with C1 in the reconciliation table.
+    section: 5-calibrate-score-select-and-advance-stages
+  - id: weighted-path-sampling
+    pass: full-report
+    origin: report-proposal
+    problem: How can underrepresented architectures receive more training without silently changing which paths the loss represents?
+    purpose: Weight both target-center samples and online loss samples according to a declared path distribution.
+    keywords: ["rare candidates", "balanced sampling", "importance weighting", "path exposure", "shared weights"]
+    source_terms: ["target and online path measures", "population center"]
+    operation: Sample target and online paths independently with replacement from known positive probabilities. Reweight unit target vectors before forming a normalized center and reweight the outer path losses separately.
+    condition: The mean before normalization is unbiased for the chosen measure; the random normalized center generally is not. Equalizing only the target mean cannot recover the intended path-weighted objective.
+    evidence: Report path-sampling section includes the two different estimators and a counterexample.
+    section: change-the-number-or-composition-of-sampled-paths
+  - id: extend-or-freeze-prefix
+    pass: full-report
+    origin: report-proposal
+    problem: How can a stagewise search add an operator or test whether continued training of earlier blocks matters?
+    purpose: Train new choices before rating them, or use a controlled variant with a genuinely fixed prefix.
+    keywords: ["new operator", "freeze prefix", "shared weights", "warm up candidates", "change block depth"]
+    source_terms: ["new bank and adapter", "frozen-prefix control"]
+    operation: Initialize genuinely new operators and adapters independently, copy their target parameters, give them new optimizer state and clear affected scores. For the frozen-prefix test use one copy in both branches with fixed parameters and buffers and exclude it from EMA and optimizer updates.
+    condition: Rerank changed populations and their successors. These are proposed changes to the trainable-prefix release. Reusing DNA's teacher features would change the source of inputs.
+    evidence: Report operator/depth section, including the frozen-prefix alternative.
+    section: add-a-new-operator-or-alter-block-depth
+  - id: adapt-resolution
+    pass: full-report
+    origin: report-proposal
+    problem: How can a pretrained candidate be adapted when its intended input size or location of a resolution change moves?
+    purpose: Rebuild the actual geometry, recalibrate normalization and rerun selection when the new deployment cost matters.
+    keywords: ["change resolution", "move downsampling", "reuse weights", "recalibrate statistics", "deployment geometry"]
+    source_terms: ["explicit stride flags", "projector reduction kernel"]
+    operation: Recompute shapes through branch and shortcut, copy compatible tensors, optionally center-copy overlapping coefficients into a new search adapter and reinitialize its new coordinates and optimizer state. Recalibrate on target-domain inputs.
+    condition: Global pooling preserves classifier input width but not feature values. Keeping stride 16 instead of 32 in the reference example multiplies attention-score storage by 16. Kernel reuse is an initialization proposal.
+    evidence: Report resolution section; no target-resolution experiment was executed.
+    section: change-resolution-or-move-a-downsampling-step
+  - id: reuse-search-weights
+    pass: full-report
+    origin: report-proposal
+    problem: What if a selected hybrid architecture must start from its search weights rather than from fresh parameters?
+    purpose: Materialize and adapt only compatible selected parameters, then test output and normalization changes.
+    keywords: ["inherit weights", "shared weights", "export subnet", "standalone model", "pretrained backbone", "reuse search weights"]
+    source_terms: ["search checkpoint conversion", "fresh task head", "recalibration"]
+    operation: Match operators, attention orientation and shortcut behavior, copy compatible search tensors, discard search heads, recalibrate backbone statistics and initialize the new task head independently. Reset the optimizer.
+    condition: Published BossNAS classifiers start fresh. Release search/retraining shortcut and attention differences preclude a general identity claim. This route has no measured quality result.
+    evidence: Report pretrained backbone section, opening paragraph.
+    section: reuse-a-pretrained-backbone-or-change-the-feature-interface
+  - id: align-ranking-center
+    pass: full-report
+    origin: report-proposal
+    problem: How can one prevent high-norm target outputs from dominating the ranking reference?
+    purpose: Test a ranking-time common direction using the same per-path normalization as training.
+    keywords: ["normalize targets", "raw vector norms", "population center", "rank candidate architectures"]
+    source_terms: ["unit-vector population means", "raw-vector ranking"]
+    operation: Normalize each path's target projection before averaging; normalize the resulting population center. Recompute all centers and scores and test against task ranking.
+    condition: Changes the released evaluator. Near-cancelling unit vectors can still give a zero center. Improved representation balance need not improve task ranking.
+    evidence: Report's raw-target counterexample and first concrete modification.
+    section: specific-limits-and-candidate-improvements
+  - id: variance-floor
+    pass: full-report
+    origin: report-proposal
+    problem: How can I detect or discourage identical predictions for different examples within each candidate path?
+    purpose: Penalize low variation across examples on the raw online predictions.
+    keywords: ["representation collapse", "constant features", "variance floor", "self-supervised training", "per-path variation"]
+    source_terms: ["VICReg-inspired variance floor", "raw online predictor outputs"]
+    operation: For each path, view and dimension compute the across-image standard deviation before normalization and add a hinge penalty below a floor. Give gradients only to the online network; monitor noncollapsed checkpoints.
+    condition: Needs at least two distinct images per group. At identical outputs its variance gradient is zero. The placement and restart rule are proposals; VICReg supplies the borrowed variance-floor mechanism, not evidence of BossNAS benefit.
+    evidence: Specific limits, second modification, equation for R, derivative and exact-collapse policy.
+    section: specific-limits-and-candidate-improvements
+  - id: spatial-supervision
+    pass: full-report
+    origin: report-proposal
+    problem: How could candidates learn matching local features when a global feature discards where information came from?
+    purpose: Add cross-view population supervision at coordinates shared by every candidate.
+    keywords: ["dense supervision", "localization", "matched locations", "spatial correspondence", "self-supervised training"]
+    source_terms: ["matched-coordinate extension", "bilinear sampling"]
+    operation: Use the same geometric crop and different photometric views. Sample common pixel positions from the intersection of candidate grids, project and interpolate at each position, and add a cross-path population loss at matched coordinates.
+    condition: Requires compatible geometry and nonempty spatial intersection. New projection/prediction heads train only for search. The BossNAS Family abstract mentions dense masked methods but does not establish this proposed construction.
+    evidence: Report's global-pooling limitation and three paragraphs defining the spatial head, sampling and loss.
+    section: specific-limits-and-candidate-improvements
+  - id: beam-with-common-center
+    pass: full-report
+    origin: report-proposal
+    problem: How could a blockwise search retain several earlier choices when their later scores depend on those choices?
+    purpose: Compare all extensions of retained prefixes against one jointly trained population reference.
+    keywords: ["beam search", "retain several prefixes", "rank candidate architectures", "conditional ranking", "greedy alternative"]
+    source_terms: ["common-center beam", "prefix-specific parameter bank"]
+    operation: Fork a bank for each retained prefix, train their extensions together against one center, score in one frozen stage snapshot, and keep the best current extensions. Repeat to the final stage, then retrain the selected architecture.
+    condition: Larger beams change training and resource costs. Earlier scores are not accumulated across incompatible snapshots. No task-level benefit was demonstrated.
+    evidence: Specific limits, three paragraphs on the greedy block-selection alternative.
+    section: specific-limits-and-candidate-improvements
+  - id: change-projector-width
+    pass: full-report
+    origin: report-proposal
+    problem: How can a search change the representation width used for cross-path supervision?
+    purpose: Replace both sides of the comparison consistently and invalidate old population targets.
+    keywords: ["projection width", "change feature interface", "new predictor", "shared representation"]
+    source_terms: ["projector/predictor width", "center cache"]
+    operation: Reinitialize the final projector and matching predictor maps, copy the target projector, reset new optimizer state and clear cached centers. Compare alternatives on actual task ranking.
+    condition: Changing dimension changes the geometry being scored. Old centers and incompatible tensors cannot be reused; low loss alone is insufficient evidence.
+    evidence: Report pretrained-backbone and changed-interface section, second paragraph.
+    section: reuse-a-pretrained-backbone-or-change-the-feature-interface
+  - id: population-proxy-limits
+    pass: full-report
+    origin: report-analysis
+    problem: Can agreement with a population target establish whether a candidate keeps task-relevant information?
+    purpose: Test what low distance means before treating the proxy as architecture quality.
+    keywords: ["constant predictions", "proxy ranking", "unlabeled data", "population agreement", "collapse"]
+    source_terms: ["zero center", "constant vector", "raw-to-unit averaging"]
+    operation: Check variation across images, individual projection norms and center norms separately. Equal constant features give zero regression error; opposite unit targets can make a center undefined.
+    condition: These are algebraic counterexamples, not observed failures in BossNAS. They identify why independently evaluated task ranking matters.
+    evidence: Specific limits, opening paragraph.
+    section: specific-limits-and-candidate-improvements

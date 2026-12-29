@@ -1,0 +1,366 @@
+report: ../simclr-2020-contrastive-visual-learning.md
+choices:
+  - id: paired-crops
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can unlabeled observations provide different views of the same instance?"
+    purpose: "Learn agreement across changes in framing and appearance while retaining the information the downstream task needs."
+    keywords: ["unlabeled examples", "paired views", "same source", "different crops", "color shortcut", "positive pairs", "label-preserving crops", "crop removes the target"]
+    source_terms: ["random crop and resize","color distortion","Gaussian blur"]
+    operation: "Independently transform the same image twice. Crop and resize with optional flip, then apply color jitter, grayscale and blur. The resulting views can cover different parts of the image."
+    condition: "The task must tolerate the transformations. Appendix A gives the historical color operations. The later release changes operation order and clipping. The report's portable crop fallback and independent blur-scale draws differ from the release."
+    evidence: "SimCLR §3, Figures 3–6, Table 1 and Appendix A. Figure 5 varies extra transformations on one branch after initial cropping. The two color histograms illustrate a possible shortcut."
+    section: 32-produce-the-views-before-encoding
+  - id: paired-augmentation-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I test which image transformations make the cross-view prediction problem harder?"
+    purpose: "Compare individual augmentations and their composition without changing the initial image dimensions."
+    keywords: ["augmentation ablation","positive pair construction","which transformations","one branch unchanged"]
+    source_terms: ["asymmetric data transformation","Figure 5"]
+    operation: "Randomly crop and resize first, then vary extra operations singly or in pairs on one branch while leaving the other at the initial crop."
+    condition: "This control differs from the final policy, which applies random augmentations on both branches. An improvement under the control cannot establish a gain for every use of the same transform."
+    evidence: "SimCLR §3.1, Figures 4–5. Both branches retain the initial crop and resize. The measured outcome is downstream linear evaluation."
+    section: 21-what-was-actually-viewed
+  - id: in-batch-dictionary
+    origin: paper-or-release
+    pass: full-report
+    problem: "Where can an instance learner obtain comparison examples without storing features between updates?"
+    purpose: "Make fresh negatives from the current global batch and define the positive by view correspondence."
+    keywords: ["which samples are compared", "negative examples", "same batch", "unlabeled examples", "positive pairs", "no feature storage", "small batch", "no persistent example storage", "compare negatives from the current batch"]
+    source_terms: ["normalized temperature-scaled cross-entropy","NT-Xent","Algorithm 1"]
+    operation: "Encode two views of each of N images with a shared network. Each of the 2N anchors has one positive, both views of every other image as negatives and no self-comparison. Include the positive in the denominator."
+    condition: "The two directed losses use the same global batch. With one source the loss is zero. Different sources can depict the same semantic class and still count as negatives."
+    evidence: "SimCLR §2.1, Eq. 1 and Algorithm 1. Appendix B.10 restricts negatives to one view for a separate comparison of loss functions."
+    section: 34-construct-the-loss-and-preserve-both-gradient-roles
+  - id: full-feature-gradients
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can distributed training preserve the learning signal received by every compared example?"
+    purpose: "Let the same representation learn both when it queries the batch and when another view uses it as a candidate."
+    keywords: ["both branches train","candidate gradients","cross-device negatives","shared encoder","same loss different gradients"]
+    source_terms: ["differentiable gather","anchor and candidate","objective.py"]
+    operation: "Backpropagate through all non-self candidates and anchors in both directions. Return cross-device candidate gradients to their owner and aggregate the example-weighted gradients once."
+    condition: "Positive and negative features are live outputs, unlike a stored key. Base Algorithm 1 averages over all 2N views. The release sums two directional means, doubling the scalar and its derivative relative to that convention."
+    evidence: "SimCLR Algorithm 1 and pinned objective.py, add_contrastive_loss, in training mode. The report derives both terms of the derivative of the view-mean loss with respect to the feature matrix."
+    section: 34-construct-the-loss-and-preserve-both-gradient-roles
+  - id: similarity-scale
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should feature length influence which examples dominate a contrastive loss?"
+    purpose: "Control the contribution of relatively similar competitors using a score with an explicit scale."
+    keywords: ["feature magnitude","hard negatives","similarity weighting","contrastive temperature","cosine similarity"]
+    source_terms: ["L2 normalization","NT-Xent","temperature"]
+    operation: "Normalize each projection to unit Euclidean length and divide dot products by a positive temperature before the softmax. The paper also tests unnormalized dot products and sweeps temperatures."
+    condition: "Normalization requires nonzero projection norms. Lower temperatures sharpen relative probabilities and also change derivative scale. High accuracy on the contrastive task can accompany worse transfer."
+    evidence: "SimCLR Eq. 1 and §5.1, Table 5. Among the normalized comparison rows, temperature 0.1 gives 64.4% linear top-1 and 0.05 gives 59.7%. The unnormalized rows use different temperatures."
+    section: 34-construct-the-loss-and-preserve-both-gradient-roles
+  - id: projection-head
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an encoder keep information that an invariance objective suppresses?"
+    purpose: "Fit the training objective in a separate space and retain the earlier feature for downstream use."
+    keywords: ["training-only head","export features","preserve information","discard augmentation details","linear projection","no projection","training-only projection"]
+    source_terms: ["projection head","encoder h","projection z"]
+    operation: "Apply a bias-free linear map, batch normalization with learned scale and offset, and rectification. Map to 128 coordinates with a second bias-free linear layer and batch normalization with scale only, without a final rectifier. Normalize each resulting vector to unit length for comparison. Linear projection and the identity are published alternatives."
+    condition: "The ordinary encoder yields a pooled 2,048-dimensional feature. The later release defaults to three layers. Transformation-prediction tests in Table 3 use matched 2,048-dimensional endpoints and extra transformations for some rows."
+    evidence: "Chen, Kornblith, Norouzi and Hinton, SimCLR §4.2 and Figure 8 compare no head, a linear projection as in Wu et al. (Non-Parametric Instance Discrimination), and a nonlinear head similar to Bachman et al. (Learning Representations by Maximizing Mutual Information Across Views). Table 3 compares the two endpoints. Pinned model_util.py, projection_head and linear_layer, specify the head normalization; objective.py applies per-vector normalization."
+    section: 33-encode-once-with-shared-parameters-and-global-normalization
+  - id: global-batch-statistics
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I prevent paired views from recognizing each other through the devices that normalized them?"
+    purpose: "Remove a device-specific pairing cue by sharing current normalization statistics across the global training batch."
+    keywords: ["paired-view shortcut","device-local statistics","normalization participants","shared batch statistics","cross-device normalization"]
+    source_terms: ["global batch normalization","cross-replica batch normalization"]
+    operation: "Pass both sets of views through one shared encoder and head in a single logical batch. Pool channel statistics across devices, including spatial positions in convolutional layers and only views in head layers."
+    condition: "Positive pairs placed on the same device could share a local cue. Preserve the participants and differentiate the moments during training. Evaluation uses stored moments. MoCo's permutation of local groups implements another solution."
+    evidence: "SimCLR §2.2, Global BN, gives the authors' rationale. Pinned resnet.py, batch_norm_relu, and model.py specify the training path. None of the full-system transfer scores isolates global normalization."
+    section: 33-encode-once-with-shared-parameters-and-global-normalization
+  - id: pooled-image-feature
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier get one fixed-width vector from a feature map with many positions?"
+    purpose: "Expose a fixed-width whole-image feature that a task classifier can read."
+    keywords: ["whole sample prediction","one vector per image","aggregate spatial features","readout","global average pooling","pool local features"]
+    source_terms: ["ResNet-50","spatial mean","encoder h"]
+    operation: "Average the final residual feature map over height and width. Feed the resulting 2,048-dimensional vector to the training projector or, after pretraining, to a task classifier."
+    condition: "Pooling removes the spatial index at this interface. The projection and its unit normalization are absent from the ordinary downstream readout."
+    evidence: "SimCLR §2.1, Figure 2. Pinned resnet.py applies the spatial mean before projection. Appendix B.6 uses the pooled feature for linear evaluation."
+    section: 33-encode-once-with-shared-parameters-and-global-normalization
+  - id: residual-path
+    origin: paper-or-release
+    pass: full-report
+    problem: "How do earlier features reach the next stage as feature width and resolution change?"
+    purpose: "Preserve a short route across bottleneck convolutions and align both branches at a stage transition."
+    keywords: ["earlier features","identity shortcut","downsample shortcut","residual branch","align sampling centers"]
+    source_terms: ["ResNet-50","bottleneck","fixed padding","projection shortcut"]
+    operation: "Add an identity shortcut at equal shape or a stride-matched 1×1 projection and normalization at the first block of a stage, then rectify. In the release, transition stride is in the middle convolution with explicit symmetric padding."
+    condition: "The strided convolutions and shortcut must sample aligned positions. Replacing fixed padding by minimal same padding can shift centers even when the tensor shapes agree."
+    evidence: "SimCLR §2.1 inherits ResNet. Pinned resnet.py, bottleneck block and fixed-padding convolution. The report derives the width-56 stride-two example. No SimCLR ablation isolates this pad choice."
+    section: 33-encode-once-with-shared-parameters-and-global-normalization
+  - id: zero-initial-branch
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a residual block start with no correction to an earlier feature?"
+    purpose: "Make the learned residual contribution initially zero while allowing a gradient to open the branch."
+    keywords: ["initial residual strength","zero residual branch","preserve earlier features","new branch gradients"]
+    source_terms: ["zero final batch normalization scale","init_zero"]
+    operation: "Initialize the scale and offset of the final branch normalization to zero, then add the shortcut and apply the post-addition rectifier."
+    condition: "Identity at initialization requires a same-shape identity shortcut and nonnegative input. A projected stage transition still transforms its input. The final scale can learn before the earlier branch kernels receive a task gradient."
+    evidence: "Pinned resnet.py, bottleneck block with init_zero. Initial output and gradient statements are the report's deductions at the stated parameters, independent of measured transfer accuracy."
+    section: 33-encode-once-with-shared-parameters-and-global-normalization
+  - id: adaptive-rate
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can different parameter tensors receive appropriately scaled updates in large-batch training?"
+    purpose: "Scale each eligible tensor's gradient-plus-decay by its weight norm relative to the update norm."
+    keywords: ["large batch optimizer","relative parameter update","bias and normalization exclusions","momentum convention"]
+    source_terms: ["layer-wise adaptive rate scaling","LARS"]
+    operation: "For each eligible tensor add coupled weight decay, then rescale by 0.001 times the weight norm divided by the direction norm when both are nonzero. In the release the current learning rate multiplies the direction before momentum accumulation. Exclude biases and normalization parameters from adaptation and decay."
+    condition: "The loss reduction matters for excluded tensors and when decay contributes. The later release default for decay differs from the paper's common setting."
+    evidence: "SimCLR §2.3, Appendix B.1 and pinned lars_optimizer.py, LARSOptimizer.apply_gradients, with exclusions from model_util.py. The optimizer behavior is an implementation fact."
+    section: 35-make-the-optimizer-convention-explicit
+  - id: batch-and-schedule
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I compare training with few versus many current-batch negatives under a limited budget?"
+    purpose: "Separate the effect of the available candidates from learning-rate scaling and duration."
+    keywords: ["few negatives","small batch","batch size","training duration","learning rate scaling","compute budget"]
+    source_terms: ["linear scaling","square-root scaling","Figure 9","Table B.1"]
+    operation: "Vary the source batch and duration, comparing peak rates 0.3N/256 and 0.075√N with layer-wise adaptive rate scaling, warm-up and cosine decay."
+    condition: "Changing batch size also changes updates per epoch and normalization participants. Both scaling rules agree at N=4096. Independent smaller-batch losses accumulated over time do not recreate a large-batch denominator."
+    evidence: "SimCLR Figure 9 has one run per bar. Appendix B.1, Table B.1 gives 57.5% versus 62.8% at batch 256 and 100 epochs for linear versus square-root scaling, and 66.6% versus 66.5% at 800 epochs."
+    section: 22-separate-the-measured-result-from-its-explanation
+  - id: encoder-capacity
+    origin: paper-or-release
+    pass: full-report
+    problem: "How much more encoder capacity is justified for unlabeled pretraining?"
+    purpose: "Compare width and depth using transfer quality as well as parameter count."
+    keywords: ["larger encoder","model width","model depth","pretraining capacity","transfer cost"]
+    source_terms: ["ResNet-50 4×","Figure 7","Table 6"]
+    operation: "Vary encoder depth or width in the contrastive recipe and evaluate the pooled representation with a linear probe."
+    condition: "Use matched widths when comparing to supervised pretraining. Downstream rankings also depend on task, fine-tuning and tuning effort. Most component ablations run for 100 epochs."
+    evidence: "SimCLR §4.1, Figure 7, and §6, Table 6. At 1,000 epochs ImageNet linear top-1 is 69.3% for ordinary ResNet-50 (about 24M parameters) and 76.5% for its four-times-wider version (about 375M)."
+    section: 22-separate-the-measured-result-from-its-explanation
+  - id: frozen-probe
+    origin: paper-or-release
+    pass: full-report
+    problem: "How do I measure what unlabeled training made available to a linear classifier?"
+    purpose: "Fit a supervised readout without changing the feature extractor."
+    keywords: ["frozen features","linear probe","few labels","one label per image","freeze normalization","linear classifier on frozen features"]
+    source_terms: ["linear evaluation","logistic regression"]
+    operation: "Remove the projector and fit affine class scores to the unnormalized pooled encoder output. Freeze encoder parameters and normalization buffers. The transfer appendix also uses fixed-feature logistic regression with dataset-specific regularization searches."
+    condition: "Training the probe or tuning its regularization uses labels. An optional live monitor on augmented features measures a different quantity."
+    evidence: "SimCLR §6 and Appendix B.6 describe ImageNet linear evaluation, including the 90-epoch protocol. Appendix B.8 and Table B.5 give ordinary-width transfer outcomes with their own protocols."
+    section: 37-turn-the-encoder-into-a-selected-classifier
+  - id: fine-tuning
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should a labeled task adapt an encoder that was pretrained without labels?"
+    purpose: "Let labels change both the readout and the encoder when a fixed feature is insufficient."
+    keywords: ["few labels","adapt pretrained encoder","fine-tune all layers","discard training head","fit the encoder and classifier together"]
+    source_terms: ["semi-supervised fine-tuning","1% labels","10% labels"]
+    operation: "Replace the projection by a task classifier and optimize both it and the encoder on labeled crop-and-flip images. Use training normalization during fitting and stored moments at prediction."
+    condition: "The 1% and 10% ImageNet experiments use different durations. The wider model's transfer results across twelve tasks do not establish superiority for a matched ordinary-width model."
+    evidence: "SimCLR §6, Appendix B.5 and Table B.4 give the fine-tuning protocol and few-label results. Table 8 and Appendix B.8 compare transfer by dataset and model size."
+    section: 37-turn-the-encoder-into-a-selected-classifier
+  - id: online-probe
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I monitor a representation with labels during unlabeled pretraining without teaching the encoder those labels?"
+    purpose: "Fit a separate live classifier on features that are already available during training."
+    keywords: ["monitor representation","probe during training","label gradients","detached features","monitor features during pretraining"]
+    source_terms: ["online linear evaluation","stop_gradient"]
+    operation: "Use a stopped copy of the encoder feature from the pretraining forward pass as input to a classifier trained with labels. Keep classifier gradients out of the encoder."
+    condition: "The feature comes from an augmented training view. An extra training-mode pass would change normalization state. A separate frozen evaluation follows a different protocol."
+    evidence: "Chen, Kornblith, Norouzi and Hinton, SimCLR Appendix B.6, describe simultaneous training with a stop-gradient entering the classifier. The pinned root model.py separates pretraining and supervised modes and does not implement that optional joint monitor in its pretraining path."
+    section: 37-turn-the-encoder-into-a-selected-classifier
+  - id: transformation-probe
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I check which information a training head removes from a representation?"
+    purpose: "Test whether an applied transformation can still be decoded before and after projection."
+    keywords: ["information retained","recover orientation","predict color","representation diagnostics","before and after head"]
+    source_terms: ["transformation prediction","Table 3"]
+    operation: "Fit additional classifiers to predict the applied transformation independently from the encoder feature and the projected feature, using equally wide endpoints."
+    condition: "Rotation, corruption and Sobel rows add the corresponding transformation to pretraining. A difference in decodability does not show whether the missing information matters for another task."
+    evidence: "SimCLR §4.2, Table 3. With matched 2,048-dimensional features, the four-way rotation probe achieves 67.6% before the head and 25.6% after it."
+    section: 21-what-was-actually-viewed
+  - id: independent-pair-loss
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can positive and negative matches be judged independently instead of normalizing across all candidates?"
+    purpose: "Train a score for each pair with separate binary terms and check whether sampling harder negatives helps."
+    keywords: ["independent pair labels","binary match loss","weight hard negatives","contrastive alternatives"]
+    source_terms: ["normalized temperature-scaled logistic loss","NT-Logistic","semi-hard negative mining"]
+    operation: "Apply a sigmoid logistic loss to the positive dot product and to each negated negative dot product, using unit features and temperature. Compare use of the eligible negatives with mining semi-hard ones."
+    condition: "The loss comparison takes negatives from one augmentation view. A different candidate set and hyperparameter selection would change its meaning."
+    evidence: "SimCLR §5.1, Tables 2 and 4, Appendix B.10. Tuned linear top-1 was 51.6% for logistic and 57.9% with semi-hard mining, versus 63.9% for normalized cross-entropy under this comparison."
+    section: 21-what-was-actually-viewed
+  - id: margin-ranking
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can an instance learner stop penalizing a negative once the positive is sufficiently closer?"
+    purpose: "Concentrate feedback on triplets that violate a separation margin."
+    keywords: ["triplet loss","margin violation","hard negatives","ranking pairs"]
+    source_terms: ["margin triplet","semi-hard negative mining","Schroff et al."]
+    operation: "Penalize max(0, negative similarity minus positive similarity plus the margin) on normalized features. The tested mining variant chooses close negatives farther away than the positive and inside the margin."
+    condition: "The comparison uses negatives from only one augmentation view and tunes margin and learning rate. Its result measures the loss-and-selection recipe."
+    evidence: "SimCLR §5.1, Tables 2 and 4, Appendix B.10, citing Schroff et al. Linear top-1 was 50.9% for margin loss and 57.5% with semi-hard mining."
+    section: 21-what-was-actually-viewed
+  - id: visited-feature-bank
+    origin: other-publication
+    pass: full-report
+    problem: "How can a learner draw comparisons from more instances than fit in the current batch?"
+    purpose: "Reuse a stored representation of each training image until the image is visited again."
+    keywords: ["negative examples","historical negatives","reuse features","persistent sample identity","no large batch","reuse stored negatives"]
+    source_terms: ["Wu et al.","non-parametric instance discrimination","memory bank"]
+    operation: "Store a normalized vector per training image, refresh its entry on a visit and use stored representations for temperature-scaled instance comparison."
+    condition: "Requires stable image indices. Representations can come from older encoder states. SimCLR recomputes its candidates within the current batch."
+    evidence: "Wu et al., Non-Parametric Instance Discrimination, §§3.1–3.3, as identified in the report's predecessor passage. This establishes an inherited alternative, without attributing a SimCLR score to it."
+    section: 1-coverage-predecessors-and-the-actual-contribution
+  - id: in-batch-instance-predecessor
+    origin: other-publication
+    pass: full-report
+    problem: "How can two augmented examples attract each other while suppressing recognition of other instances?"
+    purpose: "Use current-batch supervision under an alternative instance-recognition objective."
+    keywords: ["same-batch negatives","positive pairs","shared encoder","other-instance probabilities","compare negatives from the current batch"]
+    source_terms: ["Ye et al.","invariant and spreading instance feature","instance recognition"]
+    operation: "Compute current features through shared branches, reward recognizing an augmented instance and penalize the recognition probabilities assigned to other instances."
+    condition: "This construction uses live batch features. Its additional probability penalties differ from SimCLR's symmetric cross-entropy with a single positive per anchor."
+    evidence: "Ye et al., Unsupervised Embedding Learning via Invariant and Spreading Instance Feature, §§3.2–3.4, Eqs. 3–7, identified in the predecessor passage."
+    section: 1-coverage-predecessors-and-the-actual-contribution
+  - id: same-class-positives
+    origin: other-publication
+    pass: full-report
+    problem: "How can reliable labels stop a contrastive loss from pushing same-class examples apart?"
+    purpose: "Assign positive mass to every same-class view while retaining competition from other classes."
+    keywords: ["false negatives","several positives","same class examples","reliable labels","average positive log probabilities"]
+    source_terms: ["Supervised Contrastive Learning","outside-the-log loss","Khosla et al."]
+    operation: "For each anchor, exclude self and average its individual log-softmax losses over the other same-class views. Keep all non-self candidates in the denominator."
+    condition: "Requires genuine class information and nonempty positive sets. Taking the logarithm after summing positive probabilities gives a different loss. Using other relation identifiers is a report proposal."
+    evidence: "Khosla et al., Supervised Contrastive Learning, §3.2, Eqs. 2–3 distinguish the two objectives. SimCLR uses only the paired view as positive."
+    section: 51-false-negatives-use-a-justified-positive-relation
+  - id: prior-corrected-negatives
+    origin: other-publication
+    pass: full-report
+    problem: "How can an unlabeled contrastive learner account for negatives that belong to the anchor's class?"
+    purpose: "Correct the negative expectation when a class-collision prior is defensible."
+    keywords: ["false negatives","same class contamination","unknown labels","class prior","correct negative sampling"]
+    source_terms: ["Debiased Contrastive Learning","Chuang et al."]
+    operation: "Use a model of the marginal sample as a mixture of same-class and different-class examples. Subtract the estimated same-class contribution from the negative estimate using an assumed class prior."
+    condition: "The estimate relies on a defensible prior and a positive-sampling model. It does not identify which individual unlabeled examples share a class."
+    evidence: "Chuang et al., Debiased Contrastive Learning, §§3.1 and 5.1 as cited in the report. No prior or measured benefit for a new domain is supplied."
+    section: 51-false-negatives-use-a-justified-positive-relation
+  - id: feature-gradient-cache
+    origin: other-publication
+    pass: full-report
+    problem: "How can a large comparison batch fit when the encoder's backward activations consume the memory?"
+    purpose: "Separate the derivative of the full loss with respect to features from the encoder's backward pass."
+    keywords: ["encoder activation memory","large candidate batch","replay encoder","feature gradients","gradient cache"]
+    source_terms: ["Gao et al.","Gradient Cache","gradient caching"]
+    operation: "Compute features, obtain derivatives with respect to all features under the complete loss, then replay encoder chunks to propagate those derivatives to parameters."
+    condition: "The published per-example argument assumes replay reproduces the feature map and its derivatives. Replaying chunks with different training batch-normalization moments violates that premise. The report's score-row proposal retains the original encoder graph."
+    evidence: "Gao et al., Scaling Deep Contrastive Learning Batch Size under Memory Limited Setup, §§3.1–3.4. The cited method does not demonstrate equivalent chunked training with SimCLR's global normalization."
+    section: 52-quadratic-score-memory-chunk-rows-without-losing-candidate-gradients
+  - id: augmentation-strength
+    origin: paper-or-release
+    pass: full-report
+    problem: "How strongly should colors vary when the same image supplies both training views?"
+    purpose: "Choose how much color similarity a contrastive learner can rely on and test whether the same policy suits supervised learning."
+    keywords: ["color shortcut","augmentation strength","compare view policies","weaker jitter","supervised augmentation"]
+    source_terms: ["color distortion strength","Gaussian blur","AutoAugment"]
+    operation: "Compare color jitter strength multipliers from one eighth to one, then add blur at full strength. As an alternative, apply the published AutoAugment image policy selected using supervised data (Cubuk et al.)."
+    condition: "Table 1 uses downstream linear top-1 for contrastively pretrained ResNet-50 and labeled classifier accuracy for its supervised control. The strength sweep and addition of blur are separate comparisons."
+    evidence: "Report §2.1 points to SimCLR §3.2, Table 1 and Appendix A. Linear top-1 rises from 59.6% at one-eighth strength to 63.2% at full strength; full strength plus blur gives 64.5% and AutoAugment 61.1%. The supervised row gives 77.0%, 75.7%, 75.4% and 77.1%, respectively."
+    section: 21-what-was-actually-viewed
+  - id: broader-view-policy
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which extra transformations did the authors test beyond the default photographic views?"
+    purpose: "Compare the bundled expansion of the augmentation set while retaining its reproduction limits."
+    keywords: ["extra view transformations","edge filter","motion blur","expanded augmentation policy","bundled comparison"]
+    source_terms: ["Sobel filtering","equalize","solarize","motion blur"]
+    operation: "Expand the default policy with Sobel filtering, equalization, solarization and motion blur as a group."
+    condition: "The paper does not fully specify the added operations' probabilities, strengths or order. This record identifies the tested set and its combined result only. It cannot reproduce the exact sampler or assign benefit to an individual addition."
+    evidence: "SimCLR Appendix B.2 compares the broader policy with the main Table 6 recipe: ImageNet linear top-1 is 70.0%, 74.4%, 76.8% at widths 1×, 2×, 4×, gains of 0.7, 0.2, 0.3 points. Report §6 and the source-inspection record, Remaining dependencies, identify the unspecified settings."
+    section: 6-cost-residual-gaps-and-adoption-record
+  - id: small-image-stem
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an image encoder avoid discarding too much resolution at the entrance to the network?"
+    purpose: "Keep a denser feature grid early when training on small images."
+    keywords: ["small images","input resolution","early downsampling","preserve spatial resolution","smaller stem"]
+    source_terms: ["CIFAR-10","adjusted ResNet-50 stem","stride-one convolution"]
+    operation: "For 32×32 CIFAR-10 images replace the 7×7 stride-two stem convolution by a 3×3 stride-one convolution and remove the first maximum pool."
+    condition: "The comparison also changes the view policy and training settings. The best reported linear evaluation was 94.0% at batch 1,024, versus 95.1% for supervised learning at the same architecture and batch; this does not isolate the stem."
+    evidence: "Report §2.1 locates Figures B.7–B.8. SimCLR Appendix B.9, Setup, p.18 gives exact operations."
+    section: 21-what-was-actually-viewed
+  - id: small-image-views
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should a two-view training recipe change for small images?"
+    purpose: "Preserve visible details while selecting perturbations and batch settings at the target resolution."
+    keywords: ["small images","paired views","weaker color jitter","blur removes detail","small input","temperature and batch size"]
+    source_terms: ["CIFAR-10","Inception crop","adjusted stem","Figure B.8"]
+    operation: "Crop, flip and resize to 32×32, use color-distortion strength 0.5 and omit Gaussian blur. With the adjusted stem, sweep source batches 256–4,096, rates 0.5, 1.0, 1.5 and temperatures 0.1, 0.5, 1.0."
+    condition: "This is a separate tested CIFAR-10 recipe. Figure B.7 averages different learning rates at temperature 0.5. Error bars do not estimate seed variability at a single setting."
+    evidence: "Report §2.1 locates Figures B.7–B.8 and source-inspection.md locates the stem, blur and jitter changes. SimCLR Appendix B.9, pp.18–19 gives the transformations and search. The best of the tested temperatures for runs longer than 300 epochs was 0.5 across the tested batches."
+    section: 21-what-was-actually-viewed
+  - id: supervised-duration-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I tell whether added training time also helps the supervised comparison?"
+    purpose: "Evaluate the reference model under comparable durations and augmentations when comparing unlabeled and supervised learning."
+    keywords: ["longer training","supervised reference","duration control","width and augmentation","training budget"]
+    source_terms: ["Table B.3","supervised ResNet-50","crop plus color and blur"]
+    operation: "Train supervised residual classifiers from scratch for 90, 500 and 1,000 epochs at ordinary or quadruple width, comparing crop alone, crop plus color distortion, and crop plus color and blur."
+    condition: "This tests supervised training schedules and augmentation policies. It does not hold the total training cost equal across widths or identify a single optimum across policies."
+    evidence: "SimCLR Appendix B.3, Table B.3 (the prose figure reference is inaccurate). For the ordinary model with crop, color and blur, top-1 was 75.3%, 76.7%, 76.4% at 90, 500 and 1,000 epochs. The corresponding wide model gave 78.7%, 78.5%, 78.3%."
+    section: 21-what-was-actually-viewed
+report_notes:
+  - id: chunked-score-rows
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I reduce temporary scores while preserving SimCLR's full candidate gradients?"
+    purpose: "Compute the same first-order feature derivatives using a partition of anchor rows."
+    keywords: ["score memory","all negatives","candidate gradients"]
+    source_terms: ["row chunking","retained encoder graph"]
+    operation: "For each chunk compare its anchors with all candidates and add both row and column contributions before one backward pass through the retained global encoder graph."
+    condition: "Exact in real arithmetic for the specified loss. Keeps quadratic arithmetic and encoder activations."
+    evidence: "Report derivation in §5.2. No implementation or numerical comparison was run."
+    section: 52-quadratic-score-memory-chunk-rows-without-losing-candidate-gradients
+  - id: domain-views
+    origin: report-proposal
+    pass: full-report
+    problem: "What would positive pairs mean for multichannel sensor windows?"
+    purpose: "Preserve channel identity and operating state when defining shifts and noise."
+    keywords: ["sensor windows","paired views","time shift","domain transfer"]
+    source_terms: ["session split","calibrated channel noise"]
+    operation: "Choose a time offset within a longer capture and add noise in physical units. Fit the proposed time-convolutional encoder from scratch and pool over time."
+    condition: "Requires a stable operating state and task-justified perturbation bounds. The separate grayscale proposal in §4.2 retains full-field geometry for tiny defects."
+    evidence: "Report §4.3 and §4.2 are proposed transfers with no measured performance."
+    section: 43-transfer-to-fixed-length-multichannel-sensor-windows
+  - id: method-changes
+    origin: report-proposal
+    pass: full-report
+    problem: "Which checkpoint changes can preserve the feature that a downstream model sees?"
+    purpose: "Separate immediate function preservation from a new training trajectory."
+    keywords: ["checkpoint conversion","new head","preserve features","new residual block"]
+    source_terms: ["identity insertion","restart optimizer"]
+    operation: "The report proposes identity insertion after a nonnegative hidden feature or a new same-shape zero-scale block, and describes head replacement, width changes and matched retuning."
+    condition: "Each equality concerns specific placement, parameters, buffers and activation domains. The unresolved broader augmentation policy in Appendix B.2 lacks all operation settings."
+    evidence: "Report §4.1, with scope limits in §6. These conversions were not evaluated in SimCLR."
+    section: 41-link-each-important-change-to-its-first-learning-steps
+  - id: relation-and-diagnostics
+    origin: report-analysis
+    pass: full-report
+    problem: "What can lower contrastive loss or greater feature spread establish about downstream quality?"
+    purpose: "Keep conditional mathematical accounts and diagnostic suggestions separate from measured transfer."
+    keywords: ["alignment and uniformity","feature competition","downstream evaluation"]
+    source_terms: ["Wang and Isola","Chen, Luo and Li","conditional transfer"]
+    operation: "Interpret alignment and spread under the published asymptotic decomposition. The report also discusses checking for dominant shared cues and, in §5.1, using verified relations beyond class labels."
+    condition: "The decomposition requires normalized features, specified pair marginals and independent negatives in the infinite-negative limit at fixed temperature. Finite runs and arbitrary relation metadata do not inherit a semantic guarantee."
+    evidence: "Wang and Isola §4.2, Theorem 1, and Chen, Luo and Li §2, Table 2 and §§4.1–4.3. The report's application and diagnostics were not separately tested."
+    section: 22-separate-the-measured-result-from-its-explanation

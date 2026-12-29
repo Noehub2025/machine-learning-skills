@@ -1,0 +1,443 @@
+report: ../dyt-2025-transformers-without-normalization.md
+choices:
+  - id: layer-normalization
+    origin: other-publication
+    pass: full-report
+    problem: "How can I remove an offset shared by every channel at one position without using values at other positions?"
+    purpose: "Center and standardize each token using its own features at training and prediction."
+    keywords: ["shift invariance","per-token centering","sample statistics","feature normalization","common shift", "checkpoint equivalence", "keep the same predictions", "normalize channels at each position"]
+    source_terms: ["LayerNorm","layer normalization","LN"]
+    operation: "Subtract the mean across a token’s channels, divide by the square root of their variance plus epsilon, then apply the learned channel gain and bias. Use the normalized result at the host’s branch or head."
+    condition: "All channels of the token must be available. Adding one common offset leaves the centered values and variance unchanged. Zhu et al.’s supervised Vision Transformer Base (ViT-B) control reached 82.3% ImageNet top-1."
+    evidence: "Ba et al. §3 defines the baseline. Zhu et al. Table 1 supplies the ViT-B result. The report’s pretrained-model counterexample demonstrates the cross-channel dependency."
+    section: what-changes-inside-a-block
+  - id: root-mean-square-normalization
+    origin: other-publication
+    pass: full-report
+    problem: "How can I rescale features at each position without subtracting their mean?"
+    purpose: "Use the root mean square of the channels at that position to set their scale."
+    keywords: ["token magnitude","no centering","cross-channel statistics","language model normalization","per-token scale", "normalize channels at each position", "causal language model"]
+    source_terms: ["root mean square normalization","RMSNorm"]
+    operation: "Divide each channel by the square root of the token’s mean squared feature value plus epsilon. Apply a learned channel gain. Use the current token’s denominator during training and prediction."
+    condition: "Adding a common offset can change the output: all channels contribute to the denominator. The trained LLaMA baseline in Zhu et al. was compared on terminal training loss and mean score across 15 zero-shot tasks after 200 billion tokens per model."
+    evidence: "Zhang and Sennrich §3 defines RMSNorm. Zhu et al. conference Table 4 reports the language-model control."
+    section: what-changes-inside-a-block
+  - id: pointwise-affine-tanh
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I replace token normalization with a learned pointwise operation that uses no current sample statistics?"
+    purpose: "Compress extreme coordinates while preserving a trainable slope near zero and a separate output range for each channel."
+    keywords: ["normalization without statistics","pointwise normalization replacement","no channel reduction","without batch statistics","bounded activation","suppress outliers","per-channel gain and bias"]
+    source_terms: ["Dynamic Tanh","DyT","learnable scalar alpha","affine transformation"]
+    operation: "At each normalization site, multiply every coordinate by one learned scalar shared across examples, positions and channels. Apply tanh, then a learned per-channel gain and bias. Train the site and host from scratch and use the stored parameters at prediction."
+    condition: "The outer gain can enlarge the output range. The site cannot respond to other coordinates of the same token. Each distinct module learns its own scale. In supervised ViT-B the original 300-epoch recipe reached 82.5% with DyT versus 82.3% with layer normalization, without reported seed uncertainty."
+    evidence: "Zhu et al. §4 Eq. 2 and Algorithm 1 define the site. Table 1 and Fig. 4 give the supervised comparison. The report derives the local slope and output bounds."
+    section: what-changes-inside-a-block
+  - id: vision-affine-layout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the same pointwise layer handle token sequences and channels-first image feature maps?"
+    purpose: "Replace the vision model’s affine normalization while applying each gain and bias to the intended feature channel."
+    keywords: ["channels-first feature maps","channel axis","image classifier","channels last","replace vision normalization"]
+    source_terms: ["ConvNeXt","LayerNorm2d","ViT","convert_ln_to_dyt"]
+    operation: "Convert each recognized normalization module in the fresh backbone to an affine tanh site with independent scalar initialized to 0.5, unit gain and zero bias. Broadcast the channel vectors over spatial positions in channels-first images or along the last dimension for tokens. Train the resulting classifier."
+    condition: "Use one channel axis of known width. The released converter creates fresh parameters. ConvNeXt-B scored 83.7% with either method and ConvNeXt-L 84.4% with DyT versus 84.3% with layer normalization under the reported supervised recipe."
+    evidence: "The pinned vision converter, dynamic_tanh.py lines 6–36, supplies both layouts. Conference Table 1 and Fig. 4 supply ImageNet-1K results."
+    section: three-distinct-host-contracts
+  - id: gain-only-causal-sites
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a decoder train without token-wise reductions when its existing normalization has a gain and no bias?"
+    purpose: "Preserve the pre-attention, pre-feed-forward and final vocabulary-head interfaces."
+    keywords: ["causal language model","gain only","bias-free","no token statistics","last layer before vocabulary head","residual branch"]
+    source_terms: ["LLaMA","LayerNormParameterized","RMSNorm replacement"]
+    operation: "Put a distinct learned tanh input scale and per-channel gain at each of the two branch entrances and before the vocabulary projection. Keep the skip path, attention mask and language-model loss. Train these sites, embeddings, embedding multiplier and host weights together. Use the trained head for task-specific answer scoring."
+    condition: "Use gain-only sites in this host. The embedding multiplier and role-specific starting scales accompanied training. At four model sizes the two recipes’ 15-task means agreed to three decimals after 200 billion tokens. Training loss was 0.01 higher with DyT at 7B and 13B."
+    evidence: "Conference Table 4 and Table 9, supplement §§A and C, and the release’s LLaMABlock.forward and LLaMA._helper specify the evaluated combination."
+    section: three-distinct-host-contracts
+  - id: embedding-multiplier
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I raise weak initial token signals before the first residual block in an unnormalized decoder?"
+    purpose: "Give the whole embedding stream a trainable magnitude before attention and the residual additions."
+    keywords: ["small initial activations","embedding amplitude","weak residual signal","scale token embeddings","slow early training"]
+    source_terms: ["embedding_scale","LLaMA","square root of embedding dimension"]
+    operation: "Multiply the token embedding vectors by one learned scalar initialized to the square root of the embedding width. Train it with the decoder and keep its learned value at prediction. It is separate from the scalar at each tanh site."
+    condition: "The authors observed stalled early progress without the multiplier in their DyT LLaMA setup. Their 200-billion-token results include it together with gain-only sites and tuned initial scales. They did not isolate its final score."
+    evidence: "Supplement §A, Large Language Models, gives the motivation and initialization. The pinned LLaMA._helper applies the multiplier before the blocks."
+    section: three-distinct-host-contracts
+  - id: role-specific-scale-initialization
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should I start normalization replacements at different slopes in attention, feed-forward layers and the final head?"
+    purpose: "Choose initial slopes for a fresh decoder using model width and the role of each site."
+    keywords: ["attention versus feed-forward","different initial scales","decoder width","saturation threshold","short training loss sweep"]
+    source_terms: ["alpha initialization","attention/other","LLaMA","30B tokens"]
+    operation: "Train pilot models with separate starting scales for attention inputs and all other sites. Select by 30-billion-token training loss. Initialize the two groups at 0.8/0.2 for 7B, 0.6/0.15 for 13B and 0.2/0.05 for 34B and 70B in the reported runs. Each site then learns independently."
+    condition: "The other group includes the final vocabulary-head site. The width/depth grid supports width as the stronger factor over the tested range. The two largest released configurations have width 8192. These are conditional starting points in the gain-only model with embedding scaling."
+    evidence: "Conference Table 9 specifies the two groups. Supplement Fig. 10 and Table 12 give the short-run search and width/depth grid. The source inspection reconciles Table 9’s printed width with get_model_config."
+    section: three-distinct-host-contracts
+  - id: conditional-diffusion-sites
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an image generator remove token statistics while preserving class- and timestep-dependent scale and shift?"
+    purpose: "Let conditioning control the attention, feed-forward and output paths without duplicating affine parameters inside each replacement."
+    keywords: ["conditional modulation","timestep and class","no internal affine parameters","residual gate","diffusion transformer","class-conditioned generation", "conditional generator", "image generation"]
+    source_terms: ["DiT","elementwise_affine=False","adaLN","bare DyT"]
+    operation: "Pass the noisy latent patch state through tanh with a learned site scalar and no channel gain or bias. Multiply by one plus the host’s conditional scale and add its shift before each branch. Multiply the branch output by its conditional gate before residual addition. Apply final conditional scale and shift before projecting and unpatchifying without a residual gate."
+    condition: "The DyT arm also removed zero initialization for block and final modulation outputs and the final projection. Both arms used the rate chosen for the normalized control. Fréchet Inception Distance improved for B/4 and L/4 and worsened for XL/2 under the combined change."
+    evidence: "Conference §5 Table 3, the DiT converter and release patch specify the compared arm. The linked original DiTBlock, FinalLayer and unpatchify specify conditioning and output."
+    section: three-distinct-host-contracts
+  - id: diffusion-zero-initialization
+    origin: paper-or-release
+    pass: full-report
+    problem: "At startup, should a conditional diffusion block and its output projection produce zero?"
+    purpose: "Choose the initial residual and output behavior when training a conditioned generator."
+    keywords: ["zero output projection","start at identity","initial branch gradient","conditioning initialization","zero residual gates"]
+    source_terms: ["adaLN-Zero","DiT initialization","block modulation","final modulation"]
+    operation: "The original DiT zero-initializes the last linear map of every block’s modulation network, the last linear map of the final layer’s modulation network, and the output projection. This applies to weights and biases. The DyT patch removes all three overrides. Both models retain the class/timestep modulation and residual gates."
+    condition: "A zero output projection initially blocks gradients to its inputs. Training can update that projection. The DyT comparison varied the site and these initializations together, so its generation score cannot identify which change mattered."
+    evidence: "Report’s DiT paragraph, release patch and linked parent DiT initialization identify the two configurations. Conference Table 3 gives the combined results. The first-gradient interpretation is the report’s derivation."
+    section: three-distinct-host-contracts
+  - id: two-backbone-self-distillation
+    origin: paper-or-release
+    pass: full-report
+    problem: "When replacing normalization in self-supervised teacher–student learning, which networks should get the new sites?"
+    purpose: "Train representations with compatible pointwise sites in the target teacher and trainable student."
+    keywords: ["teacher and student","momentum teacher","self-distillation","self-supervised image features","labeled fine-tuning"]
+    source_terms: ["DINO","ViT-B","teacher and student backbones"]
+    operation: "Convert both freshly built backbones before DINO pretraining. The student learns to predict teacher outputs across views by gradient descent. The teacher receives moving averages of student parameters, including the new sites. Evaluate the learned representation by labeled fine-tuning."
+    condition: "The comparison includes both converted networks. Keeping the teacher normalized is a different experiment. Fine-tuned top-1 reached 83.4% and 84.5% for 16- and 8-pixel patches, versus 83.2% and 84.1% in the normalized controls."
+    evidence: "Conference Table 2 identifies the fine-tuning readout. The release’s other_tasks/DINO patch calls the converter on both backbones. Caron et al.’s DINO training rule supplies teacher and student updates."
+    section: what-the-comparisons-support
+  - id: masked-image-pretraining
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I learn image features by reconstructing masked patches without computing layer statistics inside the autoencoder?"
+    purpose: "Fit the pointwise replacements during masked image pretraining and test the resulting features with labels."
+    keywords: ["masked image modeling","masked autoencoder","patch reconstruction","transfer to supervised classification","image pretraining"]
+    source_terms: ["MAE","masked autoencoder","ViT-B and ViT-L"]
+    operation: "Build the full masked autoencoder, recursively convert its normalization modules to DyT, and pretrain on image reconstruction. Fine-tune the pretrained representation for classification. The paper reports the fine-tuned metric."
+    condition: "The release patches the pretraining constructor and refers readers to the original fine-tuning instructions. Table 2 reports 83.2% for both base models and 85.4% versus 85.5% for large DyT versus layer normalization. This experiment trains the replacements before deployment."
+    evidence: "Zhu et al. conference Table 2, the pinned MAE patch to main_pretrain.py and its README. The linked source inspection distinguishes the pretraining patch from the fine-tuning instructions."
+    section: what-the-comparisons-support
+  - id: retain-speech-frontend-normalization
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I remove hidden-layer statistics in a speech encoder while still standardizing raw acoustic inputs?"
+    purpose: "Keep current-input normalization where the frontend needs it and use pointwise sites farther downstream."
+    keywords: ["speech input standardization","retain frontend normalization","raw audio","input scale","selective replacement"]
+    source_terms: ["wav2vec 2.0","first group normalization","LibriSpeech"]
+    operation: "Keep the first group normalization layer in the acoustic frontend, replace layer normalization sites with DyT, and pretrain the speech encoder with its original self-supervised recipe. Compare final validation loss."
+    condition: "The authors treated the first group norm as a data-normalization layer. Base scored 1.95 with either recipe and Large 1.91 versus 1.92 with conventional layers. The released patch calls an undefined frontend attribute. Use the paper as evidence for the result."
+    evidence: "Conference Table 5, supplement §A and the report’s linked source inspection identify the exception and the mismatch in the wav2vec patch."
+    section: what-the-comparisons-support
+  - id: sequence-classification-hosts
+    origin: paper-or-release
+    pass: full-report
+    problem: "Has pointwise normalization replacement been tested in long-sequence classifiers beyond Transformers?"
+    purpose: "Test whether replacing normalization during genome pretraining preserves downstream sequence classification accuracy."
+    keywords: ["long sequence classification","non-transformer backbone","genome pretraining","pretrained sequence classifier","supervised fine-tuning"]
+    source_terms: ["HyenaDNA","Caduceus","GenomicBenchmarks"]
+    operation: "Zhu et al. pretrained HyenaDNA and Caduceus on the human reference genome, GRCh38, and compared the DyT and normalized models by mean classification accuracy across GenomicBenchmarks datasets. The host’s downstream script loads a pretrained checkpoint and fine-tunes the backbone and classifier on each labeled task."
+    condition: "Table 6 labels both controls LN and reports equal averages for HyenaDNA (85.2%) and Caduceus (86.9%) at the shown precision. The host uses layer normalization for HyenaDNA and defaults to fused root mean square normalization for Caduceus. The released converter handles only nn.LayerNorm and its caller supplies an unsupported second argument. The exact Caduceus sites replaced and the downstream settings used for the published scores remain unresolved."
+    evidence: "Conference §5, Table 6 gives the pretraining and scores. The linked source inspection identifies the converter mismatch. At upstream kuleshov-group/caduceus revision 49e3204d, train.py matches the patch’s base blob c49b878. See src/models/sequence/long_conv_lm.py lines 170 and 325, configs/model/caduceus.yaml lines 22–23, slurm_scripts/run_genomics_benchmark.sh lines 56–57 and configs/experiment/hg38/genomic_benchmark.yaml lines 60–63."
+    section: what-the-comparisons-support
+  - id: batch-normalized-convolution-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should a classic convolutional image classifier keep its batch normalization when pointwise replacements work in a Transformer?"
+    purpose: "Measure whether a pointwise substitute also works at the more frequent batch normalization sites of a convolutional model."
+    keywords: ["batch normalization","classic convolutional network","ImageNet classifier","normalization across examples","substitution cost"]
+    source_terms: ["BatchNorm","ResNet-50","VGG19"]
+    operation: "Train the original batch-normalized ResNet-50 or VGG19 and the model using learned DyT sites in those locations with matching host hyperparameters. Compare final ImageNet-1K top-1 accuracy."
+    condition: "Batch normalization uses minibatch statistics in training and stored statistics in standard evaluation. The DyT arms fell from 76.2% to 68.9% in ResNet-50 and from 72.7% to 71.0% in VGG19. These are fresh training comparisons."
+    evidence: "Zhu et al. conference supplement Table 16 gives the controlled architectures, training setup and results. The report’s direct-replacement paragraph distinguishes this from checkpoint conversion."
+    section: reusing-a-pretrained-model
+  - id: scaled-identity-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Will a trainable scale at a normalization site suffice if I remove the nonlinear response?"
+    purpose: "Test whether a purely affine transformation can train under the same vision recipe."
+    keywords: ["no nonlinearity","affine-only control","unbounded response","remove saturation","divergence"]
+    source_terms: ["identity","remove tanh","learnable alpha"]
+    operation: "Use the identity in place of tanh. Keep the learned site multiplier and output channel gain and shift, and train them with the ViT classifier."
+    condition: "The unbounded ViT-B run reached 61.0% before diverging. This is peak accuracy before failure. Removing tanh also changes derivatives, so the comparison cannot isolate a benefit of suppressing extremes."
+    evidence: "Zhu et al. conference §6.1 and Table 7 identify the retained scalar and failed identity run."
+    section: what-the-comparisons-support
+  - id: hard-clipping-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Could I limit extreme coordinates with exact flat plateaus and linear response in the center?"
+    purpose: "Compare piecewise-linear clipping against smooth saturation at the same normalization sites."
+    keywords: ["hard clipping","bounded response","linear center","hard saturation","no token statistics"]
+    source_terms: ["hardtanh","hard tanh","squashing function"]
+    operation: "Scale each coordinate by the learned site multiplier, clip to the interval from −1 to 1, and apply the usual channel gain and shift. Train the full classifier under the original vision recipe."
+    condition: "ViT-B top-1 was 82.2%, compared with 82.5% for smooth tanh. Both have the learned input scalar. The comparison changes smoothness as well as the shape of the tails."
+    evidence: "Zhu et al. conference Fig. 6 and Table 7 give the curves, training recipe and top-1 scores."
+    section: what-the-comparisons-support
+  - id: sigmoid-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a smooth bounded function with a positive midpoint replace token normalization?"
+    purpose: "Test a bounded response whose value at zero differs from tanh."
+    keywords: ["sigmoid saturation","positive midpoint","uncentered activation","smooth bounded response","tail compression"]
+    source_terms: ["sigmoid","squashing function","DyT ablation"]
+    operation: "Apply the logistic sigmoid to each learned-scalar-multiplied coordinate, then apply per-channel gain and bias. Train the site and the rest of the model for classification."
+    condition: "The inner response lies between zero and one. ViT-B reached 81.6% with sigmoid and 82.5% with tanh under the original recipe. The change affects central slope, range and offset together."
+    evidence: "Zhu et al. conference Fig. 6 and Table 7 show the curve and compare the trained models."
+    section: what-the-comparisons-support
+  - id: omit-input-multiplier
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I keep a saturating normalization replacement while removing its learned input scale?"
+    purpose: "Compare a fixed unit input multiplier with a trainable one independently of the chosen curve."
+    keywords: ["fixed slope","no learned input multiplier","omit scale","fixed scale","bounded function without scale"]
+    source_terms: ["without alpha","tanh","hardtanh","sigmoid","Table 8"]
+    operation: "Pass each coordinate directly into tanh, hard tanh or sigmoid and retain the learned outer channel gain and bias. Train the classifier. Compare with the same squashing function preceded by the learned multiplier."
+    condition: "Removing alpha fixes it at one. The learned arms start at 0.5. On ViT-B the fixed arms reached 81.1%, 80.7% and 80.7%, against 82.5%, 82.2% and 81.6% respectively. This also changes the starting slope."
+    evidence: "The report discusses the tanh example under suppressing extremes. Linked conference Table 8 contains all three fixed-versus-learned comparisons."
+    section: what-the-comparisons-support
+  - id: initial-slope-stability-sweep
+    origin: paper-or-release
+    pass: full-report
+    problem: "How small should the starting slope be when an unnormalized vision model becomes unstable?"
+    purpose: "Choose an initial tanh scale using both completion and task performance."
+    keywords: ["divergence","initial slope","training stability","deep network","model width","learning rate interaction"]
+    source_terms: ["alpha0","stability grid","ViT-L","initialization of alpha"]
+    operation: "Vary the scalar’s initial value and let it learn afterwards. Compare completion over learning rates, widths and depths and check task metrics in the target recipe. The authors start non-language models at 0.5 and sweep other values."
+    condition: "At the original supervised ViT-L recipe, initial values above 0.6 diverged. A completed cell in the stability grid does not give a final accuracy or establish an optimal setting for another host."
+    evidence: "Conference Figs. 8–9 compare initial scales and stability. Supplement Table 15 gives task results after tuning the initial scalar."
+    section: what-the-comparisons-support
+  - id: retune-training-rate
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should I keep the original learning rate when changing a model’s normalization or residual initialization?"
+    purpose: "Separate a method’s behavior at the original rate from its performance after tuning."
+    keywords: ["peak learning rate","fair tuning","training instability","same learning rate","tuning alternatives"]
+    source_terms: ["learning-rate search","ViT-B","Fixup","SkipInit","sigma reparameterization"]
+    operation: "Train controls at the original rate, then compare rates for each method. In the supervised DyT ViT-B example, moving from 0.004 to 0.006 increased ImageNet top-1 from 82.5% to 82.8%."
+    condition: "The tuned comparison includes separate searches for all candidates. The benefit varies across hosts. Search costs and seed uncertainty are unavailable. Keep the evaluated rate together with its method and task."
+    evidence: "Conference supplement Table 13 compares methods after rate search, and Table 14 compares original versus tuned rates. The report distinguishes those results from Table 1."
+    section: what-the-comparisons-support
+  - id: fixup-residual-initialization
+    origin: other-publication
+    pass: full-report
+    problem: "How can I train deep residual layers without collecting activation statistics by controlling their starting weights?"
+    purpose: "Limit initial residual updates by making their scale depend on the number and depth of branches."
+    keywords: ["depth-scaled initialization","residual training without normalization","initial update size","zero branch exit"]
+    source_terms: ["Fixup","fixed-update initialization"]
+    operation: "The original Fixup recipe zeros each branch’s last weights and the classifier, scales the other branch weights by L raised to −1/(2m−2) for L branches of m layers, and adds a learned unit-initialized branch gain and zero-initialized scalar biases. Train the resulting residual network end to end."
+    condition: "This formula describes the original residual-network recipe. Zhu et al.’s separately tuned ViT-B comparison reports 77.2% for their Fixup arm. The table alone does not specify the initialization of every Transformer matrix."
+    evidence: "Zhang, Dauphin and Ma, Fixup Initialization §3 (https://arxiv.org/pdf/1901.09321), supplies the original procedure. Zhu et al. conference supplement Table 13 supplies the vision comparison."
+    section: what-the-comparisons-support
+  - id: skipinit-residual-gate
+    origin: other-publication
+    pass: full-report
+    problem: "Can an unnormalized residual block begin as an identity map while its branches learn to contribute?"
+    purpose: "Make the residual path weak at initialization through a scalar multiplier on the branch output."
+    keywords: ["identity initialization","zero residual gate","weak residual branch","train without normalization"]
+    source_terms: ["SkipInit","residual branch multiplier","De and Smith"]
+    operation: "Multiply the branch output by one trainable scalar before adding the skip connection. In the zero-start variant the skip path initially carries the input alone. Train the scalar along with the model. Keep the learned branch multiplier for prediction."
+    condition: "The original method permits small starting scales. Zhu et al. compared SkipInit after tuning its learning rate, obtaining 74.1% for supervised ViT-B. Their table does not resolve the exact starting gate in that run."
+    evidence: "De and Smith, Batch Normalization Biases Residual Blocks Towards the Identity Function in Deep Networks (https://arxiv.org/abs/2002.10444), defines SkipInit. Zhu et al. conference supplement Table 13 supplies the comparison."
+    section: what-the-comparisons-support
+  - id: spectral-weight-reparameterization
+    origin: other-publication
+    pass: full-report
+    problem: "Can I control a layer’s amplification during training without reading statistics from the input token?"
+    purpose: "Constrain the scale of the weight matrix throughout training using its estimated spectral norm."
+    keywords: ["spectral normalization","weight scale","training stability","no input statistics","linear layer amplification"]
+    source_terms: ["sigma reparameterization","sigmaReparam","spectral norm"]
+    operation: "Divide each linear layer’s weight matrix by its estimated largest singular value and multiply it by a learned scalar. Train the matrix and scalar through the resulting linear map and use the effective weights for prediction."
+    condition: "This method acts on weights and allows the scalar to learn. Zhu et al. report 82.5% for its tuned ViT-B arm against 82.8% for tuned DyT. This comparison includes their respective training recipes."
+    evidence: "Zhai et al., Stabilizing Transformer Training by Preventing Attention Entropy Collapse (https://proceedings.mlr.press/v202/zhai23a.html), gives the construction. Zhu et al. conference supplement Table 13 gives the selected models’ results."
+    section: what-the-comparisons-support
+  - id: shifted-error-function
+    origin: other-publication
+    pass: full-report
+    problem: "Can the center as well as the slope of a pointwise normalization replacement be learned without current token statistics?"
+    purpose: "Allow a learned shift to move the sensitive region of a smooth bounded response."
+    keywords: ["pointwise normalization replacement","no channel reduction","learned input shift","learned center","smooth saturation","no token statistics"]
+    source_terms: ["Dynamic erf","Derf","shifted error function"]
+    operation: "Learn one shift and one input multiplier per site. Apply the error function to the shifted, scaled coordinates, then a learned per-channel gain and bias in the affine version. Train the replacement and host together and keep the trained sites for prediction."
+    condition: "This later work selected the function through a separate search. Its standard starting values for the input scale and shift are 0.5 and zero. Its results do not identify the cause of the original DyT outcomes."
+    evidence: "The report’s ablation discussion links Chen et al., Stronger Normalization-Free Transformers §§4–7. Eq. 10 defines the operation and Table 8 gives a supervised vision comparison."
+    section: what-the-comparisons-support
+  - id: bounded-tanh-with-block-statistics
+    origin: other-publication
+    pass: full-report
+    problem: "Can a deep decoder reduce tanh saturation while computing current token statistics only once per block?"
+    purpose: "Adjust the input scale to the residual magnitude and approximate the second branch’s scale."
+    keywords: ["activation growth with depth","avoid saturation","one reduction per block","data-dependent scale","residual magnitude","cross-channel statistics"]
+    source_terms: ["Bounded Hyperbolic Tangent","BHyT","variance approximation"]
+    operation: "Before attention, use the token’s mean squared feature value to set the tanh input scale inversely to its root mean square. Before the feed-forward branch, reuse that value and add an estimated attention contribution from the value and output projection weights and sequence length. Apply each branch’s tanh and learned channel gain, then its ordinary residual addition."
+    condition: "The implementation assumes approximately centered features. Its second moment estimate uses assumptions about attention and projections. One exact cross-feature calculation remains. This later decoder design was evaluated separately from DyT."
+    evidence: "The report links its source inspection. Under Related evidence and open questions that inspection cites Byun et al., Bounded Hyperbolic Tangent, §§3.1–3.2, Algorithm 1 (https://proceedings.mlr.press/v306/byun26a.html)."
+    section: evidence-and-review-record
+  - id: staged-pretrained-gpt-removal
+    origin: other-publication
+    pass: full-report
+    problem: "Can I remove token-dependent normalization from a pretrained language model if I have calibration prompts and can fine-tune it?"
+    purpose: "Convert a pretrained decoder gradually while giving its weights time to adapt."
+    keywords: ["pretrained checkpoint conversion","remove layer normalization","calibrated scale constants","fine-tuning","special tokens","one layer at a time"]
+    source_terms: ["Heimersheim","GPT-2 Small","frozen normalization scale","EOT"]
+    operation: "Estimate fixed normalization denominators from representative prompts, replace the input-dependent denominators one site at a time and fine-tune the model between replacements. Handle the query/key and value paths separately. Use special first-position and end-of-text cases temporarily and remove them in stages."
+    condition: "The published procedure adapts GPT-2 Small with language-model data. The resulting decoder has no layer normalization. It does not guarantee the original logits at each step, and a frozen image backbone was not evaluated."
+    evidence: "The pretrained-model section links Heimersheim §§2–3. Table 1 and the calibration paragraph identify the order, special cases and source of scale constants."
+    section: reusing-a-pretrained-model
+  - id: layer-compiled-timing
+    origin: paper-or-release
+    pass: full-report
+    problem: "Will removing token reductions still reduce latency when the normalization kernels are compiled?"
+    purpose: "Compare execution choices for a fixed full-sequence workload using measured whole-model times."
+    keywords: ["full-sequence latency","layer compilation","eager execution","forward and backward","benchmark throughput","normalization cost"]
+    source_terms: ["torch.compile","H100","bfloat16","4,096 tokens","LLaMA 7B"]
+    operation: "Compare eager execution with compiling just the RMSNorm or DyT modules. Measure 100 full-sequence calls on one H100 with one random sequence of 4,096 tokens in bfloat16. The eager script computes cross-entropy, optionally runs backward and omits optimizer steps."
+    condition: "Whole-model eager times were 14.1 versus 13.0 seconds forward, and 42.6 versus 39.1 with backward (RMSNorm then DyT). Layer compilation brought both to 12.3 and 38.9 seconds at the reported precision. This workload excludes cached single-token decoding and optimizer throughput."
+    evidence: "Conference supplement §B Tables 10–11 give the eager and compiled times. The report’s source inspection identifies the pinned benchmark’s synchronized warmup and lack of a compile switch."
+    section: what-the-comparisons-support
+  - id: inspect-token-and-channel-mappings
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I tell whether a layer’s aggregate input-output scatter describes individual tokens?"
+    purpose: "Separate the token-wise transformation from the contributions of channels with extreme inputs."
+    keywords: ["activation scatter","extreme channels","token-specific slopes","diagnose normalization","tail behavior"]
+    source_terms: ["layer normalization","before affine transformation","token coloring","channel coloring"]
+    operation: "Take paired inputs and layer-normalized outputs before learned gain and bias from one mini-batch of a trained model. Plot several layers. Color points once by token and once by channel to see token-specific lines and the channels populating each tail."
+    condition: "The study deliberately included extreme channels in part of the analysis. Each token’s slope depends on its own variance. An aggregate S shape alone cannot identify a per-token law or the cause of stable learning."
+    evidence: "Conference Figs. 2–3 describe the sampling and color coding. The report’s figure discussion and source inspection record the different ranges and the interpretation limit."
+    section: what-changes-inside-a-block
+  - id: compare-scale-to-activation-spread
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I inspect whether learned site multipliers track the spread of their input activations?"
+    purpose: "Measure the relationship within a layer during training and across trained layers."
+    keywords: ["learned scale diagnostic","activation standard deviation","layerwise scale","inverse activation spread"]
+    source_terms: ["alpha","inverse standard deviation","Figure 7"]
+    operation: "At multiple checkpoints record the learned scalar and inverse input standard deviation for selected layers. After training, plot one value pair per layer across the studied hosts."
+    condition: "ViT layers 5 and 20 were tracked over time. The final plot included ViT-B and ConvNeXt-B. The quantities co-vary as host weights learn. This observation does not justify replacing the stored multiplier with a fresh batch statistic."
+    evidence: "Conference §6.2 Fig. 7 and the report’s paragraph on the pictures locate the two measurements and distinguish them from intervention."
+    section: what-changes-inside-a-block
+  - id: site-weight-decay-groups
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should the optimizer apply weight decay to the learned normalization-replacement scales and gains?"
+    purpose: "Reproduce the parameter grouping used in the reported vision or language recipe."
+    keywords: ["optimizer parameter groups","weight decay exclusion","decay learned scales","AdamW","site parameters"]
+    source_terms: ["optim_factory.py","rank-one parameters","LLaMA optimizer"]
+    operation: "Create the sites before building the optimizer. The vision release excludes the sites’ rank-one scale, gain and bias tensors from AdamW decay while using 0.05 for ordinary decayed weights. The LLaMA release instead uses one 0.1 decay group including the scale. Prediction uses the trained parameters."
+    condition: "These are different hosts and recipes. The vision recipe also uses warmup, cosine decay and moving-average evaluation. There is no within-host ablation establishing which grouping yields better accuracy."
+    evidence: "The report’s Training choices and cost paragraph links the pinned vision optimizer and language training entry. Its source inspection distinguishes their parameter grouping from the paper’s task metrics."
+    section: what-the-comparisons-support
+report_notes:
+  - id: preserve-residual-placement
+    origin: report-analysis
+    pass: full-report
+    problem: "How can I transfer the operation to a model whose normalization follows residual addition?"
+    purpose: "Keep the original placement and trace which signal bypasses the replacement."
+    keywords: ["pre-norm versus post-norm","skip connection","post-normalized host","residual stream bounds"]
+    source_terms: ["pre","post","residual_sublayer"]
+    operation: "For a pre-normalized host, leave the skip untouched and add the branch evaluated on DyT of the input. At a post-normalized site compute the branch and skip sum first and apply DyT to the sum. Retain a final site where the host has one."
+    condition: "Pre and post placement produce different values and gradients. A bounded branch input leaves the pre-normalized residual stream free to grow. The paper’s Fig. 1 depicts the pre case. Transfer to other hosts needs testing."
+    evidence: "The report’s residual_sublayer and numerical trace derive the post version and contrast it with the published Fig. 1 and LLaMA block."
+    section: implement-the-replacement
+  - id: trace-parameter-gradients
+    origin: report-analysis
+    pass: full-report
+    problem: "What would explain a small gradient at a saturating site or an unexpected gradient in its shared scalar?"
+    purpose: "Trace channel-specific and shared updates through the bounded function and residual connection."
+    keywords: ["saturation gradient","shared scalar","gradient accumulation","zero input","weight sharing","channel axis"]
+    source_terms: ["Trace one backward pass","tanh derivative","alpha"]
+    operation: "For q=tanh(alpha*x) and incoming derivative u, propagate u*gain*alpha*(1−q²) to the input. Add u*gain*x*(1−q²) to the site scalar’s gradient, u*q to the channel gain’s gradient, and u to its bias gradient. Sum over shared uses and add the skip contribution at the input."
+    condition: "Skip absent gains or biases and identify the actual channel axis. At alpha=0 the scalar may still learn. Near saturation the derivative with respect to the input is small even when an outer gain expands the range."
+    evidence: "The report derives these expressions and gives numerical values under Trace one backward pass. Eq. 2 in the subject paper supplies the forward operation."
+    section: implement-the-replacement
+  - id: conditional-first-gradients
+    origin: report-analysis
+    pass: full-report
+    problem: "What does a zero conditional gate or output projection prevent from learning on the first update?"
+    purpose: "Distinguish upstream learning through a residual branch from learning the gate or exit itself."
+    keywords: ["zero gate","blocked gradient","first update","diffusion conditioning","zero output projection"]
+    source_terms: ["conditioned_branch","FinalLayer","gate"]
+    operation: "Follow the upstream derivative through the gate that multiplies the branch output. A zero gate blocks the direct branch gradient, including its site, while its own derivative can be nonzero. At the ungated final exit, a zero projection instead blocks the gradient to its input."
+    condition: "The branch can also have other gradient paths in a larger graph. These are local derivatives. The original comparison changed several zero initializations together and cannot apportion their effects."
+    evidence: "The hand trace after conditioned_output and the DiT host paragraph derive the gradient consequences of the released layouts."
+    section: three-distinct-host-contracts
+  - id: verify-layout-and-state
+    origin: report-proposal
+    pass: full-report
+    problem: "What should I check when installing or resuming many pointwise sites in a new host?"
+    purpose: "Preserve the intended feature axis, parameter identities and saved optimizer state."
+    keywords: ["shared module","broadcasting axis","alias preservation","reduced precision","checkpoint resume","parameter registration"]
+    source_terms: ["make_site","dyt","train or predict"]
+    operation: "Inventory the original module locations and which calls share a parameter. Register one replacement per distinct site before constructing the optimizer. Verify channel meaning independently of axis length and use a sufficiently wide product for tanh when overflow is possible. Restore trained parameters and matching host, optimizer, averaging, random and schedule state on resume."
+    condition: "The report’s constructor covers one channel axis, finite inputs and parameters. A different normalized shape needs an explicit broadcasting design. An eager converter can also replace a frontend that serves another purpose."
+    evidence: "The report’s Implement the replacement assumptions, constructor and training paragraph supply these implementation checks. The pinned implementation documents a narrower host converter."
+    section: implement-the-replacement
+  - id: padded-language-batch
+    origin: report-analysis
+    pass: full-report
+    problem: "How can I train and read a right-padded decoder batch without counting padding as a target?"
+    purpose: "Provide a reproducible consumer for the gain-only sites, final head and learned embedding multiplier."
+    keywords: ["valid next-token pairs","padding","unequal microbatches","read last real token","causal decoding"]
+    source_terms: ["language_batch","valid prefix","full-prefix inference"]
+    operation: "With the causal mask in place, compute cross-entropy only at real tokens with a real next token. Divide summed losses by the total number of valid pairs over the effective batch and skip empty updates. At inference use the last real position in each row with dropout disabled and return its first maximizing token."
+    condition: "Rows must be right-padded with a nonempty valid prefix. Cached inference additionally needs matching positions, masks and prefix state. The deterministic selection is the report’s teaching example. The authors evaluated task-specific answer scores."
+    evidence: "The report’s token_logits, language_batch and Train or predict paragraph define this reconstruction. The release receives aligned labels from its dataset."
+    section: implement-the-replacement
+  - id: test-checkpoint-equivalence
+    origin: report-analysis
+    pass: full-report
+    problem: "Can a pointwise swap preserve a pretrained model’s token-dependent normalization for every possible input?"
+    purpose: "Detect an impossible exact-preservation requirement before attempting a checkpoint conversion."
+    keywords: ["identical logits","pretrained checkpoint","same coordinate different context","cross-channel dependence","common shift invariance"]
+    source_terms: ["direct replacement","LayerNorm","RMSNorm"]
+    operation: "Present two tokens with identical first coordinate and different remaining coordinates. Compute the first output with each operator and pass it to a head that reads that coordinate. The original denominator can distinguish them while a fixed pointwise site cannot."
+    condition: "The counterexample assumes an active gain on the tested coordinate and a consumer sensitive to that difference. It rejects a general guarantee. A particular head or restricted input set may hide the difference."
+    evidence: "The report’s Direct replacement changes its function paragraph calculates the result for (1,1) and (1,3). The baseline formulas come from Ba et al. and Zhang and Sennrich."
+    section: reusing-a-pretrained-model
+  - id: matched-scale-and-curve-controls
+    origin: report-proposal
+    pass: full-report
+    problem: "Did saturating large activations cause the gain, or did changing the starting slope change optimization?"
+    purpose: "Design comparisons that distinguish learning the scale from changing its initial value and curve shape."
+    keywords: ["match initial slope","causal ablation","fixed 0.5","tail compression","match output range","saturator comparison"]
+    source_terms: ["fixed tuned scalar","learned scalar","matched central slope"]
+    operation: "Compare fixed 0.5, a tuned fixed scalar and a learned scalar with a matched initial value. Compare hard and smooth curves matched on central slope and output scale. Measure compression of large values, gradients and held-out accuracy under the same data and tuning budget."
+    condition: "The published missing-multiplier arm implies fixed one, while the learned arm starts at 0.5. Matching one part of the curve cannot make the full derivative profiles identical. The report does not claim these controlled comparisons were run."
+    evidence: "The paragraph Does suppressing extremes cause the result? proposes these tests after interpreting conference Tables 7–8."
+    section: what-the-comparisons-support
+  - id: diagnose-unstable-site-training
+    origin: report-proposal
+    pass: full-report
+    problem: "If training spikes or stalls after a normalization swap, what measurement would distinguish an excessive slope from a weak residual signal?"
+    purpose: "Choose which parameter to change using layerwise saturation and update measurements."
+    keywords: ["gradient spikes","weak branch signals","activation saturation","learning rate versus slope","training stalls"]
+    source_terms: ["absolute alpha x","tanh derivative","branch-to-residual magnitude"]
+    operation: "Track each layer’s absolute scaled inputs, local tanh derivatives, branch-to-residual magnitudes and early update norms. For spikes, compare a lower peak learning rate with a smaller initial multiplier in separate arms. For slow progress with weak branches, check the site and embedding initialization."
+    condition: "Match the host’s data order, schedule, optimizer groups, precision and criterion. Short runs can expose divergence. Final selection needs the intended duration and a comparable tuning budget."
+    evidence: "The report’s Training choices and cost paragraph proposes this diagnostic using the published stability grid, initialization comparisons and embedding observation."
+    section: what-the-comparisons-support
+  - id: evaluate-deployment-workload
+    origin: report-proposal
+    pass: full-report
+    problem: "Does a faster full-sequence forward pass justify changing normalization for my training or decoding workload?"
+    purpose: "Measure the workload that will consume the changed model."
+    keywords: ["cached generation latency","actual training throughput","target hardware","optimizer step","benchmark transfer"]
+    source_terms: ["full-sequence benchmark","compiled layers","optimizer step"]
+    operation: "On the target hardware time the required execution path, including real inputs, optimizer updates for training or cached single-token steps for decoding. Compare models using matched precision and compilation settings, and check task quality separately."
+    condition: "The published eager and layer-compiled measurements cover 100 long-sequence calls with random inputs, loss calculation and optional backward. They omit optimizer steps and cached decoding."
+    evidence: "The report’s paragraph on work and timing distinguishes the released benchmark from its proposed deployment tests. Supplement Tables 10–11 describe the measured workloads."
+    section: what-the-comparisons-support
+  - id: frozen-classifier-transition
+    origin: report-proposal
+    pass: full-report
+    problem: "Could I gradually replace normalization in a pretrained image classifier while permitting only the new sites to learn?"
+    purpose: "Offer a reversible conversion with a measured limit on validation loss."
+    keywords: ["frozen backbone","pretrained model conversion","gradual replacement","staged interpolation","validation rollback","keep initial predictions"]
+    source_terms: ["mixed_site","convert_classifier","externally scheduled gate"]
+    operation: "In an evaluation-mode copy, wrap each selected affine layer normalization and a new affine DyT with copied gain and bias. Preserve sharing. At zero gate verify equality of validation logits with a separate original copy. Increase the gate toward one while fitting only new parameters on labeled images. Reject nonfinite updates or excessive held-out loss. After success retain only the new sites."
+    condition: "Requires deterministic evaluation, representative labels, matching axes and shapes, and an explicit tolerance. Gradients still pass through frozen layers. Equalize examples, updates and tuning against a direct swap, keep an unconverted control, and assess final accuracy and calibration on a separate test set. No conversion was run."
+    evidence: "The report’s mixed_site and convert_classifier pseudocode plus its final two paragraphs specify this proposal. Heimersheim’s GPT-2 procedure is a distinct published method."
+    section: reusing-a-pretrained-model

@@ -1,0 +1,355 @@
+report: ../sgdr-2017-stochastic-gradient-descent-warm-restarts.md
+choices:
+  - id: cosine-reheat
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one run reach a usable checkpoint early and keep training afterward?"
+    purpose: "Lower the step smoothly, then explore further without a new initialization."
+    keywords: ["unknown stopping time", "interruptible training", "learning rate cycle", "anytime training", "ordinary momentum", "cosine restart"]
+    source_terms: ["SGDR", "warm restarts", "Equation 5"]
+    operation: "Follow a descending half-cosine between fixed bounds within each period. Raise the rate for the next period while continuing from the current parameters. Preserve the existing weights, velocity and normalization buffers. The restart changes the rate and phase."
+    condition: "Choose a first period the run can finish. A new peak can worsen the current prediction temporarily."
+    evidence: "Equation 5 and Figure 2 specify the clock and show incumbent errors at different epochs. They do not establish movement between distinct minima."
+    section: "what-a-restart-changes"
+  - id: carry-velocity
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which optimizer state should survive a jump in the learning rate?"
+    purpose: "Continue training along the current trajectory after the rate increases."
+    keywords: ["restart momentum", "preserve velocity", "optimizer state", "rate discontinuity", "ordinary momentum", "cosine restart"]
+    source_terms: ["classical momentum", "Lasagne momentum"]
+    operation: "Keep both weights and velocity. Multiply the new gradient by today's rate before adding it to the decayed velocity."
+    condition: "The historical reproduction uses classical momentum with the previous movement already scaled. The original wide residual network recipe used Nesterov momentum."
+    evidence: "Paper Eqs. 1, 3–4 and release lines 243–273. Both the reproduced CIFAR milestone baseline and SGDR use classical momentum. The earlier WRN recipe used Nesterov. Retaining velocity was not independently ablated."
+    section: "what-a-restart-changes"
+  - id: fixed-period
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can useful checkpoints be spaced at predictable intervals?"
+    purpose: "Control how long a deployed checkpoint remains current during a continuing run."
+    keywords: ["regular checkpoint intervals", "fixed cycle length", "maximum wait", "periodic delivery"]
+    source_terms: ["T_mult = 1", "T0 = 50 or 100"]
+    operation: "Repeat the same period after each restart, with the same upper and lower rates."
+    condition: "The stopping time may fall inside a cycle. More frequent ends entail more frequent returns to the peak."
+    evidence: "The fixed-period arms of Table 1 and the checkpoint curves in Figure 2 provide separate evidence from the growing-cycle arms."
+    section: "what-a-restart-changes"
+  - id: growing-period
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a job deliver an early checkpoint and then spend longer refining later ones?"
+    purpose: "Allocate short cycles early and longer cycles as training continues."
+    keywords: ["early checkpoint", "unknown stopping time", "doubling period", "anytime training"]
+    source_terms: ["T_mult = 2", "T0 = 1 or 10"]
+    operation: "After each completed cycle multiply its duration by two. Retain the last completed endpoint during the next cycle."
+    condition: "The maximum wait for a new endpoint grows. The first cycle can be configured separately from the multiplier."
+    evidence: "Figure 2 and Table 1 test the one- and ten-epoch starts under doubling. The strongest ending result varies by dataset."
+    section: "what-a-restart-changes"
+  - id: triangular-rates
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can the update size grow and shrink gradually through each cycle?"
+    purpose: "Change the rate repeatedly with both an upslope and a downslope."
+    keywords: ["gradual reheating", "cyclic learning rate", "linear ramp"]
+    source_terms: ["Smith", "triangular policy"]
+    operation: "Increase the rate linearly from a lower to an upper bound and decrease it back within a cycle."
+    condition: "This predecessor has a different trajectory from a sudden restart. The period and bounds must be chosen."
+    evidence: "Smith's cited cyclic learning-rate study supplies the triangular rule. SGDR discusses the precedent without a matched comparison."
+    section: "what-a-restart-changes"
+  - id: single-horizon-cosine
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should a single checkpoint be trained when the stopping step is known?"
+    purpose: "Use the complete budget to reach the end of a smooth decay."
+    keywords: ["fixed deadline", "known stopping time", "no restart", "single final model", "train with a known deadline"]
+    source_terms: ["T0 = 200", "single cosine"]
+    operation: "Set the first cosine period to the whole run and return the model at its end."
+    condition: "An early interruption sees only a partial decay. No cycle needs reheating within the planned budget."
+    evidence: "Table 1: for WRN-28-10, 200-epoch single cosine gave median 3.86/19.98% CIFAR-10/100 error versus 4.03/19.58% for the growing schedule delivering its epoch-150 snapshot, across five runs. The narrower CIFAR-10 ranking need not hold on CIFAR-100."
+    section: "what-the-comparisons-support"
+  - id: multistep-decay
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a preset training budget be divided into periods with different update sizes?"
+    purpose: "Provide a piecewise-constant control for continuous rate schedules."
+    keywords: ["step decay", "fixed deadline", "milestones", "learning rate drops", "train with a known deadline"]
+    source_terms: ["default schedule", "WRN baseline"]
+    operation: "Start at the chosen peak and divide the rate by five at epochs 60, 120 and 160 of the 200-epoch CIFAR run."
+    condition: "A transferred run needs its own milestones. The reported reproduction uses classical momentum."
+    evidence: "Table 1 tests starts 0.05 and 0.1. The 0.05 baseline on WRN-28-10 gave 4.13/20.21% CIFAR-10/100 error at 200 epochs. Figure 2 reports faster time in epochs to particular errors for growing cycles. The comparison does not establish an absolute time saving."
+    section: "what-the-comparisons-support"
+  - id: peak-choice
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How large should the initial update be when comparing rate schedules?"
+    purpose: "Distinguish the choice of peak rate from the shape of the schedule."
+    keywords: ["initial step size", "peak learning rate", "restart bounds", "select update scale"]
+    source_terms: ["eta0", "Figure 5"]
+    operation: "Compare several initial rates within the same schedule and retain the relevant run. The original authors carried the better CIFAR peak into later trials."
+    condition: "The original CIFAR selection used test results. The ImageNet32 sweep covers a different network/data setting."
+    evidence: "Section 4.2 and Figures 5, 6 and 8 describe the peak-rate comparisons. They do not establish a transferable default."
+    section: "what-the-comparisons-support"
+  - id: width-budget
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can greater model width improve checkpoint quality under the same schedule?"
+    purpose: "Separate the quality and training cost of a wider network from changes to the learning-rate schedule."
+    keywords: ["wider network", "time to target", "training time budget"]
+    source_terms: ["WRN-28-10", "WRN-28-20"]
+    operation: "Compare WRN-28-10 (36.5 million parameters) and WRN-28-20 (145.8 million) at the same depth and chosen schedule. Measure the resulting checkpoint errors."
+    condition: "A wider step costs more. Equal epoch counts do not imply equal wall time."
+    evidence: "Table 1 reports width-10 medians over five runs and width-20 medians over two. A 200-epoch single cosine gave 3.86/19.98% and 3.66/19.69% CIFAR-10/100 error respectively. There is no significance test or matched wall-time claim."
+    section: "what-the-comparisons-support"
+  - id: adjacent-snapshots
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can neighboring late checkpoints serve as ensemble members?"
+    purpose: "Test whether extra inference passes help when little training separates members."
+    keywords: ["adjacent checkpoints", "one training run", "late checkpoint ensemble"]
+    source_terms: ["epochs 148, 149 and 150"]
+    operation: "Retain consecutive epoch snapshots near a cycle end and average their predicted probabilities."
+    condition: "Members use closely related weights and share nearly the same training history."
+    evidence: "Section 4.3 reports that these adjacent snapshots did not improve over epoch 150 in the tested run."
+    section: "what-the-comparisons-support"
+  - id: independent-run-ensemble
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one obtain different predictors without depending on restarts within a run?"
+    purpose: "Use independent initializations as the source of diversity."
+    keywords: ["independent runs", "multiple seeds", "ensemble diversity", "final checkpoints", "average predictions from independently trained models"]
+    source_terms: ["N runs", "M = 1", "Figure 3"]
+    operation: "Train separate networks. Take one final selected checkpoint from each and average their class probabilities."
+    condition: "Training cost grows with the number of runs. Match the number of inference passes when comparing snapshot choices."
+    evidence: "Figure 3: three separate final snapshots gave 3.51/17.58% CIFAR-10/100 error versus 3.51/17.75% for three cycle ends from one run. Both require three inference passes, whereas the independent arm requires three runs."
+    section: "what-the-comparisons-support"
+  - id: multiple-runs-and-cycles
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a prediction combine variation between runs and variation within each run?"
+    purpose: "Use both sources of checkpoint diversity when inference can afford them."
+    keywords: ["ensemble inference budget", "multiple checkpoints per run", "multiple runs"]
+    source_terms: ["N runs and M snapshots", "Table 2"]
+    operation: "Take several completed cycle ends in each independently initialized run and pool probabilities across all members with uniform weights."
+    condition: "Deployment uses one forward per member. The largest reported ensemble had 48 members."
+    evidence: "Table 2: three runs with three ends each gave 3.25/16.64% CIFAR-10/100 error. Sixteen runs with three ends each gave 3.14/16.21%. Prediction costs grew to 48 forwards."
+    section: "what-the-comparisons-support"
+  - id: clock-by-exposure
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What counts as a training epoch when augmentation changes the number of examples presented?"
+    purpose: "Align the rate schedule with actual optimizer work."
+    keywords: ["epoch length", "sample exposure", "training clock", "augmentation budget"]
+    source_terms: ["Figure 6", "50k epoch", "mirrored examples"]
+    operation: "Count mirrored entries in the released doubled training set. The appendix separately evaluates the shorter epoch with a narrow model and several rates."
+    condition: "Translate an epoch budget to updates or examples before comparing runs. The narrow model and peak sweep also differ. At batch size 128 the main loader yields 781 full updates per doubled epoch. The phase denominator uses 781.25."
+    evidence: "Appendix Figure 6 tests a 50,000-example epoch, while the main release consumes full batches from 100,000 entries."
+    section: "what-the-comparisons-support"
+  - id: class-restricted-order
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How sensitive is a schedule to limited mixing of labels during training?"
+    purpose: "Test the effect of restricting the pool from which batches are shuffled."
+    keywords: ["class-blocked batches", "restricted shuffle", "nonuniform sample order"]
+    source_terms: ["Figure 8", "groups of 100 classes"]
+    operation: "Restrict shuffling to groups of 100 classes and compare peak rates on the 1,000-class downsampled dataset."
+    condition: "This experiment changes which examples occur together. Its results apply to the small-image setup."
+    evidence: "Appendix Figure 8 documents the restricted order and associated errors."
+    section: "what-the-comparisons-support"
+  - id: last-completed-incumbent
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which checkpoint can an interrupted run return immediately without validation?"
+    purpose: "Keep a usable single model while live training has returned to a high rate."
+    keywords: ["unknown stopping time", "interruptible training", "single forward", "last completed checkpoint", "anytime training", "stop training early", "unknown horizon", "last checkpoint from a completed cycle"]
+    source_terms: ["recommended solution", "incumbent"]
+    operation: "Once a cycle has completed, return its saved endpoint until a later cycle finishes. Before the first end, use the current model."
+    condition: "Save inference buffers with the chosen weights. Resuming the live trajectory requires its own training state."
+    evidence: "Section 3 and Figure 2 use the incumbent rule. The public script instead tests live weights each epoch."
+    section: "train-preserve-the-incumbent-and-continue"
+  - id: post-update-clock
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a training loop reproduce the exact learning rate consumed at a cycle boundary?"
+    purpose: "Match a released implementation when the epoch has a partial batch."
+    keywords: ["fractional epoch", "last minibatch", "restart off by one", "learning rate clock"]
+    source_terms: ["cached rate", "Lasagne"]
+    operation: "Use the cached rate for the current minibatch, then advance the phase by the reciprocal of the real batches-per-epoch quotient. Drop the incomplete batch. Reset phase at an epoch boundary without rewriting the cache."
+    condition: "An exact division and a dropped batch can yield different first rates after restart. Specify the release revision when reproducing it."
+    evidence: "The linked training loop determines the update order. The report works an uneven division through by hand."
+    section: "read-the-historical-training-loop-literally"
+  - id: cycle-end-ensemble
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one training run supply several predictors for the same input?"
+    purpose: "Reuse separated low-rate endpoints as ensemble members."
+    keywords: ["one training run", "checkpoint ensemble", "additional inference passes", "snapshot diversity"]
+    source_terms: ["snapshot ensemble", "epochs 30 70 150"]
+    operation: "Save weights and inference buffers at separated cycle ends. For each aligned input, run every selected endpoint and average its class probabilities with equal weights."
+    condition: "Serving multiple predictions increases latency or parallel work. The historic periodic saver does not always coincide with the required endpoints."
+    evidence: "Huang et al. supplied the snapshot idea; SGDR §4.3/Fig. 3/Table 2 test it. One WRN-28-10 run with three ends at epochs 30, 70 and 150 gave 3.51/17.75% CIFAR-10/100 error versus 4.03/19.57% with its single end."
+    section: "turn-cycle-end-models-into-predictions"
+  - id: probability-mean
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should classifiers with the same output classes combine their predictions?"
+    purpose: "Produce one class-probability vector for each example from multiple classifiers."
+    keywords: ["average probabilities", "combine predictions", "ensemble voting"]
+    source_terms: ["uniform weights", "softmax probabilities"]
+    operation: "Apply each member's classification head in the same class order, then take the arithmetic mean of its probabilities across members."
+    condition: "Members must agree on class identity and input order. Taking the softmax of mean logits implements a different rule."
+    evidence: "Figure 3 and Section 4.3 specify probability aggregation. The report's binary example demonstrates the difference algebraically."
+    section: "turn-cycle-end-models-into-predictions"
+  - id: linear-fixed-budget
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a trainer spend a smaller known budget on a complete decay?"
+    purpose: "Offer a fixed-horizon comparison that can be rescaled with the available updates."
+    keywords: ["known stopping time", "linear decay", "budget proportional", "short run", "train with a known deadline"]
+    source_terms: ["Budgeted Training", "linear schedule"]
+    operation: "Decline linearly to the selected floor over the allocated update budget."
+    condition: "This control comes from the later fixed-budget comparison on a different classifier."
+    evidence: "Li et al., Budgeted Training Appendix F: with a different CIFAR network at 10% of the fixed training budget, linear decay beat their compared restart settings. This concerns the specified deadline."
+    section: "use-the-schedule-under-a-different-budget"
+  - id: single-snapshot-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How well does one cycle-end model perform when only one forward pass is allowed?"
+    purpose: "Provide the directly usable single-member control for increasing ensemble size at one fixed delivery step."
+    keywords: ["single forward", "one prediction per input", "single checkpoint", "one training run", "inference budget"]
+    source_terms: ["N = 1 and M = 1", "Table 2", "epoch 150"]
+    operation: "At the defined stop, take the last completed endpoint with its own inference buffers, evaluate one classifier forward per input and return its class scores or label."
+    condition: "Compare against multiple separated endpoints on the same run. This fixed-delivery control differs from choosing a fallback model before the first cycle ends."
+    evidence: "Table 2, WRN-28-10 at epoch 150: one run and one endpoint yielded 4.03/19.57% CIFAR-10/100 error (median of 16). The three-snapshot arm yielded 3.51/17.75%."
+    section: "what-the-comparisons-support"
+  - id: budget-scaled-milestones
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should a stepped learning-rate policy move its drops when the available training time changes?"
+    purpose: "Let a classifier finish an entire staged decay at each of several predetermined deadlines."
+    keywords: ["rescale milestones", "budget proportional", "known stopping time", "step decay", "limited updates", "train with a known deadline"]
+    source_terms: ["electroencephalography", "EEG", "budget-scaled step schedule", "Figure 4"]
+    operation: "For the movement-classification task, move the rate-drop epochs in proportion to each new total budget. Compare the resulting endpoint error to the continuing cosine-restart recommendation."
+    condition: "The 14-subject EEG experiment used subject-level movement errors. The CIFAR fivefold milestones are a separate recipe. Multiple horizons require separate baseline training."
+    evidence: "Paper §4.4/Fig. 4: at 30 epochs the authors used tenfold drops at 10, 15 and 20 and scaled the plan with duration. Final performances were similar. The plot reports error differences from a reference around 9%."
+    section: "what-the-comparisons-support"
+  - id: ensemble-across-peak-rates
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can runs trained with different learning-rate peaks contribute complementary predictions?"
+    purpose: "Combine endpoints across different training configurations rather than only independent seeds of one recipe."
+    keywords: ["ensemble diversity", "different learning rates", "multiple training configurations", "checkpoint ensemble"]
+    source_terms: ["Figure 4", "EEG movement classification", "two learning-rate settings"]
+    operation: "Collect cycle-end snapshots from movement classifiers trained at peaks of 0.025 and 0.05 and pool the members' predicted class probabilities at inference."
+    condition: "This cross-configuration EEG experiment uses two separately trained trajectories. Each retained member adds a forward pass. Its metric is a change relative to the reference error."
+    evidence: "Paper §4.4/Fig. 4 reports roughly 1–2 percentage points improvement for snapshots from one run and 2–3 for combining both settings, against a reference error near 9% across 14 subjects."
+    section: "what-the-comparisons-support"
+  - id: live-model-evaluation
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which weights does a release evaluate when no cycle-end checkpoint is selected?"
+    purpose: "Reproduce live-model evaluation and tell it apart from a clock-selected incumbent."
+    keywords: ["live weights", "current model", "checkpoint policy", "evaluation each epoch"]
+    source_terms: ["SGDR_WRNs.py", "periodic save", "current weights"]
+    operation: "The CIFAR release evaluates the current weights and inference buffers after each epoch and periodically saves their network values at completed epochs 1, 11, 21 and so on. A saved file can be loaded for prediction."
+    condition: "These files do not generally coincide with the requested cycle ends and omit velocity and stream state. They cannot reproduce the paper's incumbent curves or exact training continuation by themselves."
+    evidence: "Pinned training loop lines 319–372 and the report's post-update-clock reconstruction. The released program has no ensemble evaluator."
+    section: "read-the-historical-training-loop-literally"
+  - id: continuous-average-at-interruption
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can training return a single updated predictor after every step instead of waiting for the next checkpoint boundary?"
+    purpose: "Provide another prediction rule when the stopping step is unknown."
+    keywords: ["unknown stopping time", "interruptible training", "single forward", "anytime training", "average weights", "stop training early", "unknown horizon"]
+    source_terms: ["Schedule-Free", "Defazio et al.", "averaged model"]
+    operation: "Maintain a base and its running average, take gradients at their interpolation, update the base and then the average. Return the average at the actual interruption, even between would-be cycle endpoints."
+    condition: "This changes the optimizer and where the next gradient is evaluated. It requires preserving both weight states. SGDR does not compare these two methods in its CIFAR experiments."
+    evidence: "The report's Unknown stopping time paragraph links Defazio et al.'s Schedule-Free study, whose equations give the continuing average; SGDR §3 instead returns a completed cycle endpoint."
+    section: "use-the-schedule-under-a-different-budget"
+  - id: vary-restart-bounds
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can subsequent restarts explore a smaller range of parameter-update sizes?"
+    purpose: "Make the interval's rate bounds a separate choice from its length."
+    keywords: ["lower restart peak", "reduce reheating", "change cycle bounds", "later instability"]
+    source_terms: ["SGDR Section 5", "varying bounds"]
+    operation: "At a new restart decrease the upper and lower rate bounds and use the next half-cosine between those bounds, allowing smaller subsequent excursions."
+    condition: "The paper suggests controlling divergence without specifying a multiplier or reporting a corresponding ablation. Its experiments use fixed bounds. The report's fixed-floor geometric reduction is a different, explicit proposal."
+    evidence: "Use the schedule under a different budget cites SGDR §5. The paper's proposal to decrease the bounds is independently documented. The report supplies the formula only for its own alternative."
+    section: "use-the-schedule-under-a-different-budget"
+  - id: promote-by-checkpoint
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can early checkpoints decide which training runs receive more computation?"
+    purpose: "Use intermediate validation results to allocate the next block of training to selected configurations."
+    keywords: ["select runs", "allocate training budget", "rank early checkpoints", "promote trials", "successive halving"]
+    source_terms: ["Hyperband", "resource levels", "trial selection"]
+    operation: "Within a Hyperband bracket, rank configurations by validation performance at a common resource level, keep the leading fraction and grant them the next larger resource level. This selects trials for further training. The original algorithm separately recommends the best observed configuration."
+    condition: "Requires early validation rankings to predict useful later performance. For a cyclical trainer, comparing different phases may favor the wrong run. The report proposes checking this and does not demonstrate a phase correction."
+    evidence: "SGDR's Unknown stopping time paragraph links the Hyperband study. Its Algorithm 1 supplies the promotion rule. The SGDR CIFAR results concern model recommendations from one trajectory, not trial-selection quality."
+    section: "use-the-schedule-under-a-different-budget"
+report_notes:
+  - id: resume-live-state
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "What information separates exact continuation from delivery of an older checkpoint?"
+    purpose: "Recover the same next update after an interruption."
+    keywords: ["resume checkpoint", "training cursor"]
+    source_terms: ["portable reconstruction"]
+    operation: "Save live weights, momentum, buffers, clock, stream and random state alongside any saved recommendation."
+    condition: "Exact reproduction assumes compatible arithmetic, stream and trainer version."
+    evidence: "The report derives the state requirements. The release does not implement exact resumption."
+    section: "train-preserve-the-incumbent-and-continue"
+  - id: decay-cycle-peak
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can later restarts disturb a useful model less?"
+    purpose: "Test a smaller excursion after each completed cycle."
+    keywords: ["decreasing restart peak", "late instability"]
+    source_terms: ["varying bounds"]
+    operation: "Keep the floor fixed and shrink the gap from floor to peak by a chosen factor at each restart."
+    condition: "Compare against the original constant bounds under the same schedule and validation protocol."
+    evidence: "Section 5 discusses varying bounds. The specific geometric extension and validation design are the report's proposal."
+    section: "use-the-schedule-under-a-different-budget"
+  - id: group-rate-port
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a schedule preserve learning-rate ratios between trainable parameter groups?"
+    purpose: "Apply one phase without discarding a host model's group settings."
+    keywords: ["parameter groups", "shared cosine multiplier", "transfer schedule"]
+    source_terms: ["per-group peaks and floors"]
+    operation: "Use the same phase in all groups, with each group's own peak and floor. Match floor-to-peak ratios when intergroup rate ratios must remain constant."
+    condition: "Frozen groups do not take optimizer steps. Added warmup changes the original schedule."
+    evidence: "The report derives this extension. The CIFAR paper did not test it."
+    section: "use-the-schedule-under-a-different-budget"
+  - id: successful-update-clock
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a portable scheduler specify precisely which accepted batch consumes its peak rate?"
+    purpose: "Choose an explicit pre-update clock and avoid changing phase on a rejected batch."
+    keywords: ["successful updates", "training clock", "partial batches", "resume training"]
+    source_terms: ["pre-update clock", "j/K", "transactional snapshot"]
+    operation: "Compute the rate from the number of completed updates within the cycle, train one batch and commit updates, cursor, randomness and snapshot together only if accepted. Snapshot after K accepted updates. Use the peak at the following cycle's first update."
+    condition: "This rule intentionally differs from the pinned historical cache and fractional epoch loop. It needs a defined conversion from epochs or examples to successful optimizer updates."
+    evidence: "The report's train_one block and scalar demonstration define the reconstruction. The paper's continuous curve does not determine this discrete boundary convention."
+    section: "train-preserve-the-incumbent-and-continue"
+  - id: match-warmup-and-accumulation
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a restart schedule be compared fairly when another trainer warms up or accumulates minibatches?"
+    purpose: "Keep the inherited warmup and rate clock consistent across comparisons."
+    keywords: ["warmup before restarts", "gradient accumulation", "examples per update", "shared training budget"]
+    source_terms: ["successful updates", "sample-weighted mean loss", "portable schedule"]
+    operation: "If an initial warmup is required, match it across arms before starting the first cosine. With accumulation, combine sample-weighted losses and advance the velocity and schedule once per optimizer update. Specify cycle lengths directly in updates for streams."
+    condition: "Matching a concatenated batch also requires compatible normalization, stochastic draws and penalty accounting. The original schedule starts at its peak. Repeated warmups change the recipe."
+    evidence: "The portability paragraphs propose these controls. The historical CIFAR release does not test accumulated or failed updates."
+    section: "use-the-schedule-under-a-different-budget"
+  - id: compare-at-serving-stops
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How should a team test whether earlier checkpoints are useful at its actual delivery times?"
+    purpose: "Measure the served recommendation under the stop distribution and charge checkpoint and inference costs."
+    keywords: ["unknown stopping time", "latest checkpoint age", "validation selection", "wall time", "serving budget", "compare models when you must stop training early"]
+    source_terms: ["incumbent versus live", "phase", "snapshot retention"]
+    operation: "Register stopping times including just after reheating, compare incumbent and live quality at equal cost, and report epochs, wall time, disk writes and forwards per prediction. Keep matched tuning and selection rules, and limit retained snapshots if only the latest members are served."
+    condition: "The CIFAR peak was carried forward using test results. A target comparison needs separate development and final data. A trial-ranking scheme can also confuse early performance with cycle phase."
+    evidence: "The report's Unknown stopping time, Known deadline and Cost paragraphs propose this comparison. It is distinct from the original WRN and EEG experiments."
+    section: "use-the-schedule-under-a-different-budget"

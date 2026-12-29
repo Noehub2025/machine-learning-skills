@@ -1,0 +1,727 @@
+report: ../constrained-decoding-2025-generative-retrieval.md
+choices:
+- id: fixed-length-identifier-trie
+  pass: full-report
+  problem: How can a decoder enforce membership in a changing set of valid identifiers?
+  purpose: Reuse a frozen identifier model while updating its admissible output space.
+  keywords:
+  - valid identifier
+  - prefix tree
+  - trie constraint
+  - corpus update
+  source_terms:
+  - allowed children
+  - fixed-length identifiers
+  - Wu et al. §3
+  operation: Insert each allowed code into a prefix tree and map its terminal to the original document key. For each generation
+    step, expand only children in the current tree.
+  condition: Requires one unique equal-length code per document for this instance. Rebuild the tree and coordinate its version
+    with the code map. A new admissible code does not establish semantic knowledge by the scorer.
+  origin: paper-or-release
+  evidence: Section 3 and Eqs. 1–7 specify fixed-length unique codes and allowed children. Algorithm 1 gives the report's
+    tree construction and identity checks.
+  section: construction-and-development
+- id: locally-renormalized-token-score
+  pass: full-report
+  problem: How can I redistribute probability over the tokens that remain admissible after a prefix?
+  purpose: Model the local-normalization control in constrained beam search.
+  keywords:
+  - local renormalization
+  - token mask
+  - masked softmax
+  - constrained beam
+  source_terms:
+  - LOCAL
+  - Eq. 1–7
+  - allowed token distributions
+  operation: Evaluate host token logits, mask inadmissible children, normalize the remaining probabilities at the current
+    prefix, and sum their log probabilities as candidates advance. Return the keys of completed codes after pruning to the
+    beam width.
+  condition: This tokenwise choice matches exact corpus conditioning when all allowed children at each reached positive-mass
+    prefix have the same positive future survival probability. A larger beam does not remove the normalization difference.
+  origin: paper-or-release
+  evidence: Construction equations and Algorithm 4's LOCAL branch reconstruct the score analyzed by Wu et al.
+  section: 4-run-complete-beam-retrieval-under-an-explicit-score
+- id: exact-corpus-conditional-target
+  pass: full-report
+  problem: Which distribution should serve as the reference when a model is restricted to a subset of its outcomes?
+  purpose: Use the target conditional distribution to evaluate a constrained generator.
+  keywords:
+  - condition on validity
+  - exact allowed probability
+  - corpus restriction
+  source_terms:
+  - conditional relevance
+  - p_C
+  - Wu et al. Eqs. 1–7
+  operation: Restrict the original complete-code distribution to allowed leaves and divide every surviving mass by the total
+    allowed mass. For a next-token reference, divide a child's surviving descendant mass by its parent's total.
+  condition: The total allowed mass must be positive. The paper uses an ideal weighted fixed-length identifier space. This
+    reference distribution does not specify a cheap decoding algorithm.
+  origin: paper-or-release
+  evidence: Wu et al. §3 and the future survival equations in Construction and development.
+  section: construction-and-development
+- id: first-token-divergence-audit
+  pass: full-report
+  problem: How can I separate distortion caused by local masking from search pruning in a controlled test?
+  purpose: Measure a first-step score change while keeping weights and the validity set fixed.
+  keywords:
+  - distribution distortion
+  - first token diagnostic
+  - KL divergence
+  - matched corpus subset
+  source_terms:
+  - CONDITIONING_DIAGNOSTIC
+  - Figures 1–2 and 5–6
+  operation: Group documents by first identifier token. On the same allowed first-token support normalize one vector of
+    full branch masses and another of retained branch masses. Return their exact-to-local Kullback–Leibler divergence.
+  condition: A first-token map suffices when joined by stable document key. Historical scripts use raw positive relevance
+    scores as mass. This diagnostic does not estimate end-to-end retrieval quality.
+  origin: paper-or-release
+  evidence: Figures 1–2 and 5–6 use first-step divergence. Algorithm 2 and its first-token-only mapping paragraph give the
+    portable calculation.
+  section: 2-measure-the-first-token-conditioning-error
+- id: uniform-branch-count-simulation
+  pass: full-report
+  problem: How can I study restriction distortion without variation in original leaf weights?
+  purpose: Hold starting document weights equal and isolate randomness in surviving branch sizes.
+  keywords:
+  - uniform leaf mass
+  - count simulation
+  - corpus retention
+  - uniform branch
+  source_terms:
+  - binomial_case
+  - Figure 1
+  - binomial counts
+  operation: For equal-cardinality branches with uniform leaf mass, sample retained counts and compare their normalized
+    values with a uniform distribution over nonempty branches.
+  condition: Independent document retention yields binomial counts and random size. A fixed-size draw without replacement
+    is a distinct design.
+  origin: paper-or-release
+  evidence: Figure 1 and the binomial_case release row report the uniform experiment and count shortcut.
+  section: paper-and-released-implementation-are-not-interchangeable
+- id: weighted-concentration-simulation
+  pass: full-report
+  problem: How can I test whether restricted decoding is more distorted when a few leaves carry most probability?
+  purpose: Vary document mass concentration separately from the number of allowed documents.
+  keywords:
+  - concentrated scores
+  - weighted leaf mass
+  - restriction distortion
+  - score concentration
+  source_terms:
+  - Figure 2
+  - Eq. 10
+  - Simpson diversity index
+  - Theorem B.3
+  operation: Assign nonuniform weights within branches, measure conditional squared-probability concentration, and compare
+    first-step divergence after independent random restrictions at different concentrations.
+  condition: The asymptotic bound additionally depends on retention rate, branching and the weighted central-limit conditions.
+    The most concentrated plotted regimes lack a theoretical bound. The released helper's denominator differs from Eq. 10.
+  origin: paper-or-release
+  evidence: Figure 2 and Theorem B.3, together with the synthetic_constraint_general.py discrepancy row.
+  section: what-the-theory-establishes-and-what-it-does-not
+- id: independent-retention
+  pass: full-report
+  problem: How can I sample a restriction whose membership decisions are independent?
+  purpose: Use an independently retained corpus in synthetic conditioning tests.
+  keywords:
+  - random corpus deletion
+  - Bernoulli retention
+  - independent membership
+  source_terms:
+  - SYNTHETIC_AUDIT
+  - retention probability
+  - Appendices B–C
+  operation: Make one Bernoulli draw per document at the configured common retention probability. Apply the resulting mask
+    to the fixed score and identifier rows.
+  condition: The realized size is random. An empty subset needs an explicit failure or resampling convention. The theorem's
+    regime is narrower than all possible rates.
+  origin: paper-or-release
+  evidence: Theory section's Bernoulli assumption and Algorithm 3's retention mask.
+  section: 3-reconstruct-finite-synthetic-evidence-and-its-metric
+- id: uniform-scored-pool-subset
+  pass: full-report
+  problem: How can I restrict a scored candidate pool without selecting by relevance?
+  purpose: Test a uniform subset of the scored pool separately from score-dependent selection.
+  keywords:
+  - uniform corpus sample
+  - scored candidate pool
+  - fixed size
+  - query-independent sampling weights
+  source_terms:
+  - Figure 5 uniform
+  - simulation_constraint_10k.py
+  operation: Use equal inclusion weights within a pre-scored query candidate pool and derive the restriction diagnostic
+    on the subset.
+  condition: The pool itself was built using query scores. This uniform policy describes selection inside that pool, not
+    the production corpus. The study reports different pool settings in prose and scripts.
+  origin: paper-or-release
+  evidence: Figure 5 and the pool-size discrepancy row.
+  section: what-the-diagrams-establish
+- id: score-dependent-subset
+  pass: full-report
+  problem: How can I test restriction distortion when more relevant items are likelier to remain?
+  purpose: Control subset selection separately from the weights used to evaluate probabilities.
+  keywords:
+  - score-dependent selection
+  - relevance-weighted subset
+  - sampling temperature
+  - raw-score aggregation
+  - corpus selection
+  source_terms:
+  - Figure 5 nonuniform
+  - softmax sampling
+  - simulation_constraint_10k.py
+  operation: Sample retained items with relevance-dependent weights. The release can softmax the sampling weights while
+    still aggregating original positive scores for the diagnostic.
+  condition: The sampled corpus can depend on the query. The sampling temperature is separate from any transformation of
+    the relevance masses themselves.
+  origin: paper-or-release
+  evidence: Figure 5 and the simulation_constraint_10k.py discrepancy row.
+  section: paper-and-released-implementation-are-not-interchangeable
+- id: constraint-full-corpus-tail
+  pass: full-report
+  problem: How can I study corpus restrictions beyond the pool of scored items?
+  purpose: Distinguish the release's conditioning simulation on a completed corpus from its scored-pool test.
+  keywords:
+  - full corpus
+  - unscored score tail
+  - synthetic tail
+  - score completion
+  source_terms:
+  - Figure 6
+  - simulation_constraint_full.py
+  - one-percent tail
+  operation: Fill corpus documents absent from the scored pool with low scores according to the release's one-percent tail
+    with clipped perturbations. Run first-step conditioning diagnostics on the resulting retained subsets.
+  condition: The nonuniform large-subset branch includes all scored documents, so corpus size can change the sampling rule.
+    Unobserved scores are synthetic.
+  origin: paper-or-release
+  evidence: Figure 6 and the simulation_constraint_full.py discrepancy row.
+  section: paper-and-released-implementation-are-not-interchangeable
+- id: recall-full-corpus-tail
+  pass: full-report
+  problem: How can I reproduce the release's unscored-background policy for first-level branch recall?
+  purpose: Keep its rank-study tail and cutoff distinct from the conditioning-study and paper settings.
+  keywords:
+  - branch recall tail
+  - minimum run score
+  - cutoff 100
+  - unscored items
+  source_terms:
+  - simulation_recall_full.py
+  - five-percent tail
+  - Table 2
+  operation: Fill each unscored document at five percent of minimum run score without the conditioning script's active perturbations.
+    Sum document masses by branch and use the release's single evaluation split with cutoff 100.
+  condition: Cutoff 100 and one evaluation split are companion entry-point defaults. The paper's Table 2 uses cutoff 50
+    on three splits, intended to assess branch recovery of proxy relevance. Neither result isolates the tail choice.
+  origin: paper-or-release
+  evidence: The simulation_recall_full.py discrepancy row and Table 2 paragraph.
+  section: paper-and-released-implementation-are-not-interchangeable
+- id: sparse-high-relevance-branches
+  pass: full-report
+  problem: How can I test whether prefix mass hides a rare high-value leaf?
+  purpose: Expose a branch-pruning failure under sparse relevance and larger background branch sums.
+  keywords:
+  - needle in a branch
+  - sparse relevant documents
+  - prefix pruning
+  - beam search failure
+  source_terms:
+  - Theorem C.1
+  - Figure 3
+  - relevant document density
+  operation: Distribute rare strong leaves among many branches of weaker leaves. Rank first-level branches by summed leaf
+    mass and measure recovery of branches containing designated relevant leaves.
+  condition: The theorem requires the stated leaf scaling, density and asymptotic regime. The simulation does not establish
+    an error ceiling for arbitrary trained retrievers.
+  origin: paper-or-release
+  evidence: Theorem C.1 discussion, Figure 3 and Algorithm 3's report reconstruction.
+  section: what-the-theory-establishes-and-what-it-does-not
+- id: fast-relevant-branch-simulation
+  pass: full-report
+  problem: How can I approximate branch-recall experiments without materializing the full identifier space?
+  purpose: Use the released fast simulation as a distinct experiment.
+  keywords:
+  - fast simulation
+  - Gaussian branch sums
+  - multinomial allocation
+  - synthetic recall
+  source_terms:
+  - fast_calculate
+  - synthetic_recall.py
+  operation: Use Gaussian background branch sums and multinomial allocation of relevant counts. Add relevant mass to those
+    background sums before ranking branches.
+  condition: This approximation adds to the original background rather than replacing selected leaves and may diverge in
+    small or highly nonnormal regimes.
+  origin: paper-or-release
+  evidence: The synthetic_recall.py discrepancy row and discussion after Algorithm 3.
+  section: paper-and-released-implementation-are-not-interchangeable
+- id: leaf-score-temperature
+  pass: full-report
+  problem: How can I test whether leaf-score sharpness affects prefix pruning?
+  purpose: Change leaf score concentration independently of relevance assignments and tokenwise normalization.
+  keywords:
+  - document temperature
+  - leaf logit scaling
+  - score sharpness
+  - branch recall
+  source_terms:
+  - Figure 4
+  - synthetic_recall_temp.py
+  operation: Divide the same unscaled document logits by a chosen positive temperature before forming leaf masses and ranking
+    branches. Keep designated relevant documents fixed to isolate the intervention.
+  condition: Figure 4 uses leaf logits in a simulation. Applying the same temperature to each token logit is a different
+    operation.
+  origin: paper-or-release
+  evidence: Figure 4 reading and Algorithm 3's temperature paragraph.
+  section: what-the-diagrams-establish
+- id: branch-recall-metric
+  pass: full-report
+  problem: How can I measure whether pruning retains branches that contain any relevant leaves?
+  purpose: Evaluate recovery of relevant branches separately from recovery of documents.
+  keywords:
+  - branch recall
+  - relevant prefix
+  - beam cutoff
+  - branch coverage
+  source_terms:
+  - BRANCH_METRICS
+  - Figures 3–4
+  - Table 2
+  operation: Map designated relevant document rows to distinct first tokens, rank branches by total mass and divide the
+    recovered count by the distinct relevant-branch count.
+  condition: The cutoff can equal the number of relevant branches in the synthetic study or be fixed in the real-query test.
+    Duplicate relevant documents in one branch do not multiply branch credit.
+  origin: paper-or-release
+  evidence: BRANCH_METRICS, Figure 3 and Table 2's retrieval paragraph.
+  section: 3-reconstruct-finite-synthetic-evidence-and-its-metric
+- id: top-one-branch-membership
+  pass: full-report
+  problem: How can I check whether the highest-ranked branch contains any relevant item?
+  purpose: Test the winning branch independently of document precision or branch recall.
+  keywords:
+  - top one branch
+  - branch precision
+  - winning prefix
+  - any relevant descendant
+  source_terms:
+  - precision at one
+  - Theorem C.1
+  - Table 2
+  operation: Check whether the winning first-level branch contains at least one designated relevant leaf. Average the indicator
+    over evaluation units if needed.
+  condition: A relevant descendant can still be pruned later. This metric does not require the returned top document to
+    be relevant.
+  origin: paper-or-release
+  evidence: Theorem C.1 paragraph, real-data Table 2 and Algorithm 3.
+  section: what-the-theory-establishes-and-what-it-does-not
+- id: proxy-relevant-documents
+  pass: full-report
+  problem: How can I test branch recovery when each query has a scored ranking but not complete human relevance labels?
+  purpose: Define the designated relevant documents used in the paper's real-query simulation.
+  keywords:
+  - proxy relevance
+  - ranking teacher
+  - scored documents
+  - top 50
+  source_terms:
+  - Table 2
+  - MS MARCO
+  - TREC Deep Learning
+  operation: Designate the strongest retriever's top 50 scored documents as relevant, join unchanged document identities
+    to identifier branches and measure branch-level recovery.
+  condition: This membership uses model-derived scores. The reported numbers cannot be read as recall on original human
+    labels.
+  origin: paper-or-release
+  evidence: Table 2 paragraph and first-step comparison limitations.
+  section: evidence-and-possible-causes
+- id: max-descendant-beam-scoring
+  pass: full-report
+  problem: How should a tree score reflect the best attainable leaf when a narrow beam prunes nodes?
+  purpose: Expose a max-descendant score as an alternative to summed prefix mass.
+  keywords:
+  - max descendant score
+  - best attainable leaf
+  - beam optimality
+  - tree pruning
+  source_terms:
+  - Learning Optimal Tree Models under Beam Search
+  - Proposition 1
+  operation: Use a node score that follows the maximum relevance among its descendant leaves as in Zhuo et al.'s sufficient
+    condition.
+  condition: It requires descendant information or a trained estimate. The report does not specify Zhuo et al.'s entire
+    training algorithm.
+  origin: other-publication
+  evidence: Zhuo et al. [S3], Proposition 1, and the prefix-sum limitation row.
+  section: construction-and-development
+- id: grammar-aligned-future-mass
+  pass: full-report
+  problem: How can a constrained sequence sampler use an estimate of how much valid continuation remains?
+  purpose: Use future completion probability to align token sampling with conditioning on whole-output validity.
+  keywords:
+  - future validity probability
+  - grammar constraint
+  - full-output conditioning
+  - adaptive sampling
+  source_terms:
+  - Grammar-Aligned Decoding
+  - Park et al.
+  - Eqs. 2–3
+  operation: Adjust each candidate token by the probability that its ensuing continuation is valid. The cited method estimates
+    future validity adaptively to approximate the conditional distribution.
+  condition: The report uses the conditional identity and adaptive-sampling result. It does not specify a full grammar decoder
+    or guarantee exact finite-budget top-document ranking.
+  origin: other-publication
+  evidence: Park et al. [S4], §§2–3, and the grammar-constrained transfer row.
+  section: construction-and-development
+- id: lexical-planner-prefix-score
+  pass: full-report
+  problem: How can a second prediction signal guide beam pruning before individual output scores are available?
+  purpose: Use an approximate lexical document score as a look-ahead for prefix ranking.
+  keywords:
+  - look-ahead
+  - prefix planner
+  - lexical score
+  - beam guidance
+  source_terms:
+  - Planning Ahead in Generative Retrieval
+  - maximum planning score
+  operation: Associate each prefix with the largest approximate lexical score of a represented document, and use it to guide
+    sequential pruning.
+  condition: This score estimates useful candidates under a lexical planner and is distinct from surviving probability mass.
+    Conditional applicability depends on candidate coverage and planner stability.
+  origin: other-publication
+  evidence: Zeng et al. [S5] §3.2 and Construction and development's planner comparison.
+  section: construction-and-development
+- id: clean-plan-swap-control
+  pass: full-report
+  problem: How can I isolate plan degradation from later decoding under an input perturbation?
+  purpose: Compare planner quality and guided decoding with the same sequential decoder.
+  keywords:
+  - swap clean plan
+  - lexical planner robustness
+  - query perturbation
+  - frozen decoder
+  source_terms:
+  - Lost in Decoding?
+  - Mekonnen et al.
+  - inference-time reproduction
+  operation: For a perturbed query keep its sequential decoder fixed while substituting the clean query's lexical plan.
+    Compare the decoder results and planner candidate coverage separately.
+  condition: The clean query and plan are normally unavailable at deployment. This diagnoses dependence on plan stability
+    in the studied pipeline.
+  origin: other-publication
+  evidence: Mekonnen et al. [S6] §§3.4, 5.2 and the look-ahead limitation row.
+  section: specific-limits-and-candidate-improvements
+- id: forced-inclusion-large-subsets
+  pass: full-report
+  problem: How can I sample a large corpus restriction that always retains the scored candidates?
+  purpose: Expose the release's large-subset sampling branch as an independent policy.
+  keywords:
+  - force include scored documents
+  - large corpus subset
+  - nonuniform sample design
+  - always keep scored items
+  source_terms:
+  - simulation_constraint_full.py
+  - nonuniform path
+  - Figure 6
+  operation: In the release's nonuniform path for larger subsets, include every scored document in the retained set. Use
+    unscored documents from the synthetically completed corpus for the remaining membership.
+  condition: This applies only to the reported large-subset branch. The exact trigger and remaining draw details are outside
+    the maintained report. The policy can change a divergence curve even with the same synthetic score tail.
+  origin: paper-or-release
+  evidence: The simulation_constraint_full.py discrepancy row and Figure 6 interpretation.
+  section: paper-and-released-implementation-are-not-interchangeable
+- id: relevant-leaf-density-sweep
+  pass: full-report
+  problem: How can I test whether branch pruning becomes worse as valuable items become rarer?
+  purpose: Vary the fraction of designated relevant leaves separately from score temperature.
+  keywords:
+  - relevance density sweep
+  - rare relevant leaves
+  - sparsity control
+  - branch recall
+  source_terms:
+  - Figure 3
+  - relevant-document density
+  - Theorem C.1
+  operation: Vary the number of designated relevant leaves relative to the complete identifier space in the paper's sparse
+    construction. Compare recovery of relevant branches at a cutoff equal to the number of relevant branches.
+  condition: The cutoff can change with branch occupancy, so this does not hold the deployment beam width fixed. The finite
+    report reconstruction makes the number of selected leaves an explicit input. It does not recover a historical run file.
+  origin: paper-or-release
+  evidence: Figure 3 horizontal axis, annotated top-one branch result and Algorithm 3's relevant_count parameter.
+  section: what-the-diagrams-establish
+report_notes:
+- id: mask-with-original-scores
+  pass: full-report
+  problem: How can I enforce a validity mask while preserving original complete-sequence ranking scores?
+  purpose: Isolate the effect of a tokenwise normalizer with a score-preserving beam control.
+  keywords:
+  - original log probabilities
+  - score-preserving mask
+  - hard mask without renormalization
+  - original model probabilities
+  source_terms:
+  - ORIGINAL
+  - RETRIEVE_BEAM
+  operation: Compute full-vocabulary log probabilities, keep only valid children, and accumulate their original log probabilities.
+    Prune on those scores and return document keys and complete-path scores.
+  condition: At fixed beam width prefix pruning can still lose the best document. Complete original scores and globally
+    conditional scores differ by the same corpus constant on supported leaves. No retraining is invoked.
+  origin: report-analysis
+  evidence: Algorithm 4's ORIGINAL branch and the four-leaf worked comparison are report reconstructions.
+  section: 4-run-complete-beam-retrieval-under-an-explicit-score
+- id: exact-finite-tree-reference
+  pass: full-report
+  problem: How can I compute exact scores for a small allowed corpus to diagnose finite beam errors?
+  purpose: Produce a full enumeration reference from the same scorer and validity index.
+  keywords:
+  - exact enumeration
+  - global normalization
+  - exact top K
+  - surviving mass
+  source_terms:
+  - EXACT_REFERENCE
+  - bottom-up leaf masses
+  operation: Score all reachable allowed leaves under the original model. Sum their masses upward, normalize leaves by the
+    root mass, sort by score and return keys, exact transition scores and surviving masses.
+  condition: Requires all allowed leaf descendants to be visited and positive root survival. Reusing exact conditional transitions
+    in a narrow beam still leaves pruning error.
+  origin: report-analysis
+  evidence: Algorithm 5 and its worked trace are the report's implementation of the exact conditional target.
+  section: 5-build-an-exact-conditional-reference-and-finish-retrieval
+- id: beam-width-at-fixed-scoring
+  pass: full-report
+  problem: How can I isolate losses due to a limited beam without changing probability normalization?
+  purpose: Compare finite and exhaustive search for the same score.
+  keywords:
+  - beam width sweep
+  - exhaustive local ranking
+  - fixed decoder scoring
+  - beam pruning diagnostic
+  source_terms:
+  - LOCAL beam
+  - LOCAL exhaustive
+  - ORIGINAL beam
+  operation: Run a width sweep at fixed score policy and corpus. Include exhaustive local scoring as the local-score baseline
+    and exact original ranking as the original-score baseline.
+  condition: Changing local versus original scoring at the same time prevents attributing all differences to beam width.
+    Compare actual relevance separately.
+  origin: report-analysis
+  evidence: Paragraph after Algorithm 5 and first adaptation paragraph.
+  section: 5-build-an-exact-conditional-reference-and-finish-retrieval
+- id: retained-document-fraction
+  pass: full-report
+  problem: How can I tell what fraction of relevant leaves remain reachable after branch pruning?
+  purpose: Account for relevant items that share branches.
+  keywords:
+  - retained relevant documents
+  - reachable leaf fraction
+  - document coverage
+  - branch pruning diagnostic
+  source_terms:
+  - retained_document_fraction
+  - BRANCH_METRICS
+  operation: Count designated relevant documents below selected branches and divide by the number of designated relevant
+    documents.
+  condition: Several relevant documents can share a branch. This diagnostic still does not show how many documents the completed
+    beam returns.
+  origin: report-analysis
+  evidence: BRANCH_METRICS and the trace in which the same branch set retains three of four documents.
+  section: 3-reconstruct-finite-synthetic-evidence-and-its-metric
+- id: finite-leaf-replacement
+  pass: full-report
+  problem: How can I construct a small exact test for rare high-score leaves?
+  purpose: Give the sparse-leaf control explicit document identities and replacement rather than additive mass.
+  keywords:
+  - finite leaf simulation
+  - replace relevant logits
+  - synthetic sparse relevance
+  source_terms:
+  - MAKE_FINITE_CASE
+  - relevant_rows
+  operation: Enumerate equal-length codes, draw background logits, select relevant rows without replacement and overwrite
+    their logits with higher draws. Retain row keys for restriction and branch metrics.
+  condition: The displayed constants are study settings. This serves as a finite reconstruction of the theory and changes
+    the fast approximation's semantics.
+  origin: report-analysis
+  evidence: Algorithm 3 MAKE_FINITE_CASE and the fast-versus-finite explanation.
+  section: 3-reconstruct-finite-synthetic-evidence-and-its-metric
+- id: fixed-size-subset-control
+  pass: full-report
+  problem: How can I hold corpus size exactly constant when comparing two restriction policies?
+  purpose: Avoid confusing expected size under independent retention with matched realized size.
+  keywords:
+  - fixed-size subset
+  - sampling without replacement
+  - controlled corpus size
+  source_terms:
+  - retention mask
+  - fixed number
+  operation: Sample exactly the requested number of document identities without replacement, and reuse resulting subsets
+    across decoder conditions.
+  condition: Inclusion events are dependent under fixed size. The Bernoulli-based theory cannot automatically be transferred
+    to this control.
+  origin: report-analysis
+  evidence: Algorithm 3 discussion explicitly contrasts the two designs.
+  section: 3-reconstruct-finite-synthetic-evidence-and-its-metric
+- id: dead-prefix-versus-global-support
+  pass: full-report
+  problem: How should a constrained retrieval diagnostic report different support failures?
+  purpose: Distinguish empty corpus, zero model probability and search exhaustion.
+  keywords:
+  - empty corpus
+  - zero mass
+  - beam exhausted
+  - hard zero
+  source_terms:
+  - NO_ALLOWED_DOCUMENTS
+  - ZERO_ALLOWED_MASS
+  - BEAM_EXHAUSTED
+  operation: Reject absent allowed leaves at construction. Report zero root mass only after exact evaluation. Drop individual
+    dead prefixes during a beam call and signal exhaustion if no candidates remain.
+  condition: A finite beam can exhaust even if another allowed leaf had positive mass. Invalid full-vocabulary scorer logits
+    require their own failure.
+  origin: report-analysis
+  evidence: Common contracts and the correction section's support trace.
+  section: common-contracts-and-primitives
+- id: normalize-expectation-diagnostic
+  pass: full-report
+  problem: Can an average of normalized restricted distributions be replaced by normalized expected weights?
+  purpose: Check whether random normalization changes the expected target.
+  keywords:
+  - expectation of ratios
+  - finite subset
+  - probability proportionality
+  source_terms:
+  - Eq. 8
+  - two-document counterexample
+  operation: Enumerate nonempty subsets for two unequally weighted documents and average their exact conditionals under
+    the retention distribution. Compare the result with normalized expected masses.
+  condition: For weights 0.9 and 0.1 at equal independent retention 0.5 the conditional mean probability of the heavier
+    document is about 0.633, rather than 0.9.
+  origin: report-analysis
+  evidence: Report's finite counterexample to unqualified Eq. 8.
+  section: what-the-theory-establishes-and-what-it-does-not
+- id: identifier-permutation
+  pass: full-report
+  problem: Can I change identifier labels without changing the model's retrieval behavior?
+  purpose: Keep the semantics of a global vocabulary permutation across model state and index.
+  keywords:
+  - global vocabulary permutation
+  - preserve predictions
+  - remap identifiers
+  source_terms:
+  - global relabeling
+  - prefix-local permutation
+  operation: Apply the same bijection to input and output rows, biases, tied tensors, optimizer rows, tokenizer, document
+    codes and tree edges.
+  condition: A prefix-dependent permutation generally has no corresponding single parameter-row transformation. Arbitrary
+    regrouping is outside this preservation argument.
+  origin: report-analysis
+  evidence: Adaptation paragraph on vocabulary width, positions and vocabulary relabeling.
+  section: choose-the-relevant-question-before-changing-the-model
+- id: unique-label-capacity
+  pass: full-report
+  problem: How many discrete code slots are necessary to identify an indexed set uniquely?
+  purpose: Separate counting capacity from compressing content into codes.
+  keywords:
+  - identifier capacity
+  - fixed length
+  - lossless content
+  - collision-free lookup
+  source_terms:
+  - Appendix A
+  - V^L
+  - unique codes
+  operation: Check whether vocabulary size to the length power covers the number of documents. Still test whether actual
+    assignments are collision-free and trainable.
+  condition: The bound is necessary for one-to-one assignment. It does not certify semantic quality or a learning method.
+  origin: report-analysis
+  evidence: Appendix A qualification and the report deduction.
+  section: what-the-theory-establishes-and-what-it-does-not
+- id: zero-initialized-corpus-corrector
+  pass: full-report
+  problem: Can I learn a correction for changing allowed descendants while preserving the current decoder at initialization?
+  purpose: Add trainable corpus-aware local residuals on a frozen scorer.
+  keywords:
+  - learned probability correction
+  - zero-initialized residual
+  - frozen generator
+  - corpus-aware smoothing
+  source_terms:
+  - INITIAL_CORRECTOR
+  - FIT_CORRECTION
+  - SERVE_CORRECTION
+  operation: Build child summaries from allowed descendants and combine them with frozen query, prefix and token features.
+    Fit a zero-output residual to exact conditional targets by valid-prefix cross entropy. At inference add residuals before
+    local normalization and return completed document keys.
+  condition: Requires deterministic host hidden states, a manageable reference corpus for targets and versioned summaries.
+    The zero last layer preserves local behavior initially and gates earlier layer gradients until it moves. No measured
+    benefit is implied.
+  origin: report-proposal
+  evidence: Correction section feature, initialization, training, serving and gradient trace.
+  section: add-a-learned-corpus-correction-without-disturbing-the-initial-decoder
+- id: tail-sensitivity-control
+  pass: full-report
+  problem: Can the estimated pruning effect be separated from invented scores for unseen items?
+  purpose: Test whether the effect is robust to the corpus completion rule.
+  keywords:
+  - tail sensitivity
+  - unscored relevance
+  - score tail
+  - fully scored subset
+  source_terms:
+  - artificial tail weights
+  - descendant mass
+  operation: Repeat restriction and branch audits on a fully scored subset and under a declared range of tail weights while
+    fixing score policies and matched subsets where possible.
+  condition: This sensitivity comparison measures assumptions about unscored items. It does not infer their true relevance.
+  origin: report-proposal
+  evidence: Artificial-tail limitation and first-step attribution paragraph.
+  section: specific-limits-and-candidate-improvements
+- id: corpus-cache-versioning
+  pass: full-report
+  problem: Can I update the allowed set without serving stale retrieval or correction state?
+  purpose: Maintain compatible tree, identity and corpus feature artifacts across updates.
+  keywords:
+  - versioned index
+  - stale cache
+  - corpus change
+  - versioned tree
+  source_terms:
+  - tree map
+  - summaries
+  - host cache
+  operation: Version leaf map, tree and descendant summaries together. Rebuild summaries for affected branches. Invalidate
+    model-derived cache entries if model or token identity changes.
+  condition: A neural prefix state can be reused after only membership changes if its query, prefix, model and tokenizer
+    remain the same. Cache invalidation is an engineering proposal.
+  origin: report-proposal
+  evidence: Algorithm 4 cache paragraph and corpus-staleness limitation.
+  section: specific-limits-and-candidate-improvements
+- id: depthwise-document-survival
+  pass: full-report
+  problem: How can I find the point at which a relevant document disappears from the search?
+  purpose: Trace document survival through each beam depth and compare with final delivered outputs.
+  keywords:
+  - per-depth survival
+  - relevant leaf lost
+  - document key
+  - final retrieval
+  source_terms:
+  - beam depth
+  - original document keys
+  operation: Record original keys of leaves reachable below beam candidates at each depth and separately judge the completed
+    result list.
+  condition: This requires a usable code-to-document map and a documented policy when codes collide. The report's core assumes
+    unique codes.
+  origin: report-proposal
+  evidence: First-step metric limitation and complete beam output contract.
+  section: specific-limits-and-candidate-improvements

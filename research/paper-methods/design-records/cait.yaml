@@ -1,0 +1,432 @@
+report: ../cait-2021-going-deeper-image-transformers.md
+choices:
+  - id: channel-scale
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can a deep residual network start close to its shortcut and learn different update sizes for individual features?"
+    purpose: "Let each output channel learn how strongly its attention or feedforward branch changes the running representation."
+    keywords: ["deep network convergence","residual update size","small branch weights","channel-wise gain","train deeper"]
+    source_terms: ["LayerScale","diagonal matrix","pre-normalization"]
+    operation: "Multiply the pre-normalized attention and feedforward outputs by separate trainable channel vectors before adding each to its own shortcut. Share each vector over tokens and examples. Initialize all entries to a small positive constant."
+    condition: "CaiT also uses warmup and stochastic depth. Table 4 uses 1e-5 at 24 patch blocks and 1e-6 at 36 or 48. The released XXS-36 factories instead use 1e-5. A restored checkpoint supplies learned values."
+    evidence: "CaiT Eq. 4, Table 1 and the named factories. At depth 36 the channel vectors reached 82.9% versus 81.6% with the small scalar. Drop rates were tuned by method. See https://arxiv.org/pdf/2103.17239v2#page=9"
+    section: what-changes-from-a-vision-transformer
+  - id: small-scalar
+    pass: full-report
+    origin: paper-or-release
+    problem: "Can a deep residual branch start small with just one learned update size for all channels?"
+    purpose: "Test a uniform branch amplitude against channel-specific updates at the same starting value."
+    keywords: ["scalar residual gain","shared channel scale","small positive initialization","deep training control"]
+    source_terms: ["scalar alpha weighting","alpha = epsilon"]
+    operation: "Use a learnable scalar multiplier on a residual output in place of the diagonal channel scaling. Initialize the scalar to the same positive epsilon as LayerScale and train with pre-normalization and warmup."
+    condition: "This is the adapted DeiT-S comparison. The paper adjusts drop rates per method. It does not establish an effect at a single matched rate."
+    evidence: "CaiT Table 1, alpha = epsilon column, 36 layers and 300 epochs, 81.6% top-1 versus 82.9% with LayerScale. https://arxiv.org/pdf/2103.17239v2#page=9"
+    section: which-results-distinguish-the-mechanisms
+  - id: rezero-shared
+    pass: full-report
+    origin: other-publication
+    problem: "How can two transformations in one residual layer initially contribute nothing using one shared parameter?"
+    purpose: "Start a Transformer layer at the identity and let a single coefficient open its two residual paths together."
+    keywords: ["identity initialization","one shared scalar","zero residual branches","deep network convergence"]
+    source_terms: ["ReZero","zero-initialized residual weight"]
+    operation: "In the original ReZero Transformer, multiply both the attention and feedforward residuals in each layer by the same trainable scalar, initialized to zero. Each sublayer adds its scaled output to its shortcut."
+    condition: "ReZero describes its own normalization and training setup. CaiT's adapted scalar controls restore pre-normalization and warmup, while its channel-vector variant gives the two branches distinct parameters."
+    evidence: "Bachlechner et al., ReZero, §6.1, Eq. 10 and the following parameter-sharing sentence, linked from the LayerScale paragraph. https://arxiv.org/html/2003.04887v2"
+    section: what-changes-from-a-vision-transformer
+  - id: adapted-zero-scalar
+    pass: full-report
+    origin: paper-or-release
+    problem: "Can a zero-start scalar residual control train when a deep image Transformer retains normalization and warmup?"
+    purpose: "Test the adapted scalar baseline under the image training recipe."
+    keywords: ["zero gate","scalar gate","normalize before the branch","warmup","deep convergence"]
+    source_terms: ["adapted ReZero","scalar alpha = 0"]
+    operation: "Start the scalar residual weighting at zero and restore pre-normalization and learning-rate warmup in the image Transformer. Learn the weighting with the model."
+    condition: "Use the adapted Table 1 recipe with its method-specific drop rate. The original ReZero parameter-sharing convention is specified separately in its own paper."
+    evidence: "CaiT Figure 1c, Table 1 and Table A.1, adapted ReZero column. At 36 layers this scored 81.6% top-1. https://arxiv.org/pdf/2103.17239v2#page=9"
+    section: which-results-distinguish-the-mechanisms
+  - id: zero-channel-start
+    pass: full-report
+    origin: paper-or-release
+    problem: "Can all feature updates start at zero while their channels remain free to open at different rates?"
+    purpose: "Start both residual outputs at zero without tying their subsequent per-channel updates."
+    keywords: ["identity at initialization","zero per-channel gates","initial gradient","train from scratch"]
+    source_terms: ["LayerScale with 0 init","zero vectors"]
+    operation: "Initialize every channel scale of each attention and feedforward residual to zero, then train those scales and the network on ImageNet."
+    condition: "The nonzero internal branch outputs can supply scale gradients. This appendix experiment trains DeiT-S from scratch. Inserting a block into a pretrained checkpoint is a separate report proposal."
+    evidence: "CaiT Appendix A, Table A.1. Zero initialization reached 82.7% at depth 36 versus 82.9% for a common positive value. https://arxiv.org/pdf/2103.17239v2#page=29"
+    section: which-results-distinguish-the-mechanisms
+  - id: random-channel-start
+    pass: full-report
+    origin: paper-or-release
+    problem: "Should different residual channels start at different strengths if the average initial strength is held fixed?"
+    purpose: "Vary initial per-channel gains around the same expected update size as the constant initialization."
+    keywords: ["random residual gain","uniform initialization","matched mean","channel diversity"]
+    source_terms: ["LayerScale random init","uniform law"]
+    operation: "Draw each initial channel scale uniformly between zero and twice epsilon, then train the scales and network. The expected scale equals the constant-epsilon comparator."
+    condition: "The comparison uses DeiT-S and depth-dependent epsilon. Random variation in initial gains and learning the gains are separate decisions."
+    evidence: "CaiT Appendix A, Table A.1. At 36 layers uniform, zero and small constant starts gave 82.6%, 82.7% and 82.9%. https://arxiv.org/pdf/2103.17239v2#page=29"
+    section: which-results-distinguish-the-mechanisms
+  - id: fixed-learned-scales
+    pass: full-report
+    origin: paper-or-release
+    problem: "Are the final residual gains themselves sufficient to train a fresh network of the same shape?"
+    purpose: "Separate the value of learned channel scales from the effect of adapting them throughout optimization."
+    keywords: ["freeze gates","fixed residual gains","retrain network","transfer learned scales"]
+    source_terms: ["re-training","fixed scaling factors"]
+    operation: "Take the final scales from a previous LayerScale run. Retrain the rest of the model while holding these per-channel values fixed throughout the new run."
+    condition: "Requires matching layers and channel widths. This tests fixed learned values, rather than replacing every scale by one or removing the scale operation."
+    evidence: "CaiT Appendix A retraining control. Fixed versus jointly learned scales gave 81.6% versus 82.9% at 36 layers and 80.6% versus 80.5% at 12. https://arxiv.org/pdf/2103.17239v2#page=29"
+    section: which-results-distinguish-the-mechanisms
+  - id: uniform-drop
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can I skip residual updates in the encoder during training while always retaining the classification readout?"
+    purpose: "Use one drop probability throughout the encoder, draw a separate decision for each example and branch, and keep the class blocks active."
+    keywords: ["stochastic depth","drop path","deep training fails","per-example residual dropout","uniform drop probability","skip residual branches during training"]
+    source_terms: ["stochastic depth","uniform patch drop rate","DropPath"]
+    operation: "Draw an independent mask for each residual call and each image, shared by its tokens and channels. Scale retained contributions by inverse survival probability before addition. Use one rate throughout the patch stack and zero in the released class blocks. At inference retain every branch."
+    condition: "Table 4 selects the rate jointly with width and depth. A positive rate needs the corrected DropPath import. Dense implementations still evaluate the branches."
+    evidence: "CaiT Table 4 and Figure 3, corrected November model and timm 0.3.2. In the Table 8 cumulative path, changing the drop rate after LayerScale raised 80.5% to 83.0%. https://arxiv.org/pdf/2103.17239v2#page=17"
+    section: initialize-train-and-evaluate
+  - id: unscaled-tuned-baseline
+    pass: full-report
+    origin: paper-or-release
+    problem: "Can an image Transformer train at greater depth without introducing a residual gain?"
+    purpose: "Retain the usual pre-normalized residual addition and retune branch dropping for the deeper stack."
+    keywords: ["no residual scaling","tune drop probability","depth baseline","rescue convergence"]
+    source_terms: ["adjusted baseline","DeiT-S","no LayerScale"]
+    operation: "Train the original pre-normalized DeiT-S with unscaled attention and feedforward residual additions. Tune the uniform stochastic-depth probability for the chosen depth."
+    condition: "Table 1 uses 300 epochs. At 36 layers the tuned baseline uses a drop rate of 0.25, the failed default uses 0.05 and the gain-bearing methods choose their own rates."
+    evidence: "CaiT Table 1, fixed-rate and adjusted baseline columns. The tuned 36-layer model reached 81.9% on ImageNet. https://arxiv.org/pdf/2103.17239v2#page=9"
+    section: which-results-distinguish-the-mechanisms
+  - id: talking-heads
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can different attention heads exchange information about the same query–key pair?"
+    purpose: "Learn how the heads combine their scores before choosing keys and how they combine key weights afterward."
+    keywords: ["mix attention heads","cross-head communication","share attention scores","head probabilities"]
+    source_terms: ["Talking-Heads Attention","head-axis projection"]
+    operation: "In patch self-attention, apply an affine map across heads to logits at each query–key pair. Softmax over keys separately per head, apply a second affine map across heads, then aggregate values and project the joined outputs. Train both maps."
+    condition: "The released class stage uses ordinary dot-product attention. The second head map has no subsequent softmax, so its final weights need not sum to one."
+    evidence: "Shazeer et al.'s inherited Talking-Heads operation as implemented in CaiT, Attention_talking_head. Table 8 adds it after changing the head count, 80.0% to 80.5% in that sequence. https://arxiv.org/pdf/2103.17239v2#page=17"
+    section: what-changes-from-a-vision-transformer
+  - id: head-width
+    pass: full-report
+    origin: paper-or-release
+    problem: "How many attention heads should share a fixed feature width when inference throughput matters?"
+    purpose: "Trade the number of attention patterns against the width of each head while measuring device speed."
+    keywords: ["head count","head dimension","fixed embedding width","inference throughput","split features"]
+    source_terms: ["Table 9","working dimensionality","number of heads"]
+    operation: "Hold the DeiT-S working width at 384 and repartition it into h equal heads of 384/h channels. Fit and evaluate the corresponding models. CaiT's named families use a head width of 48."
+    condition: "Measured throughput depends on device and batch. Parameter count and nominal operations were fixed in this comparison."
+    evidence: "CaiT Table 9. Eight 48-wide heads yielded 80.02% and 971 images/s, while twelve 32-wide heads yielded 80.08% and 927 images/s on one V100. https://arxiv.org/pdf/2103.17239v2#page=17"
+    section: cost-and-limits
+  - id: early-class-token
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can a classifier's summary exchange information with every patch from the first layer?"
+    purpose: "Let patches and the summary update one another throughout the encoder."
+    keywords: ["whole image readout","global token","early class token","joint token updates"]
+    source_terms: ["ViT","DeiT","class embedding at layer 0"]
+    operation: "Prepend a learned class token to projected, positioned patches before the first block. Use ordinary all-row self-attention through all blocks and classify the final class row. Train the whole classifier on image labels."
+    condition: "The summary participates in each patch's attention denominator. Removing it from early blocks changes patch states, even if every retained weight is copied."
+    evidence: "Inherited Vision Transformer and DeiT control. CaiT Table 2, 12 ordinary blocks without LayerScale, 79.9% ImageNet top-1 at 4.6 billion operations. https://arxiv.org/pdf/2103.17239v2#page=11"
+    section: what-changes-from-a-vision-transformer
+  - id: late-all-row
+    pass: full-report
+    origin: paper-or-release
+    problem: "Can a summary join after early feature extraction while still changing those features near the output?"
+    purpose: "Delay the class token but let every row continue querying and updating once it joins."
+    keywords: ["late insertion","delayed summary","update patches and summary","late joint attention"]
+    source_terms: ["late insertion of class embedding","ordinary self-attention"]
+    operation: "Run standard patch self-attention without the class token up to the chosen depth. Insert the learned class token and let the remaining ordinary blocks update all rows. Classify the final class row."
+    condition: "The summary needs at least one joint block. Unlike the dedicated class stage, patch rows still change after insertion. Table 2 varies insertion time at fixed total depth."
+    evidence: "CaiT Figure 2 middle and Table 2 late-insertion rows, e.g. insertion at layer 10 in 12 ordinary blocks, 80.5% at 4.6 billion operations. https://arxiv.org/pdf/2103.17239v2#page=11"
+    section: which-results-distinguish-the-mechanisms
+  - id: class-only-read
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can one learned summary repeatedly read a set of features without rewriting each feature on every read?"
+    purpose: "Keep the encoder's patch values available as memory and spend readout computation on one evolving query."
+    keywords: ["learned pooling","fixed patch values","one query","summarize a set","repeated readout","end-to-end gradients","pool local features"]
+    source_terms: ["class attention","class token","patch encoder"]
+    operation: "Encode positioned patches alone. Introduce a learned class token, use it as the sole query over its own row and all patch rows, then update only the class row with attention and feedforward residuals. Repeat with the same attached patch values and classify the final normalized row."
+    condition: "Patch values stay constant through the readout, but label gradients travel through their keys and values. The released factories use two class blocks with zero drop probability."
+    evidence: "CaiT Figure 2, Eqs. 5–9, Appendix B and release Class_Attention. In Table 8 adding the class stage to the stabilized patch model moved 83.0% to 83.2%. https://arxiv.org/pdf/2103.17239v2#page=6"
+    section: build-the-classifier
+  - id: patch-only-keys
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can a learned summary read only the input items and exclude its own previous value from the attention weights?"
+    purpose: "Use pure cross-attention from the summary to the encoded patches."
+    keywords: ["remove self-key","exclude summary value","pure cross-attention","patch-only memory","pool local features"]
+    source_terms: ["class attention without class embedding in keys","Appendix B"]
+    operation: "At each read use the current class token for the query and only the fixed patch rows for both keys and values. The shortcut still carries the preceding class token. Train the encoder and class readout together."
+    condition: "This removes one competitor from the key softmax. It neither detaches the patch encoder nor removes the class residual."
+    evidence: "CaiT Appendix B, S-36. Patch-only keys/values reached 83.31% versus 83.44% with the self-key/value. No uncertainty establishes the small difference. https://arxiv.org/pdf/2103.17239v2#page=29"
+    section: which-results-distinguish-the-mechanisms
+  - id: unscaled-class-blocks
+    pass: full-report
+    origin: paper-or-release
+    problem: "Can the model retain its stabilized deep encoder while simplifying only the short readout stage?"
+    purpose: "Test whether the class attention and class feedforward updates also need learned channel gains."
+    keywords: ["remove readout gains","unscaled readout","patch-only scaling","ablate class LayerScale"]
+    source_terms: ["remove LayerScale in Class-Attention","S-36"]
+    operation: "Keep LayerScale throughout the patch stack. In the class blocks add the attention and feedforward outputs directly to the class shortcut, omitting the two per-channel gains in each block."
+    condition: "Run the ordinary class-readout architecture with identical patch-stage scaling. This does not test removing LayerScale from the whole model."
+    evidence: "CaiT Appendix B. S-36 yielded 83.36% without the class-stage scales versus 83.44% with them. https://arxiv.org/pdf/2103.17239v2#page=30"
+    section: which-results-distinguish-the-mechanisms
+  - id: readout-depth
+    pass: full-report
+    origin: paper-or-release
+    problem: "Should scarce layers be spent refining patch interactions or repeatedly reading out a summary?"
+    purpose: "Compare reallocating a fixed depth against adding more readout capacity after a fixed encoder."
+    keywords: ["depth allocation","readout depth","one versus two class blocks","fixed compute","patch depth"]
+    source_terms: ["SA+CA","class-attention stage","Table 2"]
+    operation: "Choose how many patch blocks run before the class token joins and how many one-query class blocks read the completed patch memory. Train a head on the last class state."
+    condition: "Keep the number of patch blocks fixed when testing extra read capacity. Trading a patch block for a class block changes both work and context."
+    evidence: "CaiT Table 2, without LayerScale. A 10+2 split gave 80.3% at 4.0 billion operations, versus 80.8% with either 12+1 or 12+2 at about 4.7 billion. https://arxiv.org/pdf/2103.17239v2#page=11"
+    section: which-results-distinguish-the-mechanisms
+  - id: mean-patch-readout
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can a classifier summarize local features without a learned query or extra readout layers?"
+    purpose: "Give each final feature position equal weight in the mean passed to the classifier."
+    keywords: ["mean pooling","average features","parameter-free aggregation","no class token","whole input readout","pool local features","equal weight per position"]
+    source_terms: ["average pooling of patch embeddings","DeiT-Small"]
+    operation: "Omit the class token and dedicated class blocks. Average the final patch rows, fit a classifier on the mean with image labels and apply it to the pooled representation at prediction."
+    condition: "The output represents the entire image. The reported comparator uses ordinary DeiT-S patch blocks without LayerScale and tests a different weighting rule from class attention."
+    evidence: "CaiT Table 2, average pooling versus early class token. Both 12-layer models used 4.6 billion operations and reached 80.3% and 79.9% respectively. https://arxiv.org/pdf/2103.17239v2#page=11"
+    section: which-results-distinguish-the-mechanisms
+  - id: seed-set-pooling
+    pass: full-report
+    origin: other-publication
+    problem: "How can a set model learn a fixed number of summaries without requiring an item order?"
+    purpose: "Let learned seed queries pool features from encoder outputs representing an unordered set."
+    keywords: ["set aggregation","permutation invariant readout","learned queries","pooling by attention","pool local features"]
+    source_terms: ["Set Transformer","Pooling by Multihead Attention","PMA"]
+    operation: "In Set Transformer, use a fixed number of learned seed vectors as queries and the transformed encoded set as keys and values. Return one pooled representation per seed to the decoder."
+    condition: "The set encoder must respect item permutations for permutation-invariant outputs. CaiT uses positioned patches and includes the iterated class token in its own memory."
+    evidence: "Lee et al., Set Transformer, §3.2, Eq. 11, cited in the class-attention comparison. https://arxiv.org/html/1810.00825v3"
+    section: what-changes-from-a-vision-transformer
+  - id: hard-single-head
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can a student use targets from a stronger classifier without adding an output token or deploying the teacher?"
+    purpose: "Train the same student logits against both the provided label and the teacher's top class."
+    keywords: ["hard distillation","one classifier head","teacher labels","no extra token","teacher-free inference"]
+    source_terms: ["hard distillation","RegNetY-16GF","single-head CaiT"]
+    operation: "Run a fixed teacher on the same training view and average the supplied target distribution with a one-hot vector for its highest-scoring class. Optimize cross-entropy on the single student output. Only the student updates and only its classifier is needed at inference."
+    condition: "Teacher and student must share a class vocabulary and matching inputs. The historical generic DeiT loss expects two outputs, so the report reconstructs the single-head connection from Appendix B."
+    evidence: "CaiT Appendix B and Table 8. Adding hard distillation after the 384-pixel fine-tune raised 84.8% to 85.2% in that sequence. The exact historical single-head runner is unresolved. https://arxiv.org/pdf/2103.17239v2#page=30"
+    section: initialize-train-and-evaluate
+  - id: two-token-distillation
+    pass: full-report
+    origin: paper-or-release
+    problem: "Can human labels and a teacher's decisions train different summary tokens instead of one shared readout?"
+    purpose: "Give teacher supervision its own learned representation at the class stage."
+    keywords: ["two heads","separate teacher and label supervision","distillation token","late readout"]
+    source_terms: ["distillation token","DeiT","Table B.1"]
+    operation: "Insert a second learned distillation token when the class token joins the class-attention stage. Route teacher and label supervision through their respective readouts in the inherited DeiT scheme. The paper compares this two-token model with single-head hard distillation."
+    condition: "CaiT delays both tokens until after patch encoding. Its released single-tensor CaiT classifier does not implement the two-output ablation; the exact historical ablation runner is unverified."
+    evidence: "CaiT Appendix B, Table B.1. With/without the extra token, XXS-24 scored 78.5/78.4% and M-24 scored 84.7/84.8% after 400 epochs. https://arxiv.org/pdf/2103.17239v2#page=30"
+    section: which-results-distinguish-the-mechanisms
+  - id: label-only
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can the classifier train or transfer when no aligned teacher is available?"
+    purpose: "Fit the same image readout using ground-truth targets alone."
+    keywords: ["supervised baseline","no teacher","image labels","teacher-free training"]
+    source_terms: ["no distillation","ImageNet-1k","fine-tuning"]
+    operation: "Predict a single distribution from the final class state. Fit the head, class stage and patch encoder by cross-entropy with the supplied image target and use the student alone at inference."
+    condition: "The target must match the ordered output vocabulary. The paper compares distilled and undistilled models, and performs downstream fine-tuning without distillation even for distilled source checkpoints."
+    evidence: "CaiT Tables 3 and 7 and Appendix B. In the cumulative Table 8 comparison the 384 fine-tune before distillation scored 84.8%. https://arxiv.org/pdf/2103.17239v2#page=17"
+    section: initialize-train-and-evaluate
+  - id: train-longer
+    pass: full-report
+    origin: paper-or-release
+    problem: "Can additional training updates improve the stabilized classifier before changing its architecture or input resolution?"
+    purpose: "Compare a longer optimization schedule after choosing depth, drop rate and class readout."
+    keywords: ["training length","more epochs","fixed model","extra optimization budget"]
+    source_terms: ["longer training","400 epochs","300 epochs"]
+    operation: "Continue the recipe to a 400-epoch training budget for the stabilized 36-patch-block architecture and evaluate at its original resolution."
+    condition: "The duration change costs additional training compute. The Table 8 row already includes Talking-Heads, LayerScale, adjusted stochastic depth and class attention. The 400-epoch setup uses repeated views. In the cited release, biases and one-dimensional parameters are exempt from weight decay; CaiT also exempts the position table and class token."
+    evidence: "CaiT Table 8, 300 versus 400 epochs in the cumulative comparison, 83.2% versus 83.4%. https://arxiv.org/pdf/2103.17239v2#page=17"
+    section: which-results-distinguish-the-mechanisms
+  - id: inference-resolution
+    pass: full-report
+    origin: paper-or-release
+    problem: "Can a trained image classifier see a finer spatial grid at prediction without another training run?"
+    purpose: "Spend extra inference work on a larger evaluation crop while keeping model weights fixed."
+    keywords: ["inference-only resolution","larger test image","no fine-tuning","train small test large"]
+    source_terms: ["inference at higher resolution","256 pixels"]
+    operation: "Evaluate the 224-trained classifier at 256 pixels, adapting the patch position grid to the new number of tokens. The denser grid enters the same patch encoder and class readout."
+    condition: "No label update occurs at the new resolution. Patch count, attention cost and absolute-position samples change. The later 384-pixel fine-tune is an alternative."
+    evidence: "CaiT Table 8, longer-trained S-36, 83.4% at 224 versus 83.8% at 256, with 13.9 versus 18.6 billion operations. https://arxiv.org/pdf/2103.17239v2#page=17"
+    section: which-results-distinguish-the-mechanisms
+  - id: fine-tune-resolution
+    pass: full-report
+    origin: paper-or-release
+    problem: "Can a classifier learn from a denser patch grid before serving at higher resolution?"
+    purpose: "Adapt a low-resolution checkpoint to larger labeled views with additional training."
+    keywords: ["resolution transfer","larger training crops","fine-tune at higher resolution","more patch tokens"]
+    source_terms: ["fine-tuning at higher resolution","384 pixels"]
+    operation: "Resize the patch-position table for the new grid, fine-tune the classifier on larger images and predict at that resolution with the adapted weights. The class token remains separate from patch positions."
+    condition: "Requires suitable training images, labels and extra compute. At 384 the S-36 evaluation cost was 48.0 billion operations versus 13.9 billion at 224."
+    evidence: "CaiT Table 8. The 384-pixel fine-tune reached 84.8% before distillation. It supersedes the 256 inference-only row. https://arxiv.org/pdf/2103.17239v2#page=17"
+    section: which-results-distinguish-the-mechanisms
+  - id: patch-position-resize
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can an absolute position table move to a different patch grid when the learned summary token has no position entry?"
+    purpose: "Transfer the spatial parameter from the old grid without interpolating the class token."
+    keywords: ["position embedding interpolation","change image size","2D grid","patch-only positions"]
+    source_terms: ["bicubic interpolation","pos_embed","patch grid"]
+    operation: "Reshape the old patch position vectors into their two-dimensional grid, bicubically interpolate them to the new grid with corner alignment disabled, and flatten in row order. Keep the separate learned class token."
+    condition: "The historical driver infers square grids. The report's explicit rectangular-grid transfer requires known source and target dimensions. Resampling changes predictions even when all other weights are copied."
+    evidence: "Historical DeiT main.py interpolation as applied to CaiT's patch-only position table, contrasted with the report's rectangular extension. https://github.com/facebookresearch/deit/blob/cb29b5efd522a0ac83d64aa8b41fe27cead3a030/main.py#L250-L284"
+    section: transfer-and-a-proposed-way-to-deepen-a-trained-model
+  - id: evaluation-crop
+    pass: full-report
+    origin: paper-or-release
+    problem: "Can the classifier see more of the original image while keeping the evaluation tensor size fixed?"
+    purpose: "Change how much of the resized image the center crop retains."
+    keywords: ["crop ratio","field of view","evaluation preprocessing","border content","fixed inference size"]
+    source_terms: ["adjust crop ratio","center crop","0.875 to 1.0"]
+    operation: "For the same output crop, change the resize of the shorter side. Ratio 0.875 uses a larger resize before cropping; ratio 1.0 resizes the shorter side to the crop size. Center-crop and normalize in both cases."
+    condition: "A nonsquare image can still lose content along its long axis. This changes the input view, not the model parameters or the patch count at the chosen size."
+    evidence: "CaiT Tables 8 and 10; the change helped the distilled 384-pixel S-36 (85.2% to 85.4%) but not the undistilled 224-pixel S-36. https://arxiv.org/pdf/2103.17239v2#page=18"
+    section: which-results-distinguish-the-mechanisms
+  - id: supervised-transfer
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can a classifier reuse a trained encoder and its learned readout for a new set of classes?"
+    purpose: "Keep the compatible feature extractor and readout. Fit the output head on labeled examples from the new classes."
+    keywords: ["new vocabulary","transfer learning","replace classification head","fine-tune all weights","new label vocabulary"]
+    source_terms: ["supervised transfer","CIFAR-100","iNaturalist 2018"]
+    operation: "Retain compatible patch blocks, class blocks, class token and final normalization. Fit a head for the target labels and fine-tune the classifier on the new labeled dataset without its source teacher."
+    condition: "The training duration and rate reductions varied by target. Table 7 used 224 pixels and a 0.875 crop ratio. The report's vocabulary-aware head replacement spells out the implementation."
+    evidence: "CaiT §4.4.3 and Table 7, S-36 at 92.2% on CIFAR-100 and 77.1% on iNaturalist 2018. https://arxiv.org/pdf/2103.17239v2#page=16"
+    section: transfer-and-a-proposed-way-to-deepen-a-trained-model
+  - id: attention-overlay
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can a practitioner inspect which spatial features received weight in a single image summary?"
+    purpose: "Map class-to-patch attention from a selected readout and image back onto the input."
+    keywords: ["attention visualization","head maps","inspect readout","spatial weights","classifier error"]
+    source_terms: ["attention maps","class-attention layers","Figures 6 and 7"]
+    operation: "Extract the class-to-patch weights, lay the patch weights on their spatial grid, and view maps per head or average the first class-layer heads, upsample and rescale for an overlay."
+    condition: "The patch ordering must be known. These maps depend on head and layer; they do not establish localization labels or causal importance."
+    evidence: "CaiT §5.2 and Figures 6–7 include per-head and per-layer views and a flagpole misclassification. https://arxiv.org/pdf/2103.17239v2#page=19"
+    section: which-results-distinguish-the-mechanisms
+  - id: residual-strength-profile
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can I inspect whether a few deep residual layers dominate the features passed along their shortcuts?"
+    purpose: "Track residual magnitudes through optimization and compare how evenly different layers modify the representation."
+    keywords: ["residual norm","branch magnitude","deep optimization diagnostics","shortcut contribution"]
+    source_terms: ["residual-to-shortcut norm","Figure 4","LayerScale"]
+    operation: "Measure residual-branch norm relative to shortcut norm by block, separately for attention and feedforward branches. Compare profiles across epochs in matched-depth models with and without LayerScale."
+    condition: "A smoother depth profile describes the trained model; it does not identify the mechanism causing its validation gain."
+    evidence: "CaiT Figure 4 and the accompanying analysis of 36-layer DeiT-S. https://arxiv.org/pdf/2103.17239v2#page=10"
+    section: which-results-distinguish-the-mechanisms
+  - id: "adapted-fixup"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a deep residual encoder start with stable updates without a separate gain for every channel?"
+    purpose: "Compare a branch-wide gain and depth-scaled initialization with channelwise gain."
+    keywords: ["deep residual initialization", "unstable deep encoder", "scalar gain", "gradient scale"]
+    source_terms: ["adapted Fixup", "warmup", "pre-normalization"]
+    operation: "Use the adapted Fixup control: initialize the learnable branch multiplier to one, introduce scalar biases and modify residual weight initialization, and retain pre-normalization and learning-rate warmup in the image encoder."
+    condition: "This is the adapted vision experiment. The original normalization-free recipe and the original classification head initialization do not establish every implementation detail of the adaptation."
+    evidence: "CaiT §2 Fig. 1 and Table 1, 36-layer top-1 82.4% with its tuned stochastic depth: https://arxiv.org/pdf/2103.17239v2#page=9 . Original initialization: https://arxiv.org/abs/1901.09321 ."
+    section: "which-results-distinguish-the-mechanisms"
+  - id: "adapted-t-fixup"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a deep attention encoder reduce its residual updates at initialization?"
+    purpose: "Compare depth-scaled initial weights with a learned channelwise gain."
+    keywords: ["deep attention initialization", "early update stability", "depth-scaled weights"]
+    source_terms: ["adapted T-Fixup", "transformer initialization", "warmup"]
+    operation: "Start from the Transformer-specific T-Fixup initialization, which rescales selected attention and feedforward weights with depth. In the CaiT comparison restore pre-normalization and learning-rate warmup."
+    condition: "The original translation experiment removed normalization and warmup. The vision experiment adapted the recipe; its score does not establish that the original normalization-free version works on this task. Exact historical initialization code for the vision control is not supplied."
+    evidence: "CaiT §2 and Table 1, 36-layer top-1 82.1% under its tuned schedule: https://arxiv.org/pdf/2103.17239v2#page=9 . Original T-Fixup, §4: https://proceedings.mlr.press/v119/huang20f.html ."
+    section: "which-results-distinguish-the-mechanisms"
+  - id: "depth-dependent-drop-control"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should deeper residual updates be skipped more often than shallow ones?"
+    purpose: "Compare depth-varying regularization against a uniform rate with the same expected drop frequency."
+    keywords: ["drop path schedule", "deep residual regularization", "progressive drop probability", "skip residual branches during training"]
+    source_terms: ["progressive stochastic depth", "DeiT-S"]
+    operation: "Increase the training drop probability with depth up to 0.1; compare with probability 0.05 throughout. Retain residual updates during inference."
+    condition: "The authors reported equivalent performance and expected drop for this baseline. The result does not compare every schedule at arbitrary depths or rates."
+    evidence: "CaiT §4.1.1 and Table 1 caption, https://arxiv.org/pdf/2103.17239v2#page=9 ; the report describes the retained uniform alternative."
+    section: "which-results-distinguish-the-mechanisms"
+  - id: "repeated-views"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the same labeled example present different evidence on repeated visits during training?"
+    purpose: "Draw a fresh label-preserving view each time the sampler repeats an example."
+    keywords: ["repeat examples", "multiple views", "training exposure", "repeat examples with different views"]
+    source_terms: ["repeated augmentation", "400 epochs"]
+    operation: "Use repeated augmentation when sampling images for the 400-epoch ImageNet training run; each augmentation of the same source contributes to the supervised classification task."
+    condition: "This changes the examples seen by the student. It is not a contrastive pairing objective or evidence that repeated augmentation alone explains the longer-run score."
+    evidence: "CaiT §4.3, https://arxiv.org/pdf/2103.17239v2#page=13 ; see the report for the surrounding training and evaluation choices."
+    section: "initialize-train-and-evaluate"
+  - id: "identity-layer-prior"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I deepen a pretrained network while preserving the function it already computes?"
+    purpose: "Transfer the learned function into a deeper network before additional optimization."
+    keywords: ["insert a layer", "deepen a checkpoint", "preserve predictions", "identity initialization"]
+    source_terms: ["Net2Net", "Net2DeeperNet"]
+    operation: "Insert an identity-initialized layer at a compatible location. With a rectifier acting on an already rectified input, reapplying the rectifier after the identity preserves that input."
+    condition: "Requires the composite inserted operation to be an identity on the relevant activation range. This is the earlier Net2Net method; inserting a new zero-gated CaiT block is the report’s separate proposal."
+    evidence: "Chen et al., Net2Net §2.4, https://arxiv.org/pdf/1511.05641#page=5 ; cited in the CaiT transfer paragraph."
+    section: "transfer-and-a-proposed-way-to-deepen-a-trained-model"
+  - id: "postnorm-control"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should normalization precede a residual transform or follow the residual addition in a deep encoder?"
+    purpose: "Expose a normalization-placement control separately from residual initialization."
+    keywords: ["post-normalization", "deep encoder convergence", "residual block placement", "normalize after the attention residual addition"]
+    source_terms: ["post-normalization", "pre-normalization", "DeiT"]
+    operation: "Compare applying normalization after the attention or feedforward residual addition with the pre-normalized branch used in the image classifier."
+    condition: "The authors report nonconvergence in their DeiT post-normalization experiment. This does not establish failure in differently tuned architectures."
+    evidence: "CaiT §2, third page of https://arxiv.org/pdf/2103.17239v2#page=3 ; the report spells out the pre-normalized construction."
+    section: "what-changes-from-a-vision-transformer"
+report_notes:
+  - id: deployment-fold
+    pass: full-report
+    origin: report-analysis
+    problem: "How can a frozen inference model avoid a separate per-channel multiplication after an affine projection?"
+    purpose: "Absorb the learned residual gains into the preceding output weights and bias on a deployment copy."
+    keywords: ["fold residual gains","inference simplification","affine output","deployment"]
+    source_terms: ["LayerScale","diagonal weighting","affine folding"]
+    operation: "Scale each output row of the projection and its bias by the corresponding learned gain. Bypass the original gain multiplication or set its vector to ones. Keep the original trainable checkpoint."
+    condition: "The adjacent map must be affine in the same output channels. Compare evaluation outputs with drop path off; finite-precision rounding and resumed optimization can differ."
+    evidence: "CaiT §2 notes the linear reparameterization. The report's deployment paragraph derives the bias treatment and bypass, with no measured speedup. https://arxiv.org/pdf/2103.17239v2#page=5"
+    section: build-the-classifier
+  - id: deepen-checkpoint
+    pass: full-report
+    origin: report-proposal
+    problem: "How can a trained patch classifier receive an extra block while preserving its original predictions at insertion?"
+    purpose: "Open a new patch residual block gradually after first testing the old classifier's output."
+    keywords: ["insert depth","exact initial parity","frozen host","gate-only update","pretrained conversion"]
+    source_terms: ["zero-gated insertion","gate gradient","unchanged-host control"]
+    operation: "Insert an independently initialized patch block before the class stage, with both channel gains zero and functional internal branches. Check finite evaluation parity. First update only the gains; then train the new block while keeping the host frozen and gradients through its readout attached."
+    condition: "Needs an already separated patch and class-stage host with the same grid and vocabulary. Closed gains suppress first-step gradients to branch interiors. Validate against the unchanged host under matched tuning budgets."
+    evidence: "Report's proposed deepen/adapt and choose_deepening procedures. ReZero and Net2Net are precedents; no pretrained CaiT conversion was run."
+    section: transfer-and-a-proposed-way-to-deepen-a-trained-model
+  - id: dense-readout
+    pass: full-report
+    origin: report-proposal
+    problem: "How can a model built for one image label instead predict a category at every spatial position?"
+    purpose: "Train a dense classifier on the retained patch grid and aligned pixel annotations."
+    keywords: ["dense prediction","segmentation","pixel labels","patch grid","no class readout"]
+    source_terms: ["alternative_readout","per-pixel cross-entropy"]
+    operation: "Map each final patch vector to category logits, reshape to the spatial grid, bilinearly resize to the image and train the head and patch encoder using mean cross-entropy over valid labeled pixels. Restore prediction geometry before scoring."
+    condition: "Requires aligned pixel masks, known patch order and valid pixels. Coarse stride limits detail; head training on image labels alone does not supply the required supervision."
+    evidence: "Report's proposed dense adaptation in Cost and limits, contrasted with the published Table 2 mean-pooling image classifier. No dense result was measured."
+    section: cost-and-limits

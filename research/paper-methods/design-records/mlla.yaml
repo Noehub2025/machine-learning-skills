@@ -1,0 +1,311 @@
+report: ../mlla-2024-demystify-mamba-in-vision.md
+choices:
+  - id: prefix-linear-attention
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a sequence read only earlier inputs without storing all earlier keys and values?"
+    purpose: "Maintain a normalized running summary for streaming prediction."
+    keywords: ["past only", "causal prefix", "fixed memory", "bounded state", "normalized read", "streaming inference"]
+    source_terms: ["Katharopoulos", "causal linear attention", "prefix sum"]
+    operation: "Add each positive key and key–value outer product to separate running sums, then divide the query's read of the matrix by its read of the key sum."
+    condition: "Maintain one state per sequence and head. Order determines which items can contribute at each position. The published full-image classifier instead includes all sites."
+    evidence: "Katharopoulos et al. §§3.2–3.3; the report's compare_prefix gives both sums and its two-token trace."
+    section: "what-the-state-space-analogy-buys"
+  - id: selective-state-read
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a streaming mixer choose how much earlier information survives each input?"
+    purpose: "Decay old memory and scale the current write by learned features of the incoming item."
+    keywords: ["input dependent memory", "forget history", "selective retention", "bounded state", "causal prefix"]
+    source_terms: ["Mamba", "selective SSM", "step size", "direct shortcut"]
+    operation: "Predict a positive step and write/read features from the current token. Multiply each previous state entry by the exponential decay, add the step-scaled input write, then read the new state and add the learned channelwise direct path."
+    condition: "Reads a prescribed sequence order and has no attention denominator. Reordering sites changes retention. This predecessor differs from the released global image mixer."
+    evidence: "Gu and Dao §§3.2–3.4; Han et al. eq. 9 and the state_read branch in compare_prefix."
+    section: "what-the-state-space-analogy-buys"
+  - id: masked-duality
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "When can a causal state model be evaluated as attention without changing its decays?"
+    purpose: "Express compatible state transitions as a structured causal mask."
+    keywords: ["masked attention", "equivalent recurrence", "headwise decay", "causal sequence"]
+    source_terms: ["structured state space duality", "scalar-identity transitions", "Mamba-2"]
+    operation: "Use a scalar times identity transition within each head. Its cumulative decay between a writer and a later reader supplies the mask in a causal attention expression."
+    condition: "The transition restriction and causal mask are required. An unrestricted elementwise transition or an unmasked whole-image sum does not give this equivalence."
+    evidence: "Dao and Gu §§4–6, discussed immediately after the scalar order trace."
+    section: "what-the-state-space-analogy-buys"
+  - id: baseline-linear
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I give every site access to the whole image with a normalized summary shared across sites?"
+    purpose: "Use the baseline global linear-attention Transformer as a control before changing its memory or block."
+    keywords: ["global communication", "normalized read", "all sites", "noncausal", "linear attention baseline", "multiple heads"]
+    source_terms: ["Table 1 baseline", "multi-head linear attention", "linear-attention vision backbone"]
+    operation: "Form separate key–value and key summaries for each head over the full visible image. Normalize the query read by query–key mass and keep the usual attention and feed-forward sub-blocks."
+    condition: "Use an image whose complete grid is available. Baseline ImageNet top-1 was 77.6% at 1,152 images/s in this comparison; later branches change distinct parts of this model."
+    evidence: "First paragraph, Han et al. Table 1 Baseline and §4; prefix read and head structure in What the state-space analogy buys."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: write-gate
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the current token control how much it writes into a linear-attention memory?"
+    purpose: "Test input-dependent write strength independently of decay or output gating."
+    keywords: ["input gate", "write strength", "token importance", "value weighting"]
+    source_terms: ["Table 1 +Input Gate", "step size", "Softplus"]
+    operation: "Compute a positive channelwise step from the input's projections and scale the current values before their key–value write. Train the modified vision baseline with image labels."
+    condition: "Select this individual intervention on the common vision backbone. It uses only the current token to set the gate and is different from gating the output of an entire sub-block."
+    evidence: "Table 1 +Input Gate and associated §4 Input Gate discussion in the linked comparison; compare_prefix distinguishes step-scaled writes from state decay."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: forget-gate
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can more recent writes replace old information in an ordered running summary?"
+    purpose: "Test input-dependent decay of the existing state before adding the current write."
+    keywords: ["forget gate", "forget history", "ordered memory", "selective retention", "decay versus position"]
+    source_terms: ["Table 1 +Forget Gate", "recurrent calculation", "state transition"]
+    operation: "Traverse image tokens in sequence, scale previous memory by learned input-dependent exponential decay at each step, and add the current write."
+    condition: "Adds recurrence to the Table 1 baseline. The reported row reaches 78.4% at 743 images/s versus 77.6% at 1,152 images/s; order and access differ from the parallel global mixer."
+    evidence: "First paragraph, Table 1 +Forget Gate, and the state update in compare_prefix; Table 2 compares positional replacements."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: direct-shortcut
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a token's value reach the mixer output without first going through the memory read?"
+    purpose: "Test a learned direct input contribution within the attention calculation."
+    keywords: ["direct feedthrough", "direct path", "current input", "channelwise shortcut"]
+    source_terms: ["Table 1 +Shortcut", "D", "skip connection"]
+    operation: "Add a learned channelwise multiple of the current input to the output read at the same position. Train the vision baseline with this intervention."
+    condition: "The internal direct term differs from a residual around the complete sub-block. Its Table 1 row tests this single distinction."
+    evidence: "Linked Table 1 +Shortcut; the first section and compare_prefix identify D times x separately from the state read."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: unnormalized-read
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What happens if a feature summary is read without dividing by the total key weight?"
+    purpose: "Retain a bare query–memory product as a control for the denominator."
+    keywords: ["remove normalization", "unnormalized attention", "raw sum", "normalizing denominator", "scale of tokens"]
+    source_terms: ["Table 1 −Normalization", "attention normalization"]
+    operation: "Remove the normalized attention read's query–key denominator, leaving its weighted value sum. Train the remaining vision backbone normally."
+    condition: "Keep the paper's linear-attention baseline for this ablation. It reached 72.4% vs 77.6% top-1; token-length dispersion and accuracy are different measurements."
+    evidence: "First paragraph, Table 1 −Normalization and Figure 5, with the denominator defined in What the state-space analogy buys."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: single-head
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can all channels use one memory for attention instead of separate summaries?"
+    purpose: "Test one attention head within the image backbone."
+    keywords: ["single head", "one memory", "independent heads", "partition channels"]
+    source_terms: ["Table 1 −Multi-head Design", "single-head linear attention"]
+    operation: "Use one attention head and its joint summary in the baseline linear-attention block, then train on image labels."
+    condition: "This configuration also reduces parameters and operations. Its 73.5% top-1 result cannot isolate head count at fixed capacity."
+    evidence: "First paragraph, Table 1 −Multi-head Design vs Baseline; separate head memories are described in the first section."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: whole-block
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I replace an entire Transformer block with a locally filtered and gated linear-attention branch?"
+    purpose: "Test the gated branch without a separate feed-forward sub-block."
+    keywords: ["whole block replacement", "omit feedforward", "gated mixer", "local filter"]
+    source_terms: ["Table 1 +Block Design all.", "Mamba block design"]
+    operation: "Replace the whole baseline Transformer block with the Mamba-style projected, locally filtered and gated block; use linear attention in the former selective state-space slot. The whole-block comparison used expansion two."
+    condition: "Distinguish the attention-sub-block-only alternative, which preserves the separate feed-forward sub-block and uses expansion one. Neither comparison runs a selective scan in that slot."
+    evidence: "Linked Table 1 +Block Design all. and §4 Block Design, also Fig. 3; the report describes the sub-block comparison in the first paragraph."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: attention-subblock
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I put a local filter and output gate around global attention while keeping the feed-forward path?"
+    purpose: "Replace only the attention sub-block of a Transformer."
+    keywords: ["local filtering", "gated branch", "global communication", "keep feedforward", "sub-block replacement"]
+    source_terms: ["Table 1 +Block Design sub.", "MILA block", "Mamba-like block design"]
+    operation: "Project a normalized input to a filtered value path and a separate gate. Mix the filtered features by linear attention, gate the read, project it back, and preserve the following feed-forward residual. The sub-block control uses expansion one."
+    condition: "Table 1 tests the macro design apart from the complete set of final positional additions. Its 80.9% row has 31 million parameters versus 28 million for the baseline."
+    evidence: "First paragraph, Table 1 +Block Design sub. and §4 Block Design; Build the classifier gives the two residual branches."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: absolute-position
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I supply position to a parallel mixer with a learned vector attached to each site?"
+    purpose: "Test absolute positional embeddings as a replacement for recurrent forgetting."
+    keywords: ["absolute position", "site embeddings", "replace decay", "parallel image mixing"]
+    source_terms: ["APE", "Table 2 +APE"]
+    operation: "Add learned absolute position embeddings for image sites in the linear-attention baseline, with no recurrent forget gate."
+    condition: "This Table 2 alternative needs a position-to-row mapping; the final released model instead combines three other encodings. The result belongs to the individual comparison."
+    evidence: "Linked Table 2 +APE vs Baseline and +Forget Gate; §4 describes positional alternatives."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: local-value-position
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a global mixer also transmit nearby values along a distinct path?"
+    purpose: "Add a depthwise convolution of grid values to the global read."
+    keywords: ["spatial locality", "local value convolution", "local bias", "additive local path", "position encoding"]
+    source_terms: ["LePE", "Table 2 +LePE", "locally enhanced positional encoding"]
+    operation: "On the image grid, apply a learned channelwise 3-by-3 filter to the values and add its output to the global read before the gate."
+    condition: "The filter uses neighboring sites within the same image. In Table 2 the local encoding alone reached 81.6%; the released model also uses conditional and rotary position terms."
+    evidence: "First paragraph and Table 2 +LePE; Build the classifier, mix and P in the release reconstruction."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: conditional-position
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can nearby image content determine the positional signal added to token features?"
+    purpose: "Use a trainable local filter as conditional positional encoding."
+    keywords: ["conditional position", "content dependent position", "local image features", "depthwise convolution"]
+    source_terms: ["CPE", "Table 2 +CPE", "depthwise_position"]
+    operation: "Filter the grid with a learned depthwise convolution and add the result to its shortcut. The released block does this before attention normalization and again before the feed-forward sub-block."
+    condition: "Retain the grid and channel mapping. The separate Table 2 conditional-position arm reached 81.7%; it is different from filtering the values inside the read."
+    evidence: "First paragraph and Table 2 +CPE; block in Build the classifier identifies position1 and position2."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: rotary-position
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the global read distinguish relative row and column displacement without scanning the image?"
+    purpose: "Rotate query and key feature pairs by spatial coordinates."
+    keywords: ["relative position", "rotary embedding", "row and column", "parallel image mixing"]
+    source_terms: ["RoPE", "Table 2 +RoPE", "two-dimensional rotation"]
+    operation: "Use row and column rotations for query and key feature pairs. In the release rotate across the full channel vector, then split heads; rotate only the numerator paths and normalize using positive unrotated features."
+    condition: "Requires a compatible channel partition and spatial coordinates. The single-choice Table 2 rotary baseline differs from the released three-position combination."
+    evidence: "Table 2 +RoPE and the linked Han et al. §4; Build the classifier gives global_read, release contracts and the denominator example."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: global-mixer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can each site read distant content without pairwise scores or a sequential scan?"
+    purpose: "Construct a parallel full-grid multihead read with fixed-size summaries per image."
+    keywords: ["global communication", "all sites", "distant dependence", "linear mixing", "no sequential scan", "full image", "distant pattern on the same grid", "compare with the whole image"]
+    source_terms: ["MILA", "MLLA", "LinearAttention.forward", "rotated key-value summary"]
+    operation: "Project filtered inputs to positive queries and keys; use input features as values. Per head, build the mean rotated-key/value matrix and unrotated positive key mean over the grid. Read with rotated queries and divide by unrotated query–key mass plus epsilon. Add the local value filter, gate, project and restore the residual."
+    condition: "Requires full simultaneous access to the participating grid. The classifier stores square-grid rotations; position-bound weights can be signed. It cannot ingest future frames for causal prediction. MILA-T scored 83.5% on ImageNet at 25 million parameters with the whole architecture and its training recipe, including MESA."
+    evidence: "global_read and mix, pinned RoPE/LinearAttention; What the state-space analogy buys distinguishes this from a causal prefix summary."
+    section: "build-the-classifier"
+  - id: pyramid-patch-merge
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an image classifier spend fewer blocks on large grids while increasing feature width as resolution falls?"
+    purpose: "Build a hierarchical classifier with channelwise stride-two transitions."
+    keywords: ["stage hierarchy", "downsample feature grid", "patch merging", "multiscale", "global pooling"]
+    source_terms: ["Stem", "PatchMerging", "MLLA-T", "four stages"]
+    operation: "Use the convolutional stem and four Tiny stages of 2,4,8,4 blocks. At a transition expand C channels to 8C, apply stride-two depthwise filtering, then project to 2C with batch normalization. Normalize the final site's features, average over sites, and produce class logits."
+    condition: "Needs grid coordinates and Tiny's compatible widths and head counts. The classifier returns one vector per image; dense tasks use the unpooled stage outputs."
+    evidence: "Stem/PatchMerging paragraph and logits pseudocode; Table 8 for the stage designs."
+    section: "build-the-classifier"
+  - id: drop-path
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training regularize two residual branches while preserving each shortcut?"
+    purpose: "Drop each transformed branch independently for each image and rescale surviving samples."
+    keywords: ["stochastic depth", "samplewise branch drop", "residual regularization", "skip branch"]
+    source_terms: ["DropPath", "two residual branches", "MLLA-T"]
+    operation: "In training, draw independent per-image masks for the attention and feed-forward residuals with the same block-specific drop probability; divide retained branch values by keep probability. Add the shortcut unchanged."
+    condition: "Tiny increases the probability from zero to 0.2 over eighteen blocks. Evaluation uses both branches at full weight."
+    evidence: "Stem and training paragraphs before logits, plus the two drop_path calls in block."
+    section: "build-the-classifier"
+  - id: moving-teacher
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a classifier train on predictions from a moving average of its own weights?"
+    purpose: "Use a delayed soft-target teacher alongside the mixed-label loss."
+    keywords: ["self-distillation", "averaged teacher", "moving average targets", "teacher supervision", "soft targets"]
+    source_terms: ["MESA", "mean teacher", "exponential moving average", "Table 7"]
+    operation: "Initialize teacher from student, update teacher parameters and buffers by moving average. After the first quarter of training add cross-entropy to detached evaluation-mode teacher probabilities on the same mixed inputs; backpropagate label and teacher losses into the student only."
+    condition: "Tiny uses MESA weight one. Its teacher decay is 0.9996 raised to the global batch size divided by 4,096, applied to parameters and buffers. The released mixed-precision loop can advance teacher and schedule after a scaler-skipped student step. Tiny scored 83.5% with MESA versus 83.3% without."
+    evidence: "train_step, mean-teacher and gradient paragraphs with pinned timm/author loop; Table 7 in the comparison section."
+    section: "build-the-classifier"
+  - id: label-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can I train the same classifier on augmented labels without a moving teacher's targets?"
+    purpose: "Use the label-only control for the distillation objective."
+    keywords: ["no teacher loss", "without distillation", "mixed labels only", "supervised baseline"]
+    source_terms: ["without MESA", "Table 7", "Mixup/CutMix"]
+    operation: "Train the MILA classifier from scratch using cross-entropy against its mixed label distributions; omit the teacher-target loss. At prediction run the selected image classifier without training targets."
+    condition: "Removing the target loss alone does not imply that evaluation stopped using any averaged checkpoint. Table 7 Tiny reports 83.3% vs 83.5% with the MESA term."
+    evidence: "train_step conditional and Table 7 w/o MESA in Read the comparisons and choose a transfer. The report permits selecting a student or averaged checkpoint."
+    section: "build-the-classifier"
+  - id: dynamic-dense-maps
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a square-grid classifier return spatial features on arbitrary detection image shapes?"
+    purpose: "Rebuild positional rotations at the actual grid and expose normalized multiscale maps."
+    keywords: ["variable resolution", "rectangular grids", "odd sizes", "spatial correspondence", "feature pyramid"]
+    source_terms: ["detection port", "BasicLayer.forward", "MLLA.forward"]
+    operation: "Carry actual height and width through stages, generate position rotations for those dimensions, pad odd sides as required, and return per-stage normalized maps before each downsampling operation."
+    condition: "A compatible dense prediction head needs these channel widths and grids. Spatial averaging in the classifier loses location."
+    evidence: "Second paragraph, release detection port LinearAttention, BasicLayer and MLLA.forward."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: instance-transfer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an image classifier supply both object locations and instance masks?"
+    purpose: "Transfer its pretrained grid features into a detector."
+    keywords: ["object detection", "instance segmentation", "boxes and masks", "feature pyramid"]
+    source_terms: ["Mask R-CNN", "Table 4", "MLLA-T"]
+    operation: "Use the pretrained MILA stage maps in a Mask R-CNN host and train the task-specific detector under the reported dense-task schedule; return scored boxes and instance masks."
+    condition: "Requires box/instance annotations and shape-aware, unpooled maps. The Tiny 1× model scored 46.8 box and 42.1 mask average precision on the reported task."
+    evidence: "Second paragraph, Table 4 and the pinned detection port; 46.7/42.2 is the LocalVMamba-T comparator."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: semantic-transfer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a classifier assign a class to each pixel using its multiscale features?"
+    purpose: "Use its pretrained backbone with a semantic segmentation decoder."
+    keywords: ["semantic segmentation", "pixel labels", "dense prediction", "multiscale maps"]
+    source_terms: ["UPerNet", "Table 5", "MILA"]
+    operation: "Feed spatial outputs of a pretrained MILA backbone to the UPerNet segmentation head and fine-tune for pixel classification; return a semantic label map."
+    condition: "Needs class-labeled pixels, compatible stage widths and retained spatial positions. Detector scores do not measure this configuration."
+    evidence: "Second paragraph, Han et al. Table 5 and the referenced pretrained-backbone transfers."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: mixup
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I train this classifier on blended examples with coherent soft labels?"
+    purpose: "Use whole-image interpolation as one source of mixed inputs and label distributions."
+    keywords: ["soft labels", "interpolate examples", "mixed supervision", "whole-image blend"]
+    source_terms: ["Mixup", "ImageNet-1K", "MESA"]
+    operation: "As part of MILA training, blend two images and combine their one-hot label distributions with the same mixing weight. Train the student with cross-entropy on the mixed input and labels. When enabled, MESA also computes a detached teacher target on that same mixed input."
+    condition: "The published recipe uses Mixup and CutMix alongside other augmentation. Only the MESA term was removed in Table 7. Results do not isolate Mixup, and inference uses one image."
+    evidence: "train_step input and label-distribution comment, and Han et al. Appendix A, which credits Zhang et al. for Mixup. Table 7 varies teacher supervision."
+    section: "build-the-classifier"
+  - id: cutmix
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an image classifier learn from a patch pasted from another labeled example?"
+    purpose: "Match the two classes’ target weights to the spatial mixture."
+    keywords: ["patch mixing", "area weighted labels", "mixed supervision", "regional replacement"]
+    source_terms: ["CutMix", "ImageNet-1K", "MESA"]
+    operation: "Use the published CutMix augmentation in MILA training: replace a region with another image’s patch and mix labels in proportion to area. Fit the student on the mixed image-label pair. When MESA is enabled the teacher sees the same mixed input."
+    condition: "The source identifies CutMix in the combined augmentation recipe. The report does not establish MambaOut’s particular donor order or collator behavior for this release. Evaluation uses unmixed images."
+    evidence: "train_step input and label-distribution comment; Han et al. Appendix A credits Yun et al. for CutMix. Table 7 compares the teacher term, not image-mixing methods."
+    section: "build-the-classifier"
+  - id: release-gradient-clipping
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I limit a single update when the complete gradient is unusually large?"
+    purpose: "Clip the global student gradient norm before stepping the optimizer."
+    keywords: ["global gradient clipping", "limit gradient norm", "unscale before clipping", "training stability"]
+    source_terms: ["clip_global_gradient_norm", "AdamW", "mixed precision"]
+    operation: "After accumulating the full student loss gradient, scale gradients together if their global norm exceeds five. In mixed precision unscale first, then clip before the optimizer step. The evaluation-mode teacher supplies no gradient."
+    condition: "This is the released MILA training policy. Table 7 varies MESA rather than clipping. The release may advance the teacher and schedule after a scaler-skipped optimizer attempt."
+    evidence: "train_step, mean-teacher paragraph and pinned training loop."
+    section: "build-the-classifier"
+report_notes:
+  - id: zero-gain-global
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I test global communication in a trained local block and preserve its predictions at insertion?"
+    purpose: "Add a parallel global branch with an initially zero gain."
+    keywords: ["checkpoint preserving", "local to global", "zero gain", "distant dependence", "does looking farther help a local predictor", "test larger context in the same backbone"]
+    source_terms: ["local_or_augmented_branch", "beta", "global_read"]
+    operation: "Retain the local path, output projection, gate and normalization. Compute an independently initialized full-grid read on the same values and add it to the local read after multiplying by a zero scalar per block. Train the gain and new projections."
+    condition: "Needs a shape-compatible local host with identical inputs, gate and stochastic behavior. The gain can learn before new query/key weights receive data gradients. Compare against equal-budget local and extra-capacity controls."
+    evidence: "Proposed retrofit, local_or_augmented_branch and the following first-gradient and cost paragraphs; no measured transfer result."
+    section: "read-the-comparisons-and-choose-a-transfer"
+  - id: framewise-spatial
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can an offline spatial mixer support a predictor that can only see observed frames?"
+    purpose: "Keep full spatial mixing within a frame and assign temporal prediction elsewhere."
+    keywords: ["past only", "causal frames", "spatial temporal separation", "future leakage", "process the current frame without future frames", "separate spatial and temporal context"]
+    source_terms: ["causal video prediction", "observed frame"]
+    operation: "Apply the pretrained mixer independently inside each available frame and supply its features to a separate causal temporal predictor."
+    condition: "The report does not define or test the temporal predictor. The original global sums across all frames would leak future observations."
+    evidence: "Second paragraph, the causal-video transfer boundary."
+    section: "read-the-comparisons-and-choose-a-transfer"

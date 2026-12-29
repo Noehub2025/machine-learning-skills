@@ -1,0 +1,157 @@
+report: ../budgeted-training-2020-resource-constrained-training.md
+choices:
+  - id: convert-schedule
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a short training run reach a useful checkpoint before a fixed deadline?"
+    purpose: "Fit an existing decay schedule to the available updates."
+    keywords: ["short training run", "limited training time", "fixed training budget", "fixed number of updates", "early stop", "known stopping time", "train with a known deadline"]
+    source_terms: ["budget-aware conversion", "relative progress"]
+    operation: "Evaluate the reference schedule at the same fraction of the new training horizon. Move milestones or rescale exponential decay accordingly."
+    condition: "Requires a known horizon, measured in the same units as schedule progress. If the run stops sooner its planned decay has not completed."
+    evidence: "Sections 3.1–3.2 compare conversion with truncation. This changes training and adds no inference operation."
+    section: the-change-in-the-training-loop
+  - id: linear-decay
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should the learning rate change when the final update is known?"
+    purpose: "Compare a simple decay to the converted reference schedule at the same budget."
+    keywords: ["short training run", "limited training time", "fixed training budget", "fixed number of updates", "known stopping time", "train with a known deadline"]
+    source_terms: ["linear decay", "LinearLR"]
+    operation: "Reduce the rate in proportion to the remaining fraction of the run. Use the same time unit for scheduler advancement and the chosen horizon."
+    condition: "The endpoint convention matters at very short budgets. Best-epoch and final-checkpoint metrics differ across tasks."
+    evidence: "Section 3, equation 2, the scheduler release and Table 3. The report's zero-based update example makes its own timing explicit."
+    section: compute-the-rate-actually-used
+  - id: smooth-or-restart
+    origin: paper-or-release
+    pass: full-report
+    problem: "Would reheating the learning rate improve the checkpoint delivered at a fixed deadline?"
+    purpose: "Choose between a single smooth decay and repeated high-rate intervals."
+    keywords: ["short training run", "restart the learning rate", "cycle endpoints"]
+    source_terms: ["cosine decay", "warm restart", "polynomial decay"]
+    operation: "Compare linear, polynomial or cosine decay with a schedule that restarts the rate inside the same horizon."
+    condition: "Restart location changes which part of a cycle is delivered. A fixed-deadline comparison does not evaluate all possible interruptions."
+    evidence: "Appendices E and F compare schedules and restart counts at specific CIFAR budgets. Table 3 also reports task-specific controls."
+    section: transfer-and-changes-worth-testing
+  - id: warmup
+    origin: paper-or-release
+    pass: full-report
+    problem: "How much time remains for decay when a short training run keeps a fixed warmup?"
+    purpose: "Preserve the warmup while rescaling the part of training that follows."
+    keywords: ["short training run", "warmup consumes budget"]
+    source_terms: ["fixed warmup", "COCO schedule"]
+    operation: "In the detection experiment keep the first 500 updates for warmup, then apply the budgeted decay over the remaining updates."
+    condition: "At a 900-update horizon this leaves 400 decay updates. A horizon inside warmup offers no such interval."
+    evidence: "Appendix K, COCO recipe. The report's portable linear warmup curve is a separate choice."
+    section: transfer-and-changes-worth-testing
+  - id: checkpoint-selection
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which checkpoint should I compare when a schedule must deliver a model within a fixed budget?"
+    purpose: "Interpret a best-validation score separately from a terminal score."
+    keywords: ["useful checkpoint", "early stop", "best epoch", "final model"]
+    source_terms: ["best validation epoch", "final checkpoint"]
+    operation: "The paper selects the best epoch for ImageNet classification and Cityscapes segmentation, and the final checkpoint for COCO and Kinetics."
+    condition: "Keep the selection rule consistent across arms. Measuring more validation checkpoints consumes budget and gives more selection opportunities."
+    evidence: "Section 4.2 and Table 3 specify task-specific rules. Table 4 reports when the best CIFAR checkpoints occurred."
+    section: what-the-measured-comparisons-support
+  - id: rank-short-runs
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can short runs rank architectures in the same order as full training?"
+    purpose: "Choose an early evaluation schedule for model selection."
+    keywords: ["short runs", "early ranking", "slow starters", "rank architectures"]
+    source_terms: ["Kendall rank correlation", "short-budget proxy"]
+    operation: "Train candidate architectures independently at short and full horizons, use median validation scores over three fits per candidate, then compare rankings."
+    condition: "The reference uses 200-epoch linear training and removes 21 failed candidates. Average quality and ranking the best candidate are different outcomes."
+    evidence: "Appendix A, Tables A–C. Linear and cosine changed order across short horizons."
+    section: which-short-run-model-ranking-can-guide-a-longer-run
+  - id: data-or-updates
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should a short training run revisit a small subset or see the full training pool less often?"
+    purpose: "Compare ways of reducing data exposure under a fixed budget."
+    keywords: ["short training run", "subset size", "fewer updates"]
+    source_terms: ["subset sampling", "budget-aware schedule"]
+    operation: "Compare repeated training on a fixed subset with a shorter run on the full pool. The full-pool arm also uses converted learning-rate milestones."
+    condition: "The measured difference belongs to both changes. It does not isolate data coverage or the schedule."
+    evidence: "Appendix C compares the two complete recipes."
+    section: transfer-and-changes-worth-testing
+  - id: gradient-diagnostic
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I tell whether late training still has a large average descent direction?"
+    purpose: "Track a gradient diagnostic alongside the learning rate."
+    keywords: ["late training", "gradient norm", "training progress"]
+    source_terms: ["full gradient norm", "budgeted convergence"]
+    operation: "At selected checkpoints measure the norm after averaging gradients of the data loss across training examples, and compare its trajectory with the rate."
+    condition: "A small mean can reflect cancellation. Exact augmentation and normalization settings were not fully reported. This diagnostic alone cannot choose the deployed model."
+    evidence: "Section 5 and Figures 3–5 report the measurement. The exact frozen evaluation procedure is a separate report proposal."
+    section: why-late-gradients-matter-and-what-they-show
+  - id: unknown-horizon
+    origin: other-publication
+    pass: full-report
+    problem: "How can training produce a usable checkpoint if the stopping time is unknown?"
+    purpose: "Train a single model without a fixed end date and identify which weights to save if it must serve predictions immediately after an interruption."
+    keywords: ["early stop", "unknown stopping time", "interrupted training", "anytime checkpoint", "unknown budget", "useful checkpoint", "stop training early", "unknown horizon"]
+    source_terms: ["Schedule-Free learning", "iterate averaging"]
+    operation: "Use the cited schedule-free optimizer's gradient point, averaged evaluation weights and update rules, with its prescribed evaluation handling."
+    condition: "Immediate delivery requires a saved copy of the evaluation weights and any normalization statistics those weights need. If recalibration is still needed when training stops, the saved model is not ready to serve."
+    evidence: "The cited Schedule-Free study supplies the averaged evaluation weights. The report's unknown-interruption row calls for testing the available checkpoints at actual stops and accounting for normalization recalibration. Immediate delivery and quality at arbitrary stops were not tested in Budgeted Training."
+    section: transfer-and-changes-worth-testing
+  - id: cycle-checkpoints
+    origin: other-publication
+    pass: full-report
+    problem: "How can a job of uncertain duration offer repeated opportunities to select a checkpoint?"
+    purpose: "Use ends of learning-rate cycles as planned evaluation points."
+    keywords: ["unknown stopping time", "interruption between checkpoints", "interrupted training", "early stop", "cycle endpoints", "stop training early", "unknown horizon"]
+    source_terms: ["SGDR", "warm restarts"]
+    operation: "Run a cosine decay within each cycle and restart the learning rate for the next cycle."
+    condition: "At a stop between cycle endpoints, only a previously saved model is available for immediate delivery. Check whether one exists and how well it performs at those stop times."
+    evidence: "Warm-restart paper cited in the transfer table. Its candidate use under uncertain interruption is the report's inference."
+    section: transfer-and-changes-worth-testing
+report_notes:
+  - id: wall-clock
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I translate a hard time or money limit into a training horizon?"
+    purpose: "Reserve time for all work the budget must cover."
+    keywords: ["fixed deadline", "seconds per update"]
+    source_terms: ["wall-clock horizon"]
+    operation: "Estimate complete update cost on the target system, subtract startup, selection and export costs, then plan the remaining updates."
+    condition: "Variable lengths and failed steps can change actual cost. Calibration itself uses resources."
+    evidence: "Report engineering procedure."
+    section: transfer-and-changes-worth-testing
+  - id: extend-horizon
+    origin: report-proposal
+    pass: full-report
+    problem: "What if additional training time becomes available partway through decay?"
+    purpose: "Extend the run from its current rate without a jump."
+    keywords: ["longer allocation", "extend training"]
+    source_terms: ["anchored linear tail"]
+    operation: "At a committed boundary before the old rate reaches zero, anchor a new decay tail at the next old rate and retain optimizer state."
+    condition: "At an already zero rate a zero-anchored tail cannot move parameters."
+    evidence: "Report proposal and analytical example."
+    section: transfer-and-changes-worth-testing
+  - id: rank-audit
+    origin: report-proposal
+    pass: full-report
+    problem: "Will an early shortlist retain the best final configurations?"
+    purpose: "Check the selected top candidates as well as overall correlation."
+    keywords: ["early ranking", "shortlist overlap"]
+    source_terms: ["top-k recall"]
+    operation: "Compare short and full rankings for common candidates, counting overlap for the actual selection size and inspecting reversals."
+    condition: "Requires full-budget measurements for the audit. The report's tie convention and restart policy are explicit choices."
+    evidence: "Report extension of the Appendix A rank-correlation experiment."
+    section: which-short-run-model-ranking-can-guide-a-longer-run
+  - id: frozen-gradient
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I repeat the gradient diagnostic under fixed data and normalization?"
+    purpose: "Make each checkpoint measurement comparable."
+    keywords: ["gradient norm", "fixed diagnostic data"]
+    source_terms: ["frozen diagnostic model"]
+    operation: "Use a copy with frozen statistics, fixed views and a sample-count weighted sum of data gradients before taking the norm."
+    condition: "Changes to augmentation or the objective would change the quantity being measured."
+    evidence: "Report procedure filling gaps in the published diagnostic."
+    section: why-late-gradients-matter-and-what-they-show

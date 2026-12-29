@@ -1,0 +1,872 @@
+report: ../fixup-2019-residual-initialization.md
+choices:
+- id: depth-scaled-branch-weights
+  pass: full-report
+  problem: How can the learning-induced change of each residual branch decrease with total depth?
+  purpose: Shrink the initial draw of each nonterminal branch factor.
+  keywords:
+  - deep residual initialization
+  - fixed update size
+  - zero branch endpoint
+  - data-free initialization
+  source_terms:
+  - Fixup
+  - branch length
+  - residual branch count
+  operation: For $L$ residual branches and $m$ convolutions per branch, multiply the fan-out-scaled initial standard deviation
+    of the first $m-1$ weights by $L^{-1/(2m-2)}$. Leave shortcuts and stem out of the count. Initialize the final branch
+    weight to zero.
+  condition: Requires at least two branch maps. This is an initialization change; permanent forward scaling yields different
+    gradients. The scalar proof assumes fixed branch length and bounded nonzero inputs and loss derivatives.
+  origin: paper-or-release
+  evidence: Section 3, Equation 5 and released CIFAR/ImageNet constructors.
+  section: 1-construct-and-apply-image-residual-branches
+- id: single-zero-branch-endpoint
+  pass: full-report
+  problem: How can a branch contribute zero at startup yet still learn its own final map?
+  purpose: Zero only its last weight and retain a live hidden feature.
+  keywords:
+  - identity initialization
+  - zero last layer
+  - open residual gradient path
+  source_terms:
+  - Fixup
+  - zero final branch map
+  operation: Construct nonzero random intermediate branch features, zero the final convolution, then add its output to the
+    shortcut with a unit multiplier. The first arriving task gradient can train the final map while preceding weights still
+    receive zero branch gradient.
+  condition: A second zero factor can block both paths. Shape changes and post-add ReLU mean the full block need not preserve
+    an arbitrary signed input.
+  origin: paper-or-release
+  evidence: Section 3, Figure 1, image branch construction and first-three-update trace.
+  section: 1-construct-and-apply-image-residual-branches
+- id: zero-classifier
+  pass: full-report
+  problem: How can a classifier start with uniform probabilities while its hidden features remain available?
+  purpose: Initialize the final classifier weight and bias to zero.
+  keywords:
+  - zero output head
+  - uniform predictions
+  - delayed backbone gradient
+  - data-free initialization
+  source_terms:
+  - Fixup classifier
+  - first three updates
+  operation: Set the image classifier to zero. Learn the head on the first supervised step; after it becomes nonzero, task
+    error can reach shortcuts and branch endpoints. An updated endpoint can later pass error to earlier branch weights.
+  condition: The stated order is earliest possible with noncancelling signals. Decay or momentum can already move parameters
+    without task gradient. It differs from inserting into a model with a live head.
+  origin: paper-or-release
+  evidence: Section 3 and the image training section's explicit gradient trace.
+  section: 2-train-predict-and-trace-the-first-three-updates
+- id: unit-branch-multiplier
+  pass: full-report
+  problem: How can a branch learn its output amplitude while its final weight starts at zero?
+  purpose: Insert a trainable multiplier initialized to one.
+  keywords:
+  - residual branch gain
+  - unit initial gain
+  - adjustable amplitude
+  source_terms:
+  - Fixup multiplier
+  - Figure 1
+  operation: Multiply each last branch convolution output by its own learned scalar before adding the final scalar offset
+    and shortcut. Keep it at one initially.
+  condition: With a zero final map, the gain initially has no task gradient. Starting both gain and endpoint at zero disables
+    their product.
+  origin: paper-or-release
+  evidence: Figure 1, Section 3 and released block.
+  section: 1-construct-and-apply-image-residual-branches
+- id: zero-scalar-shifts
+  pass: full-report
+  problem: How can a normalization-free branch move activation thresholds without adding per-channel affine layers?
+  purpose: Use zero-initialized broadcast scalar biases around branch maps.
+  keywords:
+  - activation threshold
+  - scalar bias
+  - residual shift
+  - normalization-free
+  source_terms:
+  - Fixup shifts
+  - Figure 1
+  operation: Add independently trainable scalar shifts before convolutions and around nonlinearities, plus final branch,
+    stem and head shifts in the released image model. A transition shares its first input shift with the shortcut.
+  condition: Ablating shifts changes optimization. Their parameters are broadcast across channels, space and examples; they
+    cannot replace arbitrary learned normalization parameters at conversion.
+  origin: paper-or-release
+  evidence: Figure 1 and CIFAR/ImageNet release block constructors.
+  section: 1-construct-and-apply-image-residual-branches
+- id: all-small-factors
+  pass: full-report
+  problem: Can a residual branch meet the initial update-size target with no exactly zero factors?
+  purpose: Use the paper's alternative all-small scalar construction.
+  keywords:
+  - nonzero residual initialization
+  - small random branch
+  - update scale
+  source_terms:
+  - Equation 5
+  - all-small alternative
+  operation: Initialize all $m$ factors at depth scale $L^{-1/(2m-2)}$ in the scalar example. Every partial can be nonzero
+    and the branch initially contributes a small function.
+  condition: The section shows the same target order under the scalar assumptions; the authors prefer a zero endpoint to
+    avoid unlearning an initial random residual. No standalone benchmark is given.
+  origin: paper-or-release
+  evidence: Section 3 and Appendix B, Equations 5 and 15–18.
+  section: construction-and-development
+- id: cifar-subsampling-shortcut
+  pass: full-report
+  problem: How can a parameter-free shortcut change spatial size and double channels?
+  purpose: Use the CIFAR transition's sampling and zero padding.
+  keywords:
+  - residual downsampling
+  - parameter-free skip
+  - channel doubling
+  source_terms:
+  - CIFAR ResNet-110
+  - cifar_double
+  operation: On a downsampling transition add the shared first input shift, sample every second spatial location and concatenate
+    an equal number of zero channels. Use an unchanged shortcut between matching shapes.
+  condition: At construction a zero residual leaves the sampled original channels plus zeros. ResNet-110 has 54 branches
+    in three stages; nominal layer depth does not enter the exponent.
+  origin: paper-or-release
+  evidence: Released CIFAR stage constructor and transition example.
+  section: 1-construct-and-apply-image-residual-branches
+- id: imagenet-learned-projection
+  pass: full-report
+  problem: How can a shape-changing skip remain trainable when the residual endpoint starts at zero?
+  purpose: Give transitions a separately initialized learned projection.
+  keywords:
+  - projection shortcut
+  - shape-changing skip
+  - ImageNet bottleneck
+  source_terms:
+  - ResNet-50
+  - ResNet-101
+  - Fixup projection
+  operation: Use a bias-free pointwise projection with the transition stride whenever channels or size change. Apply it
+    to the shared shifted input. Initialize this shortcut independently of the branch depth shrinkage.
+  condition: ResNet-50 uses 16 bottleneck branches, stage lengths 3,4,6,3; ResNet-101 uses 3,4,23,3. A transitioning block
+    is not an identity on its input tensor.
+  origin: paper-or-release
+  evidence: Released ImageNet constructors and stage examples.
+  section: 1-construct-and-apply-image-residual-branches
+- id: basic-versus-bottleneck
+  pass: full-report
+  problem: Which layer count determines the scale when a residual network uses bottleneck rather than basic blocks?
+  purpose: Count internal branch convolutions and compute the scale for that branch length.
+  keywords:
+  - two-convolution branch
+  - three-convolution bottleneck
+  - initialization exponent
+  source_terms:
+  - basic block
+  - bottleneck block
+  operation: Use two spatial convolutions for a basic branch. For an ImageNet bottleneck use pointwise reduction, spatial
+    convolution and pointwise expansion to four times base width, with the middle layer taking transition stride. Zero the
+    last weight in either case.
+  condition: A two-map branch and a three-map branch use different exponents at the same total branch count. The stem, classifier
+    and projection shortcuts are excluded.
+  origin: paper-or-release
+  evidence: ImageNet and CIFAR construction paragraphs and Section 3.
+  section: 1-construct-and-apply-image-residual-branches
+- id: first-epoch-depth-test
+  pass: full-report
+  problem: Can an initialization train an extremely deep residual network at an ordinary rate during the first epoch?
+  purpose: Compare the depth sweep using its actual short observation window.
+  keywords:
+  - extreme depth
+  - 10000 layers
+  - first epoch
+  - early optimization
+  source_terms:
+  - Figure 3
+  - batch normalization
+  - Fixup
+  operation: Use width one, peak SGD rate 0.1 and weight decay 0.0005. Track first-epoch CIFAR-10 test accuracy across depths;
+    batch size was 128 through 1,000 layers and 64 at 10,000. Fixup and batch normalization remained trainable at the deepest
+    point.
+  condition: The deepest models show variation. The experiment does not measure converged accuracy at 10,000 layers.
+  origin: paper-or-release
+  evidence: Section 4.1 and Figure 3.
+  section: what-the-diagrams-establish
+- id: scaled-residual-output-control
+  pass: full-report
+  problem: Can a fixed damping factor after every residual block replace the depth-aware initialization?
+  purpose: Use the published forward-output scaling comparator.
+  keywords:
+  - output scaling
+  - variance control
+  - deep residual baseline
+  - forward scaling control for data-free initialization
+  source_terms:
+  - Figure 3
+  - one over square root of two
+  operation: Scale each block output by $1/\sqrt{2}$ and evaluate first-epoch accuracy across the depth sweep at the same
+    peak rate.
+  condition: This changes every forward pass and differs from shrinking initial branch weight draws once. It lost ground
+    at the common rate.
+  origin: paper-or-release
+  evidence: Section 4.1 and Figure 3.
+  section: what-the-diagrams-establish
+- id: sequential-unit-variance-control
+  pass: full-report
+  problem: Can matching individual layers' initial variance suffice for extreme-depth optimization?
+  purpose: Use the layer-sequential unit-variance initialization control.
+  keywords:
+  - layerwise calibration
+  - unit variance initialization
+  - deep residual baseline
+  source_terms:
+  - LSUV
+  - Figure 3
+  operation: Initialize with orthogonal weights. Forward sample data through the network and adjust the residual block weights
+    so each block's output has variance close to one. Compare first-epoch accuracy with Fixup using the same peak rate.
+  condition: This comparison lost ground relative to Fixup and batch normalization at the tested rate, without establishing
+    behavior after separate rate tuning.
+  origin: paper-or-release
+  evidence: Section 4.1 and Figure 3, layer-sequential unit-variance initialization (Mishkin and Matas) applied to residual
+    blocks.
+  section: what-the-diagrams-establish
+- id: shift-scale-ablation
+  pass: full-report
+  problem: How sensitive is early training to the scale of branch weights and the presence of shifts?
+  purpose: Compare the documented shift and scale interventions.
+  keywords:
+  - remove bias
+  - shrink initialization
+  - oversized initial weights
+  - early training
+  source_terms:
+  - Figure 4
+  - ten-minibatch smoothing
+  operation: For CIFAR-10 ResNet-110 compare the recommended Fixup model with its no-bias version at the recommended scale.
+    Both the one-tenth-scale and ten-times-scale experimental arms also omit the biases. Removing biases slows early progress;
+    the oversized no-bias arm stays near chance.
+  condition: Figure 4 measures minibatch training accuracy over three epochs with ten-minibatch smoothing. Contrasting the
+    full model with either altered-scale arm changes two choices.
+  origin: paper-or-release
+  evidence: Appendix C.1 enumerates the exact Figure 4 arms.
+  section: what-the-diagrams-establish
+- id: mixup-regularization
+  pass: full-report
+  problem: How can input and label mixing regularize a deep normalization-free classifier?
+  purpose: Apply the same convex coefficient to paired images and targets.
+  keywords:
+  - overfitting
+  - soft targets
+  - mixed examples
+  - normalization-free residual network
+  source_terms:
+  - Mixup
+  - Beta concentration
+  operation: Sample one beta-distributed coefficient for a batch, permute rows, mix both images and one-hot targets and
+    train with mean soft-label cross-entropy. Evaluate on unmixed inputs.
+  condition: A zero concentration in the caller produces the unmixed baseline. The ImageNet concentration was tuned separately
+    for each normalization family.
+  origin: paper-or-release
+  evidence: Section 4, Tables 1–3 and the CIFAR/image training code.
+  section: 2-train-predict-and-trace-the-first-three-updates
+- id: cutout-regularization
+  pass: full-report
+  problem: How can occlusion augment the strongly regularized wide-network training recipe?
+  purpose: Use inherited Cutout on training images alongside Mixup.
+  keywords:
+  - image occlusion
+  - wide residual networks
+  - regularization
+  source_terms:
+  - Cutout
+  - CIFAR-10
+  - SVHN
+  operation: Mask a region of each training image as in Cutout, using the wide-network recipe that also includes Mixup;
+    evaluate on ordinary images.
+  condition: The reported CIFAR-10 and SVHN results compare whole regularized hosts. They give no isolated Cutout gain or
+    common mask size in the maintained report.
+  origin: paper-or-release
+  evidence: Wide-residual-network evidence row and Method coverage.
+  section: evidence-and-possible-causes
+- id: reduced-scalar-rate
+  pass: full-report
+  problem: Should scalar gains and shifts use the same learning rate as convolution weights?
+  purpose: Set a separate rate for the released scalar and bias group.
+  keywords:
+  - parameter groups
+  - scalar learning rate
+  - batch-size scaling
+  source_terms:
+  - Fixup scalar rate
+  - CIFAR trainer
+  operation: Start the scalar/bias group at one tenth of the configured base rate while scaling ordinary-weight rate with
+    batch size. The name-based grouping includes the classifier's vector bias.
+  condition: The ratio to the ordinary rate therefore depends on batch size. The authors identify the lower scalar rate
+    under strong regularization; the report recommends separate tuning for new tasks.
+  origin: paper-or-release
+  evidence: Image reimplementation training scripts and Use and adapt the method.
+  section: use-and-adapt-the-method
+- id: translation-attention-initialization
+  pass: full-report
+  problem: How can attention residual branches start inactive in a normalization-free sequence model?
+  purpose: Scale packed projections and zero the output projection in each attention branch.
+  keywords:
+  - normalization-free Transformer
+  - attention initialization
+  - packed query key value
+  source_terms:
+  - fairseq Fixup
+  - attention exponent one sixth
+  operation: For the self-attention branches multiply the packed Xavier query-key-value draw by $N^{-1/6}$, where $N=2E+3D$
+    counts encoder and decoder residual sublayers. Zero the branch output projection, use a zero input shift and unit multiplier.
+  condition: The exponent is implementation-specific; the scalar homogeneous proof cannot derive it for attention with a
+    softmax. Cross-attention uses a different released default.
+  origin: paper-or-release
+  evidence: Section 3, released transformer_zero.py and multihead_attention_zero.py.
+  section: 3-apply-the-published-translation-adaptation
+- id: cross-attention-default-twelve
+  pass: full-report
+  problem: What initialization should be used to reproduce the released encoder–decoder attention branch?
+  purpose: Retain the cross-attention constructor's omitted-count behavior.
+  keywords:
+  - cross-attention initializer
+  - source-code default
+  - depth scaling
+  source_terms:
+  - multihead_attention_zero.py
+  - default 12
+  operation: Scale its packed input projections by $12^{-1/6}$ and zero the output projection. The six-plus-six-layer host
+    uses 30 in ordinary self-attention instead.
+  condition: No reported direct comparison establishes whether 12 or the total sublayer count works better. A reimplementation
+    default does not identify every original training run.
+  origin: paper-or-release
+  evidence: Released constructor and worked six-layer encoder/decoder example.
+  section: 3-apply-the-published-translation-adaptation
+- id: translation-feedforward-initialization
+  pass: full-report
+  problem: How should a normalization-free feed-forward residual branch be initialized?
+  purpose: Use its own scaling law and broadcast shifts.
+  keywords:
+  - Transformer feed-forward
+  - residual initialization
+  - zero output map
+  source_terms:
+  - fairseq Fixup
+  - feed-forward exponent one half
+  operation: Multiply the first Xavier weight by $N^{-1/2}$, zero the second weight, and attach three zero scalar shifts
+    plus a unit output multiplier. Use dropout in the training branch.
+  condition: Here $N$ counts residual sublayers including decoder cross-attention. The packed attention projection uses
+    another exponent.
+  origin: paper-or-release
+  evidence: Released architecture in the translation adaptation.
+  section: 3-apply-the-published-translation-adaptation
+- id: untied-zero-token-readout
+  pass: full-report
+  problem: How can translation logits be uniform at initialization without erasing token embeddings?
+  purpose: Use a separate zero target classifier.
+  keywords:
+  - zero vocabulary head
+  - untied embeddings
+  - uniform token scores
+  source_terms:
+  - default untied readout
+  - fairseq
+  operation: Keep independent nonzero input token embeddings and initialize the separate dense target readout to zero. Final
+    encoder/decoder shifts and branch scales remain trainable.
+  condition: This delays supervised backbone gradients until the head opens. Encoder signals through cross-attention also
+    require a nonzero cross-attention endpoint.
+  origin: paper-or-release
+  evidence: Released translation host and six-layer example.
+  section: 3-apply-the-published-translation-adaptation
+- id: tied-nonzero-token-readout
+  pass: full-report
+  problem: How should the output head start when target lookup and classifier share their weights?
+  purpose: Use the existing nonzero embedding matrix for both jobs.
+  keywords:
+  - tied embeddings
+  - classifier initialization
+  - preserve lookup table
+  source_terms:
+  - shared decoder readout
+  - fairseq
+  operation: Tie decoder lookup and target classification to the same already initialized embedding parameter. Use the shared
+    nonzero matrix at output instead of constructing a zero independent head.
+  condition: Zeroing this matrix would erase the lookup and change both paths. Published translation results do not isolate
+    tying.
+  origin: paper-or-release
+  evidence: Released architecture and paragraph following translate_one.
+  section: 3-apply-the-published-translation-adaptation
+- id: translation-training-release
+  pass: full-report
+  problem: Which optimizer and objective choices reproduce the public translation example?
+  purpose: Use the released rate schedule and loss normalization with their documented version distinction.
+  keywords:
+  - Adam
+  - warmup
+  - gradient clipping
+  - label smoothing
+  - training budget
+  source_terms:
+  - IWSLT release
+  - fairseq
+  - run.sh
+  operation: Use Adam moments 0.9 and 0.98, peak 0.0005, 4,000 warmup steps from $10^{-7}$, then inverse-square-root decay.
+    Normalize smoothed target loss over participating nonpadding tokens, clip the joint gradient at 25, and apply weight
+    decay outside the moments.
+  condition: The example allows 226,000 updates while the paper reports 200,000. Smoothing distributes its 0.1 mass over
+    the vocabulary including PAD, although padded target rows do not enter the loss.
+  origin: paper-or-release
+  evidence: Released fairseq command and translation adaptation; the example's width is 512 with four heads and six layers
+    per stack.
+  section: 3-apply-the-published-translation-adaptation
+- id: rezero-live-branch
+  pass: full-report
+  problem: How can a residual stack start as the identity with a live final branch map?
+  purpose: Choose a zero gate on random nonzero branch features.
+  keywords:
+  - zero residual gate
+  - identity initialization
+  - live random branch
+  source_terms:
+  - ReZero
+  - Bachlechner et al.
+  operation: Add the branch through a scalar gate initialized to zero while keeping the residual transform including its
+    final map random and live. With arriving task signal, the gate can learn first.
+  condition: This later method opens a shared direction first. Combining a zero gate with a zero terminal map can leave
+    both stuck.
+  origin: other-publication
+  evidence: ReZero Section 3 cited in Specific limits.
+  section: specific-limits-and-candidate-improvements
+- id: comparison-cifar110
+  pass: full-report
+  problem: How did normalization-free training compare on CIFAR-10 ResNet-110?
+  purpose: Evaluate the published complete configurations on the same task.
+  keywords:
+  - CIFAR-10 ResNet-110
+  - complete training recipe
+  - normalization baseline
+  source_terms:
+  - Fixup
+  - Tables 1–4
+  - CIFAR-10 ResNet-110
+  operation: Table 1 compares Fixup's 7.24% CIFAR-10 test error on ResNet-110 with He et al.'s 6.61% batch-normalized baseline
+    and Shang et al.'s 7.78% Xavier baseline.
+  condition: These rows include external published results. Xavier used a smaller rate and different training conditions.
+    The five-run summaries do not give a paired seed distribution.
+  origin: paper-or-release
+  evidence: Table 1 explicitly credits He et al. and Shang et al.
+  section: evidence-and-possible-causes
+- id: comparison-imagenet50-plain
+  pass: full-report
+  problem: How did normalization-free training compare on ImageNet ResNet-50 without Mixup?
+  purpose: Evaluate the published complete configurations on the same task.
+  keywords:
+  - ImageNet ResNet-50 without Mixup
+  - complete training recipe
+  - normalization baseline
+  source_terms:
+  - Fixup
+  - Tables 1–4
+  - ImageNet ResNet-50 without Mixup
+  operation: Train the Fixup ImageNet ResNet-50 for 100 epochs without Mixup (27.6% test error). Table 2 compares it with
+    Goyal et al.'s batch-normalized result (23.6%) and Shang et al.'s Xavier result (31.5%).
+  condition: The cited comparator results do not constitute matched new runs by the Fixup authors. Independently regularized
+    configurations are different rows.
+  origin: paper-or-release
+  evidence: Table 2, ResNet-50 rows without Mixup.
+  section: evidence-and-possible-causes
+- id: comparison-imagenet50-mixup
+  pass: full-report
+  problem: How did normalization-free training compare on ImageNet ResNet-50 with Mixup?
+  purpose: Evaluate the published complete configurations on the same task.
+  keywords:
+  - ImageNet ResNet-50 with Mixup
+  - complete training recipe
+  - normalization baseline
+  source_terms:
+  - Fixup
+  - Tables 1–4
+  - ImageNet ResNet-50 with Mixup
+  operation: Table 2 reports 24.0% ImageNet ResNet-50 test error with Fixup and Mixup concentration 0.7, 23.9% with group
+    normalization and 0.1, and 23.3% for Zhang et al.'s batch-normalized Mixup comparison at 0.2.
+  condition: The Fixup experiment used 100 epochs. The batch-normalized row is externally attributed, and the mixing strengths
+    differ across methods.
+  origin: paper-or-release
+  evidence: Section 4.2 and Table 2, including the Zhang et al. attribution.
+  section: evidence-and-possible-causes
+- id: comparison-imagenet101-mixup
+  pass: full-report
+  problem: How did normalization-free training compare on ImageNet ResNet-101 with Mixup?
+  purpose: Evaluate the published complete configurations on the same task.
+  keywords:
+  - ImageNet ResNet-101 with Mixup
+  - complete training recipe
+  - normalization baseline
+  source_terms:
+  - Fixup
+  - Tables 1–4
+  - ImageNet ResNet-101 with Mixup
+  operation: Train the 101-layer Fixup ImageNet model for 200 epochs with Mixup. Its test error and the group-normalized
+    comparison are both 21.4%. Table 2 cites Zhang et al. for 20.8% with batch normalization and Mixup.
+  condition: The batch-normalized figure is an external comparison. This model depth and 200-epoch Fixup budget differ from
+    the 50-layer case.
+  origin: paper-or-release
+  evidence: Table 2, ResNet-101 rows.
+  section: evidence-and-possible-causes
+- id: comparison-wide-cifar10
+  pass: full-report
+  problem: How did normalization-free training compare on CIFAR-10 wide residual networks?
+  purpose: Evaluate the published complete configurations on the same task.
+  keywords:
+  - CIFAR-10 wide residual networks
+  - complete training recipe
+  - normalization baseline
+  source_terms:
+  - Fixup
+  - Tables 1–4
+  - CIFAR-10 wide residual networks
+  operation: For CIFAR-10 wide residual networks, train WRN-40-10 with both Mixup and Cutout. Test error was 2.3% for Fixup
+    and 2.5% for batch normalization.
+  condition: Both regularizers operate in these complete recipes. Neither receives an independent accuracy claim.
+  origin: paper-or-release
+  evidence: Tables 1–4, CIFAR-10 wide residual networks evidence-table row.
+  section: evidence-and-possible-causes
+- id: comparison-wide-svhn
+  pass: full-report
+  problem: How did normalization-free training compare on SVHN wide residual networks?
+  purpose: Evaluate the published complete configurations on the same task.
+  keywords:
+  - SVHN wide residual networks
+  - complete training recipe
+  - normalization baseline
+  source_terms:
+  - Fixup
+  - Tables 1–4
+  - SVHN wide residual networks
+  operation: For SVHN wide residual networks, train WRN-16-12 with Mixup and Cutout. Fixup and batch normalization each
+    reached 1.4% test error.
+  condition: Model width/depth and the dataset differ from the CIFAR wide-network comparison.
+  origin: paper-or-release
+  evidence: Tables 1–4, SVHN wide residual networks evidence-table row.
+  section: evidence-and-possible-causes
+- id: comparison-iwslt
+  pass: full-report
+  problem: How did normalization-free training compare on IWSLT German–English translation?
+  purpose: Evaluate the published complete configurations on the same task.
+  keywords:
+  - IWSLT German–English translation
+  - complete training recipe
+  - normalization baseline
+  source_terms:
+  - Fixup
+  - Tables 1–4
+  - IWSLT German–English translation
+  operation: For IWSLT German–English translation, train the reported translation model for 200,000 updates with dropout
+    0.5. LayerNorm scored 34.2 and Fixup 34.5 BLEU.
+  condition: The release example has a different maximum update count. Several shifts, scales and initializations change
+    together.
+  origin: paper-or-release
+  evidence: Tables 1–4, IWSLT German–English translation evidence-table row.
+  section: evidence-and-possible-causes
+- id: comparison-wmt
+  pass: full-report
+  problem: How did normalization-free training compare on WMT English–German translation?
+  purpose: Evaluate the published complete configurations on the same task.
+  keywords:
+  - WMT English–German translation
+  - complete training recipe
+  - normalization baseline
+  source_terms:
+  - Fixup
+  - Tables 1–4
+  - WMT English–German translation
+  operation: For WMT English–German use the reported Fixup recipe with 200,000 updates and dropout 0.4. It reached 29.3
+    BLEU; Table 3 quotes Ott et al.'s LayerNorm result of 29.3.
+  condition: An externally quoted score does not establish a new paired run. The example IWSLT command cannot identify the
+    WMT run.
+  origin: paper-or-release
+  evidence: Section 4.3 and Table 3, WMT rows.
+  section: evidence-and-possible-causes
+- id: cifar-step-schedule
+  pass: full-report
+  problem: Which decay schedule accompanies the public CIFAR image training example?
+  purpose: Retain the default step changes and distinguish them from optional cosine decay.
+  keywords:
+  - learning-rate decay
+  - CIFAR schedule
+  - scalar parameter groups
+  source_terms:
+  - CIFAR trainer
+  - epochs 100 and 150
+  operation: Use momentum 0.9 and the default CIFAR schedule that drops group rates at epochs 100 and 150. The script defaults
+    to Mixup concentration one and weight decay 0.0001.
+  condition: The optional cosine schedule is another supported setting. The depth-sweep experiment used different decay
+    and a one-epoch evaluation.
+  origin: paper-or-release
+  evidence: Released cifar_train.py and the first paragraph in Use and adapt the method.
+  section: use-and-adapt-the-method
+- id: imagenet-step-schedule
+  pass: full-report
+  problem: How does the released ImageNet optimizer decay its learning rate?
+  purpose: Select the actual ImageNet training schedule independently of the CIFAR default.
+  keywords:
+  - ImageNet schedule
+  - step decay
+  - 30 epochs
+  source_terms:
+  - imagenet_train.py
+  - Fixup
+  operation: Reduce the parameter-group rates by a factor of ten every 30 epochs under the ImageNet training script.
+  condition: Do not transplant the CIFAR epoch-100/150 or optional cosine behavior when reproducing this source path. Reported
+    accuracy also depends on model and augmentation.
+  origin: paper-or-release
+  evidence: Released imagenet_train.py in Use and adapt the method.
+  section: use-and-adapt-the-method
+- id: shortest-path-only
+  pass: full-report
+  problem: What happens if the network keeps the shortest path and removes every residual branch?
+  purpose: Test whether any branch learning is needed for early progress.
+  keywords:
+  - remove all residual branches
+  - shortcut only
+  - early training control
+  source_terms:
+  - Appendix C.1
+  - Figure 4
+  - no residual
+  operation: Remove every residual branch from the CIFAR-10 ResNet-110 model, leaving its shortest path. Compare ten-minibatch-smoothed
+    training accuracy over the first three epochs against the ordinary Fixup and other scale/bias controls.
+  condition: A branch-free host has different trainable computation; this arm is distinct from zeroing only one branch endpoint
+    while keeping its live hidden features.
+  origin: paper-or-release
+  evidence: Appendix C.1, Figure 4 and caption.
+  section: what-the-diagrams-establish
+- id: small-scale-no-bias
+  pass: full-report
+  problem: Does further shrinking branch weights help an already bias-free deep residual model?
+  purpose: Test the one-tenth-scale Figure 4 control at fixed no-bias status.
+  keywords:
+  - initialization scale
+  - no bias
+  - smaller random residual
+  source_terms:
+  - Appendix C.1
+  - 0.1 times scale
+  operation: Omit the bias parameters and use one tenth of the suggested branch initialization scale. Compare early CIFAR-10
+    ResNet-110 minibatch training accuracy with the no-bias arm at the recommended scale. Learning was slower at the smaller
+    scale.
+  condition: Three epochs and batch size 128 with ten-step smoothing. This comparison differs from shrinking only the full
+    model's scale while retaining its biases.
+  origin: paper-or-release
+  evidence: Appendix C.1 and Figure 4.
+  section: what-the-diagrams-establish
+- id: large-scale-no-bias
+  pass: full-report
+  problem: Can a bias-free residual model tolerate initialization ten times larger than the suggested scale?
+  purpose: Preserve the jointly defined large-scale, no-bias comparison.
+  keywords:
+  - oversized weights
+  - no bias
+  - near-chance accuracy
+  - initialization failure
+  source_terms:
+  - Appendix C.1
+  - 10 times scale
+  operation: Use ten times the suggested initial scale and omit biases. Compare early training accuracy with the no-bias
+    control at the ordinary scale on CIFAR-10 ResNet-110; the enlarged configuration stayed near chance.
+  condition: Three-epoch early training result, not converged test accuracy or an isolated effect of bias removal.
+  origin: paper-or-release
+  evidence: Appendix C.1 and Figure 4.
+  section: what-the-diagrams-establish
+- id: batch-normalization-image-control
+  pass: full-report
+  problem: How can I retain the conventional minibatch-normalized comparator for residual image training?
+  purpose: Normalize training activations by per-channel batch statistics in the normalized residual host.
+  keywords:
+  - batch normalization
+  - residual classifier
+  - minibatch statistics
+  - normalization baseline
+  source_terms:
+  - BatchNorm
+  - Tables 1–2 and 4
+  operation: Use the normalized residual model and train with its declared optimizer and image regularization. Normalize
+    from channel statistics during training and use the corresponding evaluation statistics at test time.
+  condition: The paper combines newly run controls and externally credited baseline scores. Tables 1, 2 and 4 require different
+    data, model sizes and augmentation settings.
+  origin: paper-or-release
+  evidence: Image evidence rows and Tables 1, 2 and 4; Table 1 credits He et al. and Table 2 includes external comparators.
+  section: evidence-and-possible-causes
+- id: group-normalization-image-control
+  pass: full-report
+  problem: What batch-independent normalization comparator was tested with Mixup in residual image classifiers?
+  purpose: Retain feature centering and scaling within channel groups for each example.
+  keywords:
+  - group normalization
+  - batch-independent normalization
+  - ImageNet comparator
+  source_terms:
+  - GroupNorm
+  - Wu and He
+  - Table 2
+  operation: Normalize spatial/channel features within each group per example, apply affine parameters and train the resulting
+    residual classifier with its selected Mixup policy. In the ResNet-50 comparison concentration was 0.1.
+  condition: The reported 50- and 101-layer outcomes belong to their full recipes. Equal final error does not imply equivalent
+    optimization dynamics.
+  origin: paper-or-release
+  evidence: Section 4.2 and Table 2, GroupNorm plus Mixup.
+  section: evidence-and-possible-causes
+- id: xavier-image-control
+  pass: full-report
+  problem: What standard initialization can serve as a normalization-free residual image baseline?
+  purpose: Use Xavier initialization in the comparison reported by Shang et al.
+  keywords:
+  - Xavier initialization
+  - no activation normalization
+  - fan-in fan-out
+  - conventional baseline
+  - Glorot initialization
+  source_terms:
+  - Glorot and Bengio
+  - Shang et al.
+  - Tables 1–2
+  operation: Draw weights with scale determined by fan-in and fan-out. Keep activation normalization absent and use the
+    referenced residual-classifier training configuration.
+  condition: The CIFAR comparison used a smaller rate and needed more epochs to converge. Its test error cannot be attributed
+    solely to the initialization formula.
+  origin: other-publication
+  evidence: Tables 1 and 2 explicitly credit Shang et al. for the Xavier runs; Section 2 identifies standard initialization.
+  section: evidence-and-possible-causes
+- id: translation-dropout-strength
+  pass: full-report
+  problem: How was regularization tuned when replacing LayerNorm in the translation architecture?
+  purpose: Compare dropout probabilities as part of each dataset's training setup.
+  keywords:
+  - dropout probability
+  - low-resource translation
+  - regularization sweep
+  source_terms:
+  - IWSLT
+  - WMT
+  - Section 4.3
+  operation: On IWSLT German–English cross-validate training dropout at 0.3, 0.4, 0.5 and 0.6. Both Fixup and LayerNorm
+    selected 0.5. In WMT English–German use 0.4. Disable dropout for prediction.
+  condition: The reported BLEU scores belong to complete models. These observations do not isolate a general dropout gain
+    or establish a universal optimum.
+  origin: paper-or-release
+  evidence: Section 4.3 and Table 3.
+  section: evidence-and-possible-causes
+- id: optional-cifar-cosine-decay
+  pass: full-report
+  problem: How can I replace the public CIFAR step schedule while keeping the same model?
+  purpose: Select the CIFAR trainer's optional cosine learning-rate decay.
+  keywords:
+  - cosine schedule
+  - optional learning rate
+  - CIFAR residual network
+  source_terms:
+  - cifar_train.py
+  - cosine
+  operation: Enable the optional cosine schedule to lower the rates across the run, in place of the default drops at epochs
+    100 and 150.
+  condition: The release exposes the switch; the maintained comparison does not attribute a separate test-error gain to
+    the schedule.
+  origin: paper-or-release
+  evidence: Released CIFAR trainer in Use and adapt the method.
+  section: use-and-adapt-the-method
+- id: translation-global-clip
+  pass: full-report
+  problem: How can a Fixup Transformer cap the aggregate optimizer input before an Adam update?
+  purpose: Clip all parameter gradients jointly after normalizing the loss over tokens.
+  keywords:
+  - global gradient clipping
+  - translation gradient norm
+  - threshold 25
+  - preserve direction
+  source_terms:
+  - fairseq reimplementation
+  - clip-norm
+  operation: Compute gradients with respect to all trainables and, if the Euclidean norm over every parameter exceeds 25,
+    rescale the concatenated gradient before the Adam moment update. Use the same token-count reduction across participants.
+  condition: The public fairseq reimplementation documents the threshold and ordering. Its exact command cannot establish
+    every original IWSLT or WMT training setting.
+  origin: paper-or-release
+  evidence: Translation adaptation, translation_step and public launch/training sources.
+  section: 3-apply-the-published-translation-adaptation
+- id: translation-vocabulary-smoothing
+  pass: full-report
+  problem: How should padding enter the released translation model's smoothed token objective?
+  purpose: Distinguish omitted target positions from vocabulary columns receiving smoothing mass.
+  keywords:
+  - label smoothing
+  - whole vocabulary
+  - ignore padded labels
+  - cross-worker token count
+  source_terms:
+  - fairseq reimplementation
+  - 0.1 smoothing
+  operation: For each valid target retain 0.9 of gold negative log probability and spread 0.1 over every vocabulary column,
+    including the padding ID. Sum over nonpadding target positions across participating batches and divide by their total
+    count.
+  condition: Padded target rows are excluded even though the padding vocabulary column enters smoothing. The released objective
+    is source-backed; the exact original experiments are not independently authenticated.
+  origin: paper-or-release
+  evidence: Translation adaptation and the six-label denominator example.
+  section: 3-apply-the-published-translation-adaptation
+report_notes:
+- id: staged-gradient-onset
+  pass: full-report
+  problem: Which parameters can receive supervision on the first few updates?
+  purpose: Trace when the head, residual endpoint, earlier weights and scalar gain can first learn.
+  keywords:
+  - first gradient
+  - zero classifier
+  - zero branch endpoint
+  - early optimization
+  source_terms:
+  - three-update trace
+  - Fixup
+  operation: With a zero head, the first supervised gradient can reach the head only. A live head can then update endpoints,
+    stem and relevant shortcut shifts. Once an endpoint has moved the branch's earlier factors and multiplier can receive
+    task signal.
+  condition: These are earliest possible updates. Dead activations, cancellations, decay and prior momentum require separate
+    interpretation.
+  origin: report-analysis
+  evidence: Report deduction and scalar example in the image training section.
+  section: 2-train-predict-and-trace-the-first-three-updates
+- id: extend-pretrained-network
+  pass: full-report
+  problem: How can I add depth to a trained model while preserving its immediate predictions for signed features?
+  purpose: Insert shape-preserving Fixup branches on plain identity shortcuts.
+  keywords:
+  - function-preserving insertion
+  - frozen backbone
+  - retained checkpoint
+  - signed features
+  source_terms:
+  - new residual branches
+  - live original head
+  operation: Keep the old nonzero head, weights, normalization buffers and evaluation mode. Insert new zero-ended branches
+    with unit gains at equal-shape boundaries, without a post-add rectifier. Train the new parameters through the frozen
+    downstream model.
+  condition: The added endpoint can receive task signal on the first update because the old head is live. A changed output
+    space, shape mismatch or added ReLU breaks the identity argument.
+  origin: report-proposal
+  evidence: Report insertion proposal and the negative-feature example.
+  section: use-and-adapt-the-method
+- id: compare-zero-gate-and-endpoint
+  pass: full-report
+  problem: Which identity-preserving extension should be used at a pretrained boundary?
+  purpose: Compare the two mechanisms' earliest learnable directions on the same task.
+  keywords:
+  - pretrained insertion
+  - zero gate versus zero weight
+  - branch learning onset
+  source_terms:
+  - ReZero versus Fixup
+  - matched insertion
+  operation: Compare a random live branch with zero gate to a zero final map with unit gate at identical insertion sites,
+    frozen host and budgets. Measure branch output after the first two steps and held-out task performance.
+  condition: A preserved initial function does not guarantee better validation accuracy. No published measurement of this
+    transfer comparison is claimed.
+  origin: report-proposal
+  evidence: Report proposal following the ReZero discussion.
+  section: specific-limits-and-candidate-improvements

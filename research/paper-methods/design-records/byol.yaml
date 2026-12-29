@@ -1,0 +1,454 @@
+report: ../byol-2020-bootstrap-representation-learning.md
+choices:
+  - id: paired-view-distributions
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an unlabeled observation provide two informative views of the same source?"
+    purpose: "Let a network predict across changes in framing and appearance without relying on other sources as negatives."
+    keywords: ["paired views","same source","unlabeled examples","positive pairs","strong augmentation","different view distributions"]
+    source_terms: ["BYOL","Gaussian blur","solarization","Table 6"]
+    operation: "Draw independent resized crops, flips, color jitter and grayscale for each photo. Blur the first view with probability 1 and the second with 0.1. Solarize only the second, with probability 0.2. Use both directions of cross-view prediction."
+    condition: "The two views must preserve relevant information. Their distributions can differ even though each is used both as an online input and as a target input. Crop-only is another tested policy."
+    evidence: "BYOL Appendix B, Table 6 and the pinned utils/augmentations.py. Appendix F.3, Table 17: ImageNet linear top-1 at 300 epochs is 59.4% for crop only versus 72.5% for the base recipe."
+    section: 2-construct-the-two-view-distributions
+  - id: matched-view-policies
+    origin: paper-or-release
+    pass: full-report
+    problem: "Must the two augmented inputs have different appearance distributions for prediction to work?"
+    purpose: "Test a common view policy independently of the asymmetry between the prediction and target networks."
+    keywords: ["same augmentation on both views","symmetric views","paired views","common view policy"]
+    source_terms: ["symmetric blurring/solarization","Table 17"]
+    operation: "Keep the two random draws independent but use the same blur probability (0.5) and solarization probability (0.2) for both. Preserve the asymmetric model and the bidirectional objective."
+    condition: "This compares input policies. It does not remove the online predictor or train the target by gradient."
+    evidence: "BYOL Appendix F.3, Table 17: the symmetric policy and the standard asymmetric policy each reach 72.5% ImageNet linear top-1 in the 300-epoch comparison."
+    section: 2-construct-the-two-view-distributions
+  - id: paired-regression
+    origin: paper-or-release
+    pass: full-report
+    problem: "What target can an unlabeled example provide without contrasting it with other examples?"
+    purpose: "Train each online representation to predict a stopped representation of another view of the same image."
+    keywords: ["no negative examples", "unlabeled examples", "predict another view", "stable training targets", "which samples are compared", "paired regression", "small batch", "no persistent example storage", "predict a vector across views"]
+    source_terms: ["Bootstrap Your Own Latent","normalized squared error","symmetric cross-view loss"]
+    operation: "Use the target encoder and projector's opposite-view output as the stopped target of the online encoder, projector and predictor. Sum the two directed squared distances on normalized rows, average over source images and take one online update."
+    condition: "There is no other-image denominator. Batch normalization can still couple examples. A constant matching nonzero output minimizes this objective, so low loss alone cannot rule out collapse."
+    evidence: "BYOL §3.1, Eqs. 2–3, Figures 2 and 8, Algorithm 1 and pinned byol_experiment.py, loss_fn. Table 1's 74.3% versus SimCLR's 69.3% linear top-1 compares complete 1,000-epoch systems."
+    section: 4-compute-the-loss-and-take-one-joint-update
+  - id: loss-vector-normalization
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should a prediction error depend on how long the two feature vectors are?"
+    purpose: "Compare the orientation of the predicted and target vectors with a defined behavior near zero."
+    keywords: ["cosine similarity","feature magnitude","normalize targets","prediction norms","feature scale"]
+    source_terms: ["L2 normalization","squared norm floor","Figure 7","Table 20"]
+    operation: "Divide each loss vector by the square root of its squared norm floored at 10⁻¹², then compute squared distance. The paper also compares raw vectors, per-example layer normalization and per-coordinate batch normalization at this same loss site."
+    condition: "The replacement 2−2·cosine has the same loss and gradient only above both squared-norm floors. The layer- and batch-normalized controls divide by the square root of feature width for scale. Internal network normalization is a separate choice."
+    evidence: "BYOL §3.1 and Appendix F.6, Figure 7 and Table 20. After 300 epochs, row L2 and layer normalization both give 72.5% linear top-1, raw vectors 67.4%, and batch-normalized vectors 65.3%. The report's below-floor counterexample is analytical."
+    section: 4-compute-the-loss-and-take-one-joint-update
+  - id: projection-and-prediction-heads
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an online branch predict a training representation without forcing the downstream encoder to expose that representation?"
+    purpose: "Put the prediction map only on the learning side and export the representation before both heads."
+    keywords: ["training-only head","predictor asymmetry","export features","training space","head depth","no predictor","training-only projection"]
+    source_terms: ["online projector","online predictor","target projector","Figure 2"]
+    operation: "Project the online encoder's pooled feature through a hidden affine layer, batch normalization and rectification, then an output linear layer. Apply a second network of the same form as an online-only predictor. The matching target projector has no active prediction layer. Neither head normalizes or rectifies its last layer internally."
+    condition: "The standard projector maps 2,048→4,096→256 and the predictor maps 256→4,096→256. Objective row normalization comes after the heads. The shared release forward computes unused teacher outputs, which do not supply loss targets."
+    evidence: "BYOL §3.1 and Figures 2/8, pinned utils/networks.py and byol_experiment.py. Appendix F.1 Table 14a compares depths of both heads: the two-layer pair gives 72.5% at 300 epochs. Tables 5 and 19 include no-predictor controls."
+    section: 1-define-views-representation-and-parameters
+  - id: projection-width
+    origin: paper-or-release
+    pass: full-report
+    problem: "How narrow can the feature predicted during pretraining be while keeping the exported encoder wide?"
+    purpose: "Trade training projection width against downstream quality without changing the pooled encoder width."
+    keywords: ["projection width","narrow training target","representation bottleneck","compact target","predictor dimensions","training-only projection"]
+    source_terms: ["projector output dimension","Table 14b"]
+    operation: "Vary projected width from 16 to 512 with the encoder output fixed. Match the target projection width and the online predictor's input and output width to it."
+    condition: "The width sweep trains models with those dimensions. Replacing a trained head, restarting the teacher and continuing are report proposals with different initialization and optimization conditions."
+    evidence: "BYOL Appendix F.1 Table 14b, 300 epochs: ImageNet linear top-1 is 69.9% at 16, 72.5% at 128 and 256, and 72.6% at 512. These values do not define a minimum for other tasks."
+    section: change-head-dimensions-or-depth-without-hiding-an-initialization-decision
+  - id: moving-target
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a prediction target evolve with an online representation without receiving its loss gradients?"
+    purpose: "Smooth representation targets across training steps while leaving the predictor free to learn."
+    keywords: ["stable training targets","teacher parameter updates","stopped target","moving average","slow target","average weights for training targets"]
+    source_terms: ["target retention","exponential moving average","Algorithm 1"]
+    operation: "After the online optimizer update, average target parameters toward their newly updated online counterparts. Use a cosine schedule for retention. The active target needs only encoder and projector weights. The pinned release averages its whole matching parameter tree, including unused predictor and classifier paths; each branch retains its separately updated normalization buffers."
+    condition: "1000-epoch reference retention starts at 0.996. The 300-epoch ablations use 0.99 and different optimization settings. The schedule advances once per optimizer update, including when gradients are accumulated."
+    evidence: "BYOL §3.1 Eq. 1, Algorithm 1, and byol_experiment.py, _update_fn. Table 5a compares retentions under the 300-epoch recipe; 0.9, 0.99 and 0.999 initial retention give 68.4%, 72.5% and 69.8% top-1. The sweep does not establish that averaging alone prevents collapse."
+    section: 4-compute-the-loss-and-take-one-joint-update
+  - id: fixed-random-target
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens if the prediction target never follows the learner at all?"
+    purpose: "Measure the contribution of adapting target parameters by comparing against a frozen random target."
+    keywords: ["fixed teacher","random targets","constant target parameters","teacher update comparison"]
+    source_terms: ["constant random network","retention one","Table 5a"]
+    operation: "Keep the target parameters at their random initial values throughout training and train the online predictor against the second view's resulting features under the paper's target-mode ablation."
+    condition: "Fixed parameters can still produce different outputs for different images. This control is distinct from feeding every image the same constant vector or from copying the online encoder every step."
+    evidence: "Report evidence table on target speed identifies BYOL Table 5a. Its fixed-random-network row at retention 1 gives 18.8% ImageNet linear top-1 at 300 epochs, versus 72.5% for the base moving target."
+    section: evidence-and-possible-causes
+  - id: no-average-predictor-rate
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a predictor track a live target without storing an average of past weights?"
+    purpose: "Control the speed of the online predictor relative to the encoder and projector when target parameters are copied directly."
+    keywords: ["no averaged teacher","fast predictor","stable training targets","separate learning rates","stopped target"]
+    source_terms: ["direct copy","predictor learning-rate multiplier","Appendix I"]
+    operation: "Set retention to zero, keep the current online encoder and projector as the stopped target and multiply only the predictor's learning rate relative to the rest of the network. Table 22 varies predictor and projector multipliers separately."
+    condition: "Target buffers still have a distinct state in the release-style implementation. This ablation differs from SimSiam. Near-chance numbers for nominally similar no-average variants differ between Tables 5a and 19."
+    evidence: "BYOL Appendix I.1, Tables 21–22: 66.6% top-1 at multiplier 10 versus 5.5% at 1 under direct copying, below the 72.5% moving-target reference. The reset procedure for continuing from a checkpoint is the report's suggestion."
+    section: specific-limits-and-candidate-improvements
+  - id: target-initialization
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should two corresponding branches start with identical features or independently random ones?"
+    purpose: "Choose the initial target and identify which implementation an experiment actually used."
+    keywords: ["copied initialization","independent teacher","initial target equality","same random seed"]
+    source_terms: ["Appendix J","_make_initial_state","online and target parameters"]
+    operation: "The paper's Appendix J uses the same initialization seed for matching branches. The later release uses independent initialization keys for the online and target networks. In either case the target follows an average of matching online parameters during training."
+    condition: "Identical starting parameters imply identical mappings only with matching buffers, mode and inputs. The authors’ code comment reports no significant difference noticed with a shared key, without a quantitative controlled result. The seed choice has no separately measured effect in the report."
+    evidence: "BYOL Appendix J initialization code and pinned byol_experiment.py, _make_initial_state. The report explicitly selects copied encoder/projector initialization for its reconstruction."
+    section: 1-define-views-representation-and-parameters
+  - id: view-normalization-groups
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which examples share normalization statistics when the two sides of a pair use different networks?"
+    purpose: "Keep the statistics from different views and networks consistent with the training function being reproduced."
+    keywords: ["normalization participants","separate view passes","target statistics","batch statistics","small forward batch"]
+    source_terms: ["cross-replica batch normalization","target buffers","_forward"]
+    operation: "Each network processes view one and then view two in separate training-mode calls. Compute synchronized moments for each view, across images and spatial positions in the backbone and across images in hidden heads. Each branch updates its own buffers; only the target's learned parameters are averaged."
+    condition: "Accumulating separate forwards changes the optimizer batch but does not enlarge a normalization group. With one globally participating image and the stated zero offsets and bias-free outputs, hidden head normalization can yield zero features and zero task gradients."
+    evidence: "Pinned byol_experiment.py, _forward, loss_fn and _update_fn; Haiku batch_norm.py as inspected in the report. The singleton conclusion is the report's analytical trace in §5, not a minimum batch-size efficacy measurement."
+    section: 3-keep-parameters-normalization-statistics-and-optimizer-state-distinct
+  - id: contrastive-components
+    origin: paper-or-release
+    pass: full-report
+    problem: "Would adding negative matches to a positive-only representation objective improve downstream features?"
+    purpose: "Test how much negative-pair weighting and temperature matter while retaining the predictor and the target network."
+    keywords: ["negative examples","no negatives","contrastive weighting","compare objectives","temperature retuning"]
+    source_terms: ["InfoNCE dispersion term","beta","Table 18","Table 19"]
+    operation: "Keep cross-view attraction with the predictor and target network. For each anchor build the dispersion log-sum-exp from all same-view instances except self plus all opposite-view instances, including its positive. The temperature sets the relative similarity weights inside that term. A distinct coefficient scales its overall contribution; set this coefficient to zero for positive-only training."
+    condition: "The source writes a maximized score. Appendix F.5's SimCLR comparison changes loss scale and projector dimensions. Different temperatures are favored with these heads, so changing a single coefficient at the old temperature cannot settle the question."
+    evidence: "BYOL §5 Eq. 6, Table 5b, and Appendix F.4 Eq. 8 and Tables 18–19: the 300-epoch base gives 72.5% top-1, adding negatives at temperature 0.1 gives 70.9%, and some other settings give about 72.7%."
+    section: evidence-and-possible-causes
+  - id: pooled-image-feature
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the deployed encoder pool local features into one vector per example after cross-view training?"
+    purpose: "Preserve a single whole-image representation for an external classifier."
+    keywords: ["whole sample prediction","one vector per image","aggregate spatial features","readout","global average pooling","pool local features"]
+    source_terms: ["online encoder y","global spatial average","ResNet-50"]
+    operation: "Average the last online encoder map over both spatial axes. Train on a projection of that vector but supply the unnormalized 2,048-dimensional pooled vector to the downstream classifier."
+    condition: "The target branch, projector and predictor are absent from the exported encoder. A task needing exact positions requires a different readout."
+    evidence: "BYOL §3.1 and Figure 2. Pinned utils/networks.py, ResNet torso, and eval_experiment.py show the pooled online encoder in training and frozen evaluation."
+    section: 1-define-views-representation-and-parameters
+  - id: residual-path
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an encoder combine earlier features with a bottleneck that may change width or resolution?"
+    purpose: "Pass earlier features across a block with aligned spatial geometry."
+    keywords: ["earlier features","identity shortcut","downsample shortcut","residual branch"]
+    source_terms: ["Haiku BlockV1","projection shortcut","SAME padding"]
+    operation: "Add an identity shortcut at equal shape and a normalized 1×1 projected shortcut for stage transitions. Apply the stage stride in the 3×3 convolution and corresponding shortcut, and rectify after addition."
+    condition: "The release's minimal SAME padding can shift the sampling grid relative to fixed symmetric padding. The paper training used final branch normalization scale one; the later library's zero-scale default changes the initial branch contribution."
+    evidence: "Pinned BYOL utils/networks.py and its README, plus the linked Haiku BlockV1 implementation. The report derives the length-56, stride-two example. No measured BYOL gain is attributed to padding."
+    section: 1-define-views-representation-and-parameters
+  - id: optimizer-groups
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should a large-batch learner scale updates when different parameter tensors have different magnitudes?"
+    purpose: "Control relative updates and preserve the intended momentum convention while fitting the online network."
+    keywords: ["large batch optimizer","relative parameter update","bias and normalization exclusions","momentum convention"]
+    source_terms: ["layer-wise adaptive rate scaling","LARS","cosine decay"]
+    operation: "Add coupled decay to eligible gradients and scale each tensor's direction by the weight-norm to direction-norm ratio times 0.001 when both norms are positive. Accumulate that direction in momentum, then apply the scheduled rate. Exclude biases and normalization affine parameters from decay and scaling."
+    condition: "The predictor is optimized with the online model. The target encoder and projector are updated afterward by parameter averaging. Momentum here stores unscaled directions; SimCLR's pinned optimizer puts the rate inside the velocity."
+    evidence: "BYOL §3 and pinned utils/optimizers.py and utils/schedules.py. Appendix F.1 Table 15 compares base learning rate and decay under the 300-epoch recipe, which differs from the main run."
+    section: 4-compute-the-loss-and-take-one-joint-update
+  - id: gradient-accumulation
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can an optimizer keep its effective batch size when only a smaller forward group fits?"
+    purpose: "Separate the number of images sharing moments from the number contributing to one optimizer and teacher step."
+    keywords: ["small batch","gradient accumulation","normalization participants","teacher update frequency","effective batch size"]
+    source_terms: ["Figure 3a","Table 16","Appendix F.2"]
+    operation: "Average gradients across consecutive smaller forward batches, keeping the optimizer batch at 4,096 images. Update online parameters once, then update the target once. Compute normalization separately for each view of each forward batch."
+    condition: "This does not recreate full-batch training normalization. The separate Appendix G run actually uses optimizer batch 512, changes base rate and target retention, and trains for 1,000 epochs."
+    evidence: "BYOL Figure 3a and Appendix F.2 Table 16: at 300 epochs forward groups of 4,096, 256 and 64 give 72.5%, 71.8% and 59.7% linear top-1 for BYOL. Appendix G reports 73.7% for the distinct 512-batch run."
+    section: smaller-batches-change-three-clocks-deliberately
+  - id: group-normalization
+    origin: other-publication
+    pass: full-report
+    problem: "How can hidden activations be normalized without depending on other examples in a training batch?"
+    purpose: "Remove the cross-example dependence in the encoder and prediction heads."
+    keywords: ["small batch","singleton batch","no batch statistics","per-example normalization","normalization participants","normalize groups of channels"]
+    source_terms: ["BYOL works even without batch statistics","group normalization","weight standardization"]
+    operation: "Replace batch normalization throughout with normalization within groups of channels of each example, including the hidden heads. The published recipe uses 16 groups and pairs this change with weight standardization."
+    condition: "The tested configuration also changes rate, decay and target retention. A task with smaller widths must support groups with multiple elements. These layers have no running batch moments, so transplanting a trained batch-normalized network changes its function."
+    evidence: "Richemond et al., BYOL works even without batch statistics, §§2–3.3 and Tables 1–2: the complete group-normalization/weight-standardization recipe gives 73.9% ImageNet linear top-1 against 74.3% for standard BYOL at 1,000 epochs."
+    section: remove-batch-dependence-as-a-complete-separate-recipe
+  - id: weight-standardization
+    origin: other-publication
+    pass: full-report
+    problem: "How can a batch-independent learner constrain the scale of a filter before it is applied?"
+    purpose: "Standardize the weights separately for each output channel while retaining trainable raw weights."
+    keywords: ["small batch","normalize filters","parameter scale","weight normalization","no batch statistics"]
+    source_terms: ["weight standardization","group normalization","BYOL works even without batch statistics"]
+    operation: "For each convolutional or linear output row, subtract its mean and divide by the square root of its population variance plus 10⁻⁴. Evaluate with the standardized weights and differentiate through the operation. The published batch-independent recipe combines this with group normalization."
+    condition: "The statistics come from the row of weights, whereas group normalization computes statistics of activations for one example. The paper's measured gain or loss cannot be assigned to this one operation."
+    evidence: "Richemond et al., BYOL works even without batch statistics, §§2–3.3. The 73.9% result is for the combined, separately tuned recipe, not the effect of weight standardization alone."
+    section: remove-batch-dependence-as-a-complete-separate-recipe
+  - id: frozen-probe
+    origin: paper-or-release
+    pass: full-report
+    problem: "How do I test what labels a pretrained representation makes predictable without changing that representation?"
+    purpose: "Measure a labeled task using only a new linear readout of the online features."
+    keywords: ["frozen features","linear probe","one label per image","freeze normalization","export online encoder","linear classifier on frozen features"]
+    source_terms: ["linear evaluation protocol","ImageNet local holdout"]
+    operation: "Discard both heads and the target branch. Freeze the online encoder parameters and buffers, train an affine classifier by labeled cross-entropy on spatially augmented images, and select its learning rate on the designated validation fold."
+    condition: "The paper uses 10,009 held-out training images for probe tuning. The release specifies 10,000 and a default evaluation loop with different monitoring behavior. Probe labels and pretraining data have distinct roles."
+    evidence: "BYOL §4, Appendix C.1 standard protocol and pinned eval_experiment.py. Table 1 reports 74.3% top-1 for the ordinary 1,000-epoch encoder with the main frozen probe."
+    section: 6-produce-a-usable-representation-and-task-prediction
+  - id: probe-regularization
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the fitted linear probe itself change a comparison between frozen representations?"
+    purpose: "Bound the classifier logits and penalize their magnitude when fitting the supervised readout."
+    keywords: ["linear probe regularization","large logits","evaluation protocol","frozen features","pretraining views for probe"]
+    source_terms: ["clipped logits","tclip","Appendix C.1","Table 7"]
+    operation: "Transform each logit x to 20·tanh(x/20), then add 0.01 times the mean squared transformed logit to cross-entropy on those transformed logits. Compare standard spatial crops with pretraining augmentations independently."
+    condition: "The encoder remains frozen throughout. Changes in the result are attributable to the probe protocol for a fixed encoder, and not to a change in pretraining."
+    evidence: "Report §6 identifies the optional clipped-logit protocol. BYOL Appendix C.1 supplies the formula and Table 7 crosses the augmentation and regularization changes. The combined variant gives 74.8% versus 74.3% for the standard probe on the ordinary-width encoder."
+    section: 6-produce-a-usable-representation-and-task-prediction
+  - id: online-probe
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can training labels monitor representation quality without entering the representation's gradients?"
+    purpose: "Read the current online encoder through a separate classifier while the self-supervised objective proceeds."
+    keywords: ["monitor representation","probe during training","detached features","labels during pretraining","monitor features during pretraining"]
+    source_terms: ["online supervised monitor","stop_gradient","classifier logits"]
+    operation: "Apply an optional classifier to a stopped online encoder output from the same forward. Its supervised loss can train the classifier but sends no gradient into the encoder."
+    condition: "The predictor receives representation-regression feedback only. Classifier outputs computed by the shared target forward are unused by the representation objective. This is distinct from a post-training frozen probe."
+    evidence: "Pinned byol_experiment.py, _forward (classifier on jax.lax.stop_gradient(embedding)) and loss_fn. The report explicitly excludes the optional monitor from its reconstruction."
+    section: 4-compute-the-loss-and-take-one-joint-update
+  - id: supervised-fine-tuning
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should a pretrained representation adapt when only a fraction of labels is available?"
+    purpose: "Allow the encoder and a new task readout to learn from labeled data under the appropriate fine-tuning protocol."
+    keywords: ["few labels","adapt pretrained encoder","fine-tune all layers","limited labels","supervised transfer","fit the encoder and classifier together"]
+    source_terms: ["semi-supervised evaluation","Appendix C.1","Table 2"]
+    operation: "Initialize from the online encoder, attach a task classifier and optimize both using the selected labeled subset, with crop/flip during fitting and deterministic evaluation."
+    condition: "Width and label fraction can affect overfitting and the preferred learning rate or duration. The report's staged head-only/unfreeze recipe is separate from the historical ImageNet benchmark."
+    evidence: "BYOL §4, Table 2 and Appendix C.1, Semi-supervised learning evaluation, give the ImageNet label subsets and supervised search. Figures 4–5 show that training and validation losses can move in different directions."
+    section: 6-produce-a-usable-representation-and-task-prediction
+  - id: encoder-scale
+    origin: paper-or-release
+    pass: full-report
+    problem: "How much encoder width or depth is warranted under a limited label budget?"
+    purpose: "Assess the downstream gains and overfitting of larger pretrained encoders."
+    keywords: ["model width","model depth","few labels","larger encoder","overfitting","pretraining capacity"]
+    source_terms: ["ResNet-50 (4×)","ResNet-200 (2×)","Figure 6"]
+    operation: "Compare pretrained representations and supervised baselines as the residual encoder's width and depth change. Evaluate frozen probes separately from fine-tuning under different label fractions."
+    condition: "Changing scale changes parameter count and compute. Figure 6 strengthens the supervised comparison relative to the main plot; a larger model's lower training loss need not improve its validation loss."
+    evidence: "BYOL Figures 1 and 6; Table 1 and Appendix E for linear transfer. Appendix C, Figures 4–5 for the relationship between width, label fraction and fine-tuning losses."
+    section: what-the-diagrams-establish
+  - id: contrastive-predecessor
+    origin: other-publication
+    pass: full-report
+    problem: "What can prevent a pairwise representation task from rewarding agreement alone?"
+    purpose: "Train live projected features to distinguish the matched view from other current-batch views."
+    keywords: ["same batch negatives","both branches train","positive pairs","which samples are compared","unlabeled examples","compare negatives from the current batch"]
+    source_terms: ["SimCLR","normalized temperature-scaled cross-entropy"]
+    operation: "SimCLR compares unit-normalized projections of two views per source in both directions. The correct partner competes with all other images' views, and all participating anchors and candidates receive gradients."
+    condition: "This historical alternative differs from BYOL both in the loss and in the gradient and target paths. BYOL's own contrastive ablation scales the loss and changes head dimensions."
+    evidence: "Chen et al., SimCLR §2.1, Eq. 1 and Algorithm 1, identified in the BYOL predecessor section. BYOL Appendix F.5 records the differences in its reproduction."
+    section: construction-and-development
+  - id: mean-teacher
+    origin: other-publication
+    pass: full-report
+    problem: "Can a small labeled set and additional unlabeled inputs train a classifier with more stable soft targets?"
+    purpose: "Generate a consistency target from an average of recent student classifiers."
+    keywords: ["few labels","stable training targets","soft class predictions","teacher parameter updates","unlabeled examples","average weights for training targets"]
+    source_terms: ["Mean Teacher","weight-averaged teacher","consistency cost"]
+    operation: "Update teacher weights toward student weights after the student step. Combine labeled classification with a consistency penalty between the perturbed student and stopped teacher class predictions."
+    condition: "Teacher outputs are class predictions. BYOL instead predicts a representation without class labels and adds an online predictor. The two operations train different objects."
+    evidence: "Tarvainen and Valpola, Mean Teachers Are Better Role Models, §2 and Appendix B.1. BYOL's predecessor discussion distinguishes these supervised and unlabeled contributions."
+    section: construction-and-development
+  - id: simsiam
+    origin: other-publication
+    pass: full-report
+    problem: "How can cross-view prediction learn with no moving-average target network?"
+    purpose: "Use a shared encoder and asymmetric gradient paths to train without stored teacher weights."
+    keywords: ["no averaged teacher","positive pairs","no negatives","stopped target","shared encoder","predict a vector across views"]
+    source_terms: ["SimSiam","negative cosine similarity","stop-gradient"]
+    operation: "In SimSiam, predict the other view's detached projection through an online predictor, swap the views, and average the negative-cosine objectives. Both projector calls use current shared parameters."
+    condition: "Its heads, optimizer, initialization and loss scaling differ from BYOL. Success of this recipe does not establish that setting BYOL retention to zero preserves accuracy."
+    evidence: "Chen and He, Exploring Simple Siamese Representation Learning, §§3–4, Algorithm 1 and Appendix A, identified in the BYOL report's construction section."
+    section: construction-and-development
+  - id: batch-least-squares-predictor
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the learner fit a predictor to the current target in one step instead of tracking it by gradient descent?"
+    purpose: "Refit a linear map from the online projections to current opposite-view targets for each training batch."
+    keywords: ["no averaged teacher","fast predictor","fit predictor in closed form","current batch targets","least squares"]
+    source_terms: ["optimal linear predictor","hard copy","Appendix I.2"]
+    operation: "Set target retention to zero. With batch matrices Z (online projections) and T (target projections), fit the linear predictor Q=(ZᵀZ)⁻¹ZᵀT to minimize unnormalized squared error between ZQ and T."
+    condition: "The displayed inverse requires full column rank. The source gives no singular-case solver. This solution is optimal for unnormalized least squares, without establishing optimality for normalized BYOL regression."
+    evidence: "BYOL §5 reports 52.5% ImageNet linear top-1 for the closed-form predictor. Appendix I.2 supplies the solve and its 300-epoch setup but leaves its numeric outcome as the literal placeholder 'fill'. See also the report's Remaining gaps and sources."
+    section: specific-limits-and-candidate-improvements
+  - id: current-target-gradient
+    origin: paper-or-release
+    pass: full-report
+    problem: "If both views use current weights, should target features also send gradients to the shared encoder?"
+    purpose: "Separate receiving gradients through a target from stabilizing the target weights over time."
+    keywords: ["which branch receives gradients","shared encoder","live target","stop gradient","no averaged teacher"]
+    source_terms: ["Table 19","sg(θ)","online target","moving-average target"]
+    operation: "Compare three ways to supply the target: an averaged network with gradients stopped, the current online encoder/projector with gradients stopped on that target use, or current online parameters with gradients through both uses. Hold predictor presence and dispersion weight fixed within a matched comparison."
+    condition: "A stopped use of shared weights still allows the same underlying weights to learn through the online path. Changing the dispersion term changes the objective. Nominally similar no-average configurations have inconsistent near-chance results across tables."
+    evidence: "BYOL Appendix F.4, Table 19 compares these target modes at 300 epochs. With a predictor and zero dispersion, the averaged target, stopped current target and differentiable current target give 72.5%, 5.5% and 0.3% linear top-1 respectively. Table 5a reports 0.3% for the no-average stopped target."
+    section: evidence-and-possible-causes
+  - id: normalization-site-ablation
+    origin: other-publication
+    pass: full-report
+    problem: "Which parts of the network need normalization for a paired representation task?"
+    purpose: "Vary the participants and sites of hidden activation normalization while retaining the same training loss."
+    keywords: ["small batch","internal normalization","encoder versus heads","no batch statistics","normalization participants"]
+    source_terms: ["Richemond et al.","network component ablation","batch normalization","layer normalization"]
+    operation: "Compare batch normalization, layer normalization and omitted normalization at encoder, projector and predictor sites in selected combinations. Keep the subsequent normalization of vectors in the prediction loss fixed."
+    condition: "This compares internal sites under the study's training recipe. The 300-epoch site sweep does not isolate the longer training and stored initialization used in the separate normalization-free recipe."
+    evidence: "Richemond et al., BYOL works even without batch statistics, §3.1 Table 1, ImageNet ResNet-50 linear top-1 averaged over three seeds. Encoder-only batch normalization gives 72.1%, versus 73.2% with all three components batch-normalized and 0.1% with all omitted."
+    section: construction-and-development
+  - id: initialized-affine-normalization
+    origin: other-publication
+    pass: full-report
+    problem: "Can I train without batch-dependent activation statistics while retaining a reasonable initial feature scale?"
+    purpose: "Use one batch before training to initialize affine transformations that no longer need sample statistics."
+    keywords: ["no normalization during training","singleton batch","no batch statistics","data-dependent initialization","trainable affine scale"]
+    source_terms: ["Richemond et al.","modified initialization","initial batch statistics"]
+    operation: "Run one augmented calibration batch through the batch-normalized network. Replace each normalization with trainable scale γ₀/σ and offset −μγ₀/σ from its measured mean μ and scale σ. Set γ₀ to zero at the final normalization of a residual branch and one elsewhere."
+    condition: "The variant still uses a calibration batch at initialization. Warm-up is lengthened from 10 to 50 epochs. Retaining affine scale and offset differs from simply deleting every normalization layer."
+    evidence: "Richemond et al., BYOL works even without batch statistics, §3.2 and Table 2. ImageNet linear top-1 at 1,000 epochs is 65.7% for the complete modified-initialization recipe and 74.3% for standard BYOL."
+    section: construction-and-development
+  - id: color-removal-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can positive views preserve their original colors while still varying geometry?"
+    purpose: "Check the cost of removing color invariance independently of removing all photometric transformations."
+    keywords: ["paired views","preserve color","no color jitter","crop only","color encodes a label"]
+    source_terms: ["remove color","remove grayscale","crop only","Table 17"]
+    operation: "Remove jitter and grayscale together but retain the remaining view operations. Compare with deleting just jitter, deleting just grayscale, or using only random crops."
+    condition: "These are training-policy comparisons on ImageNet, under the same 300-epoch protocol. They do not establish whether color information should be preserved for a different target."
+    evidence: "BYOL Appendix F.3 Table 17: no jitter or grayscale gives 63.4% linear top-1, no jitter gives 71.8%, no grayscale gives 70.3%, crop only gives 59.4%, versus 72.5% for the base policy."
+    section: 2-construct-the-two-view-distributions
+  - id: spatial-segmentation-transfer
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a whole-image encoder be reused to predict a class at each spatial location?"
+    purpose: "Retain and adapt local features for dense supervised prediction."
+    keywords: ["pixel labels", "avoid global pooling", "dense prediction", "retain spatial resolution", "dilated convolutions", "label every pixel", "original image size"]
+    source_terms: ["FCN-16s","semantic segmentation","PASCAL VOC 2012"]
+    operation: "Use the convolutional backbone without global pooling. In conv5 use stride one and dilation two, then apply two 256-channel 3×3 convolutions with dilation six, normalization and rectification, and a 1×1 per-class head. Train at total stride 16 with per-pixel cross-entropy."
+    condition: "The paper inherits this fully convolutional architecture from the MoCo transfer setup. The report's minimal 1×1 head and optional lateral fusion are separate proposed decoders."
+    evidence: "BYOL §4 and Appendix D.4, Table 4a: 76.3% mean intersection-over-union for BYOL versus 75.2% for the reproduced SimCLR and 74.4% for supervised pretraining. The table compares initializations of complete models, not the effect of a decoder component."
+    section: dense-prediction-retain-spatial-information-at-the-task-interface
+  - id: frozen-detection-transfer
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a detector use a pretrained spatial representation with its backbone fixed?"
+    purpose: "Evaluate its localization features separately from updating the full pretrained backbone."
+    keywords: ["object detection","frozen features","localize objects","frozen backbone","spatial readout"]
+    source_terms: ["Faster R-CNN","R50-C4","PASCAL VOC 2007"]
+    operation: "Use the ResNet-50 through conv4 as the frozen feature representation for a Faster R-CNN detector, with conv5 and global pooling in the box prediction head. Fit the detector on labeled VOC data."
+    condition: "The paper explicitly identifies the frozen representation in Appendix D.5. The reported metric is average precision at intersection-over-union 0.5. This is a different transfer procedure from the all-layer fine-tuning in MoCo."
+    evidence: "BYOL §4, Table 4a and Appendix D.5: VOC 2007 average precision at overlap 0.5 is 77.5 for BYOL, 75.2 for the SimCLR reproduction and 74.4 for the supervised comparison."
+    section: evidence-and-possible-causes
+  - id: pretraining-population
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should unlabeled examples come from object-centered images or from scenes like the downstream task?"
+    purpose: "Test how the training population changes the representation under a common pretraining recipe."
+    keywords: ["unlabeled population","pretraining data selection","scene recognition","domain transfer","same training recipe"]
+    source_terms: ["Places365-Standard","ImageNet","Table 13"]
+    operation: "Pretrain for 1,000 epochs on Places365 scene images with the same BYOL settings as the ImageNet run and evaluate both using frozen labeled readouts across target tasks."
+    condition: "Both source and target determine the ranking. The populations contain different numbers of examples and differ in content. Holding settings and epochs fixed does not equalize exposure counts."
+    evidence: "BYOL Appendix E, Table 13, in the report's Table 11–13 comparison. Places365 pretraining exceeds ImageNet pretraining on Places365 and SUN397 in this evaluation; most other targets favor ImageNet."
+    section: evidence-and-possible-causes
+  - id: depth-transfer
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a pretrained visual encoder produce a spatial map of continuous depth from one image?"
+    purpose: "Recover a depth field from retained feature maps and evaluate errors at the pixel level."
+    keywords: ["dense regression","metric depth","continuous spatial prediction","upsample features","depth decoder"]
+    source_terms: ["NYU Depth v2","fast up-projection","reverse Huber loss","Laina et al."]
+    operation: "Use the ResNet-50 conv5 map as input to four fast up-projection blocks with 512, 256, 128 and 64 channels. Fit depth on NYU Depth v2 with the reverse Huber loss, following Laina et al., Deeper Depth Prediction with Fully Convolutional Residual Networks."
+    condition: "The target is continuous depth from a single color image. This is an inherited benchmark decoder. The score compares pretrained systems under that protocol and does not isolate the decoder or the BYOL teacher."
+    evidence: "BYOL §4, Table 4b and Appendix D.6. On the 654-image test subset, root mean squared error was 0.541 for BYOL and 0.573 for supervised pretraining, while relative error was 0.129 and 0.127. The two metrics rank the systems differently."
+    section: evidence-and-possible-causes
+  - id: direct-statistical-predictor
+    origin: other-publication
+    pass: full-report
+    problem: "Can I set a cross-view predictor directly from its input statistics without taking predictor gradient steps?"
+    purpose: "Build a symmetric linear map from second moments of the online features while the encoder continues learning."
+    keywords: ["set predictor from features","no predictor gradients","fit predictor without targets","unlabeled feature statistics","positive pairs","linear predictor"]
+    source_terms: ["DirectPred","feature correlation matrix","Tian, Chen and Ganguli"]
+    operation: "Keep a moving average of minibatch uncentered second moments of the online features entering the predictor. Diagonalize that matrix. Use the same eigenvectors for the predictor and replace each eigenvalue s by √s plus a small coefficient times the largest eigenvalue. Set the resulting linear weights on every minibatch."
+    condition: "The encoder still learns from the opposite-view prediction task. Unlike the per-batch least-squares variant in the BYOL paper, the rule uses no cross-view target matrix to construct the predictor. A separate variant sets the matrix less often and optimizes it by gradient in between."
+    evidence: "Tian, Chen and Ganguli, Understanding Self-Supervised Learning Dynamics without Contrastive Pairs, §4 Eqs. 18–19, Tables 8–9. In 300-epoch ImageNet linear evaluation, DirectPred gives 72.4% top-1, a gradient-trained linear predictor 69.9%, and the two-layer predictor 72.5%. The simplified theory's assumptions do not restrict these measurements."
+    section: construction-and-development
+report_notes:
+  - id: conditional-predictor
+    origin: report-analysis
+    pass: full-report
+    problem: "Does an ideal predictor prove that the trained nonlinear representation will avoid collapse?"
+    purpose: "Limit the variance argument to its actual assumptions and the correct conditioning claim."
+    keywords: ["optimal predictor","collapse","conditional variance","what the theory proves"]
+    source_terms: ["total variance","DirectPred","least squares"]
+    operation: "For a square-integrable target, averaging conditional variances over the conditioning variables can only decrease when more information is available. The published per-batch least-squares predictor is indexed separately on its full-rank domain."
+    condition: "The inequality need not hold pointwise, and the idealized unsymmetrized loss differs from the trained normalized network. DirectPred's simplified dynamics assume proportional targets, isotropy and predictor symmetry. The appendix leaves the singular case and a result placeholder unresolved."
+    evidence: "Report's Evidence and possible causes, BYOL §3.2, Appendices H and I.2, and Tian, Chen and Ganguli §§3–4. No general stability or complete singular-case predictor rule follows."
+    section: evidence-and-possible-causes
+  - id: retention-conversion
+    origin: report-analysis
+    pass: full-report
+    problem: "How can changing batch size keep the teacher's nominal decay per image comparable?"
+    purpose: "Match the coefficient on old parameters across equal image counts."
+    keywords: ["teacher age","batch size change","equal exposures","retention schedule"]
+    source_terms: ["image-clock retention"]
+    operation: "Under constant retention raise the old retention to the ratio of new to old optimizer batch size. Adapt the clock locally for a scheduled teacher as a proposed extension."
+    condition: "This matches an exponential coefficient only. Activations, statistics, rate, and training trajectories can differ. Appendix G changes both rate and retention."
+    evidence: "Report derivation and proposal in Smaller batches. Actual batch-512 results are indexed with gradient accumulation."
+    section: smaller-batches-change-three-clocks-deliberately
+  - id: domain-and-head-conversions
+    origin: report-proposal
+    pass: full-report
+    problem: "How might a grayscale inspection task retain tiny defects in two training views?"
+    purpose: "Adapt transforms and preprocessing to a full canvas that preserves the task-relevant pixels."
+    keywords: ["tiny defect","grayscale","view construction","checkpoint conversion"]
+    source_terms: ["full canvas","calibrated intensity perturbation"]
+    operation: "Use full-canvas geometry and acquisition-calibrated perturbations. For reuse convert to unit-range intensity, repeat channels and apply the original channelwise preprocessing. The report separately proposes staged head replacement and residual insertion."
+    condition: "Requires justified intensity bounds. The comparison against an ImageNet recipe and supervised training is proposed only. A summed single-channel kernel does not preserve unequal RGB normalizations in general."
+    evidence: "Report's grayscale section and Change head dimensions or depth. No accuracy, checkpoint-success or preservation claim beyond the stated input construction."
+    section: transfer-to-grayscale-inspection-images
+  - id: dense-decoders
+    origin: report-proposal
+    pass: full-report
+    problem: "How could a pretrained global representation supply pixel-aligned output?"
+    purpose: "Retain spatial features before pooling and fit a supervised decoder on valid pixels."
+    keywords: ["pixel labels","avoid global pooling","dense prediction","boundary detail"]
+    source_terms: ["minimal spatial decoder","lateral features","valid pixel denominator"]
+    operation: "The report proposes a 1×1 convolution on the last map with resized logits, or fusion with an earlier higher-resolution feature map. Fit on labeled, valid positions and return original-grid predictions."
+    condition: "These are proposed replacements for the global task head. Appendix D.4 evaluated a different FCN-16s system. Its reported score cannot establish the benefit of the proposed decoders."
+    evidence: "Report's Dense prediction section and its scope statement on the original Appendix D.4 protocol."
+    section: dense-prediction-retain-spatial-information-at-the-task-interface
+  - id: normalization-free-limits
+    origin: report-analysis
+    pass: full-report
+    problem: "What evidence is available for removing internal normalization entirely?"
+    purpose: "Identify the additional changes needed before adapting the published normalization-free variant."
+    keywords: ["no normalization","data-dependent initialization","longer warm-up"]
+    source_terms: ["BYOL works even without batch statistics","normalization-free variant"]
+    operation: "Separate the published calibrated affine replacement and longer warm-up from any proposed application to a new training distribution. Its calibration batch supplies initialization statistics, and the post-initialization training graph has no batch-dependent normalization."
+    condition: "Successful training in that altered setup does not establish that deleting normalization alone preserves learning. The independently specified group-normalization and weight-standardization route is indexed separately."
+    evidence: "Richemond et al., BYOL works even without batch statistics, §§3.1–3.3, as summarized in the report's Construction and development."
+    section: construction-and-development

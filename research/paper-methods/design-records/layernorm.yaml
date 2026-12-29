@@ -1,0 +1,454 @@
+report: ../layernorm-2016-layer-normalization.md
+choices:
+  - id: current-example-feature-statistics
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an online model normalize a hidden state without other examples, later tokens or a table of training-time statistics?"
+    purpose: "Use the current example's simultaneous hidden coordinates as the population at each step."
+    keywords: ["online prediction", "one example at a time", "per-token normalization", "variable sequence length", "no future input", "hidden features", "normalize channels at each position"]
+    source_terms: ["Layer Normalization", "LN", "summed inputs"]
+    operation: "For one dense layer or one recurrent example and time, subtract the mean of the hidden coordinates and divide by their population standard deviation. Learn a gain and offset per coordinate, shared across examples and time at the same site. Apply the same rule at prediction."
+    condition: "Choose the axes explicitly. Pooling time as well as features changes earlier values when a sequence grows. The release adds epsilon inside the square root. Width one can convey only its learned offset."
+    evidence: "Ba, Kiros and Hinton Eqs. 2–5 and 15–16 and the authors' ln function. The report distinguishes a full spatial-image group from per-token and per-pixel groups."
+    section: how-the-change-works
+  - id: batch-per-unit-moments
+    origin: other-publication
+    pass: full-report
+    problem: "How can a dense network put each unit on a common scale across training examples?"
+    purpose: "Use co-batched values of the same unit and carry population estimates to prediction."
+    keywords: ["mini-batch normalization", "per-unit statistics", "dense small batch", "population estimates"]
+    source_terms: ["Batch Normalization", "BN", "Algorithms 1–2"]
+    operation: "At training subtract each unit's batch mean, divide by its standard deviation with the selected stabilization, and learn unit-specific gain and offset. At inference use population estimates. Convolutional BN can pool spatial positions too."
+    condition: "A dense batch of one supplies zero within-batch variance. Ba et al.'s digit comparator normalized the output as well as hidden layers and used an unbiased variance estimator at batch four. These differ from the LN arm."
+    evidence: "Ioffe and Szegedy, Algorithms 1–2 and §3.2; Ba et al., Fig. 6. The preliminary convolutional observation favored BN without a quantified explanation."
+    section: how-the-change-works
+  - id: weight-length-direction
+    origin: other-publication
+    pass: full-report
+    problem: "Can I scale each unit without relying on either other examples or the current activation vector?"
+    purpose: "Separate a trainable weight vector's magnitude from its direction."
+    keywords: ["weight-only normalization", "weight length", "unit direction", "no activation moments", "generative model baseline"]
+    source_terms: ["Weight Normalization", "weight vector length and direction", "DRAW"]
+    operation: "Parameterize an incoming weight vector by a direction normalized to unit length and a separately learned scalar length. Use the effective vector in the host's forward pass and train its parameters from the host loss."
+    condition: "The denominator comes from the weights. It cannot remove a sample-specific shift by centering hidden coordinates. Ba et al. also used weight normalization as an independent DRAW comparator."
+    evidence: "Salimans and Kingma, Weight Normalization (NeurIPS 2016), §2, defines the parameterization. Ba et al. §§2–5 and Table 1 contrast it with LN. Fig. 4 compares the ordinary, weight-normalized and cell-readout-normalized DRAW systems on a negative variational bound."
+    section: how-the-change-works
+  - id: plain-dense-layer
+    origin: paper-or-release
+    pass: full-report
+    problem: "What reference preserves the absolute level of a dense projection and adds no normalization?"
+    purpose: "Use an ordinary affine layer with its original nonlinearity."
+    keywords: ["unnormalized baseline", "dense classifier", "preserve preactivation", "absolute level"]
+    source_terms: ["ordinary layer", "f(a+b)", "feed-forward classification"]
+    operation: "Compute one dot product per output unit, add its bias and apply the nonlinearity. Train the host on its own supervision and keep the same unnormalized operation at inference."
+    condition: "No scale or center is estimated. This baseline distinguishes adding normalization from changing statistic families. For the digit control, use a 784–1000–1000–10 classifier with no normalization and compare it at batches 128 and four against hidden-only LN and BN on the hidden and output layers."
+    evidence: "Ba et al. §§2–3, ordinary versus normalized layer, and Fig. 6 dense digit comparison."
+    section: how-the-change-works
+  - id: combined-simple-recurrent-projections
+    origin: paper-or-release
+    pass: full-report
+    problem: "Where should I scale the current input and previous state in a simple recurrent network?"
+    purpose: "Let each step normalize one combined signal before applying its nonlinearity."
+    keywords: ["simple recurrent network", "combined projection", "sum before normalization", "online state update"]
+    source_terms: ["Eq. 4", "layer-normalized RNN", "summed inputs"]
+    operation: "Project the current observation and previous hidden state, add the projections, then normalize the one hidden-width vector with a shared-over-time affine. Apply the nonlinearity and return the new hidden state."
+    condition: "The mean and variance of the sum include cross-branch covariance. Moving normalization to each incoming branch generally changes both forward values and gradients."
+    evidence: "Ba et al. Eq. 4. The Appendix gives a distinct branch-wise construction for gated cells."
+    section: where-each-normalization-belongs-in-a-recurrent-cell
+  - id: full-lstm-projections-and-readout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I normalize a gated memory cell while keeping the additive path that carries memory across time?"
+    purpose: "Regulate the gate inputs and exposed hidden state separately from the stored memory."
+    keywords: ["long short-term memory", "raw memory carry", "packed gates", "input and recurrent branches", "normalized readout"]
+    source_terms: ["LSTM", "reader and handwriting", "Appendix Eqs. 17–22"]
+    operation: "Normalize each input and recurrent projection separately over its entire four-gate vector, add the branches and gate bias, then split forget, input, output and candidate. Accumulate raw memory, normalize a separate view for tanh and the output gate, and pass raw memory to the next step."
+    condition: "Each of the three sites has its own affine shared over time. Normalizing each gate separately changes the statistic. The released LSTM uses a different packing and bias order."
+    evidence: "Ba et al., Appendix Eqs. 17–22; Fig. 2 uses an attentive reader and Fig. 5 handwriting likelihood. The paper reports earlier progress under those recipes."
+    section: where-each-normalization-belongs-in-a-recurrent-cell
+  - id: cell-readout-only
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I normalize only the value read from a recurrent memory and leave the gate computations alone?"
+    purpose: "Reduce the number of normalization sites and keep ordinary input and recurrent gate projections."
+    keywords: ["readout-only normalization", "fewer recurrent parameters", "unchanged gates", "raw memory", "image generation"]
+    source_terms: ["Deep Recurrent Attentive Writer", "DRAW", "cell readout"]
+    operation: "Use the ordinary sum of input and recurrent gate projections and the raw cell update. Normalize only the raw memory view before tanh and the output gate. Keep carrying raw memory."
+    condition: "Ba et al. tested this narrower placement in DRAW with 64 glimpses, 256 units, Adam, fixed binarized digits and batch 128. The full LSTM reader uses additional sites and is a different comparison."
+    evidence: "Ba et al., Appendix DRAW equations and Fig. 4. Negative test variational bound at 200 epochs was 82.09 nats with readout-only LN versus 82.36 for ordinary DRAW."
+    section: where-each-normalization-belongs-in-a-recurrent-cell
+  - id: packed-gru-branch-normalization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a gated recurrent encoder normalize inputs and old state without discarding differences between gate means?"
+    purpose: "Use separate packed groups for gate logits and separate normalized candidate branches."
+    keywords: ["sentence encoder", "gated recurrent unit", "packed gates", "reset location", "previous hidden state"]
+    source_terms: ["GRU", "order embeddings", "skip-thoughts", "Appendix Eqs. 23–28"]
+    operation: "Normalize input and recurrent update/reset projections separately, each over both gates together, then add and split. Normalize the input and recurrent candidate projections separately. Multiply the latter by reset after its normalization. The paper's update gate interpolates toward new content."
+    condition: "Use four distinct affines shared over time. The author implementation packs reset first and its update gate weights old content. Matching widths alone does not identify the correct checkpoint."
+    evidence: "Ba et al., Appendix GRU equations, Fig. 1/Table 2 order embeddings and Fig. 3/Table 3 skip-thoughts. Scores measure the complete encoders in their tasks."
+    section: where-each-normalization-belongs-in-a-recurrent-cell
+  - id: recurrent-batch-statistics
+    origin: other-publication
+    pass: full-report
+    problem: "Can a gated recurrent model use per-time-step training populations and still predict beyond observed training lengths?"
+    purpose: "Normalize the same projections and cell readout with time-specific batch estimates and extend their inference rule."
+    keywords: ["time-specific moments", "longer sequences", "recurrent batch normalization", "raw memory", "population statistics"]
+    source_terms: ["Cooijmans et al.", "recurrent BN", "last population estimate"]
+    operation: "For each time step normalize the input projection, recurrent projection and cell readout per unit using batch statistics. Carry raw memory. Share affine parameters across time, fix both projection offsets at zero and use the gate bias. Reuse the last estimated population moments beyond training lengths."
+    condition: "Requires batch estimates per training time and inference state. Cooijmans et al. favored gain 0.1. Ba et al.'s LN reader favored 1. The reader figure imports the BN curves and does not isolate reduction axes."
+    evidence: "Cooijmans et al., Recurrent Batch Normalization v4 §§3–4; Ba et al. §6.2 and Fig. 2."
+    section: where-each-normalization-belongs-in-a-recurrent-cell
+  - id: gate-affine-initialization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a normalized recurrent branch start with gradients reaching its input?"
+    purpose: "Set the multiplicative gain and additive offset by their mathematical roles."
+    keywords: ["gain initialization", "zero bias", "small versus unit gain", "upstream gradients", "gated reader"]
+    source_terms: ["alpha and beta", "gain 1 versus 0.1", "Eq. 15"]
+    operation: "Initialize multiplicative gain to one and additive offset to zero. Compare smaller initial gain at matched placement if the task calls for it. A zero multiplicative gain initially blocks that path's input gradient."
+    condition: "Use the roles when labels conflict: the text after several Appendix equations reverses names relative to Eq. 15. Gain 1 beat 0.1 in the reader LN setup; recurrent BN's earlier preference was different."
+    evidence: "Ba et al. §§6–6.2, Eq. 15 and text after Eqs. 22, 28 and 31; released additive and multiplicative initializations."
+    section: paper-and-release-choices-that-affect-a-checkpoint
+  - id: release-variance-offset
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which denominator convention should a restored layer use on nearly constant hidden vectors?"
+    purpose: "Match the author's implemented stabilization at training and inference."
+    keywords: ["checkpoint compatibility", "near-zero variance", "epsilon placement", "constant vector"]
+    source_terms: ["ln", "epsilon 1e-5", "population variance"]
+    operation: "Compute the mean squared centered deviation over the group and divide centered activations by sqrt(variance+0.00001) as the pinned Theano ln function does."
+    condition: "The supplied paper prints ideal equations without epsilon. Increasing epsilon changes nearly constant outputs and gradients, so the release value identifies this implementation rather than a universal setting."
+    evidence: "Ba et al. Eqs. 2–7 and the pinned layers.py ln function linked under How the change works."
+    section: how-the-change-works
+  - id: release-lstm-bias-and-order
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which gate and bias conventions let me restore an author's trained memory cell without changing its predictions?"
+    purpose: "Identify the release's actual packed projections and how the learned gate bias enters twice."
+    keywords: ["released LSTM checkpoint", "gate order", "pre-normalization bias", "bias placement", "checkpoint migration"]
+    source_terms: ["lnlstm_layer", "input forget output candidate", "Eq. 20"]
+    operation: "Pack gates in input, forget, output, candidate order. Include the learned gate bias inside the input projection before normalization and add it again after summing the normalized branches. Keep each branch's learned affine and raw-memory carry."
+    condition: "The paper adds gate bias only once after the sum and lists forget first. The two bias placements agree on a zero initial bias contribution but can yield different bias gradients from the first update."
+    evidence: "Pinned author layers.py lnlstm_layer versus Ba et al. Appendix Eq. 20. The report explains why arbitrary learned bias cannot generally be moved across normalization."
+    section: paper-and-release-choices-that-affect-a-checkpoint
+  - id: release-gru-order-and-retention
+    origin: paper-or-release
+    pass: full-report
+    problem: "How do I keep a released recurrent checkpoint's state trajectory when similarly named gates have opposite meanings?"
+    purpose: "Recover the packed gate order, biases and direction of interpolation used in the multi-step implementation."
+    keywords: ["released GRU checkpoint", "gate convention", "old-state retention", "single-step inference", "sequence scan"]
+    source_terms: ["lngru_layer", "reset before update", "_step_slice"]
+    operation: "Apply the release's input biases before normalization, split reset before update, and use sigmoid update to retain the old state. Match all four gains, four offsets, and input versus recurrent branches from the sequence scan."
+    condition: "The paper uses update to admit new content. Negating only some rows before packed normalization also changes shared moments. The release's single-step shortcut omits eight required affine arguments; the listing was inspected without execution."
+    evidence: "Pinned author layers.py lngru_layer and _step_slice versus the paper Appendix. The report specifies the missing four offsets and four gains."
+    section: paper-and-release-choices-that-affect-a-checkpoint
+  - id: release-sequence-initial-state
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I distinguish a fresh recurrent sequence from continuation when restoring a trained model?"
+    purpose: "Preserve the learned initial hidden vector and both components of an ongoing memory state."
+    keywords: ["learned initial state", "fresh sequence", "online continuation", "raw memory", "streaming inference"]
+    source_terms: ["lnlstm_layer", "initial hidden state", "initial memory"]
+    operation: "For a fresh released LSTM, honor explicit initial hidden or memory values. Otherwise use the optional learned hidden vector or zero and default memory to zero. For continuation supply hidden state and raw memory from the previous valid step."
+    condition: "Load the learned initial vector along with the checkpoint. Starting a new sequence or discarding raw memory between chunks generally changes predictions."
+    evidence: "Pinned layers.py initialization and lnlstm_layer; report paragraph on sequence initialization versus continuation."
+    section: paper-and-release-choices-that-affect-a-checkpoint
+  - id: orthogonal-recurrent-block-initialization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I initialize a recurrent network's weight blocks independently of its normalization affine?"
+    purpose: "Reproduce the release's starting projection geometry alongside the chosen gate statistic."
+    keywords: ["recurrent weight initialization", "orthogonal gate blocks", "new recurrent model"]
+    source_terms: ["orthogonal blocks", "input weight routine", "released recurrent initialization"]
+    operation: "Initialize the recurrent projection with separate orthogonal blocks and use the pinned release's input weight routine for the observation projections. Initialize normalization gains and offsets at their own sites."
+    condition: "This is a release choice for starting a new host. It neither supplies pretrained weights nor isolates an optimization gain for orthogonal initialization in the paper's comparisons."
+    evidence: "Report's Train a recurrent host from scratch paragraph attributes these initialization choices to the author release."
+    section: how-to-choose-a-placement-adapt-an-existing-model-or-retain-scale-information
+  - id: ordinary-attentive-reader
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I measure the effect of adding normalization to the gated memory of a reading-comprehension model?"
+    purpose: "Retain the attentive reader's ordinary recurrent state update as its own reference."
+    keywords: ["plain LSTM", "unnormalized recurrent baseline", "attentive reader", "no normalization"]
+    source_terms: ["plain LSTM", "attentive reader", "Fig. 2"]
+    operation: "Use the reader's ordinary long short-term memory cell with unnormalized input and recurrent gate projections, raw memory and unnormalized readout. Fit the same comprehension task and compare validation error against its normalized variants."
+    condition: "Fig. 2 reports validation error versus steps on anonymized news passages limited to four sentences. The batch-normalized curves were supplied by an earlier study. The figure gives no test accuracy or elapsed time."
+    evidence: "Ba et al. Fig. 2, ordinary LSTM reader versus the LSTM-only and broader batch-normalized readers and the layer-normalized reader."
+    section: what-the-original-figures-actually-measure
+  - id: order-embedding-retrieval
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I compare normalized and ordinary sentence encoders for ranking images and captions?"
+    purpose: "Evaluate the recurrent representation on its retrieval target with fixed visual features."
+    keywords: ["caption retrieval", "image ranking", "sentence encoder", "validation recall", "fixed image features"]
+    source_terms: ["order embeddings", "Microsoft COCO", "recall at 1, 5 and 10"]
+    operation: "Train the ordinary or layer-normalized gated recurrent sentence encoder with the same architecture, Adam settings and fixed ten-crop image features. Select on validation retrieval recall and evaluate the checkpoint on five held-out splits of 1,000 images and 5,000 captions."
+    condition: "Rank-1 caption/image retrieval was 46.6/37.8 for the reproduced ordinary model and 48.5/38.9 for LN. The reported 60% of baseline time concerns reaching the best validation model with this selection rule."
+    evidence: "Ba et al. Fig. 1 and Table 2, reproduced order-embedding and LN rows. The report specifies normalized GRU placements in the Appendix discussion."
+    section: what-the-original-figures-actually-measure
+  - id: neighbor-sentence-pretraining
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a recurrent encoder learn transferable sentence features from surrounding text without downstream task labels?"
+    purpose: "Train on adjacent sentences and evaluate frozen features to compare normalized and ordinary encoders."
+    keywords: ["sentence representation", "surrounding sentence prediction", "frozen features", "transfer learning", "unlabeled pretraining"]
+    source_terms: ["skip-thoughts", "BookCorpus", "SICK"]
+    operation: "Train a 2,400-dimensional ordinary or layer-normalized gated recurrent sentence encoder to support prediction of surrounding sentences. Freeze the resulting representation and evaluate downstream tasks, comparing checkpoints at equal pretraining updates."
+    condition: "At one million updates the reproduced ordinary and LN variants obtained SICK correlation 0.842/0.854 and mean squared error 0.298/0.277. The dagger row used about 1.7 million. Historical and public-code decoders were conditioned differently; the report does not specify their complete alternative maps."
+    evidence: "Ba et al. Fig. 3 and Table 3. Tenfold downstream cross-validation bands concern classifier folds rather than variation over pretraining seeds."
+    section: what-the-original-figures-actually-measure
+  - id: plain-handwriting-generator
+    origin: paper-or-release
+    pass: full-report
+    problem: "What baseline shows whether normalizing recurrent states helps a continuous sequence generator learn faster?"
+    purpose: "Compare training with and without hidden-state normalization on character-conditioned pen trajectories."
+    keywords: ["unnormalized recurrent baseline", "pen position prediction", "handwriting generation", "long output sequence"]
+    source_terms: ["ordinary LSTM", "IAM-OnDB", "Graves handwriting synthesis", "Figure 5"]
+    operation: "Condition three 400-cell long short-term memory layers on the character string. Use the raw memory for the hidden readout and predict pen coordinates with a bivariate Gaussian mixture. Compare against adding normalization to both gate projections and the memory readout."
+    condition: "The comparison uses batch eight and training sequences of length 500. It tracks training and test negative log likelihood over updates. Neither arm establishes performance on a new writer population."
+    evidence: "Ba et al. §6.5, Figure 5 and Appendix equations 17–19 describe the baseline and its comparison with normalized recurrence. The generation architecture follows Graves (2013), §5.2."
+    section: what-the-original-figures-actually-measure
+  - id: handwriting-density-readout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should a sequence generator read a normalized memory when the next observation is a continuous pen movement?"
+    purpose: "Predict a distribution over pen coordinates with a mixture-density head and retain a likelihood-based comparison."
+    keywords: ["continuous sequence", "pen coordinates", "mixture density", "handwriting generation", "likelihood"]
+    source_terms: ["three-layer LSTM", "negative log likelihood", "Fig. 5"]
+    operation: "Use three 400-unit long short-term memory layers conditioned on the character string to predict a mixture density for pen movements. In the LN variant normalize both packed gate projections and the memory readout. Train and evaluate using sequence negative log likelihood."
+    condition: "The comparison uses batch eight, sequence length 500 and a log-scale horizontal axis in units of 200 updates. The curves show earlier comparable final likelihood; no novel writer-population or long-horizon accuracy is measured."
+    evidence: "Ba et al. Fig. 5 and the handwriting LSTM Appendix equations."
+    section: what-the-original-figures-actually-measure
+  - id: hidden-only-digit-normalization
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should a classifier normalize hidden features while leaving the final class-score scale available to the task?"
+    purpose: "Normalize hidden units without constraining the last affine classifier to a common mean and variance."
+    keywords: ["hidden layers only", "unnormalized logits", "class confidence", "small-batch classifier", "digit classification"]
+    source_terms: ["784–1000–1000–10", "MNIST", "feed-forward classification"]
+    operation: "In the dense digit network normalize each hidden layer per example, apply the receiving activation and predict from the final unnormalized ten-class layer. Fit classification negative log likelihood. Compare at batch sizes 128 and four."
+    condition: "The batch-normalized comparison also normalizes its output and at batch four uses an unbiased variance estimator. Training curves favor LN for these complete recipes; test error did not improve proportionally."
+    evidence: "Ba et al. Fig. 6 and §§6.6–6.7. The report separates preservation of logit scale as a design consideration from causal interpretation of the curves."
+    section: what-the-original-figures-actually-measure
+  - id: batch-normalized-classifier-output
+    origin: paper-or-release
+    pass: full-report
+    problem: "What comparison uses batch statistics on final class scores as well as the hidden features?"
+    purpose: "Reproduce the output placement and estimator in the small-batch digit control."
+    keywords: ["normalized logits", "output layer normalization", "small-batch classifier", "placement control", "unbiased variance"]
+    source_terms: ["BN includes output layer", "batch four", "Fig. 6"]
+    operation: "Apply per-unit batch normalization through the hidden layers and the output layer of the dense 784–1,000–1,000–10 digit model. Use the reported unbiased variance estimator at batch four and the batch-normalization inference rule."
+    condition: "Ba et al.'s layer-normalized network normalizes only hidden layers. The figure cannot isolate the reduction axis from this placement and variance difference."
+    evidence: "Ba et al. Fig. 6 and §§6.6–6.7, left and right panels for batch 128 and four."
+    section: what-the-original-figures-actually-measure
+  - id: root-mean-square-scaling
+    origin: other-publication
+    pass: full-report
+    problem: "Can I normalize a hidden vector's size without subtracting its common level?"
+    purpose: "Use a per-example scale without the centering reduction."
+    keywords: ["remove centering", "retain common offset", "hidden vector magnitude", "normalization latency", "rescaling", "normalize channels at each position"]
+    source_terms: ["root mean square normalization", "RMSNorm", "Zhang and Sennrich"]
+    operation: "Divide every feature by the root mean square over all coordinates of the current vector; multiply by a learned feature gain. Use the same transformation in training and prediction. The original ideal derivation has no epsilon."
+    condition: "Different nonzero means can change the normalized pattern. Absolute amplitude need not survive: all strictly positive constant vectors map to ones before gain in the ideal form. Kernel and network determine any latency gain."
+    evidence: "Zhang and Sennrich §§3–5. The report labels its inside-root epsilon and optional bias as a stabilized teaching variant rather than the original ideal derivation."
+    section: how-to-choose-a-placement-adapt-an-existing-model-or-retain-scale-information
+  - id: partial-root-mean-square
+    origin: other-publication
+    pass: full-report
+    problem: "How can I reduce the cost of estimating a vector's scale when a subset represents the rest?"
+    purpose: "Use a sample of coordinates to scale the whole vector."
+    keywords: ["subset of features", "partial reduction", "lower normalization cost", "representative prefix", "packed gates", "normalize channels at each position"]
+    source_terms: ["partial RMSNorm", "pRMSNorm", "first fraction of coordinates"]
+    operation: "Estimate the root mean square from the first chosen fraction of the coordinates, then use this denominator for every coordinate and apply learned gains."
+    condition: "The subset must represent the full vector's squared magnitude. A prefix of a packed gate projection may contain only one gate. The report has no matched test on such packed gates."
+    evidence: "Zhang and Sennrich §§3–5, partial RMSNorm; the report explains the packed-gate transfer risk."
+    section: how-to-choose-a-placement-adapt-an-existing-model-or-retain-scale-information
+  - id: pre-normalized-residual-block
+    origin: other-publication
+    pass: full-report
+    problem: "How can a deep attention stack keep a direct gradient path through its residual additions?"
+    purpose: "Place normalization on the input to the learned branch and normalize the final stack output for the head."
+    keywords: ["pre-normalization", "residual gradient flow", "deep stack", "warmup sensitivity", "identity skip"]
+    source_terms: ["Pre-LN Transformer", "Xiong et al.", "final layer normalization"]
+    operation: "For each masked attention or feed-forward sublayer compute x plus F(N(x)), with distinct normalization parameters at each site. Apply another normalization after the last block before the prediction head."
+    condition: "The attention mask has a separate role. The final normalization still changes head gradients. Xiong et al. analyze initialization under specific assumptions and test reduced warmup; their results do not set a general peak rate or establish checkpoint equivalence."
+    evidence: "Xiong et al. Fig. 1, Table 1 and §§3–4. This is a later Transformer placement rather than a result of the 2016 recurrent experiments."
+    section: how-to-choose-a-placement-adapt-an-existing-model-or-retain-scale-information
+  - id: post-normalized-residual-block
+    origin: other-publication
+    pass: full-report
+    problem: "How can I constrain the combined output of an attention branch and its skip connection?"
+    purpose: "Normalize after each residual sum and retain that placement as a control for optimization comparisons."
+    keywords: ["post-normalization", "normalize residual sum", "skip path derivative", "attention stack", "warmup control", "normalize after the attention residual addition"]
+    source_terms: ["Post-LN Transformer", "Xiong et al.", "residual addition"]
+    operation: "For each masked attention or feed-forward sublayer apply its branch to x, add the residual input and normalize the combined result, N(x+F(x)). Learn separate normalization affines for each site."
+    condition: "The skip derivative now passes through normalization. Moving it before the branch changes activations and optimizer behavior. Xiong et al.'s pre-normalized comparison also places a final norm before the head."
+    evidence: "Xiong et al. Fig. 1, Table 1 and §§3–4, post-normalized baseline and pre-normalized alternative."
+    section: how-to-choose-a-placement-adapt-an-existing-model-or-retain-scale-information
+  - id: restore-forecast-scale-and-shift
+    origin: other-publication
+    pass: full-report
+    problem: "How can a forecaster recover useful changes in level that normalization of the observed history might hide?"
+    purpose: "Condition attention on the original series and its measured statistics, and return forecasts in physical units."
+    keywords: ["time-series forecasting", "nonstationary signals", "restore original units", "absolute level", "scale and shift in attention"]
+    source_terms: ["Liu et al.", "de-stationary attention", "per-variable history statistics"]
+    operation: "Compute statistics for each variable over observed history. Use the raw history and its statistics to estimate scale and shift terms inside attention, and restore the real-valued forecast to its original units."
+    condition: "Requires observed histories with the appropriate per-variable axis and an output carrying real-valued scale. Simultaneous sensor channels for a categorical alert have different axes and no output amplitude to restore."
+    evidence: "Liu et al., Non-stationary Transformers, Fig. 2 and Eq. 6. The report distinguishes this published operation from its untested auxiliary-feature alert head."
+    section: how-to-choose-a-placement-adapt-an-existing-model-or-retain-scale-information
+  - id: ordinary-order-embedding-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "What ordinary recurrent encoder can I compare with a normalized sentence encoder on image–caption retrieval?"
+    purpose: "Measure retrieval quality and convergence while keeping the original sentence encoder free of normalization."
+    keywords: ["plain GRU retrieval", "unnormalized sentence encoder", "image ranking baseline", "validation recall"]
+    source_terms: ["reproduced order embedding", "GRU sentence encoder", "Table 2"]
+    operation: "Use the reproduced order-embedding architecture with its ordinary gated recurrent sentence encoder and fixed ten-crop image features. Use the same Adam hyperparameters as the LN model and select the checkpoint using validation recall."
+    condition: "The rank-1 result 46.6/37.8 for caption/image retrieval is from five splits of the study's evaluation set. The comparison is against the otherwise matched normalized model."
+    evidence: "Ba et al. Fig. 1 and Table 2, reproduced ordinary order-embedding row."
+    section: what-the-original-figures-actually-measure
+  - id: ordinary-skip-thought-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I obtain a matched unnormalized baseline for frozen sentence features?"
+    purpose: "Train the public-code ordinary encoder for the same number of neighboring-sentence prediction updates."
+    keywords: ["plain GRU pretraining", "unnormalized representation", "surrounding sentences", "matched updates", "frozen encoder baseline"]
+    source_terms: ["reproduced skip-thoughts", "BookCorpus", "Table 3"]
+    operation: "Use the reproduced 2,400-coordinate ordinary recurrent encoder to predict surrounding BookCorpus sentences. Freeze its features for downstream evaluation and use the one-million-update row for comparison to the normalized version."
+    condition: "The previously published implementation conditions its decoder differently and the dagger row has more updates. The downstream tenfold bands do not quantify variation in learning the encoder."
+    evidence: "Ba et al. Fig. 3 and Table 3, matched reproduced baseline, SICK correlation 0.842 and mean squared error 0.298."
+    section: what-the-original-figures-actually-measure
+  - id: plain-draw-generative-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I measure the benefit of changing just the exposed memory of a recurrent image generator?"
+    purpose: "Keep the ordinary recurrent generation procedure as an unnormalized reference."
+    keywords: ["baseline generative model", "no normalization", "drawing glimpses", "binarized image", "variational bound"]
+    source_terms: ["DRAW baseline", "64 glimpses", "Fig. 4"]
+    operation: "Use the ordinary 256-unit DRAW memory cell with unnormalized gate computations, raw memory and unnormalized readout. Train with the same 64 glimpses, Adam, batch 128 and fixed binarization as the normalized comparison."
+    condition: "The reported negative test variational bound was 82.36 nats at epoch 200. Weight normalization is another measured comparator. The report does not give its endpoint value."
+    evidence: "Ba et al. Fig. 4 and DRAW appendix, ordinary baseline and readout-only LN comparison."
+    section: what-the-original-figures-actually-measure
+  - id: reader-wider-batch-normalization
+    origin: other-publication
+    pass: full-report
+    problem: "Can the normalization used for an attentive reader extend beyond the recurrent cell itself?"
+    purpose: "Retain the broader batch-normalized reader as a distinct placement comparison."
+    keywords: ["attentive reader", "normalization beyond memory cell", "broader placement", "batch-normalized reader", "reading comprehension"]
+    source_terms: ["batch normalization in more of the model", "Cooijmans et al.", "Fig. 2"]
+    operation: "Use the published recurrent batch-normalized LSTM reader as the starting point and extend batch normalization to additional parts of the reader, as in the broader-placement comparison. The narrower arm normalizes only the LSTM."
+    condition: "The report identifies the changed scope but does not enumerate every extra site. Fig. 2 imports the batch-normalized curves and plots validation error versus steps on anonymized news passages limited to four sentences. It does not give timing or test accuracy."
+    evidence: "Ba et al. Fig. 2, comparison curves from Cooijmans et al.; broader versus LSTM-only batch normalization."
+    section: what-the-original-figures-actually-measure
+report_notes:
+  - id: axes-affine-and-shape
+    origin: report-analysis
+    pass: full-report
+    problem: "Could a nominally matching normalization silently mix future tokens or normalize image width rather than channels?"
+    purpose: "Match actual participating features and affine sharing, as well as output shape."
+    keywords: ["trailing normalized shape", "same shape wrong axes", "causal token", "padding", "channels first"]
+    source_terms: ["normalized_shape", "elementwise affine", "per-token groups"]
+    operation: "For batch by time by hidden tensors, keep a separate hidden-vector group for every example and time. In a channel-first image inspect the actual trailing axes of the receiving layer and its affine shape. Verify the perturbation stays inside the intended group."
+    condition: "Pooling over time introduces future and padding dependence. Normalizing image width because it happens to equal channel count changes the operation. Different spatial affine sharing can also change outputs."
+    evidence: "Report analysis under How the change works, drawing on Ba et al. Eqs. 2–5, 15–16 and the cited PyTorch 2.15 LayerNorm contract."
+    section: how-the-change-works
+  - id: gradient-and-small-variance
+    origin: report-analysis
+    pass: full-report
+    problem: "Why can a constant hidden state still send gradients upstream, and when does a scalar normalized state lose all input dependence?"
+    purpose: "Diagnose silent branches and large gradients from small feature groups."
+    keywords: ["constant state", "width one", "small variance", "epsilon amplification", "frozen gain", "detached moments"]
+    source_terms: ["population variance", "input adjoint", "centered upstream differences"]
+    operation: "For gain-weighted incoming gradient u and normalized vector z, subtract mean(u) and z times mean(u*z) before multiplying by inverse standard deviation. Sum affine gradients over shared uses. A wider constant vector passes centered upstream differences scaled by 1/sqrt(epsilon); width one yields zero input gradient."
+    condition: "Assumes differentiable moments from the actual forward group even when affine parameters are frozen. A constant output alone does not diagnose gradient flow."
+    evidence: "Report derivative, two-feature worked row and backward pseudocode in Build the operation and a complete learning path."
+    section: build-the-operation-and-a-complete-learning-path
+  - id: scope-of-shift-and-scale
+    origin: report-analysis
+    pass: full-report
+    problem: "Which transformations leave a normalized example unchanged and which still carry useful signal?"
+    purpose: "Distinguish a common additive level from relative coordinate changes and from finite-epsilon rescaling."
+    keywords: ["shift invariance", "scale invariance", "absolute level", "relative signal", "common weight-row shift"]
+    source_terms: ["invariance properties", "Table 1", "epsilon"]
+    operation: "A common offset of the preactivation cancels. Positive rescaling cancels in the ideal nonconstant zero-epsilon case, and only approximately for finite epsilon. Changing individual features, one weight row, or one summed branch generally changes the output."
+    condition: "Adding the same row vector to every row of a projection produces an example-specific common shift. Adding a constant to every input feature generally yields different output shifts."
+    evidence: "Report algebra under How the change works, with Ba et al. Eqs. 6–7 and Table 1."
+    section: how-the-change-works
+  - id: causal-training-with-valid-targets
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a recurrent predictor handle padding, missing labels and state across chunks without leaking or reweighting targets?"
+    purpose: "Define the host's chronological training and prediction contract around normalization."
+    keywords: ["variable-length training", "padding mask", "label-free chunk", "truncated backpropagation", "next-token prediction", "stream continuation"]
+    source_terms: ["valid target count", "next symbol", "raw LSTM memory"]
+    operation: "Advance hidden state and raw memory only on valid inputs. Predict the next symbol, sum its log loss and divide once by total valid targets across the update. Carry detached state across designated boundaries. If gradients from a later label must cross an unlabeled chunk, retain or replay its graph."
+    condition: "A label-free valid chunk can advance numerical state without an optimizer step at a deliberate detachment boundary. Keep stream identities, chronology, vocabulary and input/target alignment fixed. This task head was added for teaching."
+    evidence: "Report next-symbol learning path and pseudocode, separate from the six original tasks."
+    section: build-the-operation-and-a-complete-learning-path
+  - id: resume-stream-at-update-boundary
+    origin: report-proposal
+    pass: full-report
+    problem: "How can interrupted training or streaming resume without silently changing recurrent state or applying a partial update?"
+    purpose: "Replay from a consistent, finite boundary with the required stream identity and update state."
+    keywords: ["restart training", "checkpoint continuation", "truncated backpropagation", "rollback invalid step", "stream identity"]
+    source_terms: ["detachment boundary", "empty accumulation window", "raw memory"]
+    operation: "Save model, optimizer, schedule, step, random/sampler state, precision scaling, input contract, next position and detached hidden state and raw memory per stream after a completed update. On a failed numerical update discard transient states and partial gradients and replay from the prior boundary."
+    condition: "Deterministic execution and closed loss/gradient windows are required for exact resumption. A numeric state mid-unroll does not contain its differentiation graph. Failed inference retains the previous valid stream state."
+    evidence: "Report recovery and checkpoint discussion following the worked derivative."
+    section: build-the-operation-and-a-complete-learning-path
+  - id: absolute-level-side-head
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a sensor alert retain absolute level and spread without changing a trained predictor's initial output?"
+    purpose: "Add the statistics lost by centering as independently available inputs to the task head."
+    keywords: ["absolute magnitude", "calibrated sensor", "preserve baseline logits", "side feature", "common offset", "zero initialized head"]
+    source_terms: ["mean and log standard deviation", "two-column projection", "raw-feature head"]
+    operation: "Compute mean and log sqrt(variance+epsilon) on each unnormalized current vector. Calibrate from training data if needed. Add a two-column linear projection of these values to the existing logits and initialize it to zero. Compare fitting the new columns alone, joint tuning and a raw-measurement-only head."
+    condition: "The statistics must be causal, finite, in stable units, and available at prediction. New columns can learn immediately; they do not pass extra input gradients until they change. Test held-out devices or shifted periods."
+    evidence: "Report's sensor alert proposal and pseudocode, motivated by Ba et al. §6.6 and distinguished from Liu et al.'s real-valued forecast."
+    section: how-to-choose-a-placement-adapt-an-existing-model-or-retain-scale-information
+  - id: stabilized-rms-migration
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I isolate the effect of removing mean subtraction without silently dropping a checkpoint's offsets?"
+    purpose: "Match the old affine where possible and compare centering versus scaling on the same host."
+    keywords: ["RMS conversion", "learned bias", "nonzero row mean", "match checkpoint affine", "stabilized scaling"]
+    source_terms: ["inside-root epsilon", "optional offset", "RMSNorm"]
+    operation: "Use sqrt(mean(a²)+epsilon) as an explicitly stabilized denominator, preserve the learned gain and optional offset and compare against LN with matched training. Test a shared-offset perturbation, wall time at deployed batch size, and equal-budget retuning."
+    condition: "A bias-free target cannot express every previous offset. Keeping both affine tensors does not preserve results on nonzero-mean rows. Ideal root-mean-square normalization is a published alternative; this conversion is a report design."
+    evidence: "Report paragraph Change the statistic to root mean square normalization, including the analytic constant-row boundary."
+    section: how-to-choose-a-placement-adapt-an-existing-model-or-retain-scale-information
+  - id: residual-placement-conversion
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I compare moving normalization across a skip connection without confounding a changed optimizer history?"
+    purpose: "Control the restart and inspect intermediate and final tensors after changing stack placement."
+    keywords: ["move normalization", "pre-norm conversion", "restart optimizer", "matched warmup", "checkpoint drift"]
+    source_terms: ["pre-normalized fine-tuning", "new final normalization", "post-normalized control"]
+    operation: "Copy the branch and task-head weights and ordinary biases. Initialize moved norms and the new final norm with unit gains and zero offsets. Discard old affine states and reset optimizer moments for both this fine-tune and the post-normalized control. Compare warmup and peak rate separately first."
+    condition: "Intermediate activations can differ even if zeroed branches and a matching final norm happen to give identical predictions. No general functional preservation or optimization advantage follows from copying weights."
+    evidence: "Report proposal and zero-branch deductions in Move normalization across a residual addition. Xiong et al. supply the published placements."
+    section: how-to-choose-a-placement-adapt-an-existing-model-or-retain-scale-information
+  - id: diagnose-effective-update
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I distinguish rescaling from other reasons a normalized recurrent model may converge faster?"
+    purpose: "Measure the effect of centering, gate saturation and effective update size at matched placement."
+    keywords: ["convergence diagnosis", "gate saturation", "gradient norms", "update-to-weight ratio", "matched warmup"]
+    source_terms: ["Fisher information", "effective updates", "centering versus scale alone"]
+    operation: "Measure gate saturation, per-layer input gradients and update size relative to weights alongside validation curves versus steps and wall time. Compare centering and scale-only rules with the same starting parameters and sites, and vary output-layer placement separately."
+    condition: "The paper's Fisher analysis is local to normalized generalized linear models. The proposed joint experiment was not run and cannot establish a universal learning rate."
+    evidence: "Report interpretation following Fig. 6 and table of original figures; Ba et al. §5."
+    section: what-the-original-figures-actually-measure
+  - id: state-sharding-and-cost
+    origin: report-analysis
+    pass: full-report
+    problem: "What resources change when adding several independent normalization sites to a recurrent network?"
+    purpose: "Budget affine parameters, per-row work and communication for the chosen placement."
+    keywords: ["recurrent parameter count", "per-row memory", "feature sharding", "recompute moments", "normalization bandwidth"]
+    source_terms: ["18H full LSTM", "2H DRAW", "12H GRU"]
+    operation: "Count two affine parameters per normalized coordinate per site. Full LSTM adds 18H, readout-only DRAW 2H and GRU 12H. Save normalized values and inverse scales for backward or recompute from retained input. Exchange statistics if a single group spans devices."
+    condition: "Stage-specific counts exclude ordinary gate biases and optimizer state. Splitting independent examples requires no exchange of forward moments. The report contains no measured timings for a target host."
+    evidence: "Report's Costs, transfer and evidence boundaries, derived from the Appendix group widths."
+    section: costs-transfer-and-evidence-boundaries

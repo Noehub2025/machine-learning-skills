@@ -1,0 +1,272 @@
+report: ../early-convolutions-2021-vision-transformer-stems.md
+choices:
+  - id: stem
+    origin: paper-or-release
+    problem: If a single projection of disjoint groups makes training sensitive to the optimizer, could several local encoding steps provide a better starting point?
+    purpose: Reach the same output size through successive learned transformations of overlapping groups.
+    keywords: [optimizer sensitivity, disjoint groups, gradual reduction, overlapping neighborhoods, replace the input layer]
+    case_problem: A single image patch projection was sensitive to the optimizer and training settings in the vision models studied.
+    case_purpose: Form the input features through several local transformations while reaching the same output grid.
+    case_keywords: [training sensitivity, gradual resolution reduction, overlapping neighborhoods, input features]
+    transfer_condition: The input needs a meaningful neighborhood and comparable output geometry. A training benefit on a sequence would need its own comparison.
+    transfer_after_review: [learning local detail during downsampling, supplying local context across a patch boundary]
+    source_terms: [convolutional stem, overlapping convolutions, patchify stem]
+    operation: Several three-by-three convolutions with stride two combine nearby pixels before the sequence enters the main network.
+    condition: Adjacent input features can draw on common pixels. Using this property to address lost local detail or a cut between patches is a transfer inference. Isolated crops still require a source of neighboring pixels.
+    evidence: The paper tests the full stem under several training settings. It does not isolate overlap or measure how many fine details survive.
+    section: construction-and-development
+    comparison: evidence-and-possible-causes
+  - id: allocate-depth
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the cost of a richer input encoder fit within an existing network budget?"
+    purpose: "Move some computation from later layers into early local encoding."
+    keywords: ["same compute budget","stronger input encoder","allocate depth"]
+    source_terms: ["one fewer Transformer block","stem replacement"]
+    operation: "Replace the patch projection with the stem and remove one encoder block in the main cost-matched comparison."
+    condition: "An equal-depth comparison answers a different question about the stem alone. Similar arithmetic does not establish similar latency."
+    evidence: "Authors' budget-matching choice. The report identifies the removed block as an attribution constraint."
+    section: construction-and-development
+  - id: reduction-schedule
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should early reduction happen all at once or in several smaller learned steps?"
+    purpose: "Choose how rapidly observations are combined before the global encoder."
+    keywords: ["single large stride","gradual subsampling","patch size tradeoff"]
+    source_terms: ["patchifying stage","alternative stems"]
+    operation: "Compare a single coarse projection with configurations that put more local transformations before the final grid."
+    condition: "Widths, receptive fields and nonlinear processing change together. Overlap alone has no isolated effect estimate."
+    evidence: "Paper Table 3 compares approximately matched-cost stems."
+    section: evidence-and-possible-causes
+  - id: normalization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How sensitive is a local input encoder to the normalization used in its spatial layers?"
+    purpose: "Check whether a stem's observed advantage persists when its normalization changes."
+    keywords: ["input normalization","training sensitivity","normalization choice"]
+    source_terms: ["batch normalization","layer normalization"]
+    operation: "Replace batch normalization with layer normalization in the convolutional stem and compare the training results."
+    condition: "Figure 7 gives the tested configurations and budgets. The exact normalization axes and outcomes on small or heterogeneous batches are unspecified."
+    evidence: "Paper Figure 7 includes the comparison under the tested training recipe."
+    section: evidence-and-possible-causes
+  - id: optimizer-sensitivity
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which architecture trains reliably across plausible learning rates, decay values and optimizers?"
+    purpose: "Measure the chance of an acceptable result under a stated tuning budget."
+    keywords: ["sensitive to tuning","failed training runs","optimizer robustness"]
+    source_terms: ["empirical error distribution","error gap","learning rate and weight decay"]
+    operation: "Train sampled rate/decay pairs for each architecture and optimizer, and compare their error distributions and failures."
+    condition: "Record the sampling range, run budget and treatment of divergence. Best-of-search or a substituted short run answers another question."
+    evidence: "Paper Figures 2–5 and Table 4. The report's explicit sampling density and failure handling are reconstruction choices."
+    section: 5-measure-optimizability-without-changing-the-question
+  - id: training-horizon
+    origin: paper-or-release
+    pass: full-report
+    problem: "Does an architecture reach useful quality sooner under a short training budget?"
+    purpose: "Distinguish progress toward a model's own long-run result from absolute task quality."
+    keywords: ["limited training time","fast convergence","short schedule"]
+    source_terms: ["400-epoch reference","schedule length"]
+    operation: "Compare shorter runs with each model's long-run reference and also compare absolute errors under corresponding budgets."
+    condition: "A smaller gap to a weaker endpoint can mislead. A failed long run cannot be credited with a shorter run's result."
+    evidence: "Paper Figure 2 and report interpretation; schedules and tuned parameters influence the comparison."
+    section: evidence-and-possible-causes
+  - id: transfer-supervision
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should an encoder trained with one label vocabulary be adapted to another?"
+    purpose: "Reuse learned features while giving the new task its own classifier and fitting stage."
+    keywords: ["new label set","reuse pretrained features","pretrain then fine tune","new label vocabulary"]
+    source_terms: ["ImageNet-21k pretraining","ImageNet-1k fine-tuning"]
+    operation: "Pretrain on the larger labeled dataset, then fine-tune on the target classes with a corresponding head."
+    condition: "Compare the extra data and training budget. Results differ by scale; more pretraining did not improve every reported row."
+    evidence: "Published Appendix E and Table 2. Optimizer and shadow-state reset in the worked example are tutorial choices."
+    section: 4-couple-training-settings-to-successful-updates
+  - id: freeze-projection
+    origin: other-publication
+    pass: full-report
+    problem: "Could a model keep its existing input projection and still reduce training instability?"
+    purpose: "Test whether fixing the first projection is enough before replacing the encoder."
+    keywords: ["unstable first layer","freeze input projection","simpler alternative"]
+    source_terms: ["frozen random patch projection","self-supervised ViT"]
+    operation: "Hold a randomly initialized patch projection fixed during training and train the rest of the network."
+    condition: "The cited result concerns self-supervised training. Instability remained at larger rates; supervised transfer requires its own comparison."
+    evidence: "Published comparison by Chen et al. cited as an alternative, not a result of the supervised stem paper."
+    section: construction-and-development
+  - id: train-with-patch-input
+    origin: other-publication
+    pass: full-report
+    problem: "Can I improve a supervised classifier while keeping its patch input layer?"
+    purpose: "Provide a stronger baseline for deciding whether to replace the input layer."
+    keywords: ["keep the input layer","improve the training recipe","stronger patch baseline","short training budget"]
+    source_terms: ["DeiT III","data augmentation","LayerScale","stochastic depth"]
+    operation: "Keep the patch projection and train the classifier with the DeiT III recipe, which combines augmentation, learned scaling of residual branches (LayerScale) and stochastic depth."
+    condition: "This preserves the patch input. LayerScale also changes the residual blocks. A short training budget requires a comparison at that budget."
+    evidence: "DeiT III, sections 3–4, reports results for its patch-based models. The Early Convolutions report identifies the recipe as an alternative. The papers do not compare this recipe head to head with the convolutional stem under the same short schedule."
+    section: construction-and-development
+  - id: shadow-weights
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which weights should I use for prediction if I want an average across training updates?"
+    purpose: "Evaluate the classifier with an exponential moving average of its weights."
+    keywords: ["averaged weights","which checkpoint to evaluate","average weights for prediction"]
+    source_terms: ["exponential moving average","EMA"]
+    operation: "Evaluate an exponential moving average of the training weights."
+    condition: "The published account does not establish the averaging coefficient or the treatment of normalization buffers."
+    evidence: "Paper used weight averaging. Its presence supports adoption; comparison with online weights here does not establish a gain."
+    section: 4-couple-training-settings-to-successful-updates
+  - id: width-adapter
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the input encoder use its own internal widths when the next network requires a fixed feature width?"
+    purpose: "Decouple local computation from the output interface."
+    keywords: ["fixed interface width","narrower input layers","match encoder width"]
+    source_terms: ["pointwise projection","convolutional stem width"]
+    operation: "Choose intermediate widths and project the last spatial layer to the receiving width with a linear pointwise map."
+    condition: "Changing an internal width changes both neighboring weight shapes and normalization. The last projection has no following activation in this stem."
+    evidence: "Published Table 1 configurations and report adaptation for changing width. No single width is established as optimal."
+    section: 2-build-the-stems-including-the-final-projection
+  - id: mixed-targets
+    origin: paper-or-release
+    pass: full-report
+    problem: "If I blend two examples or replace a region of one with part of the other, how should their labels contribute to a single training target?"
+    purpose: "Keep each source example's contribution to the target consistent with the data shown."
+    keywords: ["mixed examples","replaced area","soft training target","blend labeled examples","interpolate training examples","labels for mixed inputs","mix labels by region size"]
+    source_terms: ["Mixup","CutMix","label smoothing"]
+    operation: "Blend target distributions using the input mixture weight or the realized clipped area of a pasted region."
+    condition: "Requires a meaningful mixed class target. If labels are smoothed, apply smoothing once. Not a dense-annotation rule."
+    evidence: "The authors used both methods with AutoAugment in their simplified classification recipe, which omitted random erasing and stochastic depth. Appendix F changes multiple ingredients together."
+    section: 1-fix-the-data-and-geometry-contract
+  - id: joint-warmup
+    origin: other-publication
+    pass: full-report
+    problem: "Could an input-layer change alter how much training warmup is needed?"
+    purpose: "Compare nonlinear activation and normalization jointly with the initial rate schedule."
+    keywords: ["stem stabilization","warmup sensitivity","interacting training choices"]
+    source_terms: ["Scaled ReLU","normalization and warmup"]
+    operation: "The follow-up examines how the activation and normalization in its own stem interact with learning-rate warmup."
+    condition: "The cited study used a different stem and retained encoder depth. Its attribution cannot settle the original stem comparison."
+    evidence: "Follow-up ablations summarized in the report; the same-stem test is a proposed control."
+    section: evidence-and-possible-causes
+  - id: class-readout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can many feature positions produce one prediction for the whole sample?"
+    purpose: "Let a dedicated token learn how to gather evidence for classification."
+    keywords: ["whole sample prediction","one label per input","pooling alternative"]
+    source_terms: ["class token","ViT readout"]
+    operation: "Prepend a learned token to the image tokens. After attention across the sequence, normalize the final class token and apply the linear classifier."
+    condition: "The class token participates throughout the encoder. Both the patch and convolutional stems feed this inherited classifier."
+    evidence: "The stem study kept the ViT readout. The stem comparison gives no independent estimate of the token's benefit."
+    section: 3-complete-the-inherited-encoder-and-prediction
+  - id: filter-before-sampling
+    origin: other-publication
+    pass: full-report
+    problem: "How can a feature change less under a small shift when a layer samples fewer positions?"
+    purpose: "Attenuate high frequencies before taking a more widely spaced set of samples."
+    keywords: ["small input shifts","shift sensitivity","aliasing","downsampling"]
+    source_terms: ["Zhang","low-pass filter","anti-aliased downsampling"]
+    operation: "Apply a low-pass filter on the dense grid, then subsample the filtered features."
+    condition: "The operation needs an ordered sampling grid. Filtering can attenuate fine detail and does not guarantee shift invariance of the whole model."
+    evidence: "Zhang studied filtering before subsampling. The report proposes how to apply it to this stem. The stem paper did not test that variant."
+    section: specific-limits-and-candidate-improvements
+  - id: post-patch-normalization
+    origin: paper-or-release
+    pass: full-report
+    problem: "Could normalization and activation after a single patch projection account for a deeper input encoder's advantage?"
+    purpose: "Test a simpler change while keeping the single patch projection."
+    keywords: ["normalize patch features","single projection","input stem ablation"]
+    source_terms: ["patchify stem","batch normalization","rectified linear unit"]
+    operation: "Add batch normalization and a rectified linear unit after patch projection and compare with the original patch stem."
+    condition: "This compares the treatment of patch outputs. Replacing normalization inside the convolutional stem is a separate comparison."
+    evidence: "Figure 7 reports 23.2% and 23.3% errors for the two patch variants at 100 epochs. This intervention alone did not close the gap in that setting."
+    section: evidence-and-possible-causes
+report_notes:
+  - id: recipe-control
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I tell whether a model revision helped or simply received a better training recipe?"
+    purpose: "Separate the benefit of the change from the benefit of additional tuning."
+    keywords: ["fair ablation","retuning budget","architecture versus recipe"]
+    source_terms: ["stem ablation","matched controls"]
+    operation: "Compare both architectures under the old recipe and with the same opportunity for targeted retuning. Add an equal-depth arm when attribution to the stem matters."
+    condition: "Fix splits, evaluation and selection budgets; changing augmentation, normalization and warmup together leaves attribution open."
+    evidence: "Report comparison design motivated by the paper's ablations and the later Scaled ReLU study."
+    section: evidence-and-possible-causes
+  - id: grid-transfer
+    origin: report-proposal
+    pass: full-report
+    problem: "How can an existing encoder keep finer spatial or temporal detail at its input?"
+    purpose: "Reduce a late stem stride while maintaining a compatible feature interface."
+    keywords: ["finer grid","input positions mismatch","higher resolution tokens"]
+    source_terms: ["last stride","positional interpolation"]
+    operation: "Retain the last local kernel with a smaller stride and resize or relearn the spatial position table separately from the class position."
+    condition: "The sequence grows and downstream attention becomes more expensive. Equal numbers of positions do not establish equal center coordinates across stems."
+    evidence: "Report adaptation and explicit grid calculations; dense-task gains were not measured."
+    section: change-stride-width-or-depth-deliberately
+  - id: dense-readout
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a classifier supply a prediction at each location while reusing its trained encoder?"
+    purpose: "Use spatial states that retain a known correspondence to the label grid."
+    keywords: ["per location prediction","reuse classifier","dense outputs"]
+    source_terms: ["spatial tokens","dense head"]
+    operation: "Keep the class token in the encoder, read the normalized spatial tokens into a new head and align its logits to the label grid."
+    condition: "A global label alone cannot train this supervised pixel objective. Use the same geometry for data and labels and count valid sites."
+    evidence: "Report transfer construction, distinct from the authors' classification evaluation."
+    section: choose-the-mapping-before-copying-weights
+  - id: gated-conversion
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a nonlinear input encoder replace a fitted projection gradually while preserving the initial prediction?"
+    purpose: "Train the replacement on the old output grid and retire the old branch after transition."
+    keywords: ["swap input encoder","preserve initial outputs","gradual replacement"]
+    source_terms: ["stem interpolation","transition gate"]
+    operation: "Mix outputs of the old and new stem with a gate starting at zero and ending at one, while initially retaining the full downstream encoder."
+    condition: "Both branches must agree on tensor layout. Only the new-only endpoint can be exported as a single-stem model."
+    evidence: "Report proposal with initial equivalence. No task benefit demonstrated."
+    section: convert-an-existing-patch-model-without-pretending-the-stems-are-equivalent
+  - id: token-fitting
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a replacement input encoder be trained to match an existing one before downstream fine-tuning?"
+    purpose: "Use the old feature vectors as intermediate training targets."
+    keywords: ["replace front end","match pretrained features","teacher tokens"]
+    source_terms: ["token fitting","frozen old-token targets"]
+    operation: "Train only the replacement stem to match the frozen original outputs on corresponding inputs, then evaluate task-level recovery."
+    condition: "Position correspondence matters. Feature matching costs a training stage and does not establish equal task performance."
+    evidence: "Report's alternative if direct gated transition degrades performance."
+    section: convert-an-existing-patch-model-without-pretending-the-stems-are-equivalent
+  - id: alias-control
+    origin: report-proposal
+    pass: full-report
+    problem: "How can early subsampling be made less sensitive to small input shifts?"
+    purpose: "Test filtering before discarding positions on a regular grid."
+    keywords: ["one step shift","aliasing","unstable under translation"]
+    source_terms: ["low-pass filter","anti-aliased downsampling"]
+    operation: "In the proposed stem, run the learned convolution at unit stride, apply its normalization and activation, then filter and sample every second position."
+    condition: "The denser computation and boundary handling change cost. Absolute positions and later operations can still affect shift sensitivity."
+    evidence: "The report specifies a separable filter and boundary convention for this proposed stem. Zhang supplies the published filtering principle. The stem variant was not evaluated."
+    section: specific-limits-and-candidate-improvements
+  - id: locality
+    origin: report-proposal
+    pass: full-report
+    problem: "When can a local input encoder transfer to axes that have different meanings?"
+    purpose: "Choose the support, stride and accessible context for each axis."
+    keywords: ["different axis units","time frequency features","future leakage"]
+    source_terms: ["anisotropic kernels","causal padding"]
+    operation: "Choose separate temporal and frequency extents for a spectrogram. For streaming, constrain both the input encoder and subsequent token interactions to past observations."
+    condition: "Requires meaningful neighborhoods. Arbitrary column order in a set supplies no such locality."
+    evidence: "Report's cross-domain reasoning, not tested in the paper."
+    section: choose-the-mapping-before-copying-weights
+  - id: identity-block
+    origin: report-proposal
+    pass: full-report
+    problem: "Can an existing encoder gain more processing steps without changing its starting predictions?"
+    purpose: "Add an initially neutral block that can learn through the old task objective."
+    keywords: ["grow pretrained network","extra depth","preserve initial predictions"]
+    source_terms: ["residual block insertion","zero output projection"]
+    operation: "Insert an independently initialized block with zero output weights and biases on both residual branches."
+    condition: "Requires compatible pre-normalized residual paths. Upstream branch parameters get task gradients after their outputs start contributing."
+    evidence: "Report transfer design and initial-equivalence reasoning. No measured benefit for added depth."
+    section: change-stride-width-or-depth-deliberately

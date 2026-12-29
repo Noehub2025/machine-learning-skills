@@ -1,0 +1,1035 @@
+report: ../mixed-precision-2018-training.md
+choices:
+- id: master-weight-update
+  pass: full-report
+  problem: How can a model accumulate updates smaller than the spacing between stored half-precision weights?
+  purpose: Retain an authoritative single-precision weight for each trainable parameter.
+  keywords:
+  - small updates disappear
+  - master weights
+  - weight rounding
+  - fine-tuning
+  source_terms:
+  - FP32 master
+  - FP16 working copy
+  - Figure 1
+  operation: Initialize a 32-bit master, derive a rounded 16-bit copy for forward activations and backward input gradients,
+    and apply optimizer updates to the master before refreshing the working copy. Predict with the working forward policy.
+  condition: Master weights protect repeated parameter additions. They cannot restore activation gradients already rounded
+    to zero. The separate copies consume six weight bytes per parameter before optimizer slots.
+  origin: paper-or-release
+  evidence: Section 3.1 and Figure 1; the 800-hour Mandarin comparison in Figure 2a tests the master.
+  section: what-the-diagrams-establish
+- id: half-only-weight-control
+  pass: full-report
+  problem: What happens if the optimizer stores its accumulated weights in half precision?
+  purpose: Test whether the master copy is needed in the target workload.
+  keywords:
+  - no master weights
+  - half precision update
+  - rounding loss
+  source_terms:
+  - pseudo-FP16
+  - Figure 2a
+  operation: Apply the parameter update directly to the rounded weight. Compare this against a pseudo-half path with a master
+    and a full-precision path on the 20-epoch, approximately 800-hour Mandarin speech experiment.
+  condition: A representable increment can disappear on addition to a larger weight. The master arm tracked full-precision
+    training/development cost more closely. This experiment differs from Table 3 speech runs.
+  origin: paper-or-release
+  evidence: Figure 2a, Section 3.1 and the worked repeated-increment example.
+  section: what-the-diagrams-establish
+- id: wide-contraction-accumulator
+  pass: full-report
+  problem: How can low-precision matrix multiplications retain small products in long dot products?
+  purpose: Accumulate contractions at higher precision while storing operands compactly.
+  keywords:
+  - reduction precision
+  - matrix multiply
+  - gradient accumulation within a kernel
+  - rounding
+  source_terms:
+  - FP16 multiplicands
+  - FP32 accumulation
+  operation: Use half-precision operands in matrix products or convolutions, accumulate products in single precision, then
+    round at the output storage boundary. Apply the policy to both forward and backward contractions.
+  condition: Memory-transfer precision does not specify the accumulator. Narrow output storage can still overflow or underflow.
+    The report's sequential fused multiply-add order is illustrative.
+  origin: paper-or-release
+  evidence: Figure 1 and Section 3.3; the five-term contraction example shows lost partial sums.
+  section: place-casts-around-a-contraction
+- id: wide-reductions
+  pass: full-report
+  problem: How can I avoid overflow or cumulative rounding in normalization and softmax reductions?
+  purpose: Widen the long scalar reductions independently of weight storage.
+  keywords:
+  - softmax overflow
+  - normalization statistics
+  - long sums
+  - low precision training
+  source_terms:
+  - FP32 reductions
+  - batch normalization
+  - softmax
+  operation: Accumulate large sums and normalization statistics in single precision. For the report's softmax caller widen
+    the logits and sum exponentials in single precision after subtracting the maximum.
+  condition: If values already overflowed at a preceding half-precision cast, widening the sum alone cannot recover them.
+    The exact cast placement in the sample caller is a reconstruction.
+  origin: paper-or-release
+  evidence: Section 3.3 and the report's softmax reconstruction.
+  section: place-casts-around-a-contraction
+- id: static-loss-scale
+  pass: full-report
+  problem: How can I preserve small gradients across a half-precision backward pass?
+  purpose: Move derivatives into range before the first narrowing operation.
+  keywords:
+  - gradient underflow
+  - loss scaling
+  - preserve activation gradients
+  - low precision
+  - subnormal gradient
+  source_terms:
+  - static loss scale
+  - Section 3.2
+  operation: Multiply the scalar loss by a fixed positive factor before differentiating. Propagate scaled derivatives, widen
+    final parameter gradients, divide once, then apply the original clipping threshold and optimizer update.
+  condition: The scale must preserve relevant small values without overflowing large ones; hardware handling of subnormals
+    matters. Scaling after values vanish cannot restore them.
+  origin: paper-or-release
+  evidence: Section 3.2 and the $2^{-27}$ example. Section 4 tests different scales by workload.
+  section: apply-one-update-or-skip-it-as-a-unit
+- id: unscaled-mixed-control
+  pass: full-report
+  problem: Can a low-precision model train using its existing recipe without a loss multiplier?
+  purpose: Keep wide accumulation and optimizer updates while testing scale one.
+  keywords:
+  - no loss scaling
+  - unchanged hyperparameters
+  - mixed precision control
+  source_terms:
+  - unscaled mixed precision
+  - ImageNet
+  - SSD
+  operation: Train the same host using mixed arithmetic, single-precision parameter updates and no loss scaling. Compare
+    with a fixed-scale run and full precision within the same task.
+  condition: All six image classifiers used no scaling, while the SSD detector diverged without scaling. This control tests
+    workload-specific range requirements.
+  origin: paper-or-release
+  evidence: Section 4 and Tables 1–2; the evidence table separates detector and classifier settings.
+  section: evidence-and-possible-causes
+- id: full-precision-reference
+  pass: full-report
+  problem: How can I distinguish precision effects from ordinary run-to-run variation?
+  purpose: Keep a reference trained with single-precision arithmetic throughout.
+  keywords:
+  - full precision baseline
+  - precision comparison
+  - seed variability
+  source_terms:
+  - FP32 reference
+  - Figure 4
+  operation: Use the same model, objective and training settings with single-precision weights, forward/backward arithmetic
+    and optimizer. Compare within workload; inspect variation across reference runs when available.
+  condition: Three translation reference curves differ near training end. Device generations complicate timing comparisons
+    and changing effective batch size also changes optimization.
+  origin: paper-or-release
+  evidence: Section 4, Figure 4 and Tables 1–3.
+  section: evidence-and-possible-causes
+- id: skip-overflowing-update
+  pass: full-report
+  problem: How should training respond to nonfinite gradients produced by a scaled backward pass?
+  purpose: Skip the optimizer update on overflow.
+  keywords:
+  - overflow handling
+  - skip optimizer step
+  - nonfinite gradients
+  - loss scale
+  source_terms:
+  - Section 5
+  - skipped update
+  operation: Check scaled gradients before committing any affected optimizer update. On detected overflow skip that attempted
+    optimizer step; in a fixed-scale policy keep the scale for later attempts or choose a new one separately.
+  condition: Shrinking a backward multiplier cannot correct a nonfinite forward computation or a weight-cast overflow. The
+    pseudocode's cursor, successful-step counter and candidate-state checks are report engineering choices.
+  origin: paper-or-release
+  evidence: Sections 3.2 and 5; the static skip option differs from the Apex dynamic-only guard.
+  section: apply-one-update-or-skip-it-as-a-unit
+- id: dynamic-scale-controller
+  pass: full-report
+  problem: How can the loss multiplier adapt as backward magnitudes change over training?
+  purpose: Use overflow to lower the scale and a run of successful steps to raise it.
+  keywords:
+  - automatic loss scaling
+  - overflow backoff
+  - gradient range changes
+  source_terms:
+  - NVIDIA dynamic scaling
+  - Apex scaler
+  operation: On overflow skip the update, halve the scale and reset its success streak. After a configured streak of successful
+    updates increase the scale. The NVIDIA guide and pinned Apex scaler specify a 2,000-success growth interval and doubling.
+  condition: The subject paper proposed automating scale selection. The concrete controller belongs to later software; bounded
+    scales and minimum-failure diagnostics in the example are report choices.
+  origin: other-publication
+  evidence: Use and adapt the method, NVIDIA guide and pinned Apex scaler.py.
+  section: use-and-adapt-the-method
+- id: stochastic-fixed-point-rounding
+  pass: full-report
+  problem: How can small updates survive on average without keeping a floating-point master?
+  purpose: Use randomized rounding in a fixed-point training system.
+  keywords:
+  - stochastic rounding
+  - preserve small increments
+  - low precision hardware
+  source_terms:
+  - Gupta et al.
+  - 16-bit fixed point
+  operation: Round a real value to one of its two adjacent representable fixed-point values with probabilities determined
+    by their distances. Repeated small updates can survive in expectation.
+  condition: Requires random draws and the predecessor's fixed-point arithmetic assumptions. This is separate from the subject
+    paper's floating-point master and scaling recipe.
+  origin: other-publication
+  evidence: Gupta et al., Sections 2–4, cited in Construction and development.
+  section: construction-and-development
+- id: imagenet-unscaled-comparison
+  pass: full-report
+  problem: What did the complete unscaled precision recipe achieve on ImageNet?
+  purpose: Compare matched precision arms within the tested classifier.
+  keywords:
+  - image classification
+  - top-1 accuracy
+  - unscaled precision test
+  source_terms:
+  - preactivation ResNet-50
+  - Table 1
+  operation: Train the preactivation ResNet-50 with the original settings, comparing full precision against mixed precision
+    with FP32 updates and no loss scaling. Single-crop validation top-1 accuracy was 75.92% and 76.04%, respectively.
+  condition: Compare within model. Augmentation differed across Caffe models and the PyTorch ResNet; this small gap does
+    not establish a regularization gain.
+  origin: paper-or-release
+  evidence: Table 1 and the six-classifier evidence row.
+  section: evidence-and-possible-causes
+- id: detection-scale-comparison
+  pass: full-report
+  problem: When did a detector require scaled derivatives to reach its reference accuracy?
+  purpose: Compare full, unscaled mixed and scaled mixed training within each detector.
+  keywords:
+  - object detection
+  - precision comparison
+  - training divergence
+  - activation gradients
+  source_terms:
+  - SSD
+  - Faster R-CNN
+  - Table 2
+  operation: Compare precision treatments within each detector. Read the Faster R-CNN rows trained on 2007 data separately
+    from SSD rows trained on 2007 and 2012 data.
+  condition: Compare precision within each VGG-16-based detector because the two detectors used different training sets.
+    The report does not assign SSD's scale to Faster R-CNN.
+  origin: paper-or-release
+  evidence: Table 2 and Figure 3 activation-gradient evidence.
+  section: evidence-and-possible-causes
+- id: speech-emulated-comparison
+  pass: full-report
+  problem: Can emulated low-precision training preserve speech recognition accuracy?
+  purpose: Compare the complete Maxwell pseudo-half speech recipe with full precision.
+  keywords:
+  - recurrent speech model
+  - arithmetic emulation
+  - character error rate
+  source_terms:
+  - Table 3
+  - Nesterov SGD
+  - pseudo-FP16
+  operation: Compare a full-precision baseline with pseudo-FP16 training separately for the English and Mandarin speech
+    recognizers. Keep the optimizer and schedule matched within each language.
+  condition: These runs used 6,000 and 2,600 training hours, distinct from the Figure 2 master-weight experiment. Rounding-as-regularization
+    was suggested but not isolated.
+  origin: paper-or-release
+  evidence: Section 4 and Table 3; timing and data limits in Remaining gaps.
+  section: evidence-and-possible-causes
+- id: long-language-model-scale
+  pass: full-report
+  problem: Can a mixed-precision language model appear stable early and diverge later?
+  purpose: Compare perplexity trajectories across the full training horizon.
+  keywords:
+  - late divergence
+  - language model
+  - static loss scaling
+  - perplexity
+  source_terms:
+  - Figure 5
+  - scale 128
+  - Adagrad
+  operation: Train the two-layer model with 8,192 cells per layer, sampled softmax and Adagrad. Compare full precision with
+    mixed training at scale one and scale 128. The unscaled training-perplexity curve turns upward after roughly 300,000
+    iterations, while the scaled one follows the reference.
+  condition: This concerns training perplexity in this language model. A short early comparison would miss the departure;
+    128 is not a universal scale.
+  origin: paper-or-release
+  evidence: Figure 5 and the language-model evidence row.
+  section: what-the-diagrams-establish
+- id: caffe-storage-math-policy
+  pass: full-report
+  problem: How can an implementation separate tensor storage from arithmetic and restore the original gradient units?
+  purpose: Use the conference-era Caffe type and loss-gradient controls.
+  keywords:
+  - separate storage and compute types
+  - unscale before optimizer
+  - Caffe
+  source_terms:
+  - NVIDIA Caffe
+  - global scale
+  operation: Set storage and arithmetic types separately, scale the softmax loss derivative, then divide the parameter gradient
+    by the scale before updating on the documented unclipped single-device path.
+  condition: The examined revision corroborates operation order. No experiment-specific commit connects every table row
+    to this path.
+  origin: paper-or-release
+  evidence: Pinned conference-era Caffe net.cpp and the source record.
+  section: remaining-gaps-and-sources
+- id: apex-master-wrapper
+  pass: full-report
+  problem: How can an existing optimizer train from explicit half weights with a full precision master?
+  purpose: Use the later wrapper that owns master parameters and handles dynamic overflow.
+  keywords:
+  - optimizer wrapper
+  - explicit master parameters
+  - dynamic overflow skip
+  source_terms:
+  - NVIDIA Apex
+  - FP16_Optimizer
+  operation: Have the wrapper construct FP32 master parameters, transfer and unscale gradients into them, and bypass the
+    optimizer step when its dynamic scaler flags overflow.
+  condition: The skip guard in this implementation is dynamic-mode-specific. A static-policy finite check in the report
+    is separately chosen.
+  origin: other-publication
+  evidence: Pinned Apex fp16_optimizer.py and scaler.py, cited in Remaining gaps.
+  section: remaining-gaps-and-sources
+- id: operator-autocast
+  pass: full-report
+  problem: Can I use mixed precision without maintaining a persistent half copy of each trainable parameter?
+  purpose: Keep original parameters in full precision and select arithmetic by operation.
+  keywords:
+  - automatic mixed precision
+  - no persistent half weights
+  - operator-specific precision
+  source_terms:
+  - native PyTorch AMP
+  - autocast
+  operation: Use native automatic mixed precision to choose precision per operation while retaining the original FP32 trainable
+    parameters for the optimizer. Apply suitable gradient scaling independently when needed.
+  condition: The state layout can differ from Figure 1 even when both approaches perform reduced-precision contractions.
+    This is a later framework option.
+  origin: other-publication
+  evidence: Remaining gaps and sources; linked PyTorch 2.9 examples.
+  section: remaining-gaps-and-sources
+- id: translation-precision-runs
+  pass: full-report
+  problem: How can a translation comparison distinguish a precision gap from ordinary training variation?
+  purpose: Include repeated full-precision trajectories in the comparison.
+  keywords:
+  - translation perplexity
+  - repeated baseline
+  - mixed precision training
+  source_terms:
+  - English-to-French
+  - Figure 4
+  operation: Compare scaled mixed-precision three- and five-layer translation runs with their full-precision references.
+    Inspect late training perplexity, including the three separate reference curves in Figure 4.
+  condition: The reference curves differ; the figure does not isolate a small precision effect or establish downstream translation
+    quality for every run.
+  origin: paper-or-release
+  evidence: Figure 4 and the translation row in Evidence and possible causes.
+  section: what-the-diagrams-establish
+- id: unscaled-generator-comparison
+  pass: full-report
+  problem: What evidence supports trying mixed precision without loss scaling in an adversarial generator?
+  purpose: Compare the published full and mixed generation recipes within the illustrated workload.
+  keywords:
+  - adversarial image generation
+  - no loss scaling
+  - image sample comparison
+  source_terms:
+  - Figure 6
+  - Adam
+  - face generator
+  operation: Run the face generator for 100,000 Adam iterations without scaling in the mixed-precision arm and compare its
+    uncurated images with the reference grid.
+  condition: Visual grids supply no distributional quality metric or diversity measurement. Do not infer a quantitative
+    gain.
+  origin: paper-or-release
+  evidence: Figure 6 and the final evidence-table row.
+  section: what-the-diagrams-establish
+- id: faster-r-cnn-fp32
+  pass: full-report
+  problem: How did Faster R-CNN perform with FP32 reference?
+  purpose: Choose a precision control within the same object detector.
+  keywords:
+  - Faster R-CNN FP32 reference
+  - object detector precision
+  source_terms:
+  - Pascal VOC 2007
+  - VGG-16
+  - Faster R-CNN
+  operation: Train the VGG-16-based Faster R-CNN on VOC 2007 with FP32 reference.
+  condition: Evaluate on the VOC 2007 test split. Compare within detector at its original training corpus.
+  origin: paper-or-release
+  evidence: Table 2 reports 69.1% test mean average precision for this detector and treatment.
+  section: evidence-and-possible-causes
+- id: faster-r-cnn-unscaled
+  pass: full-report
+  problem: How did Faster R-CNN perform with unscaled mixed precision?
+  purpose: Choose a precision control within the same object detector.
+  keywords:
+  - Faster R-CNN unscaled mixed precision
+  - object detector precision
+  source_terms:
+  - Pascal VOC 2007
+  - VGG-16
+  - Faster R-CNN
+  operation: Train the VGG-16-based Faster R-CNN on VOC 2007 with unscaled mixed precision.
+  condition: Evaluate on the VOC 2007 test split. Compare within detector at its original training corpus.
+  origin: paper-or-release
+  evidence: Table 2 reports 68.6% test mean average precision for this detector and treatment.
+  section: evidence-and-possible-causes
+- id: faster-r-cnn-scaled
+  pass: full-report
+  problem: How did Faster R-CNN perform with scaled mixed precision?
+  purpose: Choose a precision control within the same object detector.
+  keywords:
+  - Faster R-CNN scaled mixed precision
+  - object detector precision
+  source_terms:
+  - Pascal VOC 2007
+  - VGG-16
+  - Faster R-CNN
+  operation: Train the VGG-16-based Faster R-CNN on VOC 2007 with scaled mixed precision. The scale factor for Faster R-CNN
+    is unresolved.
+  condition: Evaluate on the VOC 2007 test split. Compare within detector at its original training corpus.
+  origin: paper-or-release
+  evidence: Table 2 reports 69.7% test mean average precision for this detector and treatment.
+  section: evidence-and-possible-causes
+- id: ssd-fp32
+  pass: full-report
+  problem: How did SSD perform with FP32 reference?
+  purpose: Choose a precision control within the same object detector.
+  keywords:
+  - SSD FP32 reference
+  - object detector precision
+  source_terms:
+  - Pascal VOC 2007
+  - VGG-16
+  - SSD
+  operation: Train the VGG-16-based SSD on the union of VOC 2007 and VOC 2012 with FP32 reference.
+  condition: Evaluate on the VOC 2007 test split. Compare within detector at its original training corpus.
+  origin: paper-or-release
+  evidence: Table 2 reports 76.9% test mean average precision for this detector and treatment.
+  section: evidence-and-possible-causes
+- id: ssd-unscaled
+  pass: full-report
+  problem: How did SSD perform with unscaled mixed precision?
+  purpose: Choose a precision control within the same object detector.
+  keywords:
+  - SSD unscaled mixed precision
+  - object detector precision
+  source_terms:
+  - Pascal VOC 2007
+  - VGG-16
+  - SSD
+  operation: Train the VGG-16-based SSD on the union of VOC 2007 and VOC 2012 with unscaled mixed precision.
+  condition: Evaluate on the VOC 2007 test split. Compare within detector at its original training corpus.
+  origin: paper-or-release
+  evidence: Table 2 reports divergence with no score.
+  section: evidence-and-possible-causes
+- id: ssd-scaled
+  pass: full-report
+  problem: How did SSD perform with scaled mixed precision?
+  purpose: Choose a precision control within the same object detector.
+  keywords:
+  - SSD scaled mixed precision
+  - object detector precision
+  source_terms:
+  - Pascal VOC 2007
+  - VGG-16
+  - SSD
+  operation: Train the VGG-16-based SSD on the union of VOC 2007 and VOC 2012 with scaled mixed precision. Use loss scale
+    8.
+  condition: Evaluate on the VOC 2007 test split. Compare within detector at its original training corpus.
+  origin: paper-or-release
+  evidence: Table 2 reports 77.1% test mean average precision for this detector and treatment.
+  section: evidence-and-possible-causes
+- id: english-speech-fp32
+  pass: full-report
+  problem: How did the English speech model perform using FP32?
+  purpose: Select a precision baseline within the same speech workload.
+  keywords:
+  - English speech precision
+  - FP32 speech recognition
+  source_terms:
+  - DeepSpeech 2
+  - character error rate
+  - WSJ 1992
+  operation: Train the 115-million-parameter English recognizer on 6,000 hours for 20 epochs with Nesterov stochastic gradient
+    descent. Use full precision.
+  condition: Match optimizer settings inside each language. The separate 800-hour Mandarin master-weight study does not
+    supply this result.
+  origin: paper-or-release
+  evidence: Table 3 reports 2.20% character error rate on the WSJ 1992 test set. A regularization effect of rounding was
+    not isolated.
+  section: evidence-and-possible-causes
+- id: english-speech-pseudo-fp16
+  pass: full-report
+  problem: How did the English speech model perform using emulated mixed precision?
+  purpose: Select a precision baseline within the same speech workload.
+  keywords:
+  - English speech precision
+  - emulated mixed precision speech recognition
+  source_terms:
+  - DeepSpeech 2
+  - character error rate
+  - WSJ 1992
+  operation: Train the 115-million-parameter English recognizer on 6,000 hours for 20 epochs with Nesterov stochastic gradient
+    descent. Emulate half-precision computation on Maxwell with FP16 storage.
+  condition: Match optimizer settings inside each language. The separate 800-hour Mandarin master-weight study does not
+    supply this result.
+  origin: paper-or-release
+  evidence: Table 3 reports 1.99% character error rate on the WSJ 1992 test set. A regularization effect of rounding was
+    not isolated.
+  section: evidence-and-possible-causes
+- id: mandarin-speech-fp32
+  pass: full-report
+  problem: How did the Mandarin speech model perform using FP32?
+  purpose: Select a precision baseline within the same speech workload.
+  keywords:
+  - Mandarin speech precision
+  - FP32 speech recognition
+  source_terms:
+  - DeepSpeech 2
+  - character error rate
+  - private Mandarin
+  operation: Train the 215-million-parameter Mandarin recognizer on 2,600 hours for 20 epochs with Nesterov stochastic gradient
+    descent. Use full precision.
+  condition: Match optimizer settings inside each language. The separate 800-hour Mandarin master-weight study does not
+    supply this result.
+  origin: paper-or-release
+  evidence: Table 3 reports 15.82% character error rate on the private Mandarin test set. A regularization effect of rounding
+    was not isolated.
+  section: evidence-and-possible-causes
+- id: mandarin-speech-pseudo-fp16
+  pass: full-report
+  problem: How did the Mandarin speech model perform using emulated mixed precision?
+  purpose: Select a precision baseline within the same speech workload.
+  keywords:
+  - Mandarin speech precision
+  - emulated mixed precision speech recognition
+  source_terms:
+  - DeepSpeech 2
+  - character error rate
+  - private Mandarin
+  operation: Train the 215-million-parameter Mandarin recognizer on 2,600 hours for 20 epochs with Nesterov stochastic gradient
+    descent. Emulate half-precision computation on Maxwell with FP16 storage.
+  condition: Match optimizer settings inside each language. The separate 800-hour Mandarin master-weight study does not
+    supply this result.
+  origin: paper-or-release
+  evidence: Table 3 reports 15.01% character error rate on the private Mandarin test set. A regularization effect of rounding
+    was not isolated.
+  section: evidence-and-possible-causes
+- id: fixed-scale-accumulation
+  pass: full-report
+  problem: How can several microbatches share a loss scale before gradient clipping?
+  purpose: Avoid mixing scaled and unscaled gradients in an effective batch.
+  keywords:
+  - gradient accumulation
+  - microbatch loss scale
+  - unscale before clipping
+  - gradient clipping
+  source_terms:
+  - PyTorch AMP
+  - effective batch
+  operation: Accumulate scaled gradients at one fixed scale. Unscale once after the last microbatch, then clip, run or skip
+    the optimizer update and update the scale.
+  condition: All partial gradients correspond to the same weights and effective batch. Unequal token or row weights need
+    explicit normalization.
+  origin: other-publication
+  evidence: Later PyTorch AMP guidance documents this order. Unequal-shard weighting and coordination in the report extend
+    it.
+  section: apply-one-update-or-skip-it-as-a-unit
+- id: caffe-distributed-reduction
+  pass: full-report
+  problem: How did the historical distributed Caffe path remove the loss scale?
+  purpose: Recover mean gradients after worker summation.
+  keywords:
+  - distributed loss scaling
+  - worker count mean
+  source_terms:
+  - NVIDIA Caffe
+  - Net::Reduce
+  operation: All-reduce worker gradients and divide the sum by the worker count and the loss scale before the update.
+  condition: Use the release reduction convention. A backend that already averages needs a different divisor.
+  origin: paper-or-release
+  evidence: The pinned Caffe revision in the source record shows this path; experiment-specific revisions remain unknown.
+  section: remaining-gaps-and-sources
+- id: caffe-norm-adaptive-factor
+  pass: full-report
+  problem: Which early released controller adjusted a scale with gradient norms?
+  purpose: Distinguish gradient-norm adaptation from nonfinite detection.
+  keywords:
+  - gradient norm adaptive scale
+  - Caffe scale controller
+  source_terms:
+  - Net::Reduce
+  - NVIDIA Caffe
+  operation: Enable the historical optional gradient-norm-based adjustment in Caffe’s reduction path.
+  condition: Inspect the cited revision for the adjustment rule. Exact use in Tables 1–3 is unknown.
+  origin: paper-or-release
+  evidence: The pinned source record describes this option. The later Apex controller detects nonfinite gradients and tracks
+    successful steps.
+  section: remaining-gaps-and-sources
+- id: translation-3-layer-fp32
+  pass: full-report
+  problem: How does FP32 affect the 3-layer translation model?
+  purpose: Compare precision and scaling at a fixed recurrent depth.
+  keywords:
+  - machine translation loss scaling
+  - 3-layer precision
+  source_terms:
+  - English to French
+  - WMT15
+  - FP32
+  operation: Use a 3-layer encoder and decoder with 1,024 long short-term memory cells per layer. Train with stochastic
+    gradient descent on WMT15 using FP32.
+  condition: Word-level English-to-French translation with a 100,000-entry source and 40,000-entry target vocabulary. Figure
+    4 shows three independent FP32 reference curves.
+  origin: paper-or-release
+  evidence: Section 4.4 reports run-to-run variation at fixed settings. The paper gives no isolated numerical depth advantage.
+  section: evidence-and-possible-causes
+- id: translation-3-layer-unscaled
+  pass: full-report
+  problem: How does unscaled mixed precision affect the 3-layer translation model?
+  purpose: Compare precision and scaling at a fixed recurrent depth.
+  keywords:
+  - machine translation loss scaling
+  - 3-layer precision
+  source_terms:
+  - English to French
+  - WMT15
+  - unscaled mixed precision
+  operation: Use a 3-layer encoder and decoder with 1,024 long short-term memory cells per layer. Train with stochastic
+    gradient descent on WMT15 using unscaled mixed precision.
+  condition: Word-level English-to-French translation with a 100,000-entry source and 40,000-entry target vocabulary. Figure
+    4 shows three independent FP32 reference curves.
+  origin: paper-or-release
+  evidence: Section 4.4 reports slight degradation without loss scaling. The scale-128 language-model result belongs to
+    a different experiment.
+  section: evidence-and-possible-causes
+- id: translation-3-layer-scaled
+  pass: full-report
+  problem: How does mixed precision with loss scaling affect the 3-layer translation model?
+  purpose: Compare precision and scaling at a fixed recurrent depth.
+  keywords:
+  - machine translation loss scaling
+  - 3-layer precision
+  source_terms:
+  - English to French
+  - WMT15
+  - mixed precision with loss scaling
+  operation: Use a 3-layer encoder and decoder with 1,024 long short-term memory cells per layer. Train with stochastic
+    gradient descent on WMT15 using mixed precision with loss scaling.
+  condition: Word-level English-to-French translation with a 100,000-entry source and 40,000-entry target vocabulary. Figure
+    4 shows three independent FP32 reference curves.
+  origin: paper-or-release
+  evidence: Section 4.4 reports performance comparable to the FP32 runs with scaling. No numerical translation scale is
+    established here.
+  section: evidence-and-possible-causes
+- id: translation-5-layer-fp32
+  pass: full-report
+  problem: How does FP32 affect the 5-layer translation model?
+  purpose: Compare precision and scaling at a fixed recurrent depth.
+  keywords:
+  - machine translation loss scaling
+  - 5-layer precision
+  source_terms:
+  - English to French
+  - WMT15
+  - FP32
+  operation: Use a 5-layer encoder and decoder with 1,024 long short-term memory cells per layer. Train with stochastic
+    gradient descent on WMT15 using FP32.
+  condition: Word-level English-to-French translation with a 100,000-entry source and 40,000-entry target vocabulary. Section
+    4.4 reports the same pattern for five layers without a separate Figure 4 curve.
+  origin: paper-or-release
+  evidence: Section 4.4 reports run-to-run variation at fixed settings. The paper gives no isolated numerical depth advantage.
+  section: evidence-and-possible-causes
+- id: translation-5-layer-unscaled
+  pass: full-report
+  problem: How does unscaled mixed precision affect the 5-layer translation model?
+  purpose: Compare precision and scaling at a fixed recurrent depth.
+  keywords:
+  - machine translation loss scaling
+  - 5-layer precision
+  source_terms:
+  - English to French
+  - WMT15
+  - unscaled mixed precision
+  operation: Use a 5-layer encoder and decoder with 1,024 long short-term memory cells per layer. Train with stochastic
+    gradient descent on WMT15 using unscaled mixed precision.
+  condition: Word-level English-to-French translation with a 100,000-entry source and 40,000-entry target vocabulary. Section
+    4.4 reports the same pattern for five layers without a separate Figure 4 curve.
+  origin: paper-or-release
+  evidence: Section 4.4 reports slight degradation without loss scaling. The scale-128 language-model result belongs to
+    a different experiment.
+  section: evidence-and-possible-causes
+- id: translation-5-layer-scaled
+  pass: full-report
+  problem: How does mixed precision with loss scaling affect the 5-layer translation model?
+  purpose: Compare precision and scaling at a fixed recurrent depth.
+  keywords:
+  - machine translation loss scaling
+  - 5-layer precision
+  source_terms:
+  - English to French
+  - WMT15
+  - mixed precision with loss scaling
+  operation: Use a 5-layer encoder and decoder with 1,024 long short-term memory cells per layer. Train with stochastic
+    gradient descent on WMT15 using mixed precision with loss scaling.
+  condition: Word-level English-to-French translation with a 100,000-entry source and 40,000-entry target vocabulary. Section
+    4.4 reports the same pattern for five layers without a separate Figure 4 curve.
+  origin: paper-or-release
+  evidence: Section 4.4 reports performance comparable to the FP32 runs with scaling. No numerical translation scale is
+    established here.
+  section: evidence-and-possible-causes
+- id: imagenet-alexnet-fp32
+  pass: full-report
+  problem: How accurate was AlexNet trained with FP32?
+  purpose: Choose a matched precision baseline for image classification.
+  keywords:
+  - AlexNet precision
+  - ImageNet classification precision
+  source_terms:
+  - Table 1
+  - single-crop top-1
+  - AlexNet
+  operation: Train AlexNet using FP32. Keep hyperparameters fixed within the architecture. Use the full-precision reference
+    training path.
+  condition: ImageNet validation with one crop. The Caffe models use horizontal flips and random crops from 256-by-256 images.
+  origin: paper-or-release
+  evidence: Paper Table 1 reports 56.77% top-1 accuracy for this complete architecture and precision profile.
+  section: evidence-and-possible-causes
+- id: imagenet-alexnet-mixed
+  pass: full-report
+  problem: How accurate was AlexNet trained with unscaled mixed precision?
+  purpose: Choose a matched precision baseline for image classification.
+  keywords:
+  - AlexNet precision
+  - ImageNet classification precision
+  source_terms:
+  - Table 1
+  - single-crop top-1
+  - AlexNet
+  operation: Train AlexNet using unscaled mixed precision. Keep hyperparameters fixed within the architecture. Use FP16
+    forward and backward tensors and an FP32 master update with no loss scaling.
+  condition: ImageNet validation with one crop. The Caffe models use horizontal flips and random crops from 256-by-256 images.
+  origin: paper-or-release
+  evidence: Paper Table 1 reports 56.93% top-1 accuracy for this complete architecture and precision profile.
+  section: evidence-and-possible-causes
+- id: imagenet-vgg-d-fp32
+  pass: full-report
+  problem: How accurate was VGG-D trained with FP32?
+  purpose: Choose a matched precision baseline for image classification.
+  keywords:
+  - VGG-D precision
+  - ImageNet classification precision
+  source_terms:
+  - Table 1
+  - single-crop top-1
+  - VGG-D
+  operation: Train VGG-D using FP32. Keep hyperparameters fixed within the architecture. Use the full-precision reference
+    training path.
+  condition: ImageNet validation with one crop. The Caffe models use horizontal flips and random crops from 256-by-256 images.
+  origin: paper-or-release
+  evidence: Paper Table 1 reports 65.40% top-1 accuracy for this complete architecture and precision profile.
+  section: evidence-and-possible-causes
+- id: imagenet-vgg-d-mixed
+  pass: full-report
+  problem: How accurate was VGG-D trained with unscaled mixed precision?
+  purpose: Choose a matched precision baseline for image classification.
+  keywords:
+  - VGG-D precision
+  - ImageNet classification precision
+  source_terms:
+  - Table 1
+  - single-crop top-1
+  - VGG-D
+  operation: Train VGG-D using unscaled mixed precision. Keep hyperparameters fixed within the architecture. Use FP16 forward
+    and backward tensors and an FP32 master update with no loss scaling.
+  condition: ImageNet validation with one crop. The Caffe models use horizontal flips and random crops from 256-by-256 images.
+  origin: paper-or-release
+  evidence: Paper Table 1 reports 65.43% top-1 accuracy for this complete architecture and precision profile.
+  section: evidence-and-possible-causes
+- id: imagenet-inception-v1-fp32
+  pass: full-report
+  problem: How accurate was GoogLeNet (Inception v1) trained with FP32?
+  purpose: Choose a matched precision baseline for image classification.
+  keywords:
+  - GoogLeNet (Inception v1) precision
+  - ImageNet classification precision
+  source_terms:
+  - Table 1
+  - single-crop top-1
+  - GoogLeNet (Inception v1)
+  operation: Train GoogLeNet (Inception v1) using FP32. Keep hyperparameters fixed within the architecture. Use the full-precision
+    reference training path.
+  condition: ImageNet validation with one crop. The Caffe models use horizontal flips and random crops from 256-by-256 images.
+  origin: paper-or-release
+  evidence: Paper Table 1 reports 68.33% top-1 accuracy for this complete architecture and precision profile.
+  section: evidence-and-possible-causes
+- id: imagenet-inception-v1-mixed
+  pass: full-report
+  problem: How accurate was GoogLeNet (Inception v1) trained with unscaled mixed precision?
+  purpose: Choose a matched precision baseline for image classification.
+  keywords:
+  - GoogLeNet (Inception v1) precision
+  - ImageNet classification precision
+  source_terms:
+  - Table 1
+  - single-crop top-1
+  - GoogLeNet (Inception v1)
+  operation: Train GoogLeNet (Inception v1) using unscaled mixed precision. Keep hyperparameters fixed within the architecture.
+    Use FP16 forward and backward tensors and an FP32 master update with no loss scaling.
+  condition: ImageNet validation with one crop. The Caffe models use horizontal flips and random crops from 256-by-256 images.
+  origin: paper-or-release
+  evidence: Paper Table 1 reports 68.43% top-1 accuracy for this complete architecture and precision profile.
+  section: evidence-and-possible-causes
+- id: imagenet-inception-v2-fp32
+  pass: full-report
+  problem: How accurate was Inception v2 trained with FP32?
+  purpose: Choose a matched precision baseline for image classification.
+  keywords:
+  - Inception v2 precision
+  - ImageNet classification precision
+  source_terms:
+  - Table 1
+  - single-crop top-1
+  - Inception v2
+  operation: Train Inception v2 using FP32. Keep hyperparameters fixed within the architecture. Use the full-precision reference
+    training path.
+  condition: ImageNet validation with one crop. The Caffe models use horizontal flips and random crops from 256-by-256 images.
+  origin: paper-or-release
+  evidence: Paper Table 1 reports 70.03% top-1 accuracy for this complete architecture and precision profile.
+  section: evidence-and-possible-causes
+- id: imagenet-inception-v2-mixed
+  pass: full-report
+  problem: How accurate was Inception v2 trained with unscaled mixed precision?
+  purpose: Choose a matched precision baseline for image classification.
+  keywords:
+  - Inception v2 precision
+  - ImageNet classification precision
+  source_terms:
+  - Table 1
+  - single-crop top-1
+  - Inception v2
+  operation: Train Inception v2 using unscaled mixed precision. Keep hyperparameters fixed within the architecture. Use
+    FP16 forward and backward tensors and an FP32 master update with no loss scaling.
+  condition: ImageNet validation with one crop. The Caffe models use horizontal flips and random crops from 256-by-256 images.
+  origin: paper-or-release
+  evidence: Paper Table 1 reports 70.02% top-1 accuracy for this complete architecture and precision profile.
+  section: evidence-and-possible-causes
+- id: imagenet-inception-v3-fp32
+  pass: full-report
+  problem: How accurate was Inception v3 trained with FP32?
+  purpose: Choose a matched precision baseline for image classification.
+  keywords:
+  - Inception v3 precision
+  - ImageNet classification precision
+  source_terms:
+  - Table 1
+  - single-crop top-1
+  - Inception v3
+  operation: Train Inception v3 using FP32. Keep hyperparameters fixed within the architecture. Use the full-precision reference
+    training path.
+  condition: ImageNet validation with one crop. The Caffe models use horizontal flips and random crops from 256-by-256 images.
+  origin: paper-or-release
+  evidence: Paper Table 1 reports 73.85% top-1 accuracy for this complete architecture and precision profile.
+  section: evidence-and-possible-causes
+- id: imagenet-inception-v3-mixed
+  pass: full-report
+  problem: How accurate was Inception v3 trained with unscaled mixed precision?
+  purpose: Choose a matched precision baseline for image classification.
+  keywords:
+  - Inception v3 precision
+  - ImageNet classification precision
+  source_terms:
+  - Table 1
+  - single-crop top-1
+  - Inception v3
+  operation: Train Inception v3 using unscaled mixed precision. Keep hyperparameters fixed within the architecture. Use
+    FP16 forward and backward tensors and an FP32 master update with no loss scaling.
+  condition: ImageNet validation with one crop. The Caffe models use horizontal flips and random crops from 256-by-256 images.
+  origin: paper-or-release
+  evidence: Paper Table 1 reports 74.13% top-1 accuracy for this complete architecture and precision profile.
+  section: evidence-and-possible-causes
+- id: imagenet-resnet50-fp32
+  pass: full-report
+  problem: How accurate was preactivation ResNet-50 trained with FP32?
+  purpose: Choose a matched precision baseline for image classification.
+  keywords:
+  - preactivation ResNet-50 precision
+  - ImageNet classification precision
+  source_terms:
+  - Table 1
+  - single-crop top-1
+  - preactivation ResNet-50
+  operation: Train preactivation ResNet-50 using FP32. Keep hyperparameters fixed within the architecture. Use the full-precision
+    reference training path.
+  condition: ImageNet validation with one crop. The PyTorch model uses its training-script augmentation.
+  origin: paper-or-release
+  evidence: Paper Table 1 reports 75.92% top-1 accuracy for this complete architecture and precision profile.
+  section: evidence-and-possible-causes
+- id: imagenet-resnet50-mixed
+  pass: full-report
+  problem: How accurate was preactivation ResNet-50 trained with unscaled mixed precision?
+  purpose: Choose a matched precision baseline for image classification.
+  keywords:
+  - preactivation ResNet-50 precision
+  - ImageNet classification precision
+  source_terms:
+  - Table 1
+  - single-crop top-1
+  - preactivation ResNet-50
+  operation: Train preactivation ResNet-50 using unscaled mixed precision. Keep hyperparameters fixed within the architecture.
+    Use FP16 forward and backward tensors and an FP32 master update with no loss scaling.
+  condition: ImageNet validation with one crop. The PyTorch model uses its training-script augmentation.
+  origin: paper-or-release
+  evidence: Paper Table 1 reports 76.04% top-1 accuracy for this complete architecture and precision profile.
+  section: evidence-and-possible-causes
+report_notes:
+- id: checkpoint-conversion
+  pass: full-report
+  problem: How can I convert a trained single-precision job without losing its optimizer or tied weights?
+  purpose: Derive working copies from the original master state.
+  keywords:
+  - checkpoint conversion
+  - tied weights
+  - preserve optimizer state
+  source_terms:
+  - FP32 checkpoint
+  - tied embedding and readout
+  operation: Retain original FP32 parameters, groups, moments and counters. Build rounded copies; use one master per tied
+    parameter and sum all its gradient contributions before unscaling and clipping.
+  condition: Widening an already rounded checkpoint cannot recover lost low bits. Test predictions and compare continuations
+    at matched schedule, duration and effective batch size.
+  origin: report-proposal
+  evidence: Report proposal under Convert an existing FP32 training job.
+  section: use-and-adapt-the-method
+- id: range-based-scale-selection
+  pass: full-report
+  problem: How can I estimate a starting scale from vulnerable derivatives instead of choosing it blindly?
+  purpose: Use observed activation and parameter gradient ranges to shortlist scales.
+  keywords:
+  - scale selection
+  - activation gradient underflow
+  - overflow margin
+  source_terms:
+  - g_min
+  - g_max
+  - binary16
+  operation: Observe a positive vulnerable magnitude $g_{\min}$ and the largest magnitude $g_{\max}$ on representative FP32
+    batches. Choose a power of two satisfying $2^{-24}/g_{\min}\le S<65504/g_{\max}$, then check gradient zeros, overflow
+    and quality.
+  condition: This conservative sample interval assumes gradual underflow and does not guarantee unseen intermediate ranges.
+    Nonoverlap can require a different precision boundary.
+  origin: report-proposal
+  evidence: Report's range calculation under Choose a scale from the vulnerable tensors.
+  section: use-and-adapt-the-method
+- id: weighted-shard-update
+  pass: full-report
+  problem: How can unequal minibatch shards contribute to one correctly scaled optimizer step?
+  purpose: Keep one scale, global denominator and overflow decision across the effective batch.
+  keywords:
+  - microbatch accumulation
+  - distributed gradients
+  - padded tokens
+  - atomic skip
+  source_terms:
+  - sample-weighted shard caller
+  - effective minibatch
+  operation: Normalize derivatives by the global row or valid-token count, sum in FP32, coordinate failures across workers,
+    unscale once and then clip/update. Compensate for any backend averaging.
+  condition: Exact sample weighting requires a separable objective and fixed parameters. Batch-normalization statistics
+    can differ on shards, zero global count supplies no update, and failed attempts may consume inputs.
+  origin: report-proposal
+  evidence: Report extension under Accumulate or distribute gradients and attempted-update pseudocode.
+  section: use-and-adapt-the-method
+- id: widen-backward-boundary
+  pass: full-report
+  problem: What if no global loss scale protects both small and large gradients?
+  purpose: Widen the first failing derivative and its receiving operation.
+  keywords:
+  - selective precision
+  - activation gradient disappears
+  - no feasible loss scale
+  - activation gradient
+  - interlayer underflow
+  source_terms:
+  - keep_dH_wide
+  - backward cast
+  operation: Trace the first failing location against full precision on the same input. For a vulnerable interlayer derivative,
+    preserve its FP32 accumulator as the stored output and feed it wide into the preceding parameter-gradient computation.
+    Compare with an otherwise identical narrowing path.
+  condition: A later half-precision parameter-gradient cast can still lose small values. Additional memory traffic and kernel
+    changes can affect cost; the report's example measures no speedup.
+  origin: report-proposal
+  evidence: Report proposal and two-layer $2^{-28}$ example under Specific limits.
+  section: specific-limits-and-candidate-improvements
+- id: training-memory-accounting
+  pass: full-report
+  problem: When does storing activations in half precision actually reduce training memory?
+  purpose: Separate activation savings from added master-weight storage.
+  keywords:
+  - peak memory
+  - activation dominated
+  - optimizer slots
+  - mixed precision cost
+  source_terms:
+  - 6P+2A
+  - 4P+4A
+  operation: For P weights and A saved activations compare six bytes per weight plus two per activation with four bytes
+    each in the reference. Include optimizer slots, workspaces and gradient buffers when measuring a real job.
+  condition: The ratio approaches a half only when activations dominate. Kernel timing on selected Volta operations does
+    not establish full-job acceleration.
+  origin: report-analysis
+  evidence: Report memory accounting and the distinction between operation timings and complete jobs.
+  section: specific-limits-and-candidate-improvements
+- id: matched-full-step-timing
+  pass: full-report
+  problem: Will faster kernels shorten the complete training step?
+  purpose: Decide whether a mixed-precision port saves wall-clock time at fixed work.
+  keywords:
+  - end-to-end throughput
+  - full-step timing
+  - peak memory
+  source_terms:
+  - Volta
+  - kernel speedup
+  operation: Time whole training steps including casting, reductions and optimizer work. Pair initialization and data order
+    across seeds, hold batch size and successful updates fixed, and report peak memory and task quality separately.
+  condition: Use the same hardware and workload for a deployment decision. Enlarging batch size changes both memory use
+    and optimization.
+  origin: report-proposal
+  evidence: The reported two- to six-fold acceleration was measured on selected Volta operations. The report proposes this
+    full-step comparison.
+  section: evidence-and-possible-causes
+- id: resume-after-overflow
+  pass: full-report
+  problem: What state must survive a skipped mixed-precision step to resume exactly?
+  purpose: Resume a run after an overflow consumed its batch.
+  keywords:
+  - resume after overflow
+  - skipped update checkpoint
+  source_terms:
+  - optimizer counter
+  - dynamic scaler
+  operation: Keep the old weights, optimizer moments and successful-update count. Save the backed-off scale and growth counter
+    in dynamic mode; record the consumed data position, random state and any forward-updated buffers.
+  condition: Match the caller’s attempted-batch and successful-update clocks. A skipped optimizer call can still consume
+    input and change running statistics.
+  origin: report-proposal
+  evidence: State transition and resume guidance in the report’s attempted-update caller.
+  section: apply-one-update-or-skip-it-as-a-unit

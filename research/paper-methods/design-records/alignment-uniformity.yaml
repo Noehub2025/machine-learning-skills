@@ -1,0 +1,852 @@
+report: ../alignment-uniformity-2020-contrastive-representations.md
+choices:
+- id: unit-sphere-representation
+  pass: full-report
+  problem: How can comparisons depend on feature directions rather than magnitudes?
+  purpose: Normalize representations at the geometry loss interface.
+  keywords:
+  - unit normalization
+  - hypersphere
+  - direction not magnitude
+  source_terms:
+  - Wang and Isola
+  - f(x)
+  - UNIT_ROWS
+  operation: Divide each output row by its norm and differentiate through that norm. Feed unit vectors to both geometry
+    terms.
+  condition: Zero or nonfinite norms violate this interface. The report's rejection threshold is a numerical policy, separate
+    from the geometry assumptions.
+  origin: paper-or-release
+  evidence: Construction definitions, Algorithm 1 and helper contract.
+  section: construction-and-development
+- id: positive-pair-alignment
+  pass: full-report
+  problem: How can a representation encourage two views of the same source to agree?
+  purpose: Use a direct attraction loss over the declared positive relation.
+  keywords:
+  - align paired views
+  - positive distance
+  - view invariance
+  - both gradients
+  source_terms:
+  - A_alpha
+  - ALIGN
+  - alignment metric
+  operation: For paired live views compute their Euclidean distance raised to the chosen power and average across matched
+    source rows.
+  condition: Positive sampling must preserve desired task information. The paper allows positive powers below one, which
+    the reported port does not implement at zero distance.
+  origin: paper-or-release
+  evidence: Alignment equation and Algorithm 1.
+  section: construction-and-development
+- id: within-view-gaussian-uniformity
+  pass: full-report
+  problem: How can normalized features spread using independent sources from each view stream?
+  purpose: Use the Gaussian energy of all distinct within-view pairs.
+  keywords:
+  - uniformity loss
+  - within-view repulsion
+  - unique unordered pairs
+  - both endpoints
+  source_terms:
+  - U_t
+  - Figure 5
+  - pdist
+  operation: For each view separately compute the log mean exponential of negative scaled squared distances, excluding self
+    indices. Average the two logged reductions. Both endpoints remain differentiable.
+  condition: Pooling correlated views or using a detached queue changes the pair distribution or gradient. Distinct examples
+    at zero distance remain eligible.
+  origin: paper-or-release
+  evidence: Figure 5 and Algorithm 1 UNIFORM_DENSE/DIRECT_LOSS.
+  section: 1-normalize-and-reduce-the-intended-pairs
+- id: combined-direct-geometry-loss
+  pass: full-report
+  problem: Can positive attraction and feature spreading be trained directly without a contrastive softmax?
+  purpose: Optimize the weighted sum with one shared encoder.
+  keywords:
+  - alignment plus uniformity
+  - direct geometry
+  - non-softmax objective
+  source_terms:
+  - DIRECT_LOSS
+  - Figure 5
+  - direct-loss recipe
+  operation: Generate two paired views, run the shared encoder on their concatenation and sum weighted alignment with mean
+    within-view uniformity. Update the same encoder from both live view paths.
+  condition: Proper pair identities and finite unit norms are required. The finite objective differs from contrastive softmax.
+    Selected ImageNet-100 recipes report top-one accuracy changing from 72.8 to 74.6, a full-recipe result.
+  origin: paper-or-release
+  evidence: Construction equations, Figure 5 and FIT_DIRECT. Evidence and possible causes locates the ImageNet-100 result
+    in Table 2.
+  section: construction-and-development
+- id: alignment-only-extra-training
+  pass: full-report
+  problem: Can attracting positives improve transfer when starting from an existing suboptimal checkpoint?
+  purpose: Keep the alignment-only intervention separate from spreading and combined loss.
+  keywords:
+  - alignment-only
+  - extra training
+  - same checkpoint
+  - no repulsion
+  source_terms:
+  - Figure 7
+  - alignment only
+  operation: Continue training from the selected checkpoint using only the positive alignment term, then assess held-out
+    transfer.
+  condition: The plotted coefficients and additional optimization prevent attributing differences to a pure geometry change.
+    The maintained report does not give the whole plotted run configuration.
+  origin: paper-or-release
+  evidence: Figure 7 reading and evidence qualification.
+  section: what-the-diagrams-establish
+- id: uniformity-only-extra-training
+  pass: full-report
+  problem: Can repelling independently sampled views improve transfer without attracting paired views?
+  purpose: Retain the uniformity-only continuation control.
+  keywords:
+  - uniformity-only
+  - no attraction
+  - extra training
+  - same checkpoint
+  source_terms:
+  - Figure 7
+  - uniformity only
+  operation: Continue from the suboptimal checkpoint with uniformity as the only active loss.
+  condition: Its loss coefficient differs from the combined figure arm. This is evidence for that trajectory, not a universal
+    setting.
+  origin: paper-or-release
+  evidence: Figure 7 and Evidence and possible causes.
+  section: what-the-diagrams-establish
+- id: combined-extra-training
+  pass: full-report
+  problem: Can a suboptimal representation improve when attraction and spreading are added together?
+  purpose: Retain the combined continuation arm distinct from full pretraining.
+  keywords:
+  - combined geometry fine tuning
+  - extra training
+  - same checkpoint
+  source_terms:
+  - Figure 7
+  - combined continuation
+  operation: Continue the selected checkpoint with both alignment and uniformity terms and evaluate the resulting features.
+  condition: This comparison changes time and gradient scaling as well as objective; the direct loss from initialization
+    is a separate experiment.
+  origin: paper-or-release
+  evidence: Figure 7 and surrounding evidence text.
+  section: what-the-diagrams-establish
+- id: direct-stl10-training-recipe
+  pass: full-report
+  problem: How can an image encoder train directly under a two-view geometry loss?
+  purpose: Retain a working published starting recipe and evaluation context.
+  keywords:
+  - STL-10 visual pretraining
+  - AlexNet-style encoder
+  - joint view forward
+  source_terms:
+  - align_uniform example
+  - encoder.py
+  - main.py
+  operation: Train the bias-free normalized convolution stack and large dense layers on train plus unlabeled STL-10 using
+    two independently augmented views in one combined forward. Use momentum SGD with the direct loss.
+  condition: The release fixes batch 768, 200 epochs, equal weights, positive-distance power two, Gaussian distance scale
+    two and a batch-scaled rate. Architecture, milestones and augmentation are dataset-specific.
+  origin: paper-or-release
+  evidence: Algorithm 2 architecture and pinned training caller paragraph.
+  section: 2-build-train-and-consume-an-encoder
+- id: frozen-preprojection-linear-probe
+  pass: full-report
+  problem: Can a new classifier access earlier features before the geometry projection?
+  purpose: Evaluate earlier representation quality while preserving encoder weights and buffers.
+  keywords:
+  - frozen probe
+  - new classifier
+  - pre-projection
+  - earlier layer
+  - frozen encoder
+  source_terms:
+  - linear_eval.py
+  - 4096 features
+  - Table 1
+  operation: With the encoder in evaluation mode, extract the second 4096-wide dense layer from transformed inputs and fit
+    only a new linear head on labels. Serve predictions using the matching transform and head.
+  condition: The released default uses this layer and Adam. Selected Table 1 contrastive and direct-loss recipes give 83.89
+    and 84.43 on this layer, respectively. Source test printing is not a prespecified validation-selection guarantee.
+  origin: paper-or-release
+  evidence: Algorithm 2 and frozen probe caller paragraph. Evidence and possible causes locates the earlier-layer result
+    in Table 1.
+  section: 2-build-train-and-consume-an-encoder
+- id: frozen-projection-linear-probe
+  pass: full-report
+  problem: Can a new classifier test the final normalized features exposed to the training loss?
+  purpose: Keep the output representation probe separate from an earlier-layer probe.
+  keywords:
+  - frozen probe
+  - normalized projection
+  - new classifier
+  - output features
+  source_terms:
+  - Table 1 output
+  - projection probe
+  - typically 128
+  operation: Extract normalized final representations from a frozen encoder, fit a matching linear classifier and evaluate
+    on that layer.
+  condition: Its weights cannot be reused unmodified on a 4096-wide earlier layer. In selected STL-10 recipes the measured
+    values are 80.46 and 81.15 for compared contrastive/direct objectives.
+  origin: paper-or-release
+  evidence: Algorithm 2 probe layer selector and Tables 1–2 evidence.
+  section: 2-build-train-and-consume-an-encoder
+- id: queue-query-key-alignment
+  pass: full-report
+  problem: How can direct alignment use a slowly updated target encoder rather than two live endpoints?
+  purpose: Expose the later fork's query/key alignment term.
+  keywords:
+  - detached target
+  - momentum key alignment
+  - no key gradient
+  - one live view
+  source_terms:
+  - moco_align_uniform
+  - QUEUE_LOSSES A
+  - EMA
+  operation: Copy the query encoder to form a separate key encoder and update its parameters by a moving average before
+    key forward. Align each live query to its matched detached key.
+  condition: This later fork did not produce the paper's conference results. The key uses changing training normalization
+    buffers, not averaged buffers.
+  origin: paper-or-release
+  evidence: Queue mechanism and QUEUE_STEP.
+  section: 3-preserve-the-separate-queue-based-source-variant
+- id: queue-cross-only-pair-set
+  pass: full-report
+  problem: Can a stored representation queue supply all of the uniformity pair endpoints outside the current query batch?
+  purpose: Compare uniformity using only query-to-queue pairs.
+  keywords:
+  - query queue pairs only
+  - cross pairs
+  - frozen queue
+  - no intra-query repulsion
+  source_terms:
+  - QUEUE_LOSSES include_intra false
+  - bn denominator
+  operation: Score every live query against the detached old queue, reduce once over the cross pairs and backpropagate only
+    through the query endpoints.
+  condition: Queue keys may be stale or initial random vectors. This is neither current-encoder independent sampling nor
+    the symmetric within-view loss.
+  origin: paper-or-release
+  evidence: Queue description, loss routine and denominator trace.
+  section: 3-preserve-the-separate-queue-based-source-variant
+- id: queue-cross-plus-intra-pair-set
+  pass: full-report
+  problem: Can I supplement stored negative endpoints with repulsion among live queries?
+  purpose: Include unique intra-query pairs in the same energy pool as queue pairs.
+  keywords:
+  - cross plus intra
+  - query query pairs
+  - queue mixed pairs
+  - combined denominator
+  source_terms:
+  - QUEUE_LOSSES include_intra true
+  - fork default
+  operation: Add each unordered query–query pair once to the cross-pair set before taking the single log mean. Both query
+    endpoints receive intra-pair gradients.
+  condition: Its count is bn plus the unordered local pair count. Doubling only intra-query pairs changes relative weight.
+    It is active in this later source's default.
+  origin: paper-or-release
+  evidence: Queue description and denominator trace.
+  section: 3-preserve-the-separate-queue-based-source-variant
+- id: queue-optional-contrastive-term
+  pass: full-report
+  problem: Can the same queue host use a categorical contrastive loss in addition to direct geometry?
+  purpose: Expose one adjustable loss term independently of alignment and uniformity.
+  keywords:
+  - queue contrastive softmax
+  - optional negatives
+  - independent loss weights
+  source_terms:
+  - QUEUE_LOSSES C
+  - wC
+  - moco_align_uniform
+  operation: For each live query take its matched stopped key as the positive and detached queue keys as competitors in
+    a temperature-scaled cross entropy. Mix this term with explicit alignment and uniformity weights.
+  condition: The later fork's default is three times alignment plus uniformity, with no contrastive term. Those defaults
+    are not conference results.
+  origin: paper-or-release
+  evidence: Queue variant introduction and loss routine.
+  section: 3-preserve-the-separate-queue-based-source-variant
+- id: queue-local-log-reduction
+  pass: full-report
+  problem: How does the source queue method combine pair energies across distributed workers?
+  purpose: Preserve the worker-local log objective under parameter-gradient averaging.
+  keywords:
+  - rank local logs
+  - mean local objective
+  - distributed pair reduction
+  source_terms:
+  - QUEUE_STEP
+  - avg rank gradients
+  - worker-specific batch
+  operation: Compute each worker's log mean over its own pair set and average parameter gradients across equal-sized workers.
+  condition: This optimizes the average of worker log losses. Rank count can change intra-query pairing and reduction even
+    at fixed global batch size.
+  origin: paper-or-release
+  evidence: Queue definition, update and two-worker trace.
+  section: 3-preserve-the-separate-queue-based-source-variant
+- id: queue-old-snapshot-before-enqueue
+  pass: full-report
+  problem: When should a newly encoded key begin participating as a queued candidate?
+  purpose: Use a detached old queue snapshot for the current loss.
+  keywords:
+  - old queue
+  - enqueue after snapshot
+  - moving target
+  - ring buffer
+  source_terms:
+  - QUEUE_STEP
+  - enqueue before backward
+  - detached clone
+  operation: Clone old queue rows for loss evaluation, then enqueue gathered matching keys and advance the pointer. Differentiate
+    the loss through query state only.
+  condition: The source enqueues before backward safely because it uses a detached immutable clone. A new key participates
+    later, not retroactively.
+  origin: paper-or-release
+  evidence: Queue caller and source ordering paragraph.
+  section: 3-preserve-the-separate-queue-based-source-variant
+- id: queue-default-step-schedule
+  pass: full-report
+  problem: How does the later queue host's default rate change over its pretraining horizon?
+  purpose: Keep the published step schedule separately from the cosine flag.
+  keywords:
+  - learning-rate step decay
+  - queue training
+  - fixed schedule
+  source_terms:
+  - main_moco.py
+  - epochs 120 and 160
+  operation: In the 200-epoch source recipe decay the starting query optimizer rate by ten at epochs 120 and 160.
+  condition: This is a later source default. The direct STL example has another scheduler and separate epochs.
+  origin: paper-or-release
+  evidence: Queue source caller settings paragraph.
+  section: 3-preserve-the-separate-queue-based-source-variant
+- id: queue-cosine-schedule
+  pass: full-report
+  problem: Can the queue host use cosine decay independently of head and augmentation changes?
+  purpose: Expose the source option without bundling newer contrastive recipe changes.
+  keywords:
+  - cosine decay
+  - queue learning rate
+  - independent schedule switch
+  source_terms:
+  - main_moco.py
+  - cosine flag
+  operation: Select cosine decay for the query optimizer instead of the default step decay.
+  condition: Projection multilayer perceptron and stronger augmentation have separate flags. The report does not claim a
+    standalone effect of enabling cosine.
+  origin: paper-or-release
+  evidence: Queue source caller settings paragraph.
+  section: 3-preserve-the-separate-queue-based-source-variant
+- id: queue-extra-projection-head
+  pass: full-report
+  problem: Can the queue host add a nonlinear projection independently of its schedule and view pipeline?
+  purpose: Keep a reusable extra head switch.
+  keywords:
+  - projection MLP
+  - queue embeddings
+  - separate head flag
+  source_terms:
+  - main_moco.py
+  - projection multilayer perceptron flag
+  operation: Enable the source's optional projection multilayer perceptron for query and key projection features.
+  condition: The observed flag is separate from cosine and augmentation. Full optional head settings are outside this report's
+    account.
+  origin: paper-or-release
+  evidence: Queue source caller settings paragraph.
+  section: 3-preserve-the-separate-queue-based-source-variant
+- id: queue-stronger-view-augmentation
+  pass: full-report
+  problem: Can the queue model strengthen view augmentation without modifying its head or schedule?
+  purpose: Keep the source data-pipeline flag independent.
+  keywords:
+  - stronger augmentations
+  - view pipeline
+  - queue training flag
+  source_terms:
+  - main_moco.py
+  - stronger augmentation
+  operation: Enable the stronger view transform policy independently of the cosine and projection switches.
+  condition: The report records existence and independence of the flag. The full recipe is not reconstructed here.
+  origin: paper-or-release
+  evidence: Queue source caller settings paragraph.
+  section: 3-preserve-the-separate-queue-based-source-variant
+- id: direct-vs-contrastive-depth
+  pass: full-report
+  problem: Can geometric training improve an earlier convolutional representation for dense depth regression?
+  purpose: Retain the earlier-layer comparison separately from its later-layer counterpart.
+  keywords:
+  - depth transfer
+  - spatial regression
+  - conv4
+  - earlier-layer feature
+  - geometric loss
+  source_terms:
+  - NYU depth
+  - Table 1
+  - mean squared error
+  operation: Use the compared contrastive and direct-loss encoders' conv4 features for NYU depth prediction and measure
+    mean squared error.
+  condition: The reported error worsens from 0.7575 to 0.7592. Feature layer selection is independent of loss selection.
+    Full depth fitting details are outside this report.
+  origin: paper-or-release
+  evidence: Evidence and Table 1, Method coverage.
+  section: evidence-and-possible-causes
+- id: direct-vs-contrastive-sentence
+  pass: full-report
+  problem: Does geometric pair training transfer to sentence classification?
+  purpose: Preserve the negative text transfer result independently from vision successes.
+  keywords:
+  - sentence transfer
+  - textual positive pairs
+  - worse performance
+  source_terms:
+  - Table 2
+  - movie and customer reviews
+  operation: Compare direct-loss and contrastive pretraining for the reported sentence representation tasks.
+  condition: Direct losses lower the reported scores on both review tasks. Full sentence training and reduction details
+    remain outside the public compact example.
+  origin: paper-or-release
+  evidence: Evidence and Table 2, Remaining gaps.
+  section: evidence-and-possible-causes
+- id: simclr-normalized-contrastive-learning
+  pass: full-report
+  problem: Can normalized views learn through a linked positive and negative softmax instead of independent geometric terms?
+  purpose: Index the inherited two-view normalized contrastive objective.
+  keywords:
+  - normalized contrastive softmax
+  - temperature
+  - both endpoint gradients
+  - two-view positives
+  source_terms:
+  - SimCLR
+  - saved report
+  operation: Use positive augmentations and normalized features in a temperature-scaled softmax with positive and negative
+    candidates.
+  condition: The direct geometric loss has different pair reductions and gradients. The maintained report does not treat
+    finite batches as its limiting equivalent.
+  origin: other-publication
+  evidence: Construction and limiting equations.
+  section: construction-and-development
+- id: moco-momentum-queue-host
+  pass: full-report
+  problem: Can a momentum encoder feed a reusable candidate memory for contrastive learning?
+  purpose: Preserve the inherited host design separately from modifications to its objective.
+  keywords:
+  - momentum queue
+  - detached keys
+  - negative memory
+  - synchronized updates
+  source_terms:
+  - Momentum Contrast
+  - saved report
+  operation: Predict matching keys with a live query encoder while gradually updating a separate key encoder and queue.
+  condition: This is the prior host, not evidence for the later fork's direct geometry loss. Only recorded host details
+    are reused.
+  origin: other-publication
+  evidence: Construction and queue mechanism explanation.
+  section: construction-and-development
+- id: negative-temperature-semantic-tolerance
+  pass: full-report
+  problem: Can negative scores overemphasize examples that are genuinely related?
+  purpose: Check hard-pair gradient allocation and semantic neighborhoods at different temperatures.
+  keywords:
+  - contrastive temperature
+  - hard negatives
+  - semantic tolerance
+  - uniform geometry
+  source_terms:
+  - Wang and Liu 2021
+  - Sections 3–4
+  operation: Change the contrastive temperature and inspect how negative gradient weight shifts and how semantic neighbors
+    are affected.
+  condition: This applies to the contrastive objective studied. It gives no automatic temperature conversion to the Gaussian
+    uniformity loss.
+  origin: other-publication
+  evidence: Later evidence temperature paragraph.
+  section: evidence-and-possible-causes
+- id: architecture-and-view-process-controls
+  pass: full-report
+  problem: Can near-identifying augmentation artifacts make an objective look good without useful transfer?
+  purpose: Compare architectures and identity cues under fixed task evaluation.
+  keywords:
+  - artificial identifying pixels
+  - architecture sensitivity
+  - augmentation controls
+  - semantic transfer
+  source_terms:
+  - Saunshi et al. 2022
+  - CIFAR-10
+  - Lemma 4.2
+  operation: Evaluate representation families under controlled augmentations, including artificial identifying cues, and
+    check transfer separately from contrastive loss.
+  condition: Theoretical examples use disjoint augmentations and restricted representations. The report does not claim a
+    particular architecture always wins.
+  origin: other-publication
+  evidence: Later evidence paragraph and cited §5.1.
+  section: evidence-and-possible-causes
+- id: direct-vs-contrastive-conv5-depth
+  pass: full-report
+  problem: Can geometric training improve a later convolutional representation for dense depth regression?
+  purpose: Retain the later-layer comparison independently of the less favorable earlier-layer result.
+  keywords:
+  - depth transfer
+  - spatial regression
+  - conv5
+  - later-layer feature
+  - geometric loss
+  source_terms:
+  - NYU depth
+  - Table 1
+  - mean squared error
+  operation: Use the compared contrastive and direct-loss encoders' conv5 features for NYU depth prediction and measure
+    mean squared error.
+  condition: The reported error improves from 0.7024 to 0.7014. The report does not recover the full fitting pipeline; the
+    conv4 result moves in the other direction.
+  origin: paper-or-release
+  evidence: Evidence and Table 1, Method coverage.
+  section: evidence-and-possible-causes
+- id: queue-default-alignment-uniformity
+  pass: full-report
+  problem: Can a momentum queue supply direct geometry training without a contrastive softmax term?
+  purpose: Expose the later fork's default recipe independently of its optional contrastive term.
+  keywords:
+  - alignment plus uniformity queue
+  - no contrastive term
+  - detached key endpoints
+  - three times alignment
+  source_terms:
+  - moco_align_uniform default
+  - 3A_2 + U_3
+  operation: Optimize three times alignment at positive distance power two plus Gaussian uniformity with distance scale
+    three. Include query-to-queue and unique intra-query pairs in uniformity. Update only query parameters by gradient.
+  condition: The later release has moving key parameters, old detached queue and worker-local log reduction. It did not
+    produce conference direct-loss results.
+  origin: paper-or-release
+  evidence: Queue variant opening and QUEUE_LOSSES.
+  section: 3-preserve-the-separate-queue-based-source-variant
+report_notes:
+- id: ordered-offdiagonal-equivalence
+  pass: full-report
+  problem: When can an ordered pair reduction replace unique unordered pairs?
+  purpose: Specify the exact counting condition for equivalent uniformity.
+  keywords:
+  - ordered pair normalization
+  - exclude diagonal
+  - equivalent pair reduction
+  source_terms:
+  - within-view Gaussian energy
+  - unordered pairs
+  - supplement expressions
+  operation: Use all ordered off-diagonal pairs with twice the unordered denominator because both directions have identical
+    scores.
+  condition: An incorrect constant changes the scalar but not feature gradients in one log. Changing only a component count
+    in a mixed pool changes relative weight.
+  origin: report-analysis
+  evidence: Normalization discussion plus the supplement reconciliation paragraph.
+  section: remaining-gaps-and-sources
+- id: exclude-self-pairs-by-index
+  pass: full-report
+  problem: How can I keep deterministic zero-distance self terms out of a pair objective?
+  purpose: Distinguish identity from equal embeddings belonging to different examples.
+  keywords:
+  - no self pairs
+  - exclude diagonal
+  - duplicate rows
+  - distinct sources
+  source_terms:
+  - UNIFORM_DENSE
+  - antipodal trace
+  operation: Exclude positions with equal row index and retain separate rows that happen to embed identically.
+  condition: A self-pair adds constant energy and changes the log reduction. Two antipodal unit rows illustrate the effect
+    explicitly.
+  origin: report-analysis
+  evidence: Algorithm 1 and antipodal trace.
+  section: 1-normalize-and-reduce-the-intended-pairs
+- id: finite-no-gradient-recovery-contract
+  pass: full-report
+  problem: How can a representation trainer avoid committing progress after a normalization or update failure?
+  purpose: Check computed norm and complete mutable state at the training boundary.
+  keywords:
+  - finite norm
+  - rollback normalization state
+  - failure abort
+  - resumable encoder
+  source_terms:
+  - UNIT_ROWS
+  - FIT_DIRECT
+  - FIT_QUEUE
+  operation: Reject nonfinite inputs and computed norms before division. Save only a completed finite update and restore
+    that checkpoint on failure. Queue checks use shared all-rank decisions.
+  condition: Finite entries can overflow squared norm. A forward can already have changed live buffers; in-place continuation
+    from that partial state is unsafe.
+  origin: report-analysis
+  evidence: Algorithms 1–3 and their failure contract paragraphs.
+  section: 1-normalize-and-reduce-the-intended-pairs
+- id: conditional-log-vs-global-log
+  pass: full-report
+  problem: When can geometric uniformity stand in for a normalized contrastive objective?
+  purpose: Distinguish asymptotic conditional logs from the log of a global expectation.
+  keywords:
+  - conditional expectation
+  - asymptotic loss
+  - Jensen
+  - finite negatives
+  source_terms:
+  - asymptotic decomposition
+  - corrected v10
+  operation: For independent negatives at fixed temperature compare the expectation of each anchor's log energy with the
+    log of average energy over anchors.
+  condition: The two losses and gradients can differ even with the same distributional optimum. The corrected convergence
+    rate belongs to the infinite-negative argument, not a finite-batch rewriting.
+  origin: report-analysis
+  evidence: Construction equations and revision qualification.
+  section: construction-and-development
+- id: truly-global-log-vs-worker-local
+  pass: full-report
+  problem: Can averaging workers' log losses recover a single global pair reduction?
+  purpose: Make global energy aggregation and local log aggregation distinct.
+  keywords:
+  - global log
+  - distributed reduction
+  - mean before log
+  - all cross pairs
+  source_terms:
+  - two-worker trace
+  - local log objective
+  operation: Compare the log of one global mean energy with an average of per-worker logged means on the designated pair
+    sets.
+  condition: Different pair populations may require sharing live features as well as reductions. A matched batch size alone
+    does not make the two objectives equal.
+  origin: report-analysis
+  evidence: Queue section two-worker trace and central pair definitions.
+  section: 3-preserve-the-separate-queue-based-source-variant
+- id: pool-both-views-for-uniformity
+  pass: full-report
+  problem: Can a representation loss spread all paired-view outputs through one uniformity pool?
+  purpose: Expose correlated pooling separately from the original two independent within-view reductions.
+  keywords:
+  - pooled views
+  - cross-view pairs
+  - positive partners repel
+  - uniformity mixing
+  source_terms:
+  - pooled uniformity set
+  - fixed positive alignment
+  operation: Keep matching alignment, but compute uniformity on all transformed rows together and include cross-view pairs.
+  condition: This makes positive partners also repel. The pair sample and reduction differ from averaging logged within-view
+    objectives.
+  origin: report-proposal
+  evidence: Adaptation table pooled views row.
+  section: use-and-adapt-the-method
+- id: exact-blocked-pair-gradient
+  pass: full-report
+  problem: Can I reduce pair-memory cost while preserving every interaction and both gradients?
+  purpose: Use one exact global log reduction with recomputed block contributions.
+  keywords:
+  - blocked pair loss
+  - bounded memory
+  - exact global reduction
+  - both endpoints
+  source_terms:
+  - UNIFORM_BLOCKED
+  - custom backward
+  operation: Enumerate every unordered pair across and within blocks once, accumulate one log-sum-exp and pair count, then
+    recompute pair gradients using shared forward log mass and add opposite updates to both endpoints.
+  condition: Retains quadratic pair work and first-order exactness. Does not repeat encoder forwards or imply accelerator
+    performance.
+  origin: report-proposal
+  evidence: Algorithm 4 and three-feature trace.
+  section: 4-compute-the-exact-pair-objective-with-bounded-pair-workspace
+- id: sample-pairs-for-energy-estimate
+  pass: full-report
+  problem: Can fewer pair evaluations estimate global spreading under a limited compute budget?
+  purpose: Use pair sampling as a separate approximate objective.
+  keywords:
+  - sample pair interactions
+  - approximate uniformity
+  - fewer pair comparisons
+  source_terms:
+  - quadratic pair work
+  - sampled energy
+  operation: Sample eligible unordered pairs uniformly, average their Gaussian energies, then take the logarithm. Match
+    the sample count and where relevant sampled pairs across compared runs.
+  condition: The log and its gradient are generally biased for the full objective. Compare against exact blocks with the
+    same fixed feature sample.
+  origin: report-proposal
+  evidence: Quadratic pair work limit.
+  section: specific-limits-and-candidate-improvements
+- id: rescale-uniformity-coefficient
+  pass: full-report
+  problem: How can I change how strongly spreading influences training without changing which pairs dominate it?
+  purpose: Vary the aggregate coefficient independently of Gaussian sharpness.
+  keywords:
+  - uniformity weight
+  - scale repulsion
+  - fixed temperature
+  - gradient balance
+  source_terms:
+  - w_U
+  - direct loss
+  operation: Hold training inputs, starting state and Gaussian scale fixed while varying the multiplier on the uniformity
+    term.
+  condition: This multiplies the term and its gradient. It does not redistribute its internal pair weights as changing Gaussian
+    scale does.
+  origin: report-proposal
+  evidence: Pair objective aftertext and adaptation table.
+  section: use-and-adapt-the-method
+- id: change-gaussian-distance-scale
+  pass: full-report
+  problem: How can I control whether the closest pairs dominate repulsion?
+  purpose: Vary the Gaussian scale independently of the loss coefficient.
+  keywords:
+  - Gaussian temperature
+  - hard pair emphasis
+  - close pairs
+  - pair weights
+  source_terms:
+  - t
+  - normalized pair weights
+  operation: Hold the multiplier fixed while varying the Gaussian scale in negative squared-distance logits. Measure pair
+    concentration and update sizes.
+  condition: Increasing the scale can emphasize close pairs as well as changing gradient magnitude. No conversion from contrastive
+    temperature establishes the same finite loss.
+  origin: report-proposal
+  evidence: Pair objective aftertext and adaptation table.
+  section: use-and-adapt-the-method
+- id: nonzero-projection-widening
+  pass: full-report
+  problem: Can a projection grow while retaining the features before its affine layer?
+  purpose: Reuse earlier state and break symmetry in added dimensions.
+  keywords:
+  - widen output
+  - new projection dimensions
+  - small random columns
+  - reuse backbone
+  source_terms:
+  - WIDEN_AND_RESUME
+  - epsilon
+  - projection width
+  operation: Copy the earlier encoder and old affine columns. Append small random nonzero columns and zero new biases. Restart
+    schedule and optimizer state for continued training.
+  condition: Earlier features are preserved at conversion while normalized projections shift. A new projection probe needs
+    the new width.
+  origin: report-proposal
+  evidence: Adaptation caller and widening qualification.
+  section: use-and-adapt-the-method
+- id: zero-padded-widening-control
+  pass: full-report
+  problem: Can an expanded vector preserve its old pair geometry before training?
+  purpose: Expose the exact-zero versus nonzero initialization tradeoff.
+  keywords:
+  - zero pad embeddings
+  - preserve pair similarity
+  - inactive coordinates
+  - symmetry
+  source_terms:
+  - WIDEN_AND_RESUME comparison
+  - zero added columns
+  operation: Append zero output coordinates to old projection rows, preserving pair similarities under normalization at
+    conversion.
+  condition: For the squared-distance setup the new coordinate derivatives are zero when every new value is zero. This can
+    leave those dimensions unusable until symmetry is broken.
+  origin: report-analysis
+  evidence: Widening aftertext.
+  section: use-and-adapt-the-method
+- id: semantic-positive-pair-filter
+  pass: full-report
+  problem: How do I choose paired views when common transformations can change the target?
+  purpose: Restrict positive generation to documented task-preserving operations.
+  keywords:
+  - valid positive relation
+  - label preserving transforms
+  - avoid harmful invariance
+  source_terms:
+  - positive relation
+  - view contract
+  operation: Use known task constraints to exclude transformations that discard relevant features, then compare task quality
+    with the original pairing policy.
+  condition: Reliable semantic information is required. Low alignment alone cannot validate the pair definition.
+  origin: report-proposal
+  evidence: Adaptation opening and incorrect-invariance limit.
+  section: specific-limits-and-candidate-improvements
+- id: separate-positive-relation-weights
+  pass: full-report
+  problem: Can several kinds of positive relations train together without common ones dominating by count?
+  purpose: Weight each relation's mean explicitly.
+  keywords:
+  - multiple positive relations
+  - relation-weighted alignment
+  - balanced positives
+  source_terms:
+  - separate alignment means
+  - explicit relation weights
+  operation: Tag each selected pair with its relation type, compute its relation-specific loss mean and combine using declared
+    weights.
+  condition: Pooling all pairs instead weights relations by frequency. Keep marginals and encoder starting state matched
+    where possible.
+  origin: report-proposal
+  evidence: Incorrect-invariance limit.
+  section: specific-limits-and-candidate-improvements
+- id: semantic-eligibility-repulsion-mask
+  pass: full-report
+  problem: Can repulsion skip pairs whose members should stay related?
+  purpose: Use reliable metadata to restrict the negative pair objective.
+  keywords:
+  - exclude semantic neighbors
+  - pair eligibility
+  - masked repulsion
+  - no eligible pair
+  source_terms:
+  - Gaussian score mask
+  - eligible-pair count
+  operation: Include only eligible distinct within-view pairs in the Gaussian log mean, matching eligibility in backward.
+    Define the zero-eligible policy before training.
+  condition: This changes the objective and its distributional uniformity argument. Compare against the original all-pairs
+    version.
+  origin: report-proposal
+  evidence: Uniform repulsion limit.
+  section: specific-limits-and-candidate-improvements
+- id: held-out-geometry-plus-probes
+  pass: full-report
+  problem: Can geometry and semantic transfer both guide checkpoint decisions?
+  purpose: Evaluate fixed-sample geometry and separately fit readouts before and after projection.
+  keywords:
+  - held-out geometry
+  - fixed sample
+  - earlier and output probe
+  - transfer
+  source_terms:
+  - fixed-view sample
+  - blocked objective
+  - layer-specific probe
+  operation: Use a fixed unlabeled held-out view set and exact pair reduction, then evaluate declared probes using permitted
+    labels. Hold dimension, Gaussian scale and preprocessing constant.
+  condition: Same geometry can support different semantic splits. Probe dimensions differ by layer and require suitable
+    data.
+  origin: report-proposal
+  evidence: Finite geometry limit and Algorithm 2.
+  section: specific-limits-and-candidate-improvements
+- id: validation-selected-probe-checkpoint
+  pass: full-report
+  problem: How can I select a frozen probe checkpoint without using the final test split to choose it?
+  purpose: Freeze a validation-based selection rule before fitting and evaluation.
+  keywords:
+  - select probe checkpoint
+  - validation split
+  - prevent test leakage
+  - linear probe
+  source_terms:
+  - FIT_FROZEN_PROBE
+  - predeclared validation rule
+  operation: Fit only the new head on labeled training data, score its candidate checkpoints using the fixed validation
+    metric and use the selected one for subsequent evaluation.
+  condition: The release prints test accuracy per epoch. Validation selection here is an engineering correction, and does
+    not establish every historical selection rule.
+  origin: report-proposal
+  evidence: Algorithm 2 probe flow and source contrast aftertext.
+  section: 2-build-train-and-consume-an-encoder

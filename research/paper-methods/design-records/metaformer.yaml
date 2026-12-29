@@ -1,0 +1,564 @@
+report: ../metaformer-2022-token-mixers-for-vision.md
+choices:
+  - id: two-branch-block
+    pass: full-report
+    origin: paper-or-release
+    problem: How can I compare ways to exchange information between positions while keeping the same network around them?
+    purpose: Give the spatial mixer a defined input and output and keep the learned channel update after it.
+    keywords: [replace attention, modular spatial mixer, spatial and channel mixing, residual branches]
+    source_terms: [MetaFormer, token mixer, channel multilayer perceptron, pre-normalization]
+    operation: Normalize the input, apply a shape-preserving mixer and add the scaled update to the raw input. Normalize that sum, apply two pointwise channel projections with an activation between them and add the resulting update to the first sum.
+    condition: Both additions require matching shapes. PoolFormer also applies independent stochastic depth to each scaled branch during training. Replacing the mixer preserves the rest of the block only if its companions stay fixed.
+    evidence: Yu et al., Figure 1 and Equations 2–3 define the pattern. Algorithm 4 and the report's block procedure give the PoolFormer instance.
+    section: implement-the-block-and-its-mixers
+  - id: overlapping-projections
+    pass: full-report
+    origin: paper-or-release
+    problem: How can I reduce spatial resolution while allowing neighboring output positions to use some of the same input pixels?
+    purpose: Build progressively coarser grids with learned overlapping patches.
+    keywords: [overlapping patches, downsampling, shared pixels, multiscale features, patch boundaries]
+    source_terms: [patch embedding, overlapping strided convolution, PoolFormer]
+    operation: Apply a learned 7-by-7 image projection at stride four with two pixels of padding, then 3-by-3 projections at stride two with one pixel of padding between stages. Each projection changes the channel width.
+    condition: At input size 224 the four grid sides are 56, 28, 14 and 7. Complete rectangular inputs of other sizes use the convolution output rule. Fixed-size global matrices and position tables can still restrict the backbone.
+    evidence: Figure 2, Table 1 and the release's patch projections in the report's forward procedure. These projections remain active even in the identity-mixer control.
+    section: implement-the-block-and-its-mixers
+  - id: stage-capacity
+    pass: full-report
+    origin: paper-or-release
+    problem: Where can a four-stage image encoder spend its additional depth as its spatial grids get smaller?
+    purpose: Allocate half of the independently parameterized blocks to the third stage and choose backbone size for the compute budget.
+    keywords: [allocate depth, scale backbone, stage widths, compute budget]
+    source_terms: [PoolFormer-S12, S24, S36, M36, M48]
+    operation: Split total depth in the proportions 1:1:3:1. Use widths 64/128/320/512 in the small family and 96/192/384/768 in the medium family. Repeat a block design with separate weights at each depth.
+    condition: Published configurations pair small widths with 12, 24 or 36 blocks and medium widths with 36 or 48. LayerScale initialization and peak branch-drop rates also vary. Resource and accuracy comparisons between whole models do not isolate the third-stage allocation.
+    evidence: Figure 2, Tables 1–2 and the release constructors. The report's model inputs give the sizes. Its comparison paragraph places M36 at 82.1% ImageNet-1K top-1.
+    section: implement-the-block-and-its-mixers
+  - id: local-average-update
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a block exchange nearby information without learning a spatial filter or scoring pairs?
+    purpose: Use a fixed local average as the spatial baseline, including around image edges.
+    keywords: [parameter-free local mixing, average neighbors, variable image size, edge padding, replace attention]
+    source_terms: [PoolFormer, pooling token mixer, count_include_pad]
+    operation: For each channel and position of the normalized feature grid, average the valid positions in a centered 3-by-3 window, including the center. Subtract the normalized center, scale the difference and add it to the raw shortcut.
+    condition: The original handles complete regularly sampled images. Excluding artificial pooling padding keeps a constant grid's update zero at corners. Internal missing pixels need a separate policy. Ordinary unmasked padding elsewhere can also affect features and their normalization.
+    evidence: Equation 4 and Algorithms 1, 3 and 4, checked against the pinned Pooling class. The combined S12 system reached 77.2% ImageNet-1K top-1.
+    section: implement-the-block-and-its-mixers
+  - id: pool-window
+    pass: full-report
+    origin: paper-or-release
+    problem: What changes if a fixed local filter reads a wider neighborhood at each block?
+    purpose: Select how far the local averaging update reaches in one operation.
+    keywords: [neighborhood size, larger receptive field, wider window, local context]
+    source_terms: [pooling size, window widths 3 5 7 9]
+    operation: Keep stride one, use an odd square window across the network and adjust padding to preserve shape. Count real neighbors in each average and subtract the center feature.
+    condition: Table 5 varied window size in S12 at 224-square input. All four arithmetic totals round to 1.8 billion multiply–accumulates. The table gives neither latency nor seed variation.
+    evidence: Table 5, pooling-size rows, gives 77.2%, 77.2%, 77.1% and 76.8% top-1 for widths 3, 5, 7 and 9. Algorithm 1 defines their edge behavior.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: identity-mixer
+    pass: full-report
+    origin: paper-or-release
+    problem: What can the backbone learn if its designated spatial mixer never exchanges features between positions?
+    purpose: Establish a no-exchange control inside the mixer slot.
+    keywords: [no spatial mixing, identity baseline, no neighbor communication, remove attention]
+    source_terms: [identity mapping, identity token mixer, S12]
+    operation: Return the normalized feature unchanged at each position in every mixer. The first residual sum still adds this scaled feature to the raw shortcut. Train the projections, channel networks, normalizations, residual scales and classifier with image labels.
+    condition: Overlapping patch projections still exchange local information. Per-image normalization and the final mean also depend on multiple positions. A one-pixel PoolFormer window instead produces a zero update.
+    evidence: Original Table 5 reports 74.3% ImageNet-1K top-1 with S12 and 77.2% with pooling. The pinned identity constructor and report's mixer trace distinguish the control from removal of the first branch.
+    section: implement-the-block-and-its-mixers
+  - id: frozen-global-mixer
+    pass: full-report
+    origin: paper-or-release
+    problem: Can every position read the whole grid with fixed random weights and no learned spatial map?
+    purpose: Test global exchange without learning or conditioning its weights on the image.
+    keywords: [fixed random mixing, global context, no learned interactions, frozen weights, stored matrix, fixed length]
+    source_terms: [global random matrix, row softmax, original S12 ablation]
+    operation: For each block draw a square uniform random matrix indexed by destination and source position, apply a row softmax once and freeze it. Multiply each feature channel by the same matrix. Save the draws. Backpropagate through the product to train the surrounding classifier.
+    condition: All four stages use the control. Each matrix needs the original ordered grid and quadratic storage in its position count. It adds about 21 million frozen entries across S12 although the number of trainable parameters remains 11.9 million.
+    evidence: Table 5 and its footnote, plus the paragraph on random mixing in section 4.4. The 75.8% top-1 result used 3.3 billion multiply–accumulates versus 1.8 billion for pooling. The report reconstructs the procedure from the paper.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: learned-depthwise-mixer
+    pass: full-report
+    origin: paper-or-release
+    problem: How can local mixing learn a different spatial filter for each channel?
+    purpose: Compare a trainable neighborhood operation with the same fixed average everywhere.
+    keywords: [learned local filter, channel-specific spatial weights, oriented features, depthwise convolution]
+    source_terms: [pooling to depthwise convolution, S12 mixer ablation]
+    operation: Replace the pooling mixer across S12 with a learned depthwise convolution. Apply each channel's own spatial filter and train it with the backbone and classifier on image labels.
+    condition: The paper and pinned model files leave the kernel, padding, bias, initialization and possible center subtraction unspecified. An exact reproduction or an initially equivalent conversion from a pooling checkpoint needs more information.
+    evidence: Table 5 reports 78.1% top-1 versus 77.2% for pooling. The paragraph before the adaptation in the report identifies the missing implementation details.
+    section: transfer-and-a-checkpoint-preserving-local-experiment
+  - id: late-attention
+    pass: full-report
+    origin: paper-or-release
+    problem: Where can a local backbone use input-dependent global interactions while avoiding attention on the largest grids?
+    purpose: Choose one or two coarse stages for direct long-range communication.
+    keywords: [late global attention, content-dependent mixing, pairwise cost, last stage, coarse global context]
+    source_terms: [pooling-attention hybrid, PPPA, PPAA, self-attention]
+    operation: Keep early pooling. In the last stage alone or the last two stages, project normalized features to queries, keys and values, then compute scaled dot-product attention over the whole stage grid with 32 channels per head. Project the joined values back to the residual width.
+    condition: Both released hybrids use per-position normalization throughout and a learned position table before the first attention stage only. The paper used batch 1024 and peak rate 0.001. The release also changes the default evaluation crop. The table ties these packages to the tested grids.
+    evidence: S12 Table 5 reports 78.3% and 81.0% top-1 at 1.9 and 2.5 billion multiply–accumulates respectively. Appendix A and the pinned hybrid constructors document the companions.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: late-spatial-linear
+    pass: full-report
+    origin: paper-or-release
+    problem: How can coarse positions learn to exchange information globally if their weights must be the same for every example?
+    purpose: Use learned input-independent global mixing only on small grids.
+    keywords: [fixed mixing weights, learned global map, content-independent, late global mixing, fixed grid, shared across channels]
+    source_terms: [spatial fully connected layer, SpatialFC, PPPF, PPFF]
+    operation: Keep pooling in early stages. In the final one or two stages flatten the grid in position order and apply a learned bias-free square matrix per block to each channel. Train these unnormalized weights with the classifier.
+    condition: The matrix binds both axes to the stage grid. The original uses image-wide normalization throughout. The last-two-stage release uses a default crop fraction of 0.95 versus 0.9 for the last-stage-only hybrid and baseline.
+    evidence: Table 5 reports 77.5% and 77.9% top-1 at 1.8 and 1.9 billion multiply–accumulates for one and two stages. The pinned SpatialFc and hybrid constructors specify matrix shape, sharing and preprocessing.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: learned-position-table
+    pass: full-report
+    origin: paper-or-release
+    problem: How can coarse attention distinguish grid locations explicitly before it first compares positions?
+    purpose: Add a trainable absolute location signal at the transition from pooling to attention.
+    keywords: [absolute position, spatial coordinates, first attention stage, fixed resolution]
+    source_terms: [AddPositionEmb, position embedding, attention hybrid]
+    operation: Initialize one table of channel vectors to zero and add its vector to each corresponding stage location after patch projection, before the first block. Learn the entries with the classifier.
+    condition: The last-stage-only S12 uses a 7-by-7 table. The last-two-stage hybrid uses one 14-by-14 table in stage three. The released forward path needs matching table and grid dimensions. The original all-pooling model omits it.
+    evidence: The report's configure_control and forward procedures trace the two pinned attention constructors. Table 5 evaluates their complete designs, without a position-table-only comparison.
+    section: implement-the-block-and-its-mixers
+  - id: image-wide-norm
+    pass: full-report
+    origin: paper-or-release
+    problem: Can each image set its own scale without using batch statistics while letting distant positions affect normalization?
+    purpose: Normalize the complete feature grid within each image.
+    keywords: [small batches, independent examples, image-wide statistics, normalize across space and channels]
+    source_terms: [modified layer normalization, one-group GroupNorm]
+    operation: For each example, center and scale all channels and positions using their joint mean and variance, then apply learned per-channel gain and offset. Repeat at each block normalization and the final normalization of the base classifier.
+    condition: No running statistics are needed. The whole image and its padded extent influence every site's result. Spatial dependence occurs even with the identity mixer.
+    evidence: Algorithm 2 and the release's one-group normalization. Table 5 gives 77.2% S12 top-1 for this baseline and 76.5% for per-position normalization.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: per-position-norm
+    pass: full-report
+    origin: paper-or-release
+    problem: How can each position normalize its channels without reading another position or example?
+    purpose: Keep normalization local to the token where the features were measured.
+    keywords: [per-token normalization, independent positions, avoid spatial statistics, variable batch, normalize channels at each position]
+    source_terms: [layer normalization, LayerNormChannel, attention hybrid]
+    operation: Compute the channel mean and variance at each position independently and apply learned channel gains and offsets. Use this normalization for the pooling control or throughout the released attention hybrids.
+    condition: The pooling ablation and the attention hybrids answer different questions. The hybrids additionally change the mixer, position embedding and training recipe.
+    evidence: Algorithm 2 and Table 5's pooling normalization comparison (76.5% top-1). Appendix A and the report's hybrid constructors establish the attention instance.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: batch-norm
+    pass: full-report
+    origin: paper-or-release
+    problem: How does pooling perform when normalization uses observations from several training images?
+    purpose: Test batch-dependent channel statistics as an alternative to normalizing one image at a time.
+    keywords: [batch statistics, per-channel normalization, training population]
+    source_terms: [batch normalization, normalization ablation]
+    operation: Replace the baseline normalization with batch normalization. During training each channel uses its own statistics across examples and spatial positions. Conventional prediction uses stored statistics.
+    condition: The original S12 comparison does not specify a synchronized population, running-statistic settings or a batch-size sensitivity study for this control.
+    evidence: Table 5 scores batch normalization at 76.4% ImageNet-1K top-1, versus 77.2% for image-wide normalization. The precise batch-normalization implementation was not reconstructed in the report.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: omit-normalization
+    pass: full-report
+    origin: paper-or-release
+    problem: What happens if the same spatial and channel branches receive features without normalization?
+    purpose: Establish a training control for the normalization operations.
+    keywords: [no normalization, omit normalization, branch input scale]
+    source_terms: [modified layer normalization to none, S12 ablation]
+    operation: Omit normalization in the S12 normalization ablation and train the remaining pooling and channel-mixing network on labeled images.
+    condition: The paper reports the removal as a combined change. It gives no branch-by-branch ablation or retuned normalization-free recipe.
+    evidence: Table 5, normalization rows. S12 top-1 fell to 46.1% from 77.2% under the reported training conditions.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: omit-shortcuts
+    pass: full-report
+    origin: paper-or-release
+    problem: Can the branch outputs replace their inputs outright instead of updating them by addition?
+    purpose: Test whether the trained pooling backbone depends on the residual paths.
+    keywords: [remove skip connections, no residual shortcuts, train a plain stack]
+    source_terms: [residual connection to none, S12 ablation]
+    operation: Remove the two residual additions so the spatial and channel transforms feed their outputs forward without adding the pre-branch inputs. Train the resulting model on the same classification task.
+    condition: Both shortcuts are removed together. The comparison leaves their individual contributions and the effect of a different training recipe unresolved.
+    evidence: Table 5's residual-connection row gives 0.1% ImageNet-1K top-1 versus 77.2% for the original model.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: channel-mlp
+    pass: full-report
+    origin: paper-or-release
+    problem: How can each location combine its channels after information has arrived from other positions?
+    purpose: Learn a nonlinear pointwise feature transformation shared across the image.
+    keywords: [channel mixing, pointwise transformation, expansion, feed-forward branch]
+    source_terms: [channel multilayer perceptron, MLP, pointwise convolutions, GELU]
+    operation: Normalize the output of the first residual sum. Expand the channel width fourfold with a biased pointwise projection, apply a Gaussian error linear unit, project back to the original width and add the scaled residual update.
+    condition: Both projections are shared across positions. The original classifier disables elementwise dropout. The spatial mixer and patch projections still determine which spatial information reaches this branch.
+    evidence: Equations 2–3, Algorithms 3–4 and the report's block procedure. Table 5 varies or removes this whole branch.
+    section: implement-the-block-and-its-mixers
+  - id: omit-channel-mlp
+    pass: full-report
+    origin: paper-or-release
+    problem: How much classification capacity remains when each block keeps its spatial update but omits the learned channel transformation?
+    purpose: Test a much smaller pooling model with no second-branch channel network.
+    keywords: [remove feed-forward network, no channel mixing branch, smaller backbone]
+    source_terms: [channel MLP to none, S12 ablation]
+    operation: Omit the block's channel multilayer perceptron and train the remaining stages, projections, pooling path and classifier.
+    condition: The parameter count drops from 11.9 to 2.5 million. The paper tests this reduced network under the original task and recipe. Other components can still combine channels.
+    evidence: Table 5's channel MLP removal row gives 5.7% ImageNet-1K top-1 and 0.2 billion multiply–accumulates.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: activation-gelu
+    pass: full-report
+    origin: paper-or-release
+    problem: Which smooth nonlinearity did the original backbone use between its pointwise channel projections?
+    purpose: Reproduce the channel transformation of the reference model.
+    keywords: [smooth activation, gate by normal cumulative probability, channel nonlinearity]
+    source_terms: [Gaussian error linear unit, GELU, activation ablation]
+    operation: Multiply each expanded channel value by the standard normal cumulative probability at that value and feed it to the output projection.
+    condition: This applies to the hidden channel features. The original PoolFormer classifier uses no elementwise dropout there.
+    evidence: The block algorithm states the activation. Table 5 in the linked paper compares the S12 baseline of 77.2% with two alternate hidden activations.
+    section: implement-the-block-and-its-mixers
+  - id: activation-relu
+    pass: full-report
+    origin: paper-or-release
+    problem: Can the channel branch use a simple hard cutoff for negative values?
+    purpose: Test rectification between the two channel projections.
+    keywords: [rectify hidden features, zero negative activations, replace smooth activation]
+    source_terms: [rectified linear unit, ReLU, activation ablation]
+    operation: Replace the hidden Gaussian error linear unit with the positive part of each value and train the resulting S12 network.
+    condition: The substitution applies to the channel multilayer perceptron in the pooling model. No separate latency or repeated-run comparison is given.
+    evidence: Table 5, activation rows, in the primary paper linked below the report's comparison table. S12 with the rectified linear unit reached 76.4% top-1.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: activation-silu
+    pass: full-report
+    origin: paper-or-release
+    problem: Can the same channel branch use a sigmoid gate on each hidden value?
+    purpose: Test a smooth activation that multiplies a value by its own sigmoid.
+    keywords: [self-gated activation, smooth channel activation, sigmoid gate]
+    source_terms: [sigmoid linear unit, SiLU, activation ablation]
+    operation: Apply the sigmoid linear unit in place of the Gaussian error linear unit between pointwise channel projections and train the resulting S12 model.
+    condition: This scalar nonlinearity keeps the branch width and spatial mixer unchanged. The reported accuracy has one decimal place.
+    evidence: Table 5, activation rows, in the paper linked below the report's comparison table. Both the sigmoid and Gaussian error linear units gave 77.2% top-1 at the reported precision.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: layer-scale
+    pass: full-report
+    origin: paper-or-release
+    problem: Can residual updates start small and then learn their magnitudes separately for each channel?
+    purpose: Control the size of the spatial and channel updates without rescaling the shortcut.
+    keywords: [small initial residual, trainable branch scale, per-channel gains]
+    source_terms: [LayerScale, layer_scale_1, layer_scale_2]
+    operation: Multiply each branch output by its own learned channel vector before stochastic depth and the residual addition. S12 and S24 initialize each element at 0.00001, and S36, M36 and M48 at 0.000001.
+    condition: The scales train with the classifier and survive into prediction. The pinned optimizer exempts these one-dimensional parameters from decay. S12's accuracy reflects the full model.
+    evidence: Algorithm 4 and Appendix A Table 6, release block, and the two scale vectors in the report's block trace.
+    section: implement-the-block-and-its-mixers
+  - id: stochastic-depth
+    pass: full-report
+    origin: paper-or-release
+    problem: How can training randomly omit an entire residual contribution while keeping every branch available at prediction?
+    purpose: Regularize deeper blocks more often while preserving each shortcut.
+    keywords: [drop residual paths, per-example branch dropout, depth-dependent regularization, prediction uses all branches, skip residual branches during training]
+    source_terms: [stochastic depth, DropPath, peak drop rate]
+    operation: At each branch draw a keep flag independently for each image and broadcast it across its features. Divide surviving updates by their keep probability. Increase the drop probability linearly with block depth, starting at zero. At prediction use both full updates.
+    condition: Each block has two separate draws. Peak rates are 0.1/0.1/0.2/0.3/0.4 for S12/S24/S36/M36/M48. The classification recipe disables elementwise dropout.
+    evidence: Algorithm 4, Appendix A Table 6, the pinned drop-path primitive and the report's drop_branch and forward traces.
+    section: implement-the-block-and-its-mixers
+  - id: global-mean-classifier
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a variable-size last-stage grid produce one class prediction without a class token?
+    purpose: Average the normalized grid into a fixed-width vector that the classifier can use at different grid sizes.
+    keywords: [global average pooling, variable grid, image-level classification, no class token, pool local features, equal weight per position]
+    source_terms: [final normalization, spatial mean, linear head]
+    operation: Normalize the final grid, average each channel over all positions and apply a learned linear classifier. Train the trunk and head with the image target. At prediction take the highest-scoring class.
+    condition: Use the final norm specified by the model. The all-pooling version can process a complete rectangular image. Averaging padded images as if every position were valid changes the result. Fixed spatial matrices or tables can independently restrict the input grid.
+    evidence: The release's forward path and the report's numerical classification example. The order is normalization before averaging.
+    section: implement-the-block-and-its-mixers
+  - id: mixup-images
+    pass: full-report
+    origin: paper-or-release
+    problem: How can I train on a blend of two labeled examples and preserve each source's contribution to the target?
+    purpose: Mix corresponding input values and their class targets with the same weight, and smooth the target only once.
+    keywords: [mix images, interpolate training examples, soft labels, mixed targets, blend inputs, blend labeled examples, labels for mixed inputs]
+    source_terms: [Mixup, soft-target cross-entropy, batch mode]
+    operation: Pair images and take the same convex combination of their pixels and class targets. Apply label smoothing once and train the classifier and backbone with cross-entropy against the resulting target. Prediction uses a single image.
+    condition: The release uses alpha 0.8 for Mixup, alternates with CutMix, and defaults to one draw per even-sized batch with reversed row pairing. Fast collation rounds mixed image values before normalization. An already prepared soft target must not be smoothed again.
+    evidence: Inherited Mixup in Table 6, with the pinned pairing routine and train.py loss selection linked after the report's fit procedure. The paper reports no isolated Mixup gain.
+    section: train-and-compare-on-the-same-task
+  - id: cutmix-images
+    pass: full-report
+    origin: paper-or-release
+    problem: How should a classifier weight two labels when one image contains a pasted region from the other?
+    purpose: Keep the local values from each source and use the visible area after clipping to determine its share of the target.
+    keywords: [patch replacement, paste image region, area-weighted labels, mixed targets, mix labels by region size, labels for mixed inputs]
+    source_terms: [CutMix, clipped box, soft-target cross-entropy]
+    operation: Paste a rectangular region from the paired donor image and weight its class by the actual fraction of pixels pasted after clipping at image edges. Smooth the mixed target once, then update the backbone and classifier with soft-target cross-entropy. Use real unmixed validation images.
+    condition: The released recipe uses alpha 1.0 for CutMix and Table 6 gives a 0.5 switch probability between CutMix and Mixup. The fraction must agree with the region actually pasted.
+    evidence: Table 6 and the report's algorithm inputs, fit procedure and pinned target-pairing dependency. This is inherited training augmentation in the full classification system.
+    section: train-and-compare-on-the-same-task
+  - id: smooth-targets
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a classifier keep some target probability on other classes when a training example has one label or a mixture of labels?
+    purpose: Smooth a hard or mixed target exactly once before computing classification loss.
+    keywords: [label smoothing, soft class targets, mixed labels, target confidence, soften hard labels, label smoothing for paired examples, labels for mixed inputs]
+    source_terms: [label smoothing, soft-target cross-entropy, smoothing 0.1]
+    operation: Form the target from the actual image contributions. Keep 90% of that target and spread the remaining 10% equally across all classes. Take the cross-entropy with the log probabilities and update the model. Evaluate accuracy against the original hard labels.
+    condition: The released loader can return targets that already include smoothing. Applying this operation again changes the training signal. There is no reported smoothing-only comparison in this study.
+    evidence: Table 6, the pinned training loss path and the report's two-class worked example after the fit procedure.
+    section: train-and-compare-on-the-same-task
+  - id: optimizer-and-schedule
+    pass: full-report
+    origin: paper-or-release
+    problem: How did the image classifier set its learning rate and regularize its trained parameters?
+    purpose: Reproduce the optimizer and learning-rate schedule used to compare these backbones.
+    keywords: [cosine learning rate, warmup epochs, batch-scaled peak rate, optimizer weight decay, compare training budgets]
+    source_terms: [Adam with decoupled weight decay, AdamW, cosine schedule, cooldown]
+    operation: Warm up for five epochs, then use cosine decay with AdamW, coefficients 0.9 and 0.999, epsilon 0.00000001 and weight decay 0.05. In the pinned optimizer, decay matrices and kernels and exempt biases and one-dimensional vectors. Train on labeled augmented images without weight averaging.
+    condition: For batch 4096 the text and scaling formula specify peak 0.004 while one Table 6 cell gives 0.0004. The release example and attention hybrids use 0.001 at batch 1024. The script can append ten cooldown epochs to its loop.
+    evidence: Appendix A, Table 6, release training command and optimizer/scheduler dependency links in the report's final training paragraph. Body and release use RandAugment while Table 6 names AutoAugment.
+    section: train-and-compare-on-the-same-task
+  - id: longer-training
+    pass: full-report
+    origin: paper-or-release
+    problem: Does spending more epochs on the same small pooling architecture still improve its validation accuracy?
+    purpose: Compare additional training time with the default 300-epoch budget.
+    keywords: [longer training, more epochs, diminishing returns, training budget]
+    source_terms: [PoolFormer-S12, long training, Table 7]
+    operation: Train S12 on ImageNet-1K for different durations and compare validation top-1. The reported values rise from 77.2% at 300 epochs to 77.9% at 500, 78.4% at 1000 and 78.8% at 2000.
+    condition: The 2500- and 3000-epoch entries also round to 78.8%. This comparison supplies neither an optimal stopping epoch on a new dataset nor a measured return at fixed compute for a different model.
+    evidence: Appendix B and Table 7. The report uses the 1.6-point difference between the tabulated 300- and 2000-epoch scores.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: evaluation-crop
+    pass: full-report
+    origin: paper-or-release
+    problem: How should the validation view be prepared when comparing classifiers with different released crop defaults?
+    purpose: Make preprocessing consistent or reproduce each checkpoint's specified evaluation policy.
+    keywords: [evaluation crop, match preprocessing, validation view, compare model accuracy]
+    source_terms: [bicubic interpolation, crop_pct, ImageNet normalization]
+    operation: Resize using bicubic interpolation, center crop for the evaluation input and use ImageNet channel normalization. The original small and medium models specify crop fractions of 0.9 and 0.95 respectively. Disable training-time branch drops for classification.
+    condition: In the original S12 hybrids the attention models and the last-two-stage learned spatial mixer use 0.95, unlike the 0.9 all-pooling and last-stage-only spatial-linear settings. State which view was used when comparing mixer scores.
+    evidence: Pinned classifier defaults and Table 5 hybrid constructors linked from the report's block and training sections. Crop effects were not isolated.
+    section: train-and-compare-on-the-same-task
+  - id: dense-stage-taps
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a classifier backbone expose fine and coarse spatial maps for location-sensitive predictions?
+    purpose: Deliver the four stage outputs before the classification mean removes location.
+    keywords: [spatial outputs, multiscale features, dense prediction, feature pyramid, retain fine locations]
+    source_terms: [fork_feat, stage taps, output normalization, FPN]
+    operation: Load matching pretrained trunk weights. At each stage send an independently normalized copy of its output to the head and feed the original map to the next projection. Return all four maps in fine-to-coarse order. Drop the class head and initialize the newly named tap norms.
+    condition: An S12 head must accept widths 64/128/320/512. The release can omit the first tap norm for the RetinaNet configuration, which starts its pyramid at stage two. The classifier's final norm does not initialize the separately named output norms by key.
+    evidence: The released dense forks, the report's forward procedure and its dense interface paragraph. The downstream scores were measured with complete task heads.
+    section: transfer-and-a-checkpoint-preserving-local-experiment
+  - id: retinanet-transfer
+    pass: full-report
+    origin: paper-or-release
+    problem: Can an image classifier become a single-stage detector that predicts object boxes at multiple scales?
+    purpose: Fine-tune a pretrained pooling backbone with a multiscale box detector.
+    keywords: [object detection, one-stage detector, bounding boxes, multiscale heads, transfer image classifier]
+    source_terms: [RetinaNet, feature pyramid network, COCO val2017]
+    operation: Discard the classification head, load matching backbone weights and connect the stage features to RetinaNet. Its pyramid starts from stage two and produces additional coarse levels. Fine-tune the trunk and the added detection layers on labeled boxes.
+    condition: The first tap can bypass its output norm. The paper initializes added layers with Xavier initialization and uses AdamW, learning rate 0.0001 and total batch 16. The 12-epoch result includes the detector's assignment, scoring and suppression.
+    evidence: Table 3 and the pinned RetinaNet configuration. The complete S12 detector scores 36.2 box average precision on COCO val2017 versus 31.8 for the ResNet-18 detector.
+    section: transfer-and-a-checkpoint-preserving-local-experiment
+  - id: mask-rcnn-transfer
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a pretrained classifier return boxes and a separate mask for each detected object?
+    purpose: Fine-tune a feature pyramid with a detector that includes an instance-mask head.
+    keywords: [instance segmentation, object masks, two-stage detector, bounding boxes, transfer image classifier]
+    source_terms: [Mask R-CNN, COCO val2017, mask average precision]
+    operation: Load the pretrained pooling backbone, omit its classifier and use multiscale features with Mask R-CNN. Fine-tune with labeled object boxes and masks. The detector and mask heads turn spatial features into per-instance outputs.
+    condition: This needs instance-level annotations and a matching pyramid interface. The 12-epoch comparison changes the backbone inside a complete detection system.
+    evidence: The paper's section 4.2 and Table 3 give 37.3 box and 34.6 mask average precision for S12 versus 34.0 and 31.2 for ResNet-18.
+    section: transfer-and-a-checkpoint-preserving-local-experiment
+  - id: semantic-fpn-transfer
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a backbone trained on one label per image learn to predict a class at each pixel?
+    purpose: Hand multiscale feature maps to a semantic decoder and fine-tune for pixel labels.
+    keywords: [semantic segmentation, pixel classification, dense labels, multiscale decoder]
+    source_terms: [Semantic Feature Pyramid Network, Semantic FPN, ADE20K]
+    operation: Load the matching ImageNet trunk weights, discard the image classifier and provide four separately normalized S12 feature maps to the semantic neck. Fine-tune it with the backbone and a newly initialized 150-class decode head on ADE20K labels.
+    condition: The four input widths must match the neck. The original uses 40000 updates, batch 32 and polynomial decay with exponent 0.9 from rate 0.0002. The complete decoder governs how the maps are fused.
+    evidence: Table 4 gives S12 37.2% mean intersection over union and ResNet-18 32.9%. The paper's narrative instead gives 37.1% for S12. The linked release configuration specifies the head and its widths.
+    section: transfer-and-a-checkpoint-preserving-local-experiment
+  - id: gradient-class-map
+    pass: full-report
+    origin: paper-or-release
+    problem: Which regions of an image contributed to the classifier's score for a particular class?
+    purpose: Inspect class-sensitive regions without training a localization head.
+    keywords: [explain classification, visualize class evidence, localization heatmap, gradient attribution]
+    source_terms: [gradient-weighted class activation mapping, Grad-CAM, Figure 4]
+    operation: Backpropagate a class score to a spatial feature map, average the gradients over positions for each channel, and rectify the corresponding weighted sum of feature channels to produce a coarse map.
+    condition: Requires spatial activations and a differentiable score. The authors illustrate four selected validation images without object masks or a localization metric. These examples cannot estimate localization accuracy.
+    evidence: The report describes Figure 4 and links its visual inspection. Yu et al., Appendix C, apply the attribution method of Selvaraju et al., Grad-CAM, section 3.1 (https://arxiv.org/abs/1610.02391).
+    section: what-the-design-changes
+  - id: vit-attention
+    pass: full-report
+    origin: other-publication
+    problem: How can a patch representation use the contents of all other patches from the beginning of the network?
+    purpose: Provide a predecessor with global content-dependent communication on a single patch grid.
+    keywords: [all-patch attention, global mixing, input-dependent weights, flat patch grid]
+    source_terms: [Vision Transformer, ViT, self-attention]
+    operation: Embed nonoverlapping patches, add a class token and position embeddings, then alternate global self-attention and per-position channel networks with residual additions. Read the class token for image classification.
+    condition: The all-pairs comparison uses the full sequence in each block. The precursor's flat grid, readout and training differ from the four-stage PoolFormer attention hybrids.
+    evidence: The report's opening comparison cites the Vision Transformer study. Dosovitskiy et al., An Image Is Worth 16x16 Words, section 3.1 (https://arxiv.org/abs/2010.11929), specifies the predecessor.
+    section: what-the-design-changes
+  - id: mixer-spatial-mlp
+    pass: full-report
+    origin: other-publication
+    problem: Can a learned nonlinear function combine all patch positions without pairwise attention scores?
+    purpose: Distinguish a nonlinear spatial network from a single learned spatial matrix.
+    keywords: [nonlinear spatial mixing, fixed patch grid, shared across channels, global learned mixing]
+    source_terms: [MLP-Mixer, token-mixing multilayer perceptron]
+    operation: Apply a two-layer token multilayer perceptron with a Gaussian error linear unit across the patch positions of each channel, sharing its parameters across channels. Follow its residual update with a separate channel network and read the final pooled classifier.
+    condition: The token projections bind to a fixed number and order of patches. This predecessor is distinct from the single linear matrices tested in PoolFormer's late stages.
+    evidence: The report names the learned-map predecessor. Tolstikhin et al., MLP-Mixer, Figure 1 and section 2 (https://arxiv.org/abs/2105.01601), specify the two projections and their axes.
+    section: what-the-design-changes
+  - id: resmlp-spatial-linear
+    pass: full-report
+    origin: other-publication
+    problem: Can one learned matrix combine positions globally in every block of a flat image classifier?
+    purpose: Use a position-specific linear map shared across channels without computing content-dependent scores.
+    keywords: [fixed-grid global mixing, all-stage spatial linear layers, learned position weights]
+    source_terms: [ResMLP, cross-patch sublayer, linear patch interaction]
+    operation: Embed the patches and apply one learned linear map across patches independently for every channel. Alternate this residual operation with a pointwise two-layer channel network, then pool the patch features for classification.
+    condition: The linear map assumes the same patch count and indexing. ResMLP uses its own affine transformations and training recipe. Its full-model comparison with PoolFormer cannot isolate spatial linear mixing.
+    evidence: Touvron et al., ResMLP, section 3 (https://arxiv.org/abs/2105.03404). The report identifies this predecessor and compares the full ResMLP-B24 and PoolFormer-M36 systems.
+    section: what-the-design-changes
+  - id: later-identityformer
+    pass: full-report
+    origin: other-publication
+    problem: How can I test a stronger hierarchical classifier while keeping the identity mixer in all four stages?
+    purpose: Use a later trained identity-mixer family as a reference at its own sizes and recipes.
+    keywords: [identity baseline, no spatial mixing, larger hierarchical classifier, no token exchange]
+    source_terms: [IdentityFormer, MetaFormer Baselines for Vision]
+    operation: Use the identity mapping for every mixer and train the later four-stage architecture, including its changed residual and training choices, for image classification.
+    condition: Hierarchical projections still mix positions. The later family uses residual scaling in the last two stages. Its M48 result belongs to this architecture and recipe, separate from the original 74.3% S12 control.
+    evidence: The report's introduction distinguishes the follow-up. Yu et al., MetaFormer Baselines for Vision, section 2.2 and Table 3 (https://arxiv.org/abs/2210.13452), report 80.4% ImageNet-1K top-1 for IdentityFormer-M48.
+    section: metaformer-and-poolformer--how-much-does-the-spatial-mixer-contribute
+  - id: later-randformer
+    pass: full-report
+    origin: other-publication
+    problem: Can I add fixed global connections while avoiding quadratic random matrices on the high-resolution early grids?
+    purpose: Reserve random mixing for the two coarse stages in a hierarchical classifier.
+    keywords: [fixed random mixing, late global mixing, avoid early quadratic memory, frozen weights]
+    source_terms: [RandFormer, MetaFormer Baselines for Vision]
+    operation: Keep identity mixers in stages one and two. In stages three and four multiply each channel by the block's frozen row-normalized random position matrix, and train the surrounding backbone and classifier.
+    condition: The active random matrices still need fixed grid lengths. The later RandFormer uses the follow-up architecture and training companions shared with its IdentityFormer comparison. The 2022 S12 random control used matrices in all four stages.
+    evidence: The report distinguishes the named follow-up models in its introduction. Yu et al., MetaFormer Baselines for Vision, section 2.2, Algorithm 1 and Table 3 (https://arxiv.org/abs/2210.13452), report 81.4% top-1 for RandFormer-M48.
+    section: metaformer-and-poolformer--how-much-does-the-spatial-mixer-contribute
+  - id: gated-convolution-comparator
+    pass: full-report
+    origin: other-publication
+    problem: How can a gate control locally filtered features when the whole input grid is available?
+    purpose: Multiply a learned gate by a second feature branch that filters some channels across neighboring positions.
+    keywords: [learned local mixing, gated convolution, directional filters, scan-free image backbone, multiply two feature branches]
+    source_terms: [MambaOut, gated convolutional block]
+    operation: Expand normalized channel features into gate and value paths, apply a centered depthwise convolution to some value channels and preserve the others. Multiply the joined values by the activated gate, project back and add the shortcut.
+    condition: MambaOut uses its own four-stage hierarchy and supervised training. Its centered operation assumes full-image access. Its scores do not measure replacing the mixer in PoolFormer or converting a fitted pooling block.
+    evidence: The report's last transfer paragraph cites the MambaOut study. Yu and Wang, MambaOut, supplement Algorithm 1, specifies the split paths and gated update (https://arxiv.org/abs/2405.07992).
+    section: transfer-and-a-checkpoint-preserving-local-experiment
+  - id: gradual-convolutional-stem
+    pass: full-report
+    origin: other-publication
+    problem: Could several overlapping input convolutions replace a single patch projection that is sensitive to training settings?
+    purpose: Test how the image stem forms patches before the main encoder.
+    keywords: [overlapping stem, gradual downsampling, patch projection, optimizer sensitivity]
+    source_terms: [Early Convolutions Help Transformers See Better, convolutional stem]
+    operation: Replace the predecessor vision Transformer's single patch projection with several small overlapping convolutions and reach the required patch grid through successive reductions. In the main budget comparison remove one later Transformer block.
+    condition: The study concerns a different stem and backbone. Replacing PoolFormer's overlapping 7-by-7 projection with such a stack would require a new test.
+    evidence: The report's last transfer paragraph links the early-convolutions study. Xiao et al., Early Convolutions Help Transformers See Better, section 3 (https://arxiv.org/abs/2106.14881), specifies its construction.
+    section: transfer-and-a-checkpoint-preserving-local-experiment
+  - id: deit-classifier-baseline
+    pass: full-report
+    origin: other-publication
+    problem: How does a well-trained global-attention classifier compare at the same image resolution without external training images?
+    purpose: Use a data-efficient Transformer reference for a whole-model accuracy and resource comparison.
+    keywords: [global attention baseline, supervised ImageNet training, no external dataset, classification compute]
+    source_terms: [Data-efficient image Transformers, DeiT-B, Vision Transformer]
+    operation: Train the plain patch-based Transformer on ImageNet-1K labels with the DeiT training recipe and read out a prediction from its class token. The cited reference row is the plain base classifier.
+    condition: DeiT also studied a separate distillation-token design. Its results cannot be substituted for the plain DeiT-B row. The comparison with PoolFormer-M36 changes the input representation, widths, depths and training.
+    evidence: Touvron et al., Training Data-Efficient Image Transformers (https://arxiv.org/abs/2012.12877). Yu et al., Table 2, records 81.8% top-1, 86 million parameters and 17.5 billion multiply–accumulates at 224-square input.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: residual-convolution-baseline
+    pass: full-report
+    origin: other-publication
+    problem: What multiscale backbone can establish a conventional convolutional reference for detection or segmentation?
+    purpose: Compare whole downstream systems with a residual convolutional encoder and the same type of task head.
+    keywords: [convolutional backbone, detection baseline, segmentation baseline, pretrained residual network]
+    source_terms: [ResNet-18, RetinaNet, Mask R-CNN, Semantic FPN]
+    operation: Use the ImageNet-pretrained ResNet-18 stages to supply features at several resolutions. Attach the detector or semantic pyramid head and fine-tune for its labeled targets. The residual convolutional blocks learn spatial filters as well as channel transformations.
+    condition: Each score requires its particular task head, data and fine-tuning recipe. ResNet-18 and PoolFormer-S12 differ in several backbone choices, so the comparisons do not isolate the pooling mixer.
+    evidence: The report's transfer paragraph and Yu et al., Tables 3–4, give RetinaNet box average precision 31.8, Mask R-CNN box/mask average precision 34.0/31.2 and semantic mean intersection over union 32.9% for the ResNet-18 systems. He et al., Deep Residual Learning for Image Recognition, Table 1, defines the backbone (https://arxiv.org/abs/1512.03385).
+    section: transfer-and-a-checkpoint-preserving-local-experiment
+  - id: random-training-augmentation
+    pass: full-report
+    origin: paper-or-release
+    problem: How can a supervised classifier see a range of label-preserving views without searching for a separate augmentation policy per image?
+    purpose: Reproduce the random transformation policy used alongside the other image augmentations.
+    keywords: [random image transforms, label-preserving views, image augmentation policy]
+    source_terms: [RandAugment, AutoAugment discrepancy, random augmentation]
+    operation: Apply a sequence of randomly chosen image transformations with configured magnitudes during training. Retain the image label, then construct any mixed targets for the prepared batch. At validation use the specified deterministic crop.
+    condition: The body and public training configuration use RandAugment. Table 6 prints AutoAugment, a distinct policy. No augmentation-only accuracy change or independent confirmation of the original runs appears in the report.
+    evidence: The report's training-recipe paragraph cites Table 6 and the pinned training script. Cubuk et al., RandAugment (https://arxiv.org/abs/1909.13719), define the inherited operation.
+    section: train-and-compare-on-the-same-task
+  - id: random-erasing
+    pass: full-report
+    origin: paper-or-release
+    problem: How can training partially obscure a labeled image while keeping its original target?
+    purpose: Expose the classifier to missing local visual evidence.
+    keywords: [synthetic occlusion, erase image region, missing local features, image augmentation]
+    source_terms: [Random Erasing, erasing probability]
+    operation: With the configured probability select a random rectangular region and replace its pixels as an image augmentation. Keep the underlying class label. Train the same classifier and omit erasing from its evaluation preprocessing.
+    condition: The study gives probability 0.25 with other augmentations. Erasing alone adds no second target. The actual target for a later Mixup or CutMix operation depends on both images.
+    evidence: Table 6 and the released training settings in the report. Zhong et al., Random Erasing Data Augmentation (https://arxiv.org/abs/1708.04896), define the inherited operation.
+    section: train-and-compare-on-the-same-task
+report_notes:
+  - id: new-label-head
+    pass: full-report
+    origin: report-proposal
+    problem: How can a fitted image classifier be reused when the target class labels change?
+    purpose: Preserve compatible image features and replace the output mapping.
+    keywords: [new label set, replace classifier, reuse backbone, transfer learning]
+    source_terms: [matching backbone weights, new linear head]
+    operation: Retain matching stage weights and final normalization, initialize a linear head from the final channel width to the new class count, and train on labeled target images.
+    condition: The report assumes complete regularly sampled images and unchanged backbone interfaces. The published dense transfer experiments use different heads and supply no score for this new-label classification case.
+    evidence: First paragraph of the report's transfer section proposes this classification handoff.
+    section: transfer-and-a-checkpoint-preserving-local-experiment
+  - id: directional-pool-conversion
+    pass: full-report
+    origin: report-proposal
+    problem: Can a trained local-average classifier learn directional edge features while preserving its initial predictions?
+    purpose: Add trainable offset preferences to one pooling block without changing its starting update.
+    keywords: [checkpoint-preserving conversion, oriented edges, directional local filter, zero initialization, exact initial logits]
+    source_terms: [offset_pool, valid-neighbor denominator, eight noncentral offsets]
+    operation: Keep the trained three-wide update and add one zero-initialized coefficient per channel and noncentral offset, multiplying the neighbor-minus-center difference. Sum over valid neighbors and divide by the original valid-window count. Check initial logits on nonempty data before training both arms.
+    condition: Keep the original scale, shortcut, normalization, head, data processing and valid-neighbor rule. A missing neighbor, constant feature, dropped branch or zero residual scale can suppress an offset gradient. The new coefficients cannot generally be removed after fitting.
+    evidence: The report's mix, adapt and evaluate_pair procedures and the corner and gradient arguments. The published depthwise ablation used a different operation. No conversion experiment was run.
+    section: transfer-and-a-checkpoint-preserving-local-experiment
+  - id: test-mixer-cause
+    pass: full-report
+    origin: report-proposal
+    problem: How can I determine whether a mixer improved accuracy when normalization, training and preprocessing also changed?
+    purpose: Separate a mixer effect from its companions and give candidates comparable tuning opportunities.
+    keywords: [controlled comparison, factorial experiment, normalization confound, compute-matched control]
+    source_terms: [cross mixer with normalization, paired seeds, position embeddings]
+    operation: Cross the candidate mixers with both normalization schemes, match position embeddings, initialization, crop, architecture and training budget, include a compute-matched local model, then compare paired seeds and allow equal tuning budgets.
+    condition: Matching only parameter counts does not equalize cost. The published attention hybrids changed batch, rate, normalization and location signals together. The paper does not report this proposed factorial comparison.
+    evidence: The final paragraph of the report's comparison section proposes the design after examining Table 5 and Appendix A.
+    section: which-comparisons-identify-a-mixer-effect
+  - id: paired-edge-test
+    pass: full-report
+    origin: report-proposal
+    problem: How can I decide whether fitted directional weights justify their cost on a recurring edge error?
+    purpose: Compare the modified checkpoint with the same unmodified checkpoint on a predeclared error subset and the whole task.
+    keywords: [paired fine-tuning, scarce labels, frozen backbone, subgroup accuracy, cost of adaptation]
+    source_terms: [evaluate_pair, paired stochastic draws, edge subset, fresh AdamW]
+    operation: Select the block and edge-subset rule on tuning data. Check initial agreement, use matched data and random streams with fresh optimizer states, give the new weights their own zero-decay group, and evaluate both models after equal training and tuning opportunities.
+    condition: With scarce labels, test freezing all inherited parameters in both arms separately. With the same frozen head only the trial can learn. Record missing subset coverage, gradient suppression, overall accuracy and measured cost. The proposal has no measured benefit.
+    evidence: The report's adaptation algorithm and discussion after its gradient trace specify the fixed-rule subset, comparison arms and learning-rate pilot.
+    section: transfer-and-a-checkpoint-preserving-local-experiment
+  - id: deployment-costs
+    pass: full-report
+    origin: report-analysis
+    problem: How should I compare a frozen global mixer with local filters when trainable parameter counts look similar?
+    purpose: Account for stored matrices, actual execution and training costs as well as learned weights.
+    keywords: [frozen parameter cost, quadratic storage, inference latency, backward compute, peak memory]
+    source_terms: [global random matrix, multiply–accumulates, deployment measurements]
+    operation: For N positions and C channels, count N squared stored values per frozen matrix and order C times N squared work for the forward product and its input gradient. For a local k-by-k pool count at most N times C times k squared visits. Measure actual latency, memory and throughput at the intended grid.
+    condition: Compare whole models, including the channel projections, validation and tuning runs. A fused local implementation and one that materializes all windows can differ in memory use. The paper provides arithmetic counts only.
+    evidence: The report's final cost paragraph derives these counts and identifies which measurements remain unavailable.
+    section: transfer-and-a-checkpoint-preserving-local-experiment

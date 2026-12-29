@@ -1,0 +1,454 @@
+report: ../optnet-2017-differentiable-optimization.md
+choices:
+  - id: qp-layer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a network predict continuous decisions that must obey coupled constraints?"
+    purpose: "Train the cost or feasible set through the constrained prediction itself."
+    keywords: ["constrained prediction", "coupled outputs", "hard constraints", "optimization layer", "feasible decision", "hard output constraints", "linear constraint on the prediction", "feasible output", "measurement consistency under known linear constraints"]
+    source_terms: ["quadratic program", "OptNet", "argmin"]
+    operation: "Construct the quadratic cost, linear equalities and inequalities from fixed or learned data. Solve one program per input, return the required coordinates, and use the downstream loss on those coordinates to train the coefficient-producing network. Prediction still solves the program."
+    condition: "Feasibility is an input requirement. Positive definite curvature yields a unique primal optimum on a nonempty set. Regularity of the active rows matters for a classical gradient. Rounding the result can violate discrete constraints."
+    evidence: "Amos and Kolter §§2–3, Eqs. 2–6 define the layer. Supplement C.1 and this section explain the stronger regularity assumption for its derivative."
+    section: "problem-signs-and-conditions"
+  - id: argmin-stationarity
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I train a network through the unconstrained optimum of a smooth objective?"
+    purpose: "Find the optimum's local sensitivity without storing its solver steps."
+    keywords: ["implicit differentiation", "differentiate a solver", "unconstrained optimization", "stationary solution"]
+    source_terms: ["parameterized argmin", "Hessian", "Gould"]
+    operation: "At a smooth local solution of the lower-level problem, differentiate zero gradient with respect to the upstream parameter and solve the Hessian system for the change in the optimizer. Use that derivative in the outer loss."
+    condition: "Requires a differentiable branch and nonsingular Hessian. Changed initialization can select another optimum."
+    evidence: "Gould et al. §3, Lemmas 3.1–3.2, cited in the first paragraph. This is prior work."
+    section: "what-the-layer-adds"
+  - id: argmin-equalities
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I differentiate a smooth optimum constrained to satisfy exact linear equalities?"
+    purpose: "Keep movements of the solution consistent with the equality restrictions."
+    keywords: ["equality-constrained optimization", "implicit differentiation", "differentiate a solver", "feasible direction"]
+    source_terms: ["equality multipliers", "bordered Hessian", "Gould"]
+    operation: "Enforce the equality constraints using multipliers and differentiate stationarity and the equalities together. Solve for the local movement of the constrained optimizer and propagate it to the outer loss."
+    condition: "Requires a regular equality-constrained solution. This prior result for fixed equality rows does not itself give OptNet's six input derivatives."
+    evidence: "Gould et al. §4, equality-constrained argmin, cited in the first paragraph."
+    section: "what-the-layer-adds"
+  - id: argmin-barrier
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can an existing smooth argmin layer accept inequality constraints?"
+    purpose: "Replace the constrained objective by a smooth interior approximation whose optimum can be differentiated."
+    keywords: ["inequality constraints", "smooth approximation", "log barrier", "differentiate a solver"]
+    source_terms: ["logarithmic barrier", "finite barrier strength", "Gould"]
+    operation: "Add negative logarithms of the inequality margins to the scaled objective, optimize over strictly feasible points, and differentiate stationarity of that modified objective."
+    condition: "Finite barrier strength changes the optimizer and its derivative. Interior feasible values and smoothness at the returned point are needed."
+    evidence: "Gould et al. §4, inequalities, contrasted in the opening paragraph with OptNet's target complementarity equations."
+    section: "what-the-layer-adds"
+  - id: curvature-factor
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a learned quadratic cost stay strictly convex throughout training?"
+    purpose: "Parameterize its curvature so a feasible problem has one decision."
+    keywords: ["positive definite", "learned metric", "strict convexity", "quadratic cost"]
+    source_terms: ["Cholesky factor", "curvature floor", "LL transpose"]
+    operation: "Train a lower-triangular factor and form its product with its transpose plus a fixed positive multiple of the identity. Submit the resulting curvature to the solver and propagate its derivative to the factor."
+    condition: "Controls curvature only. With an all-zero factor its first data gradient vanishes. Positive curvature cannot repair conflicting constraints."
+    evidence: "Amos and Kolter supplement A describes the factorization; the pinned classifier uses it. The report derives the zero-factor gradient."
+    section: "construct-learnable-data-without-losing-feasibility"
+  - id: feasible-witness
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can learned constraint bounds retain a known feasible point?"
+    purpose: "Tie equality and inequality right-hand sides to a witness as the constraint normals change."
+    keywords: ["feasible point", "learn constraints", "feasibility by construction", "constraint bounds"]
+    source_terms: ["witness", "slack", "right-hand sides"]
+    operation: "Choose a witness w, form b=Aw and h=Gw+s. The same w satisfies all rows if s is nonnegative and is strictly inside inequalities if every component is positive. Propagate gradients through both uses of each normal."
+    condition: "Changing fixed physical limits to fit a witness changes the task. The historical digit classifier learns raw input-dependent slack, so it does not guarantee nonnegativity on new inputs."
+    evidence: "Supplement A specifies the parameterization. Main §4.1 footnote 4 samples nonnegative slack. The pinned released classifier uses a raw slack head; the report's softplus transform is additional."
+    section: "construct-learnable-data-without-losing-feasibility"
+  - id: factor-reuse
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can repeated linear solves inside a constrained layer share numerical work?"
+    purpose: "Reuse factors that depend only on the cost and constraint matrices and solve changing systems for several right-hand sides."
+    keywords: ["reuse factorization", "shared solver work", "multiple right-hand sides", "batch of optimization problems"]
+    source_terms: ["Schur complement", "pre_factor_kkt", "factor_kkt"]
+    operation: "Factor the quadratic and equality blocks and prepare their inequality Schur complement. At an interior iterate add the diagonal slack-to-multiplier ratio and factor that changing block for the predictor and corrector. A matching accepted factor can serve the adjoint."
+    condition: "Fixed factors require the same Q,A,G. q,b,h may vary. Different examples or a changed slack ratio generally require separate final factors. The pinned wrappers refactor at the returned ratio."
+    evidence: "Amos and Kolter §3.1, Eqs. 9–11 and footnote 3; qpth pre_factor_kkt/factor_kkt/solve_kkt. The next two sections compare accepted and saved ratios."
+    section: "factor-the-part-of-the-newton-system-that-stays-fixed"
+  - id: interior-predictor-corrector
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should a layer solve a small dense quadratic program with active inequalities?"
+    purpose: "Move the decision and multipliers toward feasibility and stationarity in the same iteration."
+    keywords: ["constrained optimization", "inequality solver", "predictor corrector", "interior point"]
+    source_terms: ["primal-dual interior-point method", "affine scaling", "centering"]
+    operation: "Compute a Newton direction from the current residuals with a positive slack and dual state. Use the predicted boundary step to form a centering and cross-term correction. Apply both directions with a fraction-to-boundary step; return the primal decision."
+    condition: "Requires compatible constraints and solvable linear systems. The public implementation can return a best-residual iterate on a cap or stagnation. A cap alone does not certify accuracy."
+    evidence: "Amos and Kolter §3.1 adapt the predictor–corrector solver of Mattingley and Boyd §§5.2–5.3. This section compares the historical initialization and stopping rule with the report's checked caller."
+    section: "take-an-affine-step-then-correct-it-before-updating"
+  - id: qp-adjoint
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I differentiate a constrained solution without backpropagating through solver iterations?"
+    purpose: "Send a loss on the optimum to the parameters of its objective and constraints with one adjoint solve."
+    keywords: ["implicit differentiation", "differentiate a solver", "avoid storing iterations", "constrained gradient", "backward memory", "gradient through a solved state", "avoid storing intermediate states", "avoid saving every solver iteration for backward"]
+    source_terms: ["Karush–Kuhn–Tucker conditions", "KKT", "qpth backward", "complementarity"]
+    operation: "At the solved point, use the output cotangent to solve the transposed optimality equations. Combine its solution, the primal state and the multipliers to obtain derivatives for Q,q,A,b,G,h, then backpropagate through their construction. Prediction needs only the forward solve."
+    condition: "The report gives jointly independent active/equality normals and strict complementarity as sufficient local conditions for a stable classical derivative. They need not be necessary for every parameterization. Finite residuals and active-set switches can change the gradient."
+    evidence: "Paper §§3–3.1, Eqs. 5–11; pinned qpth backward gives the signs and both normal-matrix outer products. Later qpth floors numerator and denominator separately. The report checks regular active and inactive scalar cases."
+    section: "send-the-output-derivative-back-to-the-data"
+  - id: batch-qp
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I increase throughput for independent predictions that each need a dense constrained solve?"
+    purpose: "Run multiple equal-sized problems in parallel, including different active sets."
+    keywords: ["batch independent solves", "parallel prediction", "batch throughput", "solver latency"]
+    source_terms: ["batched qpth", "serial qpth", "Gurobi"]
+    operation: "Group independent quadratic programs of matching dimensions and execute the dense linear algebra in a batch. Keep each decision, slack, multiplier and data-dependent factor separate. Compare total batch time with serial solution."
+    condition: "The reported batch of 128 used 100 variables and inequalities per example; qpth and Gurobi used different hardware. Batch timing does not predict single-query latency."
+    evidence: "Amos and Kolter §4.1, Fig. 2: the complete 128-example batch took 0.18 s with GPU qpth versus 4.7 s with CPU Gurobi; serial qpth was also timed. Figure 1 separately compares a matrix-vector layer with a QP layer."
+    section: "what-the-figures-and-experiments-support"
+  - id: fixed-tv
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I suppress noise while retaining abrupt jumps between ordered values?"
+    purpose: "Penalize the total magnitude of adjacent differences in the fitted signal."
+    keywords: ["piecewise constant", "denoise ordered observations", "preserve jumps", "fixed difference penalty"]
+    source_terms: ["one-dimensional total variation", "TV", "squared fidelity"]
+    operation: "Use the fixed signed first-difference operator and minimize squared distance to the noisy signal plus a positive coefficient times the sum of absolute differences. Return the fitted signal. No trained network is needed at inference."
+    condition: "Adjacency and units must represent the task. Pure total variation has no auxiliary quadratic penalty. The recorded coefficient sweep on the test split affects interpretation."
+    evidence: "Paper §4.2, Table 1, and main.tv.py in the Denoising paragraph: fixed TV test mean squared error 16.5. The release establishes squared fidelity where printed Eq. 12 is ambiguous."
+    section: "turn-a-solution-into-the-task-output"
+  - id: learn-difference
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can paired data teach a model which changes to penalize while denoising?"
+    purpose: "Learn a shared analysis operator while keeping the signed absolute-value constraint structure fixed."
+    keywords: ["learn a regularizer", "denoise ordered observations", "learn difference operator", "operator sparsity"]
+    source_terms: ["OptNet_LearnD", "epigraph", "pure OptNet"]
+    operation: "Initialize D at random. Constrain auxiliary values above both Dz and its negative and penalize those values in the inner objective. Fit D from squared error on clean signal coordinates, optionally adding the release's outer entrywise absolute-value penalty. Deliver only the signal."
+    condition: "Needs paired targets for training. Both signed blocks use the same D throughout. The published matrix acquired local opposite-sign entries, yet the random model had test error 53.3 on these signals."
+    evidence: "Paper §§4.2.3–4.2.4, Figure 3 and Table 1; historical denoising/models.py and main.py specify the operator-only release branch and optional penalty. The report distinguishes the auxiliary curvature from pure TV."
+    section: "turn-a-solution-into-the-task-output"
+  - id: tv-refinement
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I improve a working optimization-based predictor using paired training examples?"
+    purpose: "Start near a known denoising procedure and fine-tune its cost and constraints."
+    keywords: ["warm start model", "initialize from a solver", "refine existing denoiser", "structured initialization", "learned regularization"]
+    source_terms: ["TV-initialized OptNet", "tvInit", "tuned TV"]
+    operation: "Initialize a quadratic program near the fixed difference denoiser. In the released tvInit branch allow the observation-to-linear-cost map, curvature factor, constraint rows, witness and offset to learn from clean-target squared error. Return fitted signal coordinates."
+    condition: "The two signed row blocks can move independently after initialization. The random operator-only branch has different trainable parameters, penalty and learning rate. The exact historical Table 1 checkpoint is unverified."
+    evidence: "Paper §4.2.4 and Table 1: test mean squared error 14.4 versus fixed TV 16.5. The Denoising paragraph and release models.py/main.py identify what the code actually trains."
+    section: "turn-a-solution-into-the-task-output"
+  - id: digit-qp-head
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I let class scores interact through inequalities before making a prediction?"
+    purpose: "Replace a final affine transformation by a constrained layer producing class logits."
+    keywords: ["coupled class scores", "classification head", "constrained prediction", "output dependencies"]
+    source_terms: ["OptNet10", "MNIST", "log-softmax"]
+    operation: "Pass the preceding ten activations into the linear objective of an inequality-constrained program and return ten optimized logits. Train the classifier by label negative log likelihood through the solve and predict the largest logit."
+    condition: "The pinned release predicts a witness and raw slack, so feasibility is not guaranteed. The supplement describes a narrower dependence on preceding activations. The similar curves give no clear accuracy advantage."
+    evidence: "Supplement A, Fig. 6, plus the Digits paragraph's pinned cls/models.py and train.py. The positive-slack wrapper in the report is a separate variant."
+    section: "turn-a-solution-into-the-task-output"
+  - id: sudoku-equalities
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training examples teach global linear relations between categorical outputs?"
+    purpose: "Learn shared equality constraints on continuous scores before decoding a category at each position."
+    keywords: ["joint structured prediction", "learn constraints", "global output dependencies", "partial categorical observations"]
+    source_terms: ["OptNetEq", "mini-Sudoku", "one-hot clues"]
+    operation: "Reward the given indicators by negating them in the released linear cost. Solve with positive curvature, nonnegative scores, learned dense equality normals and unit right-hand sides. Fit to completed one-hot arrays by squared error, then choose the top digit per cell."
+    condition: "Training used generated 4-by-4 Sudoku. The row count comes from the rank of known rules; clues are preferences. Rounding a continuous solution neither guarantees legality nor preserves every clue. Figure 5 compares this layer with a convolution on 9,000 training and 1,000 held-out puzzles using the released group-error convention."
+    evidence: "Paper §4.4 and Figure 5; Sudoku paragraph and pinned OptNetEq establish sign, rule-derived shape and constraints. The released computeErr ignores clues and can accept invalid predictions."
+    section: "turn-a-solution-into-the-task-output"
+  - id: sudoku-conv
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a convolutional model predict missing categories without an explicit constraint solver?"
+    purpose: "Provide the feedforward comparison for learning coupled output scores from partially observed grids."
+    keywords: ["structured prediction baseline", "complete a categorical grid", "convolutional completion", "solver-free prediction"]
+    source_terms: ["mini-Sudoku", "Conv", "512 filters"]
+    operation: "Map the clue tensor through ten rectified 3-by-3 convolutional layers and a final projection, normalize along the digit axis, train with squared error to the completed one-hot tensor and choose a digit per cell."
+    condition: "In the release the input is row,column,digit with rows in the channel dimension. Filters traverse columns and digits. Reported error uses the loose group checker; an exact run manifest is unavailable."
+    evidence: "Paper §4.4 / Fig. 5 and the Sudoku paragraph; pinned sudoku/models.py Conv defines the release axes and layers. The board-spatial alternative is a report proposal."
+    section: "turn-a-solution-into-the-task-output"
+  - id: denoise-dense
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I predict clean values from noisy inputs without running a solver at inference?"
+    purpose: "Compare a learned feedforward denoiser against constrained and fixed-regularizer models."
+    keywords: ["denoise ordered observations", "feedforward baseline", "direct regression", "solver-free prediction"]
+    source_terms: ["fully connected denoiser", "FC Net", "ReluNet"]
+    operation: "Fit the map from noisy vector to clean vector by squared error. The released ReluNet applies an affine map, rectification, optional hidden batch normalization and a final affine projection to the original width."
+    condition: "The piecewise-constant synthetic benchmark gives the scope. The original run configuration has no verified manifest. This control does not encode adjacent-difference shrinkage."
+    evidence: "Paper §4.2.2 / Table 1, denoising row: test error 29.8; supplement Fig. 7. Architecture from the report-linked release denoising/models.py, class ReluNet."
+    section: "what-the-figures-and-experiments-support"
+  - id: digit-dense-head
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I produce final class scores with one learned affine transformation?"
+    purpose: "Provide a solver-free classifier head for the same labeled inputs."
+    keywords: ["classification head", "affine classifier", "solver-free logits", "classification baseline"]
+    source_terms: ["FC600-FC10-FC10", "MNIST", "fully connected head"]
+    operation: "Keep the classifier's 600- and ten-unit intermediate layers, map ten features to ten logits with a learned affine layer and train using labeled softmax predictions. At inference select the largest logit."
+    condition: "This is the digit head comparison, not the denoising regressor. Late test errors in the supplement are similar; matched multi-seed uncertainty is unavailable."
+    evidence: "Supplement A and Figure 6, handwritten-digits row. Compare with the QP replacement described under Digits."
+    section: "what-the-figures-and-experiments-support"
+  - id: relu-projection
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a constrained layer reproduce an existing elementwise rectifier?"
+    purpose: "Project its preactivation onto the nonnegative orthant with Euclidean distance."
+    keywords: ["nonnegative outputs", "preserve rectifier", "projection layer", "coordinatewise clipping"]
+    source_terms: ["ReLU", "orthant projection", "Eq. 21"]
+    operation: "Form the same affine preactivation and minimize the squared Euclidean distance to it subject to nonnegativity. Return each coordinate clipped at zero."
+    condition: "Exact convex optimum reproduces the original output. A finite solve is approximate, and the derivative can be ambiguous at zero. There is no learned cross-coordinate metric in this construction."
+    evidence: "OptNet supplement C.2, Eq. 21, cited in Expressiveness. Learning a metric after conversion is the report's separate proposal."
+    section: "what-the-figures-and-experiments-support"
+  - id: hinge-sum
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a constrained layer represent a scalar piecewise-linear response with chosen breakpoints?"
+    purpose: "Use one auxiliary coordinate per affine hinge and read their signed combination."
+    keywords: ["piecewise linear function", "breakpoints", "hinge functions", "nonlinear response"]
+    source_terms: ["sum-of-max", "OptNet theorem 2", "Eqs. 18–19"]
+    operation: "Bound each auxiliary variable below by an affine function of the input; penalize its square and the squared discrepancy between the scalar output and the weighted sum of auxiliaries. At the optimum the auxiliaries are rectified affine values."
+    condition: "The proof covers the piecewise-linear construction and can be applied coordinatewise. It gives no training or sample-efficiency result."
+    evidence: "Expressiveness paragraph, supplement C.2, Eqs. 18–19, explicit auxiliary objective."
+    section: "what-the-figures-and-experiments-support"
+  - id: three-lower-bounds
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one quadratic decision combine several competing affine lower bounds?"
+    purpose: "Represent a clipped maximum with one scalar constrained by every bound."
+    keywords: ["maximum of linear scores", "competing lower bounds", "piecewise linear response"]
+    source_terms: ["three-piece maximum", "Eq. 24", "Figure 9"]
+    operation: "Minimize the square of a scalar subject to it exceeding each of three input-dependent affine bounds. The solution is the largest lower bound clipped below at zero."
+    condition: "Equals the raw largest bound when at least one bound is nonnegative. With all bounds negative a different objective or shifted domain is needed. Figure 9 concerns shallow representation."
+    evidence: "Supplement C.3, Eqs. 23–24 and Figure 9 give the construction. The report's Expressiveness paragraph identifies its all-negative exception."
+    section: "what-the-figures-and-experiments-support"
+  - id: simplex-projection
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I turn predicted preferences into nonnegative shares that add up to one?"
+    purpose: "Project scores onto a fixed unit budget using a continuous optimization layer."
+    keywords: ["allocation", "fixed total", "sum to one", "unit budget", "nonnegative shares"]
+    source_terms: ["unit simplex", "Euclidean projection", "Eq. 25"]
+    operation: "Minimize squared distance to the input vector subject to nonnegative coordinates and a unit sum. Return the projected vector."
+    condition: "Continuous shares only. A general supplied total and a trained preference predictor belong to the report's allocation proposal; Eq. 25 specifies a fixed unit sum."
+    evidence: "OptNet supplement C.3, Eq. 25. The report's allocation row distinguishes the published unit case from the proposed variable-total caller."
+    section: "where-the-same-construction-transfers"
+  - id: mpc
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I train the cost or dynamics of a controller from the actions it chooses?"
+    purpose: "Differentiate through a finite-horizon plan while applying only its current action."
+    keywords: ["constrained control", "plan over time", "first action", "implicit differentiation", "learn costs and dynamics"]
+    source_terms: ["differentiable model predictive control", "MPC", "local convex approximation"]
+    operation: "From the current state solve a sequence of locally approximated constrained control problems. At a converged controller differentiate the optimality conditions of its local quadratic subproblem to train cost or dynamics. Execute the first action and replan."
+    condition: "The implicit sensitivity applies to a converged local solution under its regularity conditions. Future observations unavailable when acting cannot enter the plan."
+    evidence: "Later work by Amos et al., Differentiable MPC §§3–4, linked in the decisions-coupled-across-time row. Its control experiments are independent of OptNet."
+    section: "where-the-same-construction-transfers"
+  - id: sparse-cone-layer
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a differentiable optimizer exploit the same sparse structure across many inputs?"
+    purpose: "Compile the parameter-to-problem and solution-to-output maps once and use a sparse cone solver."
+    keywords: ["sparse constraints", "reuse solver structure", "differentiable convex layer", "sparse optimization"]
+    source_terms: ["disciplined parametrized programming", "affine-solver-affine", "cone program"]
+    operation: "Canonicalize the parameterized convex program, map each input affinely to cone data, solve, retrieve task variables and propagate the output seed backward using retrieval and parameter-map transposes around the solver derivative."
+    condition: "Requires the disciplined parameterization and useful sparsity after canonicalization. The fivefold sparse CPU comparison was for a 1%-nonzero pattern and specific batch/hardware."
+    evidence: "Agrawal et al. §§4–5 and 7, Fig. 3. The fixed-mask experiment immediately after this passage is the report's proposal."
+    section: "compute-limits-and-an-alternative-when-matrices-are-sparse"
+  - id: fixed-support-refit
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I refine a learned regularizer after it identifies a sparse pattern of interactions?"
+    purpose: "Retain the learned operator's support and fit its remaining coefficients."
+    keywords: ["learn a regularizer", "freeze sparsity pattern", "sparse refit", "denoise ordered observations"]
+    source_terms: ["learned sparsity of D", "fine tuning", "differencing operator"]
+    operation: "After the random operator experiment identifies a sparsity pattern in D, freeze that pattern and fine-tune the retained entries for prediction. Use the learned operator in the denoising optimization."
+    condition: "The authors only briefly describe fixing the learned sparsity and report performance similar to, but slightly worse than, TV. They give no mask-selection rule or separate numeric row. It differs from initializing with known TV differences."
+    evidence: "Paper §4.2.3, final paragraph before §4.2.4, reached through the Denoising passage's §4.2 citation. Table 1's 14.4 belongs to the separate TV-initialized case."
+    section: "turn-a-solution-into-the-task-output"
+  - id: simplex-threshold
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I project a vector onto a fixed total without a general-purpose optimization solver?"
+    purpose: "Compute a shared threshold for the active coordinates and clip the others to zero."
+    keywords: ["allocation", "nonnegative shares", "fixed total", "direct simplex projection", "sorting"]
+    source_terms: ["simplex projection", "sorting threshold", "Duchi"]
+    operation: "For unit total, sort scores in decreasing order and find the active prefix for which subtracting a shared threshold leaves positive values summing to one. Return each original score minus that threshold, clipped at zero."
+    condition: "Applies to Euclidean distance with nonnegative coordinates and a common known total. General coupled inequalities require another method."
+    evidence: "Duchi et al. (2008), referenced by the report-linked OptNet supplement immediately after Eq. 25 for the sorting/median alternative. See the direct-projection comparator after the allocation table."
+    section: "where-the-same-construction-transfers"
+  - id: unrolled-solver
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I train with the same fixed computation budget that a numerical predictor will have at inference?"
+    purpose: "Differentiate the actual finite sequence of optimization steps."
+    keywords: ["fixed number of steps", "differentiate a solver", "unroll iterations", "limited inference budget"]
+    source_terms: ["unrolled gradient descent", "truncated optimization", "Domke"]
+    operation: "Start the optimizer from a specified state, apply a fixed number of differentiable updates and return the final iterate. Train the model through those same updates using its prediction loss."
+    condition: "This derivative depends on initialization and the executed steps. Domke's demonstrated gradient-descent construction is for continuous objectives; constraints can require differentiable projection. OptNet did not use this comparator in its benchmark."
+    evidence: "Opening paragraph on the two differentiation targets. OptNet §2, Unrolling, cites Domke (2012), Generic Methods for Optimization-Based Modeling, for finite-step differentiation."
+    section: "what-the-layer-adds"
+  - id: structured-solver-generation
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I repeatedly solve small optimization problems with predictable structure and a short execution budget?"
+    purpose: "Specialize the numerical solver to a fixed problem family before new inputs arrive."
+    keywords: ["fixed solver structure", "embedded optimization", "repeated constrained solves", "specialized solver"]
+    source_terms: ["CVXGEN", "primal-dual interior-point method", "Mattingley and Boyd"]
+    operation: "Fix the structure of a modest convex quadratic-program family, generate a solver specialized to that structure, then supply new numerical data and run its primal-dual predictor and corrector. Return the solution for the current data."
+    condition: "Requires a family with stable structure that fits the supported program size. CVXGEN does not itself supply OptNet's learning rule or benchmarked batched GPU path."
+    evidence: "Second paragraph on the specialized solver. Mattingley and Boyd, CVXGEN, §§5.2–5.3, describe the interior method and its generated linear algebra."
+    section: "what-the-layer-adds"
+  - id: fixed-step-best-iterate
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which solution should a numerical predictor return when its iterative solve stops early?"
+    purpose: "Retain the iterate with the smallest recorded residual for each example."
+    keywords: ["iteration limit", "best iterate", "early stopping", "solver cap", "approximate solution"]
+    source_terms: ["qpth best residual", "notImprovedLim", "maxIter"]
+    operation: "Initialize the primal-dual state from a linear solve, shift slack and multipliers, and track the best combined residual per example. Return that estimate if the numerical cap or batch stagnation rule stops iteration."
+    condition: "This is public solver behavior. A small aggregate residual or returned value does not certify a required task constraint. The report's portable caller requires explicit residual acceptance."
+    evidence: "2017 and later qpth/solvers/pdipm/batch.py described immediately after qp. Later QPFunction defaults are 20 iterations and three nonimproving batch iterations."
+    section: "take-an-affine-step-then-correct-it-before-updating"
+  - id: clamped-adjoint-ratio
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I keep an adjoint system computable when constraint slack or multipliers are near zero?"
+    purpose: "Bound the divisions used to assemble the backward solve for an interior numerical estimate."
+    keywords: ["unstable gradient", "near-zero slack", "gradient near a boundary", "clamp ratio"]
+    source_terms: ["qpth backward", "slack/multiplier floor", "factor_kkt"]
+    operation: "The later qpth backward floors the numerator multiplier and denominator slack separately at 1e-8, forms their ratio at the returned iterate, and refactors the changing block for the adjoint solve."
+    condition: "A numerical floor changes the approximate derivative near a boundary. It does not select a mathematically unique gradient at a switch. Both pinned wrappers refactor; only the later wrapper has these floors."
+    evidence: "Paragraph beginning 'Reusing the exact accepted factor'; later qpth/qp.py (528e9f6), backward lines 128–140, compared with the historical wrapper."
+    section: "send-the-output-derivative-back-to-the-data"
+  - id: scalar-group-check
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How was a decoded group of categorical decisions scored against a structured-output benchmark?"
+    purpose: "Reproduce the released group's aggregate legality test and preserve its meaning."
+    keywords: ["structured prediction evaluation", "decoded feasibility", "whole-output error", "group validity"]
+    source_terms: ["computeErr", "mini-Sudoku", "min max sum"]
+    operation: "Round continuous cell scores by choosing a digit per cell. In the released mini-Sudoku evaluation count a board as erroneous if any row, column or box lacks the required minimum 1, maximum 4 or sum 10. Average rejected boards."
+    condition: "The checker receives no clues or reference solution. Some repeated-digit groups pass; the score cannot certify exact constraints. The report proposes a separate clue-aware rule check."
+    evidence: "Pinned sudoku/train.py computeErr (lines 232–260); score_boards and the repeated-1-and-4 counterexample. Fig. 5 uses the loose error convention."
+    section: "turn-a-solution-into-the-task-output"
+  - id: linear-timing-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What is the per-batch runtime cost of replacing a simple linear map with a constrained solve?"
+    purpose: "Compare forward and backward timing on a same-width direct mapping."
+    keywords: ["solver overhead", "linear layer baseline", "batch throughput", "forward backward time"]
+    source_terms: ["linear Forward/Backward", "QP Forward/Backward", "Figure 1"]
+    operation: "Map the input to an output of identical dimension by batched matrix-vector multiplication, and time forward and backward against a batched quadratic program over the same input/output width."
+    condition: "Figure 1 used batch 128 and widths 10, 50, 100 and 500 on the authors' GPU. It compares layer costs; the fast linear control does not enforce the optimization constraints."
+    evidence: "Amos and Kolter §4.1 and Fig. 1; first row of the figure/experiment table. Fig. 2 instead compares methods for solving the same random QPs."
+    section: "what-the-figures-and-experiments-support"
+report_notes:
+  - id: positive-margin-chart
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a learned witness give strict slack while keeping trainable equality rows independent?"
+    purpose: "Make positivity and rank explicit in the bound construction."
+    keywords: ["positive slack", "learn constraints", "full row rank", "feasibility guarantee"]
+    source_terms: ["witness_data", "softplus", "pivot columns"]
+    operation: "Use a fixed identity pivot block in the equality matrix, form equality bounds from its witness, and add a positive floor plus softplus to each inequality's witness value."
+    condition: "A fixed choice of pivots limits representable subspaces. This changes the raw-slack digit release and does not preserve externally fixed physical bounds."
+    evidence: "Report construction in witness_data; supplement A supplies the witness idea and the pinned classifier supplies the raw-slack comparison."
+    section: "construct-learnable-data-without-losing-feasibility"
+  - id: metric-relu
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I add cross-coordinate interactions to a pretrained rectifier while preserving its initial prediction?"
+    purpose: "Learn the metric of a nonnegative projection after an identity-metric conversion."
+    keywords: ["preserve pretrained predictions", "nonnegative outputs", "identity initialization", "learned metric"]
+    source_terms: ["metric_project", "off-diagonal curvature", "ReLU conversion"]
+    operation: "Keep the affine map and original host; project its preactivation onto the nonnegative orthant in a learned positive quadratic metric initialized to identity. Train the new lower-triangular factor and eligible host weights through both metric-dependent coefficients."
+    condition: "Exact equality at conversion holds at the exact solution; check solver tolerance and subgradient switches. Diagonal-only metrics leave the map unchanged; all-interior examples give no signal to the metric."
+    evidence: "Report proposal in convert, metric_project and converted_backward. Supplement Eq. 21 supplies only Euclidean projection."
+    section: "adapt-a-trained-model-while-preserving-its-initial-predictions"
+  - id: fixed-total-allocation
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I allocate an observed, variable total across nonnegative continuous outputs?"
+    purpose: "Obtain an allocation that respects each example's supplied budget."
+    keywords: ["allocation", "variable total", "fixed total per example", "coupled outputs"]
+    source_terms: ["budget residual", "simplex projection"]
+    operation: "Project the predicted preferences onto the nonnegative coordinates summing to the observed positive total. Train the producing network from allocations or downstream loss and return amounts in the original order."
+    condition: "The total must be available at inference. Zero total has a separate all-zero solution. Discrete choices cannot be guaranteed by rounding."
+    evidence: "Report's allocation row generalizes supplement Eq. 25 beyond its fixed unit simplex. There is no allocation experiment."
+    section: "where-the-same-construction-transfers"
+  - id: shared-gradient
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How should a mean batch loss update a parameter shared by several optimization instances?"
+    purpose: "Keep the batch normalization of coefficient gradients consistent with the outer loss."
+    keywords: ["shared parameters", "batch reduction", "gradient accumulation", "microbatches"]
+    source_terms: ["expanded qpth inputs", "sum broadcast adjoints"]
+    operation: "If the loss already gave each example a 1/B seed, sum coefficient derivatives for each shared leaf. Explicit differentiable broadcasts avoid a second average; compare to summed single-example gradients under the same reduction."
+    condition: "Requires knowledge of the wrapper's expansion path and the loss reduction. Unequal microbatches must be weighted by example count."
+    evidence: "Report's batch-size-two derivation after evaluate; the pinned historical and later wrappers document their internal mean on expanded arrays."
+    section: "update-the-model-once-per-logical-batch"
+  - id: strict-board-check
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I verify categorical outputs after rounding a continuous constraint solution?"
+    purpose: "Check the original rules and given observations on the decoded output."
+    keywords: ["decoded feasibility", "preserve clues", "integer legality", "structured prediction evaluation"]
+    source_terms: ["mini-Sudoku", "computeErr", "strict board check"]
+    operation: "Check each decoded group against the required digits, and check every clue. Separately compare predictions to a supplied solution when that is the intended criterion."
+    condition: "Group minimum, maximum and sum alone accept some invalid boards. Multiple valid completions can disagree with one reference."
+    evidence: "Report's score_boards and board_rates and following repeated-(1,4) counterexample; the pinned sudoku/train.py computeErr provides the weaker historical comparison."
+    section: "turn-a-solution-into-the-task-output"
+  - id: raw-maximum-repair
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can a constrained representation return the largest affine bound even when every bound is negative?"
+    purpose: "Correct the domain restriction in the squared-objective construction."
+    keywords: ["maximum of linear scores", "negative scores", "linear objective", "bounded domain"]
+    source_terms: ["Eq. 24", "maximum primitive"]
+    operation: "Minimize the scalar itself under all lower bounds to recover their raw maximum. On a bounded domain alternatively shift every bound above zero, solve the squared-objective version and subtract the shift."
+    condition: "The unshifted linear program lacks the positive definite curvature assumed by the reported dense solver. The shifted version needs a valid uniform bound."
+    evidence: "Report deduction in Expressiveness from supplement Eq. 24; neither repair is an OptNet training experiment."
+    section: "what-the-figures-and-experiments-support"
+  - id: fixed-mask-comparison
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I test whether a fixed sparse pattern reduces the cost of learned constraints?"
+    purpose: "Compare matched dense and sparse solves while holding the permitted interactions fixed."
+    keywords: ["sparse constraints", "fixed sparsity pattern", "solver substitution"]
+    source_terms: ["fixed-mask experiment", "factorization fill"]
+    operation: "Store permitted constraint positions and learn only their values, maintaining witness-based bounds. Evaluate both backends on the same observations and match feasibility, stationarity and adjoint residuals before comparing complete runtime and prediction."
+    condition: "A mask that removes required interactions changes the model; sparse factorization can introduce fill. No fixed-mask adaptation of OptNet was measured in this report."
+    evidence: "Report proposal in the final paragraph of Compute, limits and an alternative when matrices are sparse, motivated by Agrawal et al.'s separate measurements."
+    section: "compute-limits-and-an-alternative-when-matrices-are-sparse"
+  - id: operator-only-warm-start
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I isolate whether a known difference operator is a better starting point for learning a regularizer?"
+    purpose: "Compare initializations while holding trainable coefficients and objective fixed."
+    keywords: ["controlled initialization comparison", "known operator", "learn a regularizer", "denoise ordered observations"]
+    source_terms: ["TV initialization", "signed operator blocks", "D-only refit"]
+    operation: "Initialize the tied positive/negative operator blocks from the known first-difference matrix, freeze other quadratic-program data and refine D alone from paired noisy/clean signals. Compare with the same tied architecture initialized at random."
+    condition: "The TV-initialized historical run also trained curvature, normals and other coefficients. Its 14.4 test mean squared error cannot be claimed for this proposed controlled comparison."
+    evidence: "Denoising paragraph after the baseline objective describes the independent release blocks and then the narrower portable D-only trial."
+    section: "turn-a-solution-into-the-task-output"
+  - id: checked-solver-update
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a training update avoid committing a constrained predictor that already fails on its current batch?"
+    purpose: "Check required forward, gradient and candidate-state conditions before committing an update."
+    keywords: ["failed solve", "guard training update", "constraint residual", "parameter rollback"]
+    source_terms: ["batch", "trial state", "candidate forward solve"]
+    operation: "Require every example's solve and backward signals to satisfy the chosen checks. Propose the optimizer update on a copy, solve the same batch again with those coefficients, and commit only if it passes."
+    condition: "This costs an extra forward solve and cannot guarantee feasibility on unseen examples. The code is a report design, distinct from the release's best-iterate numerical return."
+    evidence: "Report's batch and following checkpoint paragraph. The solver sections give separate feasibility, stationarity and complementarity checks."
+    section: "update-the-model-once-per-logical-batch"

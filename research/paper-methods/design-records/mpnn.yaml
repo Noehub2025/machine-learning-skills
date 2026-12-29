@@ -1,0 +1,586 @@
+report: ../mpnn-2017-neural-message-passing.md
+choices:
+  - id: graph-message-passing
+    pass: full-report
+    problem: "How can a network learn from relationships and predict one value for a graph regardless of node order?"
+    purpose: "Update each node from its neighbors, then read the set of final states."
+    keywords: ["unordered inputs", "permutation invariant", "relational prediction", "whole graph", "neighbor aggregation", "pool local features"]
+    source_terms: ["message passing neural network", "message passing phase", "readout phase"]
+    operation: "Compute one message per neighbor from old states and edge attributes, sum at the receiver and update each node simultaneously. After a finite number of rounds, use an order-invariant graph readout. The graph target trains the differentiable message, update and readout together."
+    condition: "Node attributes and edge endpoints must follow any relabeling. A graph readout can combine distant states without giving each node access to them."
+    origin: paper-or-release
+    evidence: "Gilmer et al., section 2, equations 1–3, unify earlier graph networks. Their selected molecular predictor also used geometric edges, explicit hydrogens, gated updates and repeated set reads."
+    section: 2-what-changed-from-earlier-methods
+  - id: separate-neighbor-and-edge-sums
+    pass: full-report
+    problem: "Do separate totals of neighbor features and edge features suffice, or does it matter which edge connects each neighbor?"
+    purpose: "Summarize the contents of a neighborhood when separate totals suffice."
+    keywords: ["neighbor counts", "edge types", "separate sums", "relation assignment", "unordered neighborhood", "pair node features with edge features", "molecular fingerprint from atom and bond features", "losing the pairing between senders and connections"]
+    source_terms: ["neural graph fingerprints", "Duvenaud"]
+    operation: "Concatenate the sender features with that edge's features and sum the concatenations. This gives the receiver separate totals for neighbors and edges."
+    condition: "Reassigning the same edge types among neighbors leaves these totals unchanged. Use a message that couples each edge to its sender when the pairing matters."
+    origin: other-publication
+    evidence: "Duvenaud et al., Convolutional Networks on Graphs for Learning Molecular Fingerprints, as reformulated in Gilmer section 2. The report illustrates the lost pairing with a two-neighbor example."
+    section: 2-what-changed-from-earlier-methods
+  - id: tensor-residual-interaction
+    pass: full-report
+    problem: "How can a node use the features of each neighbor and its connecting edge while retaining its own previous state?"
+    purpose: "Form interactions by multiplying transformed sender and edge features and add their aggregate to the receiver."
+    keywords: ["featurewise interaction", "residual node update", "pair features", "molecular property", "pair node features with edge features"]
+    source_terms: ["deep tensor neural network", "elementwise product"]
+    operation: "Transform the sender state and edge features, multiply the resulting features element by element, and map the product to a message. Sum incoming messages and add them to the old receiver state."
+    condition: "This is a predecessor with a residual update. Its Table 2 result used a different split and 100,000 training molecules."
+    origin: other-publication
+    evidence: "Schütt et al., Deep Tensor Neural Networks, as expressed in Gilmer section 2. The report's evidence section explains the Table 2 footnote."
+    section: 2-what-changed-from-earlier-methods
+  - id: degree-normalized-neighbor-messages
+    pass: full-report
+    problem: "How can the contribution of an edge depend on the number of neighbors at both ends?"
+    purpose: "Include the center and scale each sender before summing its features."
+    keywords: ["node degree", "self loops", "normalize neighbor messages", "symmetric normalization", "weight neighbors by both endpoint degrees"]
+    source_terms: ["graph convolution", "spectral graph layers", "normalized adjacency"]
+    operation: "Add self-loops, recompute degrees and multiply each sender by its adjacency weight divided by the square root of the two endpoint degrees' product. Sum at the receiver, apply a shared feature map and an activation."
+    condition: "This local rule describes the normalized graph-convolution special case. A general spectral kernel can depend on the graph's eigenvectors."
+    origin: other-publication
+    evidence: "Kipf and Welling's graph convolution, written as a message rule in Gilmer appendix 10.1. The report gives the column-vector equation."
+    section: 2-what-changed-from-earlier-methods
+  - id: atom-annotations
+    pass: full-report
+    problem: "What can a node know about an atom before it receives any messages?"
+    purpose: "Expose measured or chemically derived attributes directly in the starting state."
+    keywords: ["atom features", "initial node features", "chemical preprocessing", "atom types", "starting node states"]
+    source_terms: ["atom annotations", "Table 1", "zero padding"]
+    operation: "Encode element identity, atomic number, donor and acceptor indicators, aromaticity and hybridization. Hydrogen count can represent attached hydrogens. Initialize each node with its feature vector padded to the hidden width."
+    condition: "The schema covers hydrogen, carbon, nitrogen, oxygen and fluorine in this study. Some flags require a consistent chemical-perception procedure. The tutorial's six-feature input and scaling are its own choices."
+    origin: paper-or-release
+    evidence: "Gilmer sections 5–6 and Table 1 describe the inputs. The report contrasts this schema with its teaching input and notes that original preprocessing and code were not authenticated."
+    section: 51-inputs-graph-ownership-and-a-concrete-teaching-configuration
+  - id: explicit-hydrogen-nodes
+    pass: full-report
+    problem: "How can individual hydrogens and their positions influence a molecular prediction?"
+    purpose: "Let each hydrogen send and receive messages relative to the other atoms."
+    keywords: ["explicit atoms", "hydrogen coordinates", "individual hydrogens", "molecular geometry"]
+    source_terms: ["explicit hydrogens", "exp hydrogen"]
+    operation: "Represent hydrogens as nodes in their own right. In the selected predictor, include their pairwise distances and bond indicators in the edge network and pool the hydrogen states with the other atoms."
+    condition: "Requires hydrogen identities and coordinates for the geometric variant. Explicit hydrogens increased the graph size to as many as 29 atoms. Their reported training slowdown applies to that setup."
+    origin: paper-or-release
+    evidence: "Gilmer sections 6 and 8 and Table 10. The last two columns compare distance models with and without explicit hydrogens using the edge network, gated updates and Set2Set."
+    section: 4-evidence-and-competing-explanations
+  - id: implicit-hydrogen-count
+    pass: full-report
+    problem: "How can I keep a molecular graph small while representing how many hydrogens each atom carries?"
+    purpose: "Represent attached hydrogens as a count on the heavy atom."
+    keywords: ["implicit hydrogens", "hydrogen count", "smaller graph", "omit hydrogen nodes"]
+    source_terms: ["number of hydrogens", "no explicit hydrogen"]
+    operation: "Use the heavy atoms as nodes and keep the number of attached hydrogens as a node feature. Messages pass between the retained atoms."
+    condition: "This saves processing hydrogen nodes and edges, but neither their individual states nor their distances are recoverable from a count."
+    origin: paper-or-release
+    evidence: "Gilmer Table 1 and section 6 define the count alternative. The distance-only column of Table 10 retains the edge network and readout but lacks explicit hydrogen nodes."
+    section: 7-structural-changes-and-coupled-training-decisions
+  - id: sparse-bond-graph
+    pass: full-report
+    problem: "What graph can I use for molecular prediction if I have bonds but no atom coordinates?"
+    purpose: "Limit propagation to observed chemical bonds."
+    keywords: ["without coordinates", "topology only", "no spatial information", "sparse bonds", "local propagation", "baseline"]
+    source_terms: ["chemical graph", "sparse GG-NN", "gated graph neural network"]
+    operation: "Connect only bonded atoms, represent single, double, triple and aromatic bonds by discrete types, and propagate with type-specific matrices and recurrent updates. The unaugmented control retained its gated-sum graph readout."
+    condition: "Finite propagation reaches only the retained bond paths. Tables 3 and 7 omitted spatial distances but used a calculated partial charge as a node feature."
+    origin: paper-or-release
+    evidence: "Gilmer sections 6 and 8, Tables 3 and 7. The report's connectivity-only transfer omits any feature unavailable before prediction. The source control's mean error ratio was 3.47."
+    section: 81-molecules-with-only-connectivity
+  - id: raw-all-pair-distances
+    pass: full-report
+    problem: "How can a graph use continuous geometry for both bonded and nonbonded pairs?"
+    purpose: "Give every atom pair a distance and retain the chemical identity of bonds."
+    keywords: ["raw distance", "continuous edge features", "nonbonded pairs", "complete graph", "pairwise geometry", "bond type"]
+    source_terms: ["raw distance feature", "complete edge feature vector"]
+    operation: "For each distinct pair provide the Euclidean distance plus four bond-type indicators, all zero for a nonbonded pair. Both directions carry these attributes. A vector-valued message function can then use distance and bond identity together."
+    condition: "Atoms, coordinates and targets must describe the same molecular state. All-pairs storage grows quadratically. Table 10 changes both distance availability and message family between its first two columns."
+    origin: paper-or-release
+    evidence: "Gilmer section 6 and Table 10. Section 5.1 of the report spells out the directed records and distinct-pair construction."
+    section: 51-inputs-graph-ownership-and-a-concrete-teaching-configuration
+  - id: binned-nonbonded-distance
+    pass: full-report
+    problem: "How can a model with only categorical edge types use measured distances?"
+    purpose: "Convert nonbonded distances to edge labels that can index a matrix table."
+    keywords: ["distance bins", "discrete edge labels", "categorical edge types", "nonbonded distance", "distance thresholds"]
+    source_terms: ["distance bins", "14 edge types", "matrix multiplication"]
+    operation: "Retain the four bond labels on bonded pairs. For nonbonded pairs, use ten distance categories spanning below 2 angstroms, eight half-angstrom intervals from 2 to 6, and above 6. Each category selects a learned matrix."
+    condition: "Needs coordinates even though the resulting labels are discrete. Crossing a threshold can abruptly change the message, which matters for coordinate derivatives. The report declares its own endpoint convention."
+    origin: paper-or-release
+    evidence: "Gilmer section 6 specifies the 14-label representation. The paper used distance bins for the original gated-network comparison and its Table 4 tower models."
+    section: 61-discrete-matrices-and-pair-messages
+  - id: calculated-partial-charge
+    pass: full-report
+    problem: "Which calculated input can make a graph benchmark easier even when no spatial distances are provided?"
+    purpose: "Identify the extra per-atom information in the no-distance and tower comparisons."
+    keywords: ["partial charge", "privileged input", "expensive upstream calculation", "prediction-time inputs", "no coordinates"]
+    source_terms: ["density functional theory", "DFT partial charge", "Tables 3 and 4"]
+    operation: "Append a partial charge from the density functional theory calculation to each atom's node features for these comparisons."
+    condition: "Usable only if that charge is already available at prediction time. The Table 2 main models did not use it. A predictor intended to replace the same calculation cannot rely on this input."
+    origin: paper-or-release
+    evidence: "Gilmer section 8 qualifies Tables 3–4 and their appendix comparisons. The report's inspection table distinguishes those experiments from Table 2."
+    section: 3-what-visual-inspection-establishes
+  - id: directed-message-channels
+    pass: full-report
+    problem: "How can a graph distinguish incoming and outgoing relationships in a node update?"
+    purpose: "Let the two directions use different parameters while retaining both summaries."
+    keywords: ["directed graph", "incoming and outgoing", "edge direction", "asymmetric messages", "bidirectional edges", "incoming edges and outgoing edges", "downstream neighbors", "direction of information flow", "directed edges", "directed message passing"]
+    source_terms: ["incoming message channel", "outgoing message channel", "parameter tying"]
+    operation: "Use separate message functions for incoming and outgoing incidences. Sum each channel at the node, concatenate the sums, and feed both to its gated update. For an undirected bond, store one directed record each way."
+    condition: "The same physical neighbor contributes once to each differently parameterized channel in a bidirected graph. On a directed task, the outgoing channel reads the other endpoint and so permits influence against the stored edge direction."
+    origin: paper-or-release
+    evidence: "Gilmer section 5 inherits direction channels from Li et al., Gated Graph Sequence Neural Networks. Report section 5.2 gives incidence equations and the two-channel update interface."
+    section: 52-generate-the-messages-before-summing-them
+  - id: discrete-edge-matrix
+    pass: full-report
+    problem: "How can a node distinguish which relation connects it to which neighbor?"
+    purpose: "Use a different sender transformation for each discrete relation before summing."
+    keywords: ["relation assignment", "edge type", "edge types", "connection types", "edge labels", "typed neighbors", "binding", "switch channels by connection type", "channel selection", "type of connection", "pair node features with edge features"]
+    source_terms: ["matrix multiplication", "GG-NN", "discrete edge-type matrices"]
+    operation: "Look up the matrix for this edge type and direction, multiply it by the sender state and sum the resulting messages. Learn the table jointly with the recurrent updates and graph readout."
+    condition: "Requires discrete labels and the correct sender–edge pairing. Four bond labels suffice for a bond-only graph. A special virtual label or distance-bin labels can extend the table."
+    origin: paper-or-release
+    evidence: "Gilmer sections 2 and 5.1 inherit this control from Li et al. Section 6.1 of the report specifies the separate lookup tables and the bond and distance variants."
+    section: 61-discrete-matrices-and-pair-messages
+  - id: generated-edge-matrix
+    pass: full-report
+    problem: "How can continuous edge attributes determine what one neighbor contributes to another?"
+    purpose: "Learn a sender transformation from each edge's own measurements."
+    keywords: ["edge attributes", "continuous edge features", "relation assignment", "typed neighbors", "distance-conditioned weights", "edge labels", "channel mixing by edge attributes", "pair node features with edge features", "sender and edge together", "pair upstream measurements with their connection attributes"]
+    source_terms: ["edge network", "edge-conditioned matrix", "ENN"]
+    operation: "Generate a square feature matrix from each edge vector, multiply it by the sender state and sum at the receiver. The graph loss trains the matrix generator together with the gated update and readout. Each direction has its own generator."
+    condition: "The transformation depends on the edge but does not read the receiver state. A full matrix has hidden-width squared entries per edge and channel. Static edge inputs allow reuse within a differentiable forward pass."
+    origin: paper-or-release
+    evidence: "Gilmer section 5.1 proposes the edge network. Table 9 compares edge and pair messages in joint training. Table 2 tests it together with explicit hydrogens, distances, Set2Set and separate target models."
+    section: 52-generate-the-messages-before-summing-them
+  - id: receiver-dependent-pair-message
+    pass: full-report
+    problem: "How can an interaction depend on the current state of both endpoints as well as their relation?"
+    purpose: "Let the recipient change the message itself before neighbor aggregation."
+    keywords: ["receiver dependent", "source and destination", "both endpoints", "pair interaction", "edge attributes", "pair node features with edge features"]
+    source_terms: ["pair message", "interaction network", "PM"]
+    operation: "Concatenate the sender state, receiver state and edge vector. Apply a learned message network for the direction, sum its outputs, then use the same gated node update and graph readout."
+    condition: "The message must be recomputed when either endpoint state changes. In the joint 13-target comparison it lost to the edge network on 11 targets. That result does not establish why it was harder to train."
+    origin: paper-or-release
+    evidence: "Gilmer section 5.1 tests a variant of Battaglia et al.'s interaction network. Table 9 compares average error ratios of 3.98 for pair messages and 1.53 for the edge network. The report defines one network realization."
+    section: 61-discrete-matrices-and-pair-messages
+  - id: synchronous-gated-update
+    pass: full-report
+    problem: "How can each node retain part of its previous state when incorporating messages from neighbors?"
+    purpose: "Learn how much of the old state to carry into the next propagation round."
+    keywords: ["gated node update", "retain node state", "synchronous update", "recurrent propagation", "old states"]
+    source_terms: ["gated recurrent unit", "GRU", "GG-NN"]
+    operation: "Apply a shared gated recurrent unit to each old node state and its incoming message summary. Compute all new states from the previous round before replacing any state. Unroll a finite number of rounds and differentiate through them."
+    condition: "The reported molecular model concatenates incoming and outgoing message channels. An in-place sweep changes the graph paths traversable in one round. The report fixes one gate convention."
+    origin: paper-or-release
+    evidence: "Gilmer sections 2 and 5 use the gated update inherited from Li et al. Report section 5.3 spells out reset placement, parameter sharing and simultaneous execution."
+    section: 53-apply-one-simultaneous-gated-update
+  - id: shared-propagation-weights
+    pass: full-report
+    problem: "How can additional graph propagation steps reuse the same trainable parameters?"
+    purpose: "Spend the parameter budget on hidden width while applying one learned update repeatedly."
+    keywords: ["tie weights", "shared weights across depth", "recurrent parameters", "parameter budget", "propagation depth"]
+    source_terms: ["weight tying", "tied time steps"]
+    operation: "Reuse each direction's message function and the same gated node update at every step. Gradients from all their applications update the same parameters."
+    condition: "Extra steps change node states and increase computation and retained activations even with fixed parameter count. Gilmer preferred wider tied models among the settings explored."
+    origin: paper-or-release
+    evidence: "Gilmer sections 5, 7 and 8. The report's change table and cost section distinguish saved parameter storage from recurrent compute."
+    section: 7-structural-changes-and-coupled-training-decisions
+  - id: untied-propagation-weights
+    pass: full-report
+    problem: "Can successive graph propagation steps learn different transformations?"
+    purpose: "Give each round its own message and update parameters."
+    keywords: ["untie weights", "layer-specific weights", "different propagation rounds", "step-specific parameters"]
+    source_terms: ["disabling weight tying", "untied steps"]
+    operation: "Use distinct trainable parameter sets at successive propagation steps. Each set learns from its own occurrence in the unrolled graph predictor."
+    condition: "At a fixed width the added copies require more parameters and optimizer memory. The authors' preliminary comparison favored wider tied models, without isolating the effect of sharing at equal capacity."
+    origin: paper-or-release
+    evidence: "Gilmer section 8, additional experiments. The report's 'Untie steps' row separately proposes initializing each new copy from a tied checkpoint."
+    section: 7-structural-changes-and-coupled-training-decisions
+  - id: iterative-set-readout
+    pass: full-report
+    problem: "How can a graph prediction revisit different nodes without assuming an order or modifying the nodes?"
+    purpose: "Use repeated, query-dependent attention to summarize the entire final set."
+    keywords: ["whole graph", "graph readout", "unordered inputs", "repeated attention", "global context", "long-range interactions", "permutation invariant", "pool local features"]
+    source_terms: ["Set2Set", "set processing", "iterative readout"]
+    operation: "Project each final node state with its original annotation. A graph-specific recurrent query scores the projected nodes, normalizes weights over that graph and reads a weighted sum. Feed the query and read into the next iteration, then predict from the final pair."
+    condition: "Read iterations do not extend any node's propagation radius. No attention mass may cross graphs or reach padding. The no-distance comparison changed the sparse baseline's readout and retained its calculated partial-charge input."
+    origin: paper-or-release
+    evidence: "Gilmer section 5.3 uses the set processor of Vinyals et al., Order Matters, section 4.2. Gilmer Tables 3 and 7 compare a mean error ratio of 2.57 against 3.47 for the gated-sum sparse baseline."
+    section: 54-read-a-graph-with-set2set-and-produce-its-scalar
+  - id: gated-node-sum
+    pass: full-report
+    problem: "How can a graph prediction weight node contributions without repeatedly reading the graph?"
+    purpose: "Build one order-invariant pooled vector using learned gates."
+    keywords: ["whole graph", "graph readout", "single pass pooling", "weighted node sum", "unordered inputs", "pool local features"]
+    source_terms: ["gated sum", "GG-NN readout", "equation 4"]
+    operation: "For each node, form a sigmoid gate from its final and initial states, multiply that gate by a learned transformation of its final state, and sum over the graph. The report gives an example head after pooling."
+    condition: "The gates need no normalization across nodes. A nonlinear head after this sum can break additivity across disconnected components."
+    origin: paper-or-release
+    evidence: "Gilmer equation 4 and section 5.3 compare the readout inherited from Li et al. with Set2Set. The report's affine gate and head are a minimal realization."
+    section: 62-gated-sum-readout-and-additive-targets
+  - id: virtual-nonbond-edges
+    pass: full-report
+    problem: "How can distant nodes exchange messages in a single step without knowing their distance?"
+    purpose: "Connect each missing pair directly and distinguish it from observed relationships."
+    keywords: ["long-range interactions", "shorten graph distance", "global communication", "nonlocal node interaction", "missing edges", "complete graph"]
+    source_terms: ["virtual edge", "virtual graph elements"]
+    operation: "Add an edge with a distinct virtual type between each previously unconnected pair and train its message parameters with the ordinary graph network."
+    condition: "Edge count becomes quadratic. A geometric all-pairs graph already connects every pair. The no-distance experiment retained a calculated partial charge and the baseline readout."
+    origin: paper-or-release
+    evidence: "Gilmer section 5.2 and Tables 3 and 7 compare virtual edges with an unaugmented sparse graph, a master node and a readout change. Mean error ratios for the sparse and virtual-edge models were 3.47 and 2.90."
+    section: 63-virtual-edges-and-a-master-node
+  - id: master-node
+    pass: full-report
+    problem: "How can distant nodes exchange information without adding an edge for every pair?"
+    purpose: "Route information through one learned graph-wide state during propagation."
+    keywords: ["long-range interactions", "global communication", "global node", "sparse graph", "shorten graph distance", "broadcast to nodes"]
+    source_terms: ["master node", "virtual graph elements", "global scratch space"]
+    operation: "Connect every real node to one latent node using a distinct edge type. The master receives node messages, updates its own state and broadcasts information back on subsequent synchronous rounds."
+    condition: "Two rounds are needed for one real node to influence another via the master. Its width can differ from node width, but the shared state compresses all incoming information. The tested no-distance comparison included calculated partial charges."
+    origin: paper-or-release
+    evidence: "Gilmer section 5.2 and Tables 3 and 7. The master reduced the baseline's mean error ratio from 3.47 to 2.62 in this setup. Report section 6.3 supplies explicit projections and a gate for its own implementation."
+    section: 63-virtual-edges-and-a-master-node
+  - id: single-full-width-propagation
+    pass: full-report
+    problem: "What is the comparison when every hidden feature may interact within one graph propagation step?"
+    purpose: "Retain full-width edge matrices and a full-width recurrent update without a tower mixer."
+    keywords: ["full width baseline", "dense feature mixing", "single tower", "unpartitioned features", "graph compute"]
+    source_terms: ["vanilla GG-NN", "one tower", "GG-NN + Set2Set"]
+    operation: "Multiply each sender's entire state by the relevant discrete matrix. Update the full receiver state with one gated recurrence and apply the common Set2Set readout."
+    condition: "In Tables 4 and 8 both sides used distance bins, implicit hydrogens and a calculated partial charge. The search sizes and hidden-width choices differed, and the joint baseline was selected by minimum test error."
+    origin: paper-or-release
+    evidence: "Gilmer appendix 10.4, Tables 4 and 8. Mean error ratios for this baseline were 1.92 in joint training and 1.53 in individual training. The report's inspection table flags selection and width differences."
+    section: 3-what-visual-inspection-establishes
+  - id: multiple-propagation-towers
+    pass: full-report
+    problem: "Can a graph network keep wide node states while lowering the cost of per-edge transformations?"
+    purpose: "Split features for propagation and mix information between the groups at each node."
+    keywords: ["graph compute", "edge memory", "wide node features", "blockwise propagation", "split feature channels", "lower message cost"]
+    source_terms: ["multiple towers", "node-wise mixing network", "towers8"]
+    operation: "Split a node state into equal blocks. Give each block its own narrow message and gated update, then concatenate the temporary outputs and mix them with a network shared over nodes. Repeat and feed the full-width result into one graph readout."
+    condition: "The group count must divide the total width. Mixing and readout still cost time. Towers share a loss and exchange states, so they are not independent ensemble members. Combining towers with edge-generated matrices failed to improve the authors' results."
+    origin: paper-or-release
+    evidence: "Gilmer section 5.4 and appendix 10.4, Tables 4 and 8. Eight towers improved 12 of 13 target comparisons in each training regime under unequal searches with privileged charges. The report interprets equation 5 as mixing the temporary next states."
+    section: 64-multiple-towers
+  - id: separate-target-training
+    pass: full-report
+    problem: "Should each target have its own model when joint training may hurt some targets?"
+    purpose: "Let every target determine its own representation, parameters and model selection."
+    keywords: ["multiple targets", "separate models", "task interference", "one model per target", "multitask comparison"]
+    source_terms: ["individual training", "separate target training"]
+    operation: "Train a complete graph predictor separately for each standardized target, select by validation performance and return that model's scalar prediction. This duplicates the propagation and readout across targets."
+    condition: "Multiplies training, storage and inference work. The authors reported up to 40 percent improvement in some comparisons. Differences in optimization, capacity and tuning were not isolated."
+    origin: paper-or-release
+    evidence: "Gilmer section 8 and Tables 2, 4 and 8. Table 2 combines individual training with the edge network, explicit hydrogens, geometry and Set2Set."
+    section: 4-evidence-and-competing-explanations
+  - id: joint-target-training
+    pass: full-report
+    problem: "How can one shared graph representation support several target predictions?"
+    purpose: "Share propagation and graph readout across target predictions."
+    keywords: ["multiple targets", "joint training", "shared model", "multitask regression", "multiple outputs"]
+    source_terms: ["joint training regime", "all 13 targets"]
+    operation: "Fit one predictor to the standardized molecular targets jointly. Their squared-error signals update shared parameters, and a single forward pass produces a prediction for each target."
+    condition: "The paper found separate models stronger for this dataset. Table 9's comparison of edge and pair messages specifically used joint training. The report's masked-loss rules for incomplete labels are a separate proposal."
+    origin: paper-or-release
+    evidence: "Gilmer sections 7–8, Tables 4, 8 and 9. The report compares costs and lists reasons why an observed gain cannot be attributed solely to interference."
+    section: 4-evidence-and-competing-explanations
+  - id: standardize-targets
+    pass: full-report
+    problem: "How can I train on targets measured on different scales and return predictions in their original units?"
+    purpose: "Optimize on standardized property values and evaluate errors in the target's units."
+    keywords: ["target scaling", "different units", "standardized regression", "squared error", "physical units", "graph regression"]
+    source_terms: ["normalized targets", "mean squared error", "mean absolute error"]
+    operation: "Center each target and scale it to unit variance. Fit the graph model to the standardized targets using squared error. Convert predictions back to the target scale for mean absolute error reporting."
+    condition: "Preserve the target definition, units and transform. The historical fitting scope for the means and scales is unspecified. The report defines a train-only transform and a separate rule for constant targets."
+    origin: paper-or-release
+    evidence: "Gilmer section 7 states the normalization, training loss and evaluation metric. Report section 5.5 gives the explicit inverse transform and distinguishes its training protocol."
+    section: 55-training-selection-and-physical-unit-output
+  - id: random-search-and-linear-decay
+    pass: full-report
+    problem: "How were learning rate, propagation depth and readout length selected under a finite training budget?"
+    purpose: "Search a bounded set of learning schedules and graph configurations and select trials by validation error."
+    keywords: ["random search", "training budget", "schedule search", "learning rate decay", "propagation depth", "readout iterations"]
+    source_terms: ["uniform random hyperparameter search", "Adam", "linear decay"]
+    operation: "For ordinary model and target combinations, run 50 random trials with Adam, batches of 20 and up to three million updates. Search propagation steps 3–8 and Set2Set reads 1–12 when applicable. Sample the initial rate from 0.00001–0.0005 and decay linearly from 10–90 percent of the budget to 0.01–1 times that rate."
+    condition: "These are historical search ranges. Appendix tower comparisons used different search budgets and included test-error selection for the joint baseline. The report's warmup and recovery schedules were not historical settings."
+    origin: paper-or-release
+    evidence: "Gilmer section 7 and appendix 10.4. The report's sections 5.1 and 5.5 identify the ranges and distinguish its teaching configuration."
+    section: 55-training-selection-and-physical-unit-output
+  - id: validation-selected-single-model
+    pass: full-report
+    problem: "How can I select one fitted model per target from several trials?"
+    purpose: "Select one complete model that fits the inference budget and compare it with an ensemble."
+    keywords: ["single model", "best validation trial", "single forward pass", "inference budget", "model selection"]
+    source_terms: ["enn-s2s", "single models", "validation error"]
+    operation: "For each property, use validation performance to select one individually trained edge-network and Set2Set predictor. Use only its scalar prediction on the held-out test molecules."
+    condition: "The model used complete geometry and explicit hydrogens. The Table 2 comparison used a random molecule split with 10,000 molecules each for validation and test. The exact split IDs were not recovered."
+    origin: paper-or-release
+    evidence: "Gilmer sections 7–8 and Table 2 compare selected individual predictors with five-member ensembles on the same task. Their mean error ratios were 0.68 and 0.52 respectively."
+    section: 4-evidence-and-competing-explanations
+  - id: validation-selected-ensemble
+    pass: full-report
+    problem: "How can validation errors guide which fitted models to combine for each target?"
+    purpose: "Average predictions from the five strongest validation trials for a target."
+    keywords: ["ensemble", "average predictions", "combine models", "validation-selected models", "inference cost", "graph regression ensemble"]
+    source_terms: ["enn-s2s-ens5", "five-model ensemble"]
+    operation: "Rank separately fitted candidate models for each target by validation error. Average predictions from the five selected models at inference. The comparison uses the best single model as its control."
+    condition: "Ensembling incurs multiple forward passes per target. The members in Table 2 use the edge network, Set2Set, complete geometry and explicit hydrogens."
+    origin: paper-or-release
+    evidence: "Gilmer section 8 and Table 2 report a mean error ratio of 0.68 for the selected single models and 0.52 for the selected ensembles. Both remain above the stated threshold for the gap and zero-point vibrational energy."
+    section: 4-evidence-and-competing-explanations
+  - id: chemical-accuracy-ratio
+    pass: full-report
+    problem: "How can errors for properties in different units be compared against separate tolerances?"
+    purpose: "Report for each target the fraction or multiple of its own accuracy threshold."
+    keywords: ["different units", "target-specific tolerance", "scaled error", "per-target accuracy", "absolute error"]
+    source_terms: ["chemical accuracy", "error ratio", "mean absolute error"]
+    operation: "Compute physical-unit mean absolute error separately for each target, divide by that target's published threshold and report each ratio. Averaging the thirteen ratios gives equal weight to the thirteen relative errors."
+    condition: "Each numerator and denominator must use the same quantity and units, including the atomization convention for thermodynamic energies. The labels were computed, so a ratio below one concerns agreement with those labels."
+    origin: paper-or-release
+    evidence: "Gilmer sections 7–8 and Table 5. The report gives the target definitions and illustrates that a gap ratio of 1.60 corresponds to 0.0688 electronvolts."
+    section: 4-evidence-and-competing-explanations
+  - id: training-size-comparison
+    pass: full-report
+    problem: "Which targets continue to benefit when more labeled training examples become available?"
+    purpose: "Inspect a separate learning curve for each target."
+    keywords: ["training set size", "learning curve", "more labels", "sample efficiency", "data budget", "molecular training set size"]
+    source_terms: ["different sized training sets", "Table 6"]
+    operation: "Train the edge-network and Set2Set predictor using successively larger molecular training sets. Compare target-specific error ratios at approximately 11,000, 35,000, 58,000, 82,000 and 110,000 examples."
+    condition: "The trends differ by property and need not be monotone at each measured size. They describe held-out molecules in the reported small-molecule setting."
+    origin: paper-or-release
+    evidence: "Gilmer appendix Table 6, identified in the report's visual-inspection table. For example, the frequency ratio rose from 0.15 to 0.19 between the last two training sizes."
+    section: 3-what-visual-inspection-establishes
+  - id: continuous-feature-filter
+    pass: full-report
+    problem: "How can distance change what a neighbor contributes without generating a full feature matrix for every pair?"
+    purpose: "Give each feature channel a learned continuous distance-dependent filter."
+    keywords: ["continuous distance", "featurewise filter", "lower message cost", "avoid full edge matrix", "molecular geometry", "filter neighbor features by distance"]
+    source_terms: ["SchNet", "continuous-filter convolution"]
+    operation: "Generate featurewise filters from atom distances, apply them to transformed neighbor features and aggregate the interactions for each atom. SchNet uses smooth activations in its energy model."
+    condition: "Requires coordinates at prediction time. This later molecular architecture is distinct from Gilmer's edge matrix and the report's proposed factorization into shared subspaces."
+    origin: other-publication
+    evidence: "Schütt et al., SchNet, sections 3–4, cited as a later alternative in the report's comparison with edge-conditioned matrices."
+    section: 4-evidence-and-competing-explanations
+  - id: angle-conditioned-directed-edges
+    pass: full-report
+    problem: "How can a molecular model distinguish the relative directions of neighboring bonds?"
+    purpose: "Expose angular geometry inside the interaction update."
+    keywords: ["bond angles", "relative orientation", "directional interactions", "angles between edges", "three atoms"]
+    source_terms: ["DimeNet", "directional message passing"]
+    operation: "Represent directed edges and couple their messages using the angle formed by adjacent edges as well as distances."
+    condition: "Requires coordinates or consistent distances and angles for the atomic configuration. The report identifies the mechanism and does not implement DimeNet or measure its advantage on Gilmer's experiments."
+    origin: other-publication
+    evidence: "Gasteiger et al., DimeNet, sections 3–5, cited in the report's discussion of geometric alternatives."
+    section: 4-evidence-and-competing-explanations
+  - id: conservative-energy-forces
+    pass: full-report
+    problem: "How can I obtain forces that rotate with the configuration and agree with one scalar energy?"
+    purpose: "Derive a spatial vector for each atom from a rotation-invariant energy."
+    keywords: ["force vectors", "coordinate gradients", "rotate with molecule", "energy and forces", "equivariance", "scalar potential", "derive forces from energy"]
+    source_terms: ["SchNet", "conservative force field", "energy gradient"]
+    operation: "Express the predicted scalar energy as a differentiable function of atomic coordinates. Return the negative coordinate gradients as per-atom forces. A smooth distance-based energy path allows the force to change with a rotated geometry."
+    condition: "Requires compatible labels, configurations and losses across the intended use domain. Equilibrium scalar labels alone do not establish a force field. Three distance-only invariant scalar heads cannot supply a rotating vector."
+    origin: other-publication
+    evidence: "Schütt et al., SchNet, sections 1 and 4. Report section 8.3 invokes the energy-gradient construction to explain the limit of Gilmer's scalar predictor."
+    section: 83-an-invalid-direct-transfer
+  - id: propagation-rounds
+    pass: full-report
+    problem: "How can a node use observations outside its immediate neighborhood?"
+    purpose: "Increase the number of graph edges information can traverse before prediction."
+    keywords: ["propagation depth", "long-range interactions", "larger receptive field", "node reach", "distant neighbors"]
+    source_terms: ["propagation steps", "time steps", "finite recurrence"]
+    operation: "Apply another synchronous round of messages and gated updates with the same weights. After T rounds a node can have received information along paths of at most T edges."
+    condition: "The meaning of a hop depends on the graph actually supplied. On a complete graph every node is adjacent already. More rounds do not remove a fixed-width bottleneck."
+    origin: paper-or-release
+    evidence: "Gilmer sections 2 and 7 unroll propagation and search 3–8 rounds. The report's structural-change table explains what changing the count does to a trained network."
+    section: 7-structural-changes-and-coupled-training-decisions
+  - id: readout-rounds
+    pass: full-report
+    problem: "Can a graph prediction perform additional rounds of attention while keeping every node embedding fixed?"
+    purpose: "Give the graph-level query more opportunities to select and combine its inputs."
+    keywords: ["readout iterations", "iterative pooling", "repeated attention", "fixed node features", "whole graph", "pool local features"]
+    source_terms: ["Set2Set computations", "read steps"]
+    operation: "Choose how many times the recurrent set reader queries the same projected nodes before the graph head consumes its final query and weighted read. Reuse the reader parameters each time."
+    condition: "Adding a read changes the graph output, but no node receives a new message. The paper searched 1–12 reads alongside other settings, so the selected result does not identify a universally best count."
+    origin: paper-or-release
+    evidence: "Gilmer sections 5.3 and 7. The report's Set2Set recurrence specifies exactly which state enters the next query."
+    section: 54-read-a-graph-with-set2set-and-produce-its-scalar
+  - id: sum-atomic-contributions
+    pass: full-report
+    problem: "How can the prediction for two independent components equal the sum of their individual predictions?"
+    purpose: "Apply one scalar predictor at each site and sum its outputs."
+    keywords: ["additive target", "extensive property", "atomwise readout", "sum atomic energies", "graph size", "disconnected components", "pool local features", "additive molecular property"]
+    source_terms: ["deep tensor neural network", "atom-wise scalar head"]
+    operation: "Apply a learned scalar function separately to each final atom representation, then sum the scalar contributions to obtain the molecular output."
+    condition: "Exact additivity for independently evaluated components requires that their features and interactions stay independent and output rescaling preserve addition. A nonlinear head after pooling need not satisfy this condition."
+    origin: other-publication
+    evidence: "Schütt et al., Deep Tensor Neural Networks, as reconstructed in Gilmer section 2. Report section 6.2 uses this readout for extensive targets and derives conditions for exact additivity."
+    section: 62-gated-sum-readout-and-additive-targets
+  - id: "evolving-edge-states"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a connection accumulate information about its endpoints over several message-passing steps?"
+    purpose: "Give each pair a learned state that can change as its endpoints change."
+    keywords: ["pair history","update edge features","edge states","mutable connection attributes"]
+    source_terms: ["molecular graph convolutions","Kearnes et al.","Weave"]
+    operation: "Keep a hidden vector per connected pair. Update it using its previous representation and the endpoint states; use the current pair vector as the message to the receiving node."
+    condition: "Requires maintaining pair states across steps. A fixed edge label choosing a sender projection answers a different question."
+    evidence: "Gilmer et al. §2, Molecular Graph Convolutions, describes Kearnes et al.'s recurrence. Its Table 2 comparison is a whole model result. Follow the paper reference from the report's predecessor discussion."
+    section: "2-what-changed-from-earlier-methods"
+report_notes:
+  - id: graph-isolation-and-padding
+    pass: full-report
+    problem: "How can graphs of different sizes share a batch without contaminating each other's predictions?"
+    purpose: "Keep propagation, attention and loss denominators within the intended examples."
+    keywords: ["graph batching", "padding", "cross-graph edges", "attention mask"]
+    source_terms: ["disjoint union", "segment softmax", "graph ownership"]
+    operation: "Identify real nodes by graph and node ID, form only within-graph edges, and exclude padding before attention normalization, sums and loss. Reset recurrent read states independently for each graph."
+    condition: "A zero-valued dummy changes an attention denominator even if its output is later masked. The proposed construction accepts isolated nodes and rejects empty molecular graphs."
+    origin: report-analysis
+    evidence: "Report sections 5.1, 5.4 and 5.6 derive graph membership and padding checks for the declared tutorial. They are not observations of historical program behavior."
+    section: 56-analytical-boundary-checks
+  - id: reusable-edge-matrices
+    pass: full-report
+    problem: "Can I avoid generating the same edge transformations at every propagation step?"
+    purpose: "Trade computation against storage when feature-conditioned matrices stay fixed within a forward pass."
+    keywords: ["cache edge matrices", "recompute", "training memory", "static edge attributes"]
+    source_terms: ["edge-network generation", "differentiable forward pass"]
+    operation: "For step-shared edge networks with static attributes, generate a pair's matrices once, keep their gradient paths and reuse them in the recurrence. Recompute per round or chunk when storage limits dominate."
+    condition: "Any changed edge feature or generating parameter invalidates the values. A detached cache cuts the graph loss off from the matrix generator."
+    origin: report-analysis
+    evidence: "Report sections 5.2, 5.6 and 10. This is an implementation deduction from the edge-only generator, not a verified release optimization."
+    section: 52-generate-the-messages-before-summing-them
+  - id: observed-label-loss
+    pass: full-report
+    problem: "How should a shared predictor train when only some graph-target pairs have labels?"
+    purpose: "Make each observed label count once across batches and gradient accumulation."
+    keywords: ["missing targets", "masked loss", "unequal label counts", "gradient accumulation"]
+    source_terms: ["observed-pair count", "equal-target averages"]
+    operation: "Sum squared errors over observed standardized targets. Divide by the total observed-pair count. With microbatches, accumulate numerator gradients and divide once. Skip an update if the total count is zero."
+    condition: "Frequent targets receive more weight. Equalizing target weights instead requires separate nonempty target means. Train-only transforms and the constant-target baseline are declared tutorial choices."
+    origin: report-proposal
+    evidence: "Report section 5.5 completes Gilmer's standardized squared-error training for missing labels and unequal denominators. The paper does not test these alternatives."
+    section: 55-training-selection-and-physical-unit-output
+  - id: validation-only-checkpoints
+    pass: full-report
+    problem: "How can I select and resume a multitarget graph predictor when some validation labels are missing?"
+    purpose: "Choose a usable predictor under a defined validation metric and keep its state distinct from the state needed to resume training."
+    keywords: ["checkpoint selection", "joint target metric", "resume training", "missing validation labels"]
+    source_terms: ["physical-unit validation MAE", "selected checkpoint"]
+    operation: "For one target select by physical-unit mean absolute error. For joint training average errors divided by training scales across the predeclared validated targets. Retain the earlier tie. For resumption save the last committed parameters, optimizer, data order, schedule, transforms and selection state."
+    condition: "A target with no validation labels cannot receive a separate validation claim. Trials with no valid evaluation supply no selected model. The appendix's minimum-test-error baseline does not follow this proposed protocol."
+    origin: report-proposal
+    evidence: "Report section 5.5 specifies selection, exact resumption and failure handling as teaching choices. The historical trial artifacts and target normalization scope were not recovered."
+    section: 55-training-selection-and-physical-unit-output
+  - id: declared-small-graph-start
+    pass: full-report
+    problem: "What is a fully specified first trial if the original winning molecular configurations are unavailable?"
+    purpose: "Make the tutorial's simpler input, recurrence width and training schedule explicit."
+    keywords: ["first model", "small graph", "initial settings", "training schedule", "reproduction limits"]
+    source_terms: ["teaching configuration", "declared initial small-graph trial"]
+    operation: "Encode five element indicators and scaled atomic number. Use explicit hydrogens and all pair distances, an edge-network width and hidden width of 64, three propagation steps, a width-64 query and three reads. The tutorial starts with Adam and compares a rate within Gilmer's range under a finite decay schedule."
+    condition: "This requires the listed elements and explicit coordinates. It replaces Table 1's full chemical input. The tutorial widths, initialization, schedule and gate conventions are documented choices, without historical checkpoint or training evidence."
+    origin: report-proposal
+    evidence: "Report section 5.1 defines the features and dimensions. Section 5.5 declares the optimizer, optional warmup comparison and the interpretation of the trial."
+    section: 51-inputs-graph-ownership-and-a-concrete-teaching-configuration
+  - id: width-and-weight-conversion
+    pass: full-report
+    problem: "Which changes to a trained graph recurrence preserve predictions at the moment of conversion?"
+    purpose: "Match copied weights to the semantic input, output and time indices of the new model."
+    keywords: ["untie steps", "widen hidden states", "warm start", "preserve predictions", "reset optimizer"]
+    source_terms: ["structural changes", "untie steps", "change hidden width"]
+    operation: "At fixed depth copy the old tied parameters into a separate set at each step to preserve initial predictions. For a width change map entries to matching features in edge matrices, both recurrent input blocks and readout. Initialize new connections and start a recovery optimizer."
+    condition: "Untied copies can diverge after their first updates. A width change with new random interactions does not guarantee the original predictions. Moving old diagonal blocks into narrow towers also drops cross-block dependencies."
+    origin: report-proposal
+    evidence: "Report section 7, 'Untie steps' and 'Change hidden width' rows, and section 6.4's tower conversion. These conversions were not reported experiments."
+    section: 7-structural-changes-and-coupled-training-decisions
+  - id: mean-messages-and-degree-adapter
+    pass: full-report
+    problem: "How can a graph model control neighbor-count effects or expose degree without changing its initial predictions?"
+    purpose: "Separate normalization of incoming messages from adding degree as an input."
+    keywords: ["node degree", "normalize neighbor sums", "mean aggregation", "preserve predictions", "multiplicity"]
+    source_terms: ["degree adapter", "zero-initialized degree feature"]
+    operation: "To normalize the message scale, average over actual neighbors and return zero for degree zero. To expose degree separately, add a trainable vector times log(1 + degree) to the old padded state. Initialize the vector to zero and keep readout annotations unchanged."
+    condition: "A sum-to-mean change loses direct multiplicity and changes predictions. The separate zero-initialized adapter preserves them and can get a gradient for nonisolated nodes. Include virtual edges in any graph degree used."
+    origin: report-proposal
+    evidence: "Report section 7, 'Normalize message sums' row and the following adapter derivation. No transfer or model improvement was measured."
+    section: 7-structural-changes-and-coupled-training-decisions
+  - id: connectivity-only-transfer
+    pass: full-report
+    problem: "Can I deploy a property predictor with only known atoms and bonds, even though reference labels depend on geometry?"
+    purpose: "Construct the input from observations that exist before the expensive calculation."
+    keywords: ["topology only", "no coordinates", "no partial charges", "unobserved conformer"]
+    source_terms: ["molecules with only connectivity", "four-type matrices"]
+    operation: "Use bidirected chemical bonds with four discrete labels, element inputs, a graph-level readout and scalar labels. Omit both geometry and charges from the calculation the predictor would replace."
+    condition: "Conformers can share the same inputs but differ in the property. Gilmer's no-distance comparisons included calculated partial charges and cannot measure the performance of this deployment contract."
+    origin: report-proposal
+    evidence: "Report section 8.1 gives the transfer. Sections 3–4 explain the upstream cost and confounding inputs of the historical no-distance comparison."
+    section: 81-molecules-with-only-connectivity
+  - id: directed-node-forecast
+    pass: full-report
+    problem: "How can a graph-level molecular architecture predict future loads for individual facilities?"
+    purpose: "Return node-aligned values using only measurements available at the forecast time."
+    keywords: ["node-level prediction", "directed network", "forecast cutoff", "missing labels", "one-way influence", "incoming only", "upstream station", "exclude downstream signals", "per-node forecast"]
+    source_terms: ["directed infrastructure graphs", "node-level regression"]
+    operation: "Construct only actual directed relations using known capacities and relation types. Reset node states for each forecast and replace graph readout with a shared node head. Fit observed node labels and return each load in physical units with its graph and node IDs."
+    condition: "Train preprocessing on eligible observations. Remove the outgoing channel and resize the update if reverse influence is forbidden. Equal graph weighting requires first averaging observed losses inside each graph. No chemistry-weight transfer was tested."
+    origin: report-proposal
+    evidence: "Report section 8.2 specifies input timing, node versus graph weighting, validation, output identity and the one-direction alternative."
+    section: 82-directed-infrastructure-graphs-with-node-level-regression
+  - id: factorized-edge-interaction
+    pass: full-report
+    problem: "How can I reduce edge-matrix generation and storage while keeping continuous edge weights?"
+    purpose: "Apply edge-specific gates between two shared projections."
+    keywords: ["lower message cost", "edge memory", "low rank", "shared subspace", "continuous edge features"]
+    source_terms: ["factorized edge interaction", "featurewise gate"]
+    operation: "Project each sender to a smaller space once per round, multiply by a vector generated from each edge, sum at each receiver, then project back once per receiver. Keep the existing recurrent and readout interfaces."
+    condition: "This restricts all edge matrices to shared input and output subspaces. A full matrix checkpoint cannot generally be converted exactly. Compare end-to-end time, backward memory and target error after retraining."
+    origin: report-proposal
+    evidence: "Report section 9.1 specifies the factorization and cost comparison. SchNet motivates featurewise filtering but does not supply this particular conversion."
+    section: 91-matrix-cost-use-a-factorized-edge-interaction
+  - id: gated-global-route
+    pass: full-report
+    problem: "How can I add distant communication to a trained sparse model while retaining its initial predictions?"
+    purpose: "Learn whether to use a new master-node broadcast during recovery."
+    keywords: ["long-range interactions", "preserve predictions", "global gate", "reach versus compression"]
+    source_terms: ["gated master route", "zero-initialized broadcast gate"]
+    operation: "Add a master with its own update and nonzero broadcast projection. Multiply the broadcast by a trainable scalar initialized at zero. Compare with more local rounds and all-pairs virtual edges using the same input information and recovery budget."
+    condition: "At least two simultaneous steps are needed for node-to-master-to-node signals. The initial gate blocks gradients to inner master parameters but can itself learn from a nonzero master state. A fixed-width master still compresses information."
+    origin: report-proposal
+    evidence: "Report sections 6.3 and 9.2 add the preserving gate to Gilmer's published master-node family. Alon and Yahav motivate distinguishing insufficient reach from compression."
+    section: 92-reach-and-compression-add-a-gated-global-route-selectively
+  - id: smooth-cutoff-geometry
+    pass: full-report
+    problem: "How can a distance model remove remote pairs while keeping its energy and first coordinate derivatives continuous?"
+    purpose: "Make a pair's message and derivative vanish when it crosses the distance cutoff."
+    keywords: ["smooth cutoff", "distance bins", "continuous derivatives", "smooth forces", "local geometry"]
+    source_terms: ["Gaussian radial expansion", "cosine envelope", "softplus"]
+    operation: "Expand each distance on a radial basis with evenly spaced centers. Multiply messages by a cosine envelope that reaches zero with zero slope at the cutoff. Use smooth activations on every geometry-dependent path, fixed element features and sum aggregation."
+    condition: "Assumes distinct atoms do not coincide, graph readouts are nonempty and no other discontinuous geometry features remain. Dividing by the changing integer neighbor count can introduce jumps. The construction does not establish continuous second derivatives or accuracy on forces."
+    origin: report-proposal
+    evidence: "Report section 9.3 gives the envelope and argument, motivated by SchNet. It proposes comparing the target's required range and residual long-range effects after retraining."
+    section: 93-smooth-geometric-locality-replace-hard-distance-bins-and-control-a-cutoff
+  - id: triangle-count-input
+    pass: full-report
+    problem: "How can otherwise identical neighborhoods reveal whether their atoms belong to a triangle?"
+    purpose: "Supply a structural observation that ordinary local updates and readout can miss."
+    keywords: ["ring structure", "triangle counts", "indistinguishable graphs", "cycle detection", "missing topology"]
+    source_terms: ["six-cycle", "two disconnected triangles", "triangle membership"]
+    operation: "Enumerate unordered pairs of neighbors at each node and count pairs that share an edge. Append log(1 + count) to the node inputs for propagation and readout."
+    condition: "Separates a six-cycle from two triangles when the original node features and edge types are identical. Width or additional rounds alone cannot separate this pair. The extension has counting cost and gives no general graph-identification guarantee."
+    origin: report-proposal
+    evidence: "Report section 9.4 gives the example and extension. Xu et al.'s graph expressiveness analysis supports the broader limit but did not test this proposal here."
+    section: 94-lost-structural-distinctions-expose-the-missing-relation
+  - id: matched-architecture-comparison
+    pass: full-report
+    problem: "How can I distinguish a better graph architecture from gains due to extra geometry, search or tuning?"
+    purpose: "Estimate what a proposed change buys under the intended input and deployment budget."
+    keywords: ["matched control", "retuning budget", "confounded ablation", "input information", "cost comparison"]
+    source_terms: ["old recipe", "retuned recipe", "per-target errors"]
+    operation: "Hold input information, split, graph construction, target definitions, validation selection and budget fixed except for the intended change. Compare the old and new models under the old training recipe, then give each an equivalent tuning opportunity. Report target-level errors and costs."
+    condition: "If geometry or hydrogen availability is itself the change, document that additional information and its acquisition cost. The original tower comparisons also changed search and width, and their joint baseline used test-error selection."
+    origin: report-proposal
+    evidence: "Report section 4 separates alternative explanations for Tables 2–4 and 10, then proposes these comparisons. No such matched experiment was conducted in the report."
+    section: 4-evidence-and-competing-explanations

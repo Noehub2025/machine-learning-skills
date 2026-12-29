@@ -1,0 +1,868 @@
+report: ../lst-2022-ladder-side-tuning.md
+choices:
+- id: ladder-side-transformer
+  pass: full-report
+  problem: Can training use information from multiple depths without propagating through the pretrained model?
+  purpose: Train a narrow network fed by detached features from a larger frozen backbone.
+  keywords:
+  - no backward pass through backbone
+  - avoid backbone backward
+  - intermediate feature taps
+  - narrow side network
+  source_terms:
+  - Ladder Side-Tuning
+  - LST
+  - Figure 3
+  operation: Run the wide encoder and decoder on their ordinary inputs, project selected layer outputs into the narrow stacks,
+    and train the side blocks, projections and gates. The side decoder cross-attends to the side encoder and its output
+    supplies the vocabulary head.
+  condition: Keep the full pretrained path and wide memory for inference. Frozen taps must align with side states, and downstream
+    input derivatives through the readout must remain available.
+  origin: paper-or-release
+  evidence: Section 3.2, Figure 3 and the released side stack show both paths and the readout.
+  section: follow-the-ladder-through-both-transformers
+- id: scalar-ladder-gate
+  pass: full-report
+  problem: Can each side layer learn how much to trust the current backbone feature versus its previous state?
+  purpose: Learn a complementary scalar mixture before each side block.
+  keywords:
+  - scalar gate
+  - mix frozen and trainable features
+  - depth-wise blending
+  source_terms:
+  - sigmoid gate
+  - temperature 0.1
+  - paper versus release orientation
+  operation: Project the matching frozen block output, blend it with the previous side state before the next narrow block,
+    and train a sigmoid logit per retained depth.
+  condition: The paper places the coefficient on the projected backbone; the release places it on the side state. Both initialize
+    at one half. Exact conversion negates the logit and the first optimizer moment.
+  origin: paper-or-release
+  evidence: Section 3.2 and the released stack specify the different orientations and equal initialization.
+  section: follow-the-ladder-through-both-transformers
+- id: width-reduction
+  pass: full-report
+  problem: Can a narrow transformer retain the backbone's token and head layout while taking less training memory?
+  purpose: Reduce channel widths with the original attention head count.
+  keywords:
+  - reduce transformer width
+  - preserve attention heads
+  - resource tradeoff
+  source_terms:
+  - side reduction factor r
+  - r=4,8,16,32
+  - Figure 5
+  operation: Divide model, feed-forward and per-head key/value widths by the reduction factor while retaining attention
+    head count. Learn matching input, tap and output projections.
+  condition: Check dimension divisibility. The width sweep changes side capacity and training memory together; the shared
+    vocabulary head remains wide.
+  origin: paper-or-release
+  evidence: The released architecture is described in the opening section paragraph, and Figure 5 tests the four reductions.
+  section: follow-the-ladder-through-both-transformers
+- id: fixed-side-depth-subset
+  pass: full-report
+  problem: Can some side layers and their taps be omitted without omitting any frozen computations?
+  purpose: Choose a fixed retained depth set for each side stack.
+  keywords:
+  - drop side layers
+  - sparse intermediate taps
+  - keep full backbone
+  source_terms:
+  - Figure 4b
+  - Figure 6
+  - T5-3B layer 23
+  operation: Keep original blocks and projections for a selected side depth list and forward the full backbone at all depths,
+    consuming taps only at the retained sites.
+  condition: Preserve execution order. The high-capacity example retains only depth 23 in each side stack; this scales backbone
+    size and reduces side depth together.
+  origin: paper-or-release
+  evidence: Figures 4b and 6 describe fixed side-depth choices; the reported retained depth lists identify the scale configurations.
+  section: follow-the-ladder-through-both-transformers
+- id: wide-tied-output-head
+  pass: full-report
+  problem: How can a narrow decoder produce the original full-vocabulary scores?
+  purpose: Project the side representation back to the frozen embedding width before reading it out.
+  keywords:
+  - reuse vocabulary head
+  - project decoder up
+  - tied embeddings
+  source_terms:
+  - T5 tied embeddings
+  - frozen vocabulary projection
+  - D inverse square root
+  operation: Map side decoder outputs to the original width, apply the original-width inverse square-root scaling when tied,
+    and pass through the frozen vocabulary matrix while retaining gradients to its input.
+  condition: Requires the original tokenizer, embedding ties and vocabulary layout. A narrow-width scaling changes the logits.
+  origin: paper-or-release
+  evidence: The release's tied output path is documented beside the architecture and in the logits routine.
+  section: follow-the-ladder-through-both-transformers
+- id: optional-final-backbone-merge
+  pass: full-report
+  problem: Can a side path be merged with the final backbone representation before output?
+  purpose: Use the optional final merge only when it is part of the saved architecture.
+  keywords:
+  - final backbone fusion
+  - optional output merge
+  - ladder variant
+  source_terms:
+  - released side stack
+  - final backbone merge
+  operation: Project the final side decoder state back to backbone width, then mix it with the frozen decoder's final state
+    as sigmoid(a/T) times the side vector plus its complement times the frozen vector before tied-head scaling and vocabulary
+    projection.
+  condition: The default released gate convention mixes before the side blocks and disables this option; the report does
+    not provide the historical validation effect of enabling it.
+  origin: paper-or-release
+  evidence: The released side stack linked here initializes the optional gate at modeling_side_t5.py lines 1573–1577 and
+    applies it after upsampling and before tied-head scaling at lines 1868–1891.
+  section: follow-the-ladder-through-both-transformers
+- id: multimodal-side-only-inputs
+  pass: full-report
+  problem: Can a text backbone transfer to images without receiving trainable visual inputs itself?
+  purpose: Feed frozen visual features and geometry to the narrow side encoder only.
+  keywords:
+  - add visual modality
+  - text-only backbone
+  - frozen image encoder
+  source_terms:
+  - CLIP–T5
+  - visual region embeddings
+  - multimodal ladder
+  operation: Project frozen region features and trainable geometry and order signals into token rows appended to side text,
+    while feeding only the original text into the frozen backbone.
+  condition: Align full padded text positions and masks. Visual-language interaction occurs inside the narrow side stack;
+    the report covers still images.
+  origin: paper-or-release
+  evidence: The released multimodal input design and main §4 describe the published image-and-text adaptation.
+  section: transfer-the-method-to-images-with-a-text-only-backbone
+- id: zero-pad-text-taps-for-visual-rows
+  pass: full-report
+  problem: How can a text-only backbone's taps mix into a side sequence that also contains image tokens?
+  purpose: Align text rows and append zero backbone rows for visual positions.
+  keywords:
+  - text-only shortcuts
+  - zero-pad visual taps
+  - multimodal alignment
+  source_terms:
+  - visual ladder
+  - zero padding
+  - released gate
+  operation: Project each text-only tap, append zero rows through the visual positions, and apply the same scalar gate to
+    text and visual side states.
+  condition: Visual rows have no matching backbone feature; the released formula multiplies them by the side coefficient
+    at every ladder. Padded text positions remain before visual rows.
+  origin: paper-or-release
+  evidence: Release trace and numeric example distinguish zero padding from letting the visual state pass unscaled.
+  section: follow-the-ladder-through-both-transformers
+- id: text-only-relative-bias
+  pass: full-report
+  problem: How can position biases be retained when a side transformer appends another modality?
+  purpose: Retain relative biases within text and use only content and visibility on image edges.
+  keywords:
+  - relative position bias
+  - multimodal attention
+  - key padding
+  source_terms:
+  - VL-T5
+  - zero visual positional bias
+  - joint mask
+  operation: Fill the text-by-text block with learned relative position biases, initialize all edges involving visual tokens
+    to zero bias, and then apply the joint key-padding mask.
+  condition: Preserve padded text positions and separate decoder cross-attention masks. Zero positional bias does not make
+    an invalid visual key visible.
+  origin: paper-or-release
+  evidence: The released visual embedding and masks and the attention-weight example specify the bias and visibility order.
+  section: follow-the-ladder-through-both-transformers
+- id: magnitude-channel-initialization
+  pass: full-report
+  problem: Can a narrow side network inherit weights without labeled calibration or a backbone backward pass?
+  purpose: Select and copy pretrained channels using weight magnitude.
+  keywords:
+  - magnitude pruning
+  - no calibration gradients
+  - initialize side model
+  source_terms:
+  - magnitude initialization
+  - structured row selection
+  - Figure 7
+  operation: Rank candidate output coordinates by absolute-weight row sums after upstream input selection, retain the required
+    subset, and copy compatible weights into an independent narrow network.
+  condition: The full backbone stays intact. New tap and bridge weights are initialized separately; the copied subset does
+    not preserve original logits.
+  origin: paper-or-release
+  evidence: Section 3.3 and Figure 7 give the magnitude starting point and its comparison with random and Fisher starts.
+  section: initialize-the-narrow-weights-from-the-pretrained-model
+- id: fisher-channel-initialization
+  pass: full-report
+  problem: Can target-task sensitivity decide which pretrained coordinates to copy into a smaller branch?
+  purpose: Rank source weights using squared per-example adaptation gradients.
+  keywords:
+  - Fisher pruning
+  - labeled calibration
+  - gradient-based initialization
+  source_terms:
+  - empirical Fisher
+  - batch size one
+  - Fisher-v2
+  operation: Collect individual labeled gradients through a separate frozen-weight teacher, accumulate their elementwise
+    squares, rank retained coordinates, then copy selected weights into the side blocks.
+  condition: The release uses token-mean losses and defaults to up to 1,024 single examples. A squared minibatch mean can
+    change rankings. Teacher calibration costs a backbone backward pass.
+  origin: paper-or-release
+  evidence: Section 3.3 and the released Fisher ranking code distinguish per-example accumulation and score normalization.
+  section: initialize-the-narrow-weights-from-the-pretrained-model
+- id: aligned-qkv-pruning
+  pass: full-report
+  problem: How can attention channels be narrowed while keeping query, key and value layouts aligned?
+  purpose: Choose a common retained coordinate set for the three projections.
+  keywords:
+  - align attention dimensions
+  - joint channel selection
+  - structured transplant
+  source_terms:
+  - Fisher-v2
+  - QKV importance product
+  - full attention dimension
+  operation: Restrict the three score matrices to the currently retained input coordinates, multiply aligned scores elementwise,
+    rank row sums of magnitudes, and use shared row IDs when copying all three weight matrices.
+  condition: The implementation ranks across the full attention dimension and repacks narrower heads. It does not guarantee
+    original head identities.
+  origin: paper-or-release
+  evidence: The v2 transplant and accompanying examples show the joint score and common selected IDs.
+  section: initialize-the-narrow-weights-from-the-pretrained-model
+- id: propagate-kept-channel-indices
+  pass: full-report
+  problem: How can a pruned producer initialize the downstream consumer with matching pretrained coordinates?
+  purpose: Use original indices while propagating selected channels through each operation.
+  keywords:
+  - structured channel pruning
+  - producer consumer alignment
+  - preserve index order
+  source_terms:
+  - one-shot pruning
+  - transplant
+  - relative-position bias
+  operation: Copy producer rows and the corresponding columns in the next operation, including norm slices. Traverse source
+    blocks even if their side counterparts are absent, and copy relative bias from original block zero to the first active
+    block.
+  condition: The operation is one-shot initialization, without training and rewinding. The heuristic does not impose one
+    residual basis through the graph.
+  origin: paper-or-release
+  evidence: The v2 traversal and the three-row example document the index propagation, blocks and relative bias.
+  section: initialize-the-narrow-weights-from-the-pretrained-model
+- id: random-side-initialization
+  pass: full-report
+  problem: Is transplanting pretrained weights necessary when the side network already reads live backbone features?
+  purpose: Compare a randomly initialized side network against magnitude and task-sensitive starts.
+  keywords:
+  - random initialization
+  - initialization ablation
+  - matched side width
+  source_terms:
+  - Figure 7
+  - random, magnitude and Fisher
+  operation: Initialize the trainable side independently and train it with the same live ladders as the two pruning starts.
+  condition: The reported random scores are 83.4 at reduction eight and 82.9 at reduction 32. The comparison applies to
+    the shared downstream recipe.
+  origin: paper-or-release
+  evidence: Figure 7 gives the initialization comparisons at two widths.
+  section: what-the-experiments-can-decide
+- id: span-distilled-side-start
+  pass: full-report
+  problem: Can a small side model start from a teacher without copying selected coordinates?
+  purpose: Pretrain a narrow student on corrupted text before adding live task features.
+  keywords:
+  - distill before tuning
+  - masked spans
+  - teacher soft targets
+  source_terms:
+  - Section 2.2
+  - Figure 8
+  - narrow student
+  operation: Train a narrow encoder-decoder to reconstruct masked spans and match the frozen teacher's token distribution,
+    then use the resulting small model for the initialization comparison before downstream tuning.
+  condition: Historical corpus, temperature, loss mixture and budget were unavailable. The detailed transplant and loss
+    formula in the report are proposed.
+  origin: paper-or-release
+  evidence: Section 2.2 describes the training signals and Figure 8 compares distillation against pruning.
+  section: distillation-as-an-alternative-starting-point
+- id: standalone-compression-control
+  pass: full-report
+  problem: Can a compressed representation solve a downstream task without access to the large model at prediction time?
+  purpose: Train and score the compressed network as a standalone control.
+  keywords:
+  - standalone small model
+  - no live backbone
+  - compressed baseline
+  source_terms:
+  - Figure 8
+  - single compressed model
+  - distillation-pruning
+  operation: Use the narrowed network initialized by pruning or distillation, then tune it without late fusion or intermediate
+    ladders.
+  condition: Figure 8 fixes reduction eight and keeps all layers in these comparisons. Standalone scores of 58.5 and 61.5
+    do not carry over to other tasks or backbones.
+  origin: paper-or-release
+  evidence: Figure 8 compares standalone, late-fused and ladder versions of both initializations.
+  section: what-the-experiments-can-decide
+- id: late-fusion-control
+  pass: full-report
+  problem: Can a small trainable model use the frozen model's final features without accessing intermediate layers?
+  purpose: Compare final-only fusion with live ladders at the same compression width.
+  keywords:
+  - late feature fusion
+  - final-only tap
+  - side adaptation
+  source_terms:
+  - Figure 8
+  - late side fusion
+  - Zhang Side-Tuning
+  operation: Combine the narrow model's terminal features with the frozen backbone's final representation, using no intermediate
+    ladder inputs.
+  condition: Figure 8 keeps all side layers at reduction eight. Both starts report 72.3 for late fusion; the ladder versions
+    also add tap parameters.
+  origin: paper-or-release
+  evidence: Figure 8 explicitly compares standalone, final-fused and ladder configurations, building on Zhang's predecessor.
+  section: what-the-experiments-can-decide
+- id: parallel-side-tuning-predecessor
+  pass: full-report
+  problem: Can a separate learner reuse a frozen model only through its final representation?
+  purpose: Blend the final states of a trainable side model and a fixed feature network.
+  keywords:
+  - side network
+  - late fusion
+  - freeze backbone
+  source_terms:
+  - Zhang et al.
+  - Side-Tuning
+  operation: Run a frozen feature extractor and a separate learnable model on the input, then blend their final representations
+    for the downstream readout.
+  condition: The unchanged backbone needs no backward pass. The original Side-Tuning idea lacks the LST intermediate ladders.
+  origin: other-publication
+  evidence: The introduction cites Zhang et al. and distinguishes their final blending from successive projected inputs.
+  section: what-changes-and-when-to-use-it
+- id: paired-channel-pruning-predecessor
+  pass: full-report
+  problem: How can a narrower layer retain compatibility with its next operation?
+  purpose: Prune output channels together with corresponding downstream inputs.
+  keywords:
+  - structured pruning
+  - match adjacent layer dimensions
+  - channel removal
+  source_terms:
+  - Li et al.
+  - structured pruning
+  operation: Remove the selected producer output channels and corresponding next-consumer input channels so the narrower
+    graph remains connected.
+  condition: The predecessor prunes one model; the LST use instead copies selected tensors into independent storage and
+    preserves the full teacher.
+  origin: other-publication
+  evidence: The introduction names Li et al. as the source of the producer-consumer channel principle.
+  section: what-changes-and-when-to-use-it
+- id: checkpoint-backbone-adaptation
+  pass: full-report
+  problem: Can training reduce activation storage while retaining adaptation through the original backbone?
+  purpose: Recompute selected forward operations during backward.
+  keywords:
+  - activation checkpointing
+  - recomputation
+  - retain backbone gradients
+  source_terms:
+  - gradient checkpointing
+  - checkpointed adapters
+  operation: Keep selected forward activations, recompute intermediate operations on the backward pass, and preserve derivatives
+    for full weights or injected tuners.
+  condition: Count the recomputation time and compare with LST under the same context lengths and memory budget. This is
+    an external method/control.
+  origin: other-publication
+  evidence: The introduction cites gradient checkpointing and the final decision section proposes it as a matching control.
+  section: what-changes-and-when-to-use-it
+- id: bottleneck-side-blocks
+  pass: full-report
+  problem: Can simpler learned blocks replace a narrow transformer without changing the side feature inputs?
+  purpose: Use bottleneck blocks with the existing scalar ladder gates.
+  keywords:
+  - side architecture ablation
+  - bottleneck blocks
+  - reduce memory
+  source_terms:
+  - supplement
+  - bottleneck plus gates
+  operation: Retain the projected taps and scalar gates but use bottleneck side blocks instead of narrow transformer blocks.
+  condition: In the supplement's comparison, the bottleneck variant scores 83.1 at 6.5 GB, versus 83.8 at 7.0 GB for transformer
+    plus gates.
+  origin: paper-or-release
+  evidence: The width, depth and architecture row points to the supplementary measured architecture ablation.
+  section: what-the-experiments-can-decide
+- id: cross-attention-ladder-fusion
+  pass: full-report
+  problem: Can side layers select relevant backbone information by attention instead of scalar mixing?
+  purpose: Use cross-attention to fuse frozen and side features.
+  keywords:
+  - cross-attention fusion
+  - adaptive tap selection
+  - gate alternative
+  source_terms:
+  - supplement
+  - transformer plus cross-attention
+  operation: Retain narrow transformer side blocks and replace scalar gate fusion with cross-attention over the tapped representations.
+  condition: The published setting scores 83.0 at 10.4 GB. Learning-rate sensitivity and unknown search parity limit comparison
+    with the gate.
+  origin: paper-or-release
+  evidence: The supplement's architecture row identifies cross-attention as the tested fusion alternative.
+  section: what-the-experiments-can-decide
+- id: progressive-backbone-freezing
+  pass: full-report
+  problem: Can a partial fine-tuning baseline vary its active depth without using a side model?
+  purpose: Freeze a growing prefix of original blocks and compare to dropping side layers.
+  keywords:
+  - partial fine-tuning
+  - progressive freeze
+  - depth control
+  source_terms:
+  - Figure 6
+  - encoder then decoder freezing
+  operation: Increase the number of frozen original layers starting in the encoder and continuing through the decoder, while
+    training the remaining path.
+  condition: Figure 6 compares this control against omitting 0, 6, 12 or 18 side layers. They change depth in different
+    paths.
+  origin: paper-or-release
+  evidence: Figure 6 is described in the width/depth comparison row.
+  section: what-the-experiments-can-decide
+- id: teacher-forced-text-labels
+  pass: full-report
+  problem: Can a shared text-generation readout handle classification, numbers and answers across tasks?
+  purpose: Represent task targets as token sequences and train the decoder from preceding target tokens.
+  keywords:
+  - text-to-text classification
+  - label verbalizers
+  - teacher forcing
+  source_terms:
+  - T5
+  - valid target tokens
+  - sequence generation
+  operation: Shift targets right after the decoder start token, learn on unmasked next-target token losses, and produce
+    label strings or values autoregressively before applying task-specific metrics.
+  condition: Use the declared verbalizer and masks, including a valid start token when its numeric ID matches padding. Numeric
+    and class-string postprocessing differ.
+  origin: paper-or-release
+  evidence: The training and decoding section describes T5 targets, loss alignment and the metric conversions.
+  section: train-decode-and-score-the-predictions
+- id: visual-answer-credit-weighting
+  pass: full-report
+  problem: How can supervision account for more and less accepted answers to the same image question?
+  purpose: Weight each sampled answer's mean token loss by its answer credit.
+  keywords:
+  - answer confidence
+  - weighted generative loss
+  - per-example reduction
+  source_terms:
+  - VQA credit
+  - visual task dispatch
+  - sampled answer credit
+  operation: Average valid token losses within each example, multiply by the sampled answer's dataset credit, and average
+    examples for the visual question task.
+  condition: Other visual reasoning targets can use an unweighted example reduction, while captioning and language can average
+    valid tokens. Dataset evaluation credit is not class exact match.
+  origin: paper-or-release
+  evidence: Released multitask loss dispatch and the numerical reduction example document separate choices.
+  section: train-decode-and-score-the-predictions
+- id: encoder-only-bart-classifier
+  pass: full-report
+  problem: Can a side encoder handle fixed-class prediction without a text-generation decoder?
+  purpose: Read the last end token from the up-projected side encoder and fit a classification head.
+  keywords:
+  - encoder-only side tuning
+  - end-token pooling
+  - classification head
+  source_terms:
+  - BART
+  - last end-of-sequence
+  - Table 2
+  operation: Pool the up-projected encoder representation at the last end marker, apply a trainable classification head,
+    and train labeled cross-entropy on side parameters and the head.
+  condition: Inputs need an end marker and the release checks equal end-marker counts across batch rows. Table 2 omits regression
+    and reports best of three seeds.
+  origin: paper-or-release
+  evidence: The released BART head and Table 2 specify the distinct training and serving readout.
+  section: train-decode-and-score-the-predictions
+- id: visual-last-state-evaluation
+  pass: full-report
+  problem: Which state does the released multimodal runner use at the end of training?
+  purpose: Retain the last trained state for its configured test calls.
+  keywords:
+  - last checkpoint
+  - multitask validation
+  - visual evaluation
+  source_terms:
+  - LAST
+  - VL-T5 trainer
+  - GQA test-dev
+  operation: Track validation bests by task, save LAST and test the final model on implemented test paths.
+  condition: GQA test-dev also serves as monitored validation and its separate final call is commented out; the exact printed
+    GQA checkpoint cannot be reconstructed.
+  origin: paper-or-release
+  evidence: The visual experiment paragraph distinguishes the release's trainer behavior and the printed-result gap.
+  section: what-the-experiments-can-decide
+- id: frozen-layer-low-rank-baseline
+  pass: full-report
+  problem: Can parameter updates be reduced with a smaller trainable correction inside the original backbone?
+  purpose: Compare low-rank updates with detached side training under the same target task.
+  keywords:
+  - low-rank fine-tuning
+  - injected update
+  - memory control
+  source_terms:
+  - LoRA
+  - Table 1
+  - Figure 5
+  operation: Learn low-rank weight updates on the frozen T5 backbone and compare task score and peak memory to the side
+    approach.
+  condition: Injected low-rank tuning still retains relevant backbone input derivatives. Figure 5 varies ranks 4–32 and
+    Table 1 reports the comparable RTE memory.
+  origin: other-publication
+  evidence: Table 1 and Figure 5 identify the LoRA baseline and its separate capacity control.
+  section: what-the-experiments-can-decide
+- id: bias-only-baseline
+  pass: full-report
+  problem: Can bias-only updates fit the task with few trainable weights?
+  purpose: Compare bias tuning against changing the side representation.
+  keywords:
+  - bias tuning
+  - low parameter count
+  - memory comparison
+  source_terms:
+  - BitFit
+  - Table 1
+  - T5-base
+  operation: Update the selected biases in the backbone and compare scores and memory against the other adaptation configurations.
+  condition: The reported base average ties LST at 84.1 while the reported RTE training peak is 10.7 GB versus 5.5 GB. Parameter
+    count alone does not determine memory.
+  origin: other-publication
+  evidence: Table 1 distinguishes BitFit's updated parameters and peak memory from LST.
+  section: what-the-experiments-can-decide
+- id: injected-bottleneck-baseline
+  pass: full-report
+  problem: Can small bottlenecks adapt the pretrained representation while preserving original weights?
+  purpose: Compare adapters within the backbone with an external side model.
+  keywords:
+  - injected bottleneck adapters
+  - retain input gradients
+  - memory control
+  source_terms:
+  - adapters
+  - Figure 2
+  - Figure 5
+  - Table 1
+  operation: Train bottlenecks within the frozen model on the supervised task, retaining backbone input derivatives needed
+    by earlier adapters.
+  condition: The reduction of trainable parameters does not remove the backbone backward path. Figure 5 varies bottleneck
+    widths from 6 to 48.
+  origin: other-publication
+  evidence: Figure 2 documents the derivative path and Table 1 and Figure 5 provide the reported comparison.
+  section: what-the-experiments-can-decide
+- id: full-tuning-baseline
+  pass: full-report
+  problem: How much memory and quality change if all pretrained task-path parameters are updated?
+  purpose: Train the original model and compare with restricted update routes.
+  keywords:
+  - full fine-tuning
+  - train every layer
+  - memory-quality baseline
+  source_terms:
+  - full tuning
+  - T5-base
+  - Table 1
+  operation: Train the original task model under its supervised objective with all relevant parameters trainable.
+  condition: Same-backbone comparison reports T5-base average 85.2 at 17.6 GB maximum RTE memory, versus 84.1 at 5.5 GB
+    for LST.
+  origin: paper-or-release
+  evidence: Table 1 separates full, adapter, bias, low-rank and detached side routes.
+  section: what-the-experiments-can-decide
+- id: alternative-horizontal-vertical-tuners
+  pass: full-report
+  problem: Can a detached visual side route use simpler lateral and recurrent transforms instead of transformer blocks?
+  purpose: Compare a horizontal/vertical adapter bypass on the visual task.
+  keywords:
+  - detached bypass
+  - alternative to narrow transformer
+  - frozen taps
+  source_terms:
+  - Res-Tuning
+  - Jiang et al.
+  - horizontal and vertical tuners
+  operation: Read frozen visual features with horizontal tuners and update the carried side feature through a vertical tuner,
+    outside the original backward path.
+  condition: The later evidence concerns visual tasks and does not decide which side architecture is best for T5.
+  origin: other-publication
+  evidence: The final paragraph cites Res-Tuning §§3–4 and distinguishes its domain and architecture.
+  section: account-for-the-work-and-test-the-explanation
+- id: greedy-image-question-decoding
+  pass: full-report
+  problem: Can a visual question-answering system emit short responses without multi-hypothesis search?
+  purpose: Choose each next answer token greedily in the existing generative decoder.
+  keywords:
+  - greedy answers
+  - visual questions
+  - single beam
+  source_terms:
+  - VQA
+  - GQA
+  - multitask wrapper
+  operation: Override the visual launcher's beam count to one for question answering, decode the answer text, and evaluate
+    with each task's official matcher.
+  condition: This is not the captioning or two-token reasoning policy. VQA uses dataset answer credit rather than ordinary
+    class exact match.
+  origin: paper-or-release
+  evidence: The released multitask prediction wrapper applies the override for VQA and GQA.
+  section: train-decode-and-score-the-predictions
+- id: caption-beam-decoding
+  pass: full-report
+  problem: Can a caption decoder consider several candidate continuations for each image?
+  purpose: Use the visual launcher's five-beam decoding for captions.
+  keywords:
+  - beam search
+  - image caption prediction
+  - consensus metric
+  source_terms:
+  - MSCOCO
+  - five caption beams
+  - CIDEr
+  operation: Maintain candidate caption hypotheses in the autoregressive decoder and use the configured five beams for captioning;
+    score decoded text against the image's references.
+  condition: The launcher's nominal count is overridden for visual questions. Exact historical length limits and penalties
+    matter for reproduction.
+  origin: paper-or-release
+  evidence: The visual task-dispatch paragraph documents five beams and the caption metric.
+  section: train-decode-and-score-the-predictions
+- id: restricted-first-token-binary-readout
+  pass: full-report
+  problem: Can a fixed two-label task use a text decoder without unrestricted generation?
+  purpose: Compare only the two assigned label logits at the first step.
+  keywords:
+  - binary token scorer
+  - restricted vocabulary
+  - no free generation
+  source_terms:
+  - NLVR2
+  - true and false
+  - first decoder token
+  operation: Run one decoder step from its start token and choose true only if its logit exceeds false, otherwise choose
+    false.
+  condition: An unrelated vocabulary token may have higher logit under unrestricted decoding. Keep the declared token IDs
+    and tie policy.
+  origin: paper-or-release
+  evidence: The release dispatch and the other-token example show the distinct rules.
+  section: train-decode-and-score-the-predictions
+- id: larger-frozen-backbone-under-cap
+  pass: full-report
+  problem: Can saving backward memory make it feasible to adapt a larger pretrained checkpoint?
+  purpose: Allocate the memory allowance to a larger frozen model and fit a narrow side route.
+  keywords:
+  - larger pretrained host
+  - memory cap
+  - scale capacity with frozen forward
+  source_terms:
+  - T5-large
+  - T5-3B
+  - Table 1
+  operation: Use a larger frozen checkpoint with reduced-width side layers and choose the retained depths for the available
+    budget.
+  condition: Backbone capacity and retained side depths change together. T5-large uses 12.2 GB and scores 87.1, while T5-3B
+    keeps only depth 23 and costs more.
+  origin: paper-or-release
+  evidence: Table 1 reports model sizes, memory and scores; the report lists retained layers for each stack.
+  section: what-the-experiments-can-decide
+- id: fuse-tap-after-side-block
+  pass: full-report
+  problem: Should a frozen depth tap enter the current narrow block or its output?
+  purpose: Choose the order of feature fusion relative to side computation.
+  keywords:
+  - post-block ladder fusion
+  - residual after side block
+  - fusion position
+  source_terms:
+  - add_residual_after
+  - T5 side stack
+  operation: Run the narrow block on its current side state, then fuse the projected frozen tap into the block output. Pass
+    the resulting state to the next retained stage.
+  condition: Select gate mode separately. With pre-block fusion the current side block processes the tap. The cited option
+    applies on the ordinary forward path, and the report's worked path fuses before the block.
+  origin: paper-or-release
+  evidence: Pinned seq2seq modeling_side_t5.py at 1798e82, lines 1107–1144. The Follow the ladder section describes the
+    pre-block reference and links the implementation.
+  section: follow-the-ladder-through-both-transformers
+- id: ungated-ladder-addition
+  pass: full-report
+  problem: Can a ladder merge the side stream and frozen tap without training a mixing coefficient?
+  purpose: Apply direct addition at the selected fusion position.
+  keywords:
+  - ungated ladder
+  - sum side and tap
+  - disable gate
+  source_terms:
+  - use_gate none
+  - projected backbone tap
+  operation: Add the width-matched projected frozen state directly to the side activation at the configured point. Leave
+    the gate absent.
+  condition: Apply this choice with pre-block or post-block fusion on the ordinary forward path. Each stream has unit coefficient.
+    The release defines the operation without a separate benchmark score.
+  origin: paper-or-release
+  evidence: Pinned seq2seq modeling_side_t5.py at 1798e82, lines 1107–1144. Compare the side-state mixture in Follow the
+    ladder.
+  section: follow-the-ladder-through-both-transformers
+- id: unweighted-per-example-visual-reasoning-loss
+  pass: full-report
+  problem: Should each visual-reasoning example have equal loss weight when target lengths differ?
+  purpose: Give each valid example one contribution for GQA and NLVR2.
+  keywords:
+  - example balanced loss
+  - per-example token mean
+  - visual reasoning without answer credit
+  source_terms:
+  - GQA
+  - NLVR2
+  - multitask loss reduction
+  operation: Average nonpadding decoder losses within each example, then average the resulting losses across the batch with
+    equal example weights.
+  condition: A longer answer continues to have one example weight. Visual question answering with graded answers adds a
+    separate credit multiplier before the example average.
+  origin: paper-or-release
+  evidence: Train, decode and score the predictions gives the visual dispatch and the 3.5 per-example result for its two-example
+    illustration.
+  section: train-decode-and-score-the-predictions
+- id: token-weighted-sequence-loss
+  pass: full-report
+  problem: Should every nonpadding decoder target receive equal weight across a language or captioning batch?
+  purpose: Select token-weighted reduction over example weighting.
+  keywords:
+  - token-weighted cross-entropy
+  - mean over valid tokens
+  - caption loss reduction
+  source_terms:
+  - language and captioning
+  - masked target loss
+  operation: Sum nonpadding next-token losses across all examples and divide by the count of nonpadding target tokens.
+  condition: Longer target sequences have more weight than shorter ones. This is a training reduction and is independent
+    of beam decoding, answer credit and benchmark metrics.
+  origin: paper-or-release
+  evidence: Train, decode and score the predictions gives the token-weighted language result of 3 and the contrast with
+    per-example and graded-answer losses.
+  section: train-decode-and-score-the-predictions
+- id: fixed-side-only-ladder-gate
+  pass: full-report
+  problem: Can a baseline retain the current side state while suppressing intermediate backbone tap injection?
+  purpose: Use the release's fixed side-only gate as a tap control.
+  keywords:
+  - disable depth-tap contribution
+  - fixed unit gate
+  - side-only gate
+  source_terms:
+  - use_gate one
+  - T5 side stack
+  operation: Set the side-state coefficient to one and the projected tap coefficient to zero at each ordinary fusion point.
+    Retain the separately initialized side input and the side block computation.
+  condition: This suppresses intermediate tap contributions but leaves the first projection and side blocks active. The
+    fixed buffer is separate from the learned gate, ungated addition and fitted standalone pruning control. No independent
+    benchmark score is established.
+  origin: paper-or-release
+  evidence: Pinned seq2seq modeling_side_t5.py at 1798e82, lines 816–830 and 1107–1144, defines the fixed unit buffer and
+    complementary coefficients.
+  section: follow-the-ladder-through-both-transformers
+- id: y-tuning-frozen-label-candidates
+  pass: full-report
+  problem: Can I adapt a language classifier without unfreezing the encoder by scoring candidate labels separately?
+  purpose: Use the inherited label-conditioned baseline with its actual classification result.
+  keywords:
+  - frozen label candidate scoring
+  - Y-Tuning
+  - paired text label outputs
+  source_terms:
+  - LST Table 2
+  - Y-Tuning
+  - frozen BART-large
+  operation: Keep the pretrained BART-large model frozen. Learn label-side representations and score each eligible label
+    against the encoded input, then take the highest score.
+  condition: A finite label set supplies the candidate input. The reported score is the best of three seeds in the comparison
+    excluding STS-B.
+  origin: other-publication
+  evidence: LST Sections 2.1 and 5.1 Table 2 compare Y-Tuning at 76.9 with 7.7% updated parameters to LST at 82.1 with 2.6%.
+    Y-Tuning source is https://arxiv.org/abs/2202.09817.
+  section: what-the-experiments-can-decide
+report_notes:
+- id: visual-retention-conversion
+  pass: full-report
+  problem: Can a fitted ladder learn to preserve visual states without changing its initial predictions?
+  purpose: Add a coefficient that can remove attenuation on visual-only rows.
+  keywords:
+  - retain image state
+  - same logits at conversion
+  - learn visual gate
+  source_terms:
+  - visual retention
+  - zero-initialized b
+  - text-only shortcuts
+  operation: Leave text mixing unchanged and multiply visual states by the current side gate plus its complement times a
+    scalar initialized to zero.
+  condition: Start from fitted multimodal LST with identical visual inputs and masks. Only image rows train the new coefficients;
+    unconstrained gains may amplify activations.
+  origin: report-proposal
+  evidence: The conversion pseudocode checks raw multimodal outputs and derivatives before training.
+  section: transfer-the-method-to-images-with-a-text-only-backbone
+- id: explicit-standalone-distillation-transplant
+  pass: full-report
+  problem: How can an unlabeled development corpus initialize a side student before live taps are available?
+  purpose: Specify a staged span-corruption objective and a parameter handoff.
+  keywords:
+  - unlabeled distillation
+  - transplant side weights
+  - temperature-scaled soft loss
+  source_terms:
+  - distill_start
+  - span corruption
+  - token distribution divergence
+  operation: Mix hard reconstruction loss with temperature-scaled teacher divergence over valid targets, then copy student
+    blocks, norms and bridges into a new ladder and initialize its tap projections and gates.
+  condition: Use a disjoint corpus and charge pretraining separately. Historical temperature, mixing weight, update budget
+    and exact transplant were unavailable.
+  origin: report-proposal
+  evidence: The report labels the concrete loss mixture and transplant policy as an alternative reconstruction.
+  section: distillation-as-an-alternative-starting-point
+- id: matched-tap-information-control
+  pass: full-report
+  problem: How can a comparison separate useful tap information from the capacity added by tap parameters?
+  purpose: Compare informative, late and absent taps while matching dimensions and initial weights.
+  keywords:
+  - feature information ablation
+  - match parameters
+  - same backbone
+  source_terms:
+  - no-information tap control
+  - late fusion
+  - LST
+  operation: Run same-backbone controls at matched width, initialization and downstream budget, including tap modules with
+    no useful feature information if extra parameters could account for the result.
+  condition: Measure complete training peak memory and generated outputs on representative long inputs. The no-information
+    tap control is proposed rather than a published comparison.
+  origin: report-proposal
+  evidence: The final decision section describes the matched and equal-capacity control.
+  section: account-for-the-work-and-test-the-explanation
+- id: paired-beam-cache-reordering
+  pass: full-report
+  problem: How can cached generation avoid mixing backbone and side states after a beam branches?
+  purpose: Reorder every decode cache and memory row using the same selected parent index.
+  keywords:
+  - incremental decoding
+  - beam state alignment
+  - two-stream caches
+  source_terms:
+  - backbone and side caches
+  - cross-attention
+  - whole-prefix reference
+  operation: Keep separate self-attention and encoder-memory caches for the two stacks, then update both with identical
+    beam-parent and example IDs.
+  condition: Clear prior request state and validate parity with whole-prefix decoding. The report gives a portable correctness
+    contract rather than measured cached latency.
+  origin: report-proposal
+  evidence: The opening decoding paragraph describes shared parent indices and distinct cache collections.
+  section: train-decode-and-score-the-predictions

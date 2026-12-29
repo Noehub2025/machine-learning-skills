@@ -1,0 +1,1510 @@
+report: ../gradnorm-2018-adaptive-loss-balancing.md
+choices:
+  - id: shared-private-outputs
+    pass: full-report
+    problem: "How can one input support several predictions while sharing most computation?"
+    purpose: "Use a common feature extractor with a private head for each supervised output."
+    keywords: ["shared trunk","multiple outputs","task specific heads","multitask learning","one forward pass"]
+    source_terms: ["GradNorm","shared layers","depth","keypoints","surface normals"]
+    operation: "Send an image through shared layers, then through separate depth, keypoint and normal filters. Compute one scalar loss for each task. Train the shared layers and heads together and read the trained heads directly at inference."
+    condition: "The scene networks branch only at the output layer. A single fused loss cannot supply separate task gradients. The relative sizes in the drawing illustrate one target case."
+    origin: paper-or-release
+    evidence: "Chen et al., Figure 1 and Section 3.1. The diagram paragraph traces the image and three filters."
+    section: reading-the-method-diagram
+  - id: fixed-loss-weights
+    pass: full-report
+    problem: "How can several losses train shared and private parameters without adapting coefficients?"
+    purpose: "Preserve a chosen tradeoff for the entire run."
+    keywords: ["fixed weights","static loss weighting","linear combination","multiple losses","weighted sum","no feedback","constant weights"]
+    source_terms: ["task weights","model gradient","GradNorm"]
+    operation: "Choose a constant scalar for each loss and optimize their weighted sum over the complete network, including private heads. Keep the trained network for prediction."
+    condition: "The relative units and tradeoff must be specified up front. The same objective with unrestricted trainable weights would drive every positive-loss coefficient downward."
+    origin: paper-or-release
+    evidence: "Chen et al., introduction and Section 3. The first paragraph gives the full weighted model derivative. Section 5.3 supplies a fixed-weight experiment."
+    section: from-uncertainty-to-measured-influence
+  - id: uncertainty-regression
+    pass: full-report
+    problem: "How can a model learn relative regression weights without measuring each task gradient?"
+    purpose: "Estimate task uncertainty jointly with model parameters."
+    keywords: ["noise variance","uncertainty weighting","learned loss weights","Gaussian regression","no gradient probes"]
+    source_terms: ["Kendall Gal and Cipolla","log variance","Equation 7"]
+    operation: "Learn a log variance $s_i$ for each Gaussian regression task. Add $\\tfrac12 e^{-s_i}L_i+\\tfrac12 s_i$ to the joint training objective and update both model and scale parameters."
+    condition: "The penalty accompanies inverse variance weighting. A fixed positive loss yields a stationary point at $e^{s_i}=L_i$. Training does not enforce this identity per step. Classification uses a separate approximation."
+    origin: other-publication
+    evidence: "Kendall, Gal and Cipolla, Multi-Task Learning Using Uncertainty to Weigh Losses for Scene Geometry and Semantics, Section 3, Equation 7. See the Gaussian paragraph."
+    section: from-uncertainty-to-measured-influence
+  - id: uncertainty-rate-decay
+    pass: full-report
+    problem: "How can I compensate when learned task weights increase the overall update scale?"
+    purpose: "Decay the model learning rate as the aggregate weighting grows."
+    keywords: ["learning rate compensation","uncertainty weighting","loss scale drift","rate decay"]
+    source_terms: ["Kendall Gal and Cipolla","Appendix B"]
+    operation: "Train with the uncertainty objective and lower the learning rate to counter growing overall weights. Keep the learned scales in the training objective."
+    condition: "The report gives no exact compensating schedule for the GradNorm comparators. A fixed coefficient sum is a different intervention."
+    origin: other-publication
+    evidence: "Kendall, Gal and Cipolla, Multi-Task Learning Using Uncertainty to Weigh Losses for Scene Geometry and Semantics, Appendix B. See the last sentence of the uncertainty paragraph."
+    section: from-uncertainty-to-measured-influence
+  - id: adaptive-task-weights
+    pass: full-report
+    problem: "How can I balance multiple losses when some tasks learn slowly and others dominate the shared gradient?"
+    purpose: "Learn task weights from gradient magnitudes and relative training progress without a validation signal."
+    keywords: ["multitask loss balancing","task weighting","adaptive loss weights","shared parameters","unequal loss scales","slow tasks","training progress","gradient magnitude","balance multiple objectives","uneven training rates","shared trunk","training losses only","balance tasks","task balancing","gradient balancing","shared gradients"]
+    source_terms: ["GradNorm","relative inverse training rate","gradient normalization","asymmetry"]
+    operation: "Start coefficients at one. Divide each loss by its starting value and then by the mean ratio to get $r_i$. On the same shared parameters measure each weighted gradient norm $G_i$. Fit coefficients to minimize $\\sum_i |G_i-\\operatorname{stop}(\\bar G r_i^\\alpha)|$. Update the full network with the current weighted losses, normalize new coefficients to sum to the task count and use them next step. Deploy the network alone."
+    condition: "Use common trainable parameters and meaningful positive starting losses. Positive exponents need a positive mean loss ratio. Slower tasks receive higher targets only when the mean weighted norm is positive. If it is zero all targets are zero. A zero probe gradient supplies no new direct coefficient signal for that task. Magnitudes discard direction."
+    origin: paper-or-release
+    evidence: "Chen et al., Sections 3.1–3.2, Equations 1–2 and Algorithm 1. See the definitions of $q_i,r_i,G_i,H_i,J$ and the paired derivatives."
+    section: quantities-and-ownership
+  - id: last-shared-layer
+    pass: full-report
+    problem: "Where can I measure task influence without differentiating every shared layer separately for each task?"
+    purpose: "Restrict the measurement to the last common trainable layer."
+    keywords: ["cheap gradient measurement","shared parameters","gradient norm","last shared layer","probe cost"]
+    source_terms: ["GradNorm","Section 3.1","final shared layer"]
+    operation: "Choose the same final shared layer for every task, evaluate each weighted loss gradient there and take one Euclidean norm per task. Still train the entire network with the weighted sum."
+    condition: "All tasks must use this layer. The paper leaves the exact tensor list open. The published training overhead belongs to the indoor scene setup and cannot predict the cost for a new host."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 3.1 and Figure 1. See the last two sentences and Cost and evidence gaps for the scope of the timing observation."
+    section: reading-the-method-diagram
+  - id: starting-loss-reference
+    pass: full-report
+    problem: "How can I measure progress on different loss scales over the whole run?"
+    purpose: "Freeze initial unweighted losses as denominators."
+    keywords: ["initial loss","starting loss","unweighted loss reference","relative progress","initialization","loss ratio"]
+    source_terms: ["GradNorm","relative inverse training rate"]
+    operation: "Store a positive starting loss $b_i$ per task before model updates. Compute $q_i=L_i/b_i$ on raw losses and divide each ratio by the current task mean. Higher ratios indicate more of the starting loss remains."
+    condition: "The mean ratio must be positive for this division. This measures residual levels since initialization. An atypical first batch can distort the reference. The historical sampling details are unresolved."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 3.1 and Algorithm 1. See the second paragraph and the ratio definitions. The first-batch implementation appears in step."
+    section: quantities-and-ownership
+  - id: uniform-class-reference
+    pass: full-report
+    problem: "How can I set a stable loss reference for classification without relying on an arbitrary first batch?"
+    purpose: "Use a theoretical starting loss from uniform probabilities."
+    keywords: ["theoretical reference","classification","first batch noise","initial cross entropy","known reference"]
+    source_terms: ["GradNorm","uniform probabilities","log C"]
+    operation: "For ordinary mean cross-entropy over $C$ classes, fix $b_i=\\log C$ before fitting. Use it in the relative loss ratio throughout training."
+    condition: "The reference represents a uniform predictor. Class weights, sum reductions or a pretrained predictor change the interpretation. No separate gain is measured."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 3.1, footnote 2. See the paragraph on the mathematical limit after step and start."
+    section: one-update-including-rejection
+  - id: task-gradient-norm
+    pass: full-report
+    problem: "How can I compare each task's contribution before gradients cancel?"
+    purpose: "Measure the length of each weighted gradient on common coordinates."
+    keywords: ["per task gradients","shared layer","gradient magnitude","gradient imbalance","task influence","task’s influence","shared gradients"]
+    source_terms: ["GradNorm","weighted gradient norm","Euclidean norm"]
+    operation: "Take the gradient of each weighted scalar loss with respect to the same shared parameters. Flatten each task's derivatives together, take its Euclidean norm, then average the individual norms to set the target scale."
+    condition: "The measured coordinates must be on every task path. Taking the norm after summing gradients mixes magnitude with direction. The private parameters still receive the ordinary model update."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 3.1. See the first two paragraphs and displayed $G_i$ identity."
+    section: quantities-and-ownership
+  - id: detached-target-fit
+    pass: full-report
+    problem: "How do I train loss coefficients without letting a changing target alter their derivatives?"
+    purpose: "Fit individual gradient magnitudes to frozen targets with absolute deviations."
+    keywords: ["detach target","stop gradient","auxiliary loss","train coefficients only","absolute error","gradient balancing"]
+    source_terms: ["GradNorm","gradient loss","Algorithm 1"]
+    operation: "Compute the mean weighted norm and multiply by each relative inverse training rate to power $\\alpha$. Stop gradients through the whole resulting target, including the mean. Minimize the sum of absolute deviations from these targets over the task coefficients alone."
+    condition: "Raw losses must be independent of the coefficients. Do not add derivatives of the ordinary loss to this coefficient update or send the auxiliary loss into the model. The targets are not renormalized."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 3.2, Equations 1–2 and Algorithm 1. See the equations for $H_i,J$ and the paragraph on stopping gradients."
+    section: quantities-and-ownership
+  - id: current-weight-model-step
+    pass: full-report
+    problem: "Which coefficients should train the shared network and private heads when weights also change at this step?"
+    purpose: "Keep both derivatives on the same model and pre-update loss weights."
+    keywords: ["update order","current weights","weighted private heads","simultaneous updates","next step","shared gradient"]
+    source_terms: ["GradNorm","Algorithm 1","model update"]
+    operation: "Differentiate the weighted sum with the current coefficients held fixed over all trainable parameters. Compute the coefficient derivative from the same pre-update state. Apply both proposals, then use normalized new coefficients on the next batch."
+    condition: "A private head receives its own weighted derivative even when outside the probe. Substituting proposed weights immediately changes the model step."
+    origin: paper-or-release
+    evidence: "Chen et al., Algorithm 1. The diagram paragraph identifies the next update. The table under What changes in training and the derivative $g_\\theta$ specify scope."
+    section: reading-the-method-diagram
+  - id: fixed-weight-mass
+    pass: full-report
+    problem: "How can I adjust relative task emphasis without changing the sum of loss weights?"
+    purpose: "Rescale each coefficient proposal to preserve total mass without an upper cap."
+    keywords: ["constant sum","normalize loss weights","uncapped weighting","global scale","coefficient normalization","sum to task count"]
+    source_terms: ["GradNorm","Algorithm 1","renormalization"]
+    operation: "After the update, multiply the vector of raw weights by $T$ divided by its sum, where $T$ is the task count. Use the result for the next step with no extra cap."
+    condition: "The denominator must be nonzero. The paper specifies no positivity projection. A fixed sum still permits changes in the combined gradient magnitude."
+    origin: paper-or-release
+    evidence: "Chen et al., Algorithm 1. See normalize and the paragraph distinguishing the paper rule from the optional cap and rejection checks."
+    section: select-and-measure-shared-parameters
+  - id: equal-norm-target
+    pass: full-report
+    problem: "How can I balance task gradient magnitudes without favoring slower tasks?"
+    purpose: "Disable progress asymmetry while keeping adaptive coefficients."
+    keywords: ["equal gradient norms","no progress feedback","zero exponent","gradient equalization","alpha zero","equal norm targets","gradient balancing"]
+    source_terms: ["GradNorm","alpha 0","equal targets"]
+    operation: "Use $\\alpha=0$ and set every detached target to the current mean weighted norm, even for a zero current loss. Continue coefficient fitting and sum normalization."
+    condition: "Equal targets allow unequal weights. The paper defines this limit in the text. The tutorial bypasses the ratio division and still checks saved references."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 3.2, zero-exponent case. See the last paragraph and the alpha branch in measure."
+    section: quantities-and-ownership
+  - id: progress-asymmetry
+    pass: full-report
+    problem: "How strongly should slowly improving tasks influence shared layers?"
+    purpose: "Tune how much unfinished progress raises each target norm."
+    keywords: ["slow learning","relative progress","positive exponent","asymmetric targets","task starvation"]
+    source_terms: ["GradNorm","asymmetry","relative inverse training rate"]
+    operation: "For $\\alpha>0$, multiply the common mean weighted norm by each relative inverse training rate raised to $\\alpha$. Fit coefficients against the detached targets. At a fixed positive mean norm, increasing the exponent widens the gap between targets for rates above and below one."
+    condition: "Require meaningful positive starting losses, nonnegative current losses and a positive mean loss ratio. A zero mean weighted norm gives zero targets for every task. A high residual may indicate a stalled task. The target sum can differ from the current norm total."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 3.2, Equations 1–2. See the target definition and final paragraph."
+    section: quantities-and-ownership
+  - id: static-pilot-average
+    pass: full-report
+    problem: "How can I reuse learned task scales without measuring individual gradients during a later training run?"
+    purpose: "Replace online adaptation with fixed time-averaged loss weights and retrain from scratch."
+    keywords: ["static weights","time average","freeze task weights","offline weighting","pilot run","no online feedback","retrain","fixed average weights","no per-task gradient queries in the second fit","constant weights after a pilot"]
+    source_terms: ["GradNorm Static","Section 5.2"]
+    operation: "Complete adaptive training, average each task coefficient over time and train a fresh model with the averages fixed. Deploy this second network without a balancing step."
+    condition: "Keep task identities and loss units compatible. Budget for the pilot and second fit. The published averaging endpoints and burn-in are unresolved. This differs from deploying the adaptive network."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5.2, GradNorm Static. See the fixed-coefficients row and the report's hand check on exported weights."
+    section: what-changes-in-training
+  - id: correlated-regression
+    pass: full-report
+    problem: "How can a controlled problem vary task scales while retaining a common target structure?"
+    purpose: "Generate related regression targets using a shared map plus fixed task perturbations."
+    keywords: ["synthetic multitask regression","scale imbalance","correlated targets","shared mapping"]
+    source_terms: ["GradNorm","toy problem","Equation 3"]
+    operation: "Given a 250-vector $x$, use one matrix $B$ for all tasks, a fixed perturbation $E_i$ per task and a scalar $\\sigma_i$ to produce $y_i=\\sigma_i\\tanh((B+E_i)x)$. Each task predicts 100 values."
+    condition: "Output scale can change gradient scale and fitting difficulty together. The original input sampling protocol is unresolved."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 4, Equation 3. See the first paragraph and target equation."
+    section: changes-of-scale-in-a-controlled-problem
+  - id: vector-trunk
+    pass: full-report
+    problem: "How can I compare loss scales with the same prediction width for each task?"
+    purpose: "Use a shared rectified network and separate vector outputs."
+    keywords: ["shared hidden layers","vector regression","affine heads","multiple outputs"]
+    source_terms: ["GradNorm","250-dimensional input","100-vector"]
+    operation: "Map the common 250-dimensional input through four shared layers of width 100 with rectified linear activations. Give each task its own affine output of width 100 and train on its regression target."
+    condition: "All targets share an input. The architecture accompanies both scale experiments. No independent architecture comparison is reported."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 4 and Figure 2. See the opening architecture sentence."
+    section: changes-of-scale-in-a-controlled-problem
+  - id: two-scale-experiment
+    pass: full-report
+    problem: "How can I stress test balancing with a hundredfold difference in output scale?"
+    purpose: "Compare equal, uncertainty and adaptive weighting on two related regressions."
+    keywords: ["two tasks","scale 100","output scale imbalance","equal weights","uncertainty weighting","adaptive loss weights"]
+    source_terms: ["GradNorm","Figure 2","alpha 0.12"]
+    operation: "Train the shared four-layer network with two private 100-vector outputs at target scales 1 and 100. Match initialization and data seed across fixed ones, uncertainty weighting and GradNorm with $\\alpha=0.12$. Compare normalized errors through about 25,000 steps."
+    condition: "The report reads lower late plotted errors for GradNorm after fast early descent under uncertainty weighting. The intended test statistic conflicts with an axis label. The comparison does not isolate scale or exponent."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 4 and Figure 2, two-task panel. See the scale list and axis warning. The source record for page 5 identifies all three curves."
+    section: changes-of-scale-in-a-controlled-problem
+  - id: ten-scale-experiment
+    pass: full-report
+    problem: "How does balancing behave with many related outputs at unequal scales?"
+    purpose: "Compare weighting rules on ten simultaneous regression tasks."
+    keywords: ["ten tasks","small scale task","unequal target scales","equal weights","uncertainty weighting","adaptive loss weights"]
+    source_terms: ["GradNorm","Figure 2","alpha 0.12"]
+    operation: "Train the four-layer trunk and ten 100-vector outputs with absolute scales 48, 3, 54, 16, 9, 30, 52, 26, 47 and 81. Match initial values and data seed across equal, uncertainty and adaptive weighting with $\\alpha=0.12$. Track test loss ratios and weights through about 25,000 steps."
+    condition: "The adaptive trace especially raises the scale-3 coefficient. Signs and original random streams are unresolved. Differing plot axes preclude comparing heights directly across panels."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 4 and Figure 2, ten-task panel. See the ten listed absolute scales and the trajectory description."
+    section: changes-of-scale-in-a-controlled-problem
+  - id: toy-two-equal
+    pass: full-report
+    problem: "How can I test equal weighting on two regression tasks with unequal output scales?"
+    purpose: "Keep the target scale differences and remove adaptation."
+    keywords: ["fixed ones","equal weights","unweighted baseline","two tasks","toy regression","scale imbalance"]
+    source_terms: ["Figure 2","equal weighting","two-task case"]
+    operation: "Use a 250-vector input, four shared rectified layers of width 100 and two separate affine 100-vector outputs at scales 1 and 100. Train all outputs with fixed unit loss coefficients. Match initialization and data seed across comparisons and track normalized errors to about 25,000 steps."
+    condition: "The upper right axis says training error despite the test interpretation in the caption. No separate numerical effect of this architecture or task count follows from the curve."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 4 and Figure 2, two-task equal weighting curve. See the paragraph on paired seeds and the source record for page 5."
+    section: changes-of-scale-in-a-controlled-problem
+  - id: toy-two-uncertainty
+    pass: full-report
+    problem: "How can I test uncertainty weighting on two regression tasks with unequal output scales?"
+    purpose: "Use a likelihood-based alternative to gradient balancing."
+    keywords: ["uncertainty weighting","learned variance","regression baseline","two tasks","toy regression","scale imbalance"]
+    source_terms: ["Figure 2","uncertainty weighting","two-task case"]
+    operation: "Use a 250-vector input, four shared rectified layers of width 100 and two separate affine 100-vector outputs at scales 1 and 100. Learn task uncertainty parameters with the model using the uncertainty objective. Match initialization and data seed across comparisons and track normalized errors to about 25,000 steps."
+    condition: "The upper right axis says training error despite the test interpretation in the caption. No separate numerical effect of this architecture or task count follows from the curve."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 4 and Figure 2, two-task uncertainty weighting curve. See the paragraph on paired seeds and the source record for page 5."
+    section: changes-of-scale-in-a-controlled-problem
+  - id: toy-two-adaptive
+    pass: full-report
+    problem: "How can I test gradient balancing on two regression tasks with unequal output scales?"
+    purpose: "Test weak progress asymmetry with unequal target scales."
+    keywords: ["alpha 0.12","adaptive task weights","relative progress","two tasks","toy regression","scale imbalance"]
+    source_terms: ["Figure 2","GradNorm","two-task case"]
+    operation: "Use a 250-vector input, four shared rectified layers of width 100 and two separate affine 100-vector outputs at scales 1 and 100. Train with GradNorm at $\\alpha=0.12$ using measured shared gradient norms and relative progress. Match initialization and data seed across comparisons and track normalized errors to about 25,000 steps."
+    condition: "The upper right axis says training error despite the test interpretation in the caption. No separate numerical effect of this architecture or task count follows from the curve."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 4 and Figure 2, two-task gradient balancing curve. See the paragraph on paired seeds and the source record for page 5."
+    section: changes-of-scale-in-a-controlled-problem
+  - id: toy-ten-equal
+    pass: full-report
+    problem: "How can I test equal weighting on ten regression tasks with unequal output scales?"
+    purpose: "Keep the target scale differences and remove adaptation."
+    keywords: ["fixed ones","equal weights","unweighted baseline","ten tasks","toy regression","scale imbalance"]
+    source_terms: ["Figure 2","equal weighting","ten-task case"]
+    operation: "Use a 250-vector input, four shared rectified layers of width 100 and ten separate affine 100-vector outputs at absolute scales 48, 3, 54, 16, 9, 30, 52, 26, 47 and 81. Train all outputs with fixed unit loss coefficients. Match initialization and data seed across comparisons and track normalized errors to about 25,000 steps."
+    condition: "The published absolute scales do not recover signs or random streams. No separate numerical effect of this architecture or task count follows from the curve."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 4 and Figure 2, ten-task equal weighting curve. See the paragraph on paired seeds and the source record for page 5."
+    section: changes-of-scale-in-a-controlled-problem
+  - id: toy-ten-uncertainty
+    pass: full-report
+    problem: "How can I test uncertainty weighting on ten regression tasks with unequal output scales?"
+    purpose: "Use a likelihood-based alternative to gradient balancing."
+    keywords: ["uncertainty weighting","learned variance","regression baseline","ten tasks","toy regression","scale imbalance"]
+    source_terms: ["Figure 2","uncertainty weighting","ten-task case"]
+    operation: "Use a 250-vector input, four shared rectified layers of width 100 and ten separate affine 100-vector outputs at absolute scales 48, 3, 54, 16, 9, 30, 52, 26, 47 and 81. Learn task uncertainty parameters with the model using the uncertainty objective. Match initialization and data seed across comparisons and track normalized errors to about 25,000 steps."
+    condition: "The published absolute scales do not recover signs or random streams. No separate numerical effect of this architecture or task count follows from the curve."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 4 and Figure 2, ten-task uncertainty weighting curve. See the paragraph on paired seeds and the source record for page 5."
+    section: changes-of-scale-in-a-controlled-problem
+  - id: toy-ten-adaptive
+    pass: full-report
+    problem: "How can I test gradient balancing on ten regression tasks with unequal output scales?"
+    purpose: "Test weak progress asymmetry with unequal target scales."
+    keywords: ["alpha 0.12","adaptive task weights","relative progress","ten tasks","toy regression","scale imbalance"]
+    source_terms: ["Figure 2","GradNorm","ten-task case"]
+    operation: "Use a 250-vector input, four shared rectified layers of width 100 and ten separate affine 100-vector outputs at absolute scales 48, 3, 54, 16, 9, 30, 52, 26, 47 and 81. Train with GradNorm at $\\alpha=0.12$ using measured shared gradient norms and relative progress. Match initialization and data seed across comparisons and track normalized errors to about 25,000 steps."
+    condition: "The published absolute scales do not recover signs or random streams. No separate numerical effect of this architecture or task count follows from the curve."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 4 and Figure 2, ten-task gradient balancing curve. See the paragraph on paired seeds and the source record for page 5."
+    section: changes-of-scale-in-a-controlled-problem
+  - id: paired-initialization
+    pass: full-report
+    problem: "How can I reduce incidental variation when comparing task weighting rules?"
+    purpose: "Pair initial model parameters and data generation across training treatments."
+    keywords: ["matched seeds","paired comparison","same initialization","controlled data"]
+    source_terms: ["GradNorm","Figure 2","data seed"]
+    operation: "Start the toy regressions for equal, uncertainty and adaptive weighting from matching model values and the same data seed. Compare their trajectories on the same scale setting."
+    condition: "A matched start does not estimate variation across seeds. Exact historical streams are unavailable."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 4, Figure 2. See the sentence on matching model values and the data seed."
+    section: changes-of-scale-in-a-controlled-problem
+  - id: initial-error-ratios
+    pass: full-report
+    problem: "How can I aggregate test errors from regression targets with different units?"
+    purpose: "Compare residual fractions relative to each task's starting loss."
+    keywords: ["normalize metrics","relative test error","initial loss","scale free comparison"]
+    source_terms: ["GradNorm","normalized errors","Figure 2"]
+    operation: "Divide each task's test loss by its starting loss and sum across tasks. To show a 100% starting level use 100 times the mean of the ratios."
+    condition: "Denominators must be positive. Treat this as evaluation, separate from training feedback. Inverse-variance equivalence needs starting losses proportional to output variance."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 4 and Figure 2. See the criterion paragraph for the sum and its percentage interpretation."
+    section: changes-of-scale-in-a-controlled-problem
+  - id: scene-segmentation
+    pass: full-report
+    problem: "How can I couple scene geometry with semantic labels on the same image?"
+    purpose: "Learn depth, normals and semantic segmentation through a common decoder."
+    keywords: ["dense prediction","three tasks","semantic labels","joint depth and segmentation"]
+    source_terms: ["New York University Depth Dataset V2","NYUv2","13 classes"]
+    operation: "Use 795 training and 654 test images. Map $320\\times320$ inputs to $80\\times80$ outputs and attach private heads for depth, normals and 13-class segmentation. Train with squared error, a cosine objective and cross-entropy respectively."
+    condition: "This version needs segmentation labels. Exact masks and normal orientation conventions are unresolved. No uncertainty-weighted result is reported for this row."
+    origin: paper-or-release
+    evidence: "Chen et al., Sections 5–5.2 and Table 1. See the first two paragraphs and segmentation row."
+    section: indoor-scenes
+  - id: scene-keypoints
+    pass: full-report
+    problem: "How can I train shared scene predictions when extra frames lack segmentation labels?"
+    purpose: "Replace semantic supervision with room keypoints and separate scenes across splits."
+    keywords: ["missing segmentation labels","room layout","keypoint detection","video frames","split by scene","grouped split","data augmentation","group by scene","flips","human annotations","generated normals"]
+    source_terms: ["NYUv2","90/10 split","Gaussian heatmaps"]
+    operation: "Use human room annotations for keypoints and algorithmically generated normals alongside depth. Include video frames and flips for about 90,000 images. Split 90/10 by scene. Map $320\\times320$ inputs to $80\\times80$ depth, normal and keypoint predictions."
+    condition: "This task set, data and split differ from the segmentation experiment. Details of normal generation, label handling under flips and layout decoding remain unresolved."
+    origin: paper-or-release
+    evidence: "Chen et al., Sections 5–5.2 and Table 2. See the dataset description and keypoint rows."
+    section: indoor-scenes
+  - id: scene-frame-augmentation
+    pass: full-report
+    problem: "How can I extend a scene training set when extra images lack semantic masks?"
+    purpose: "Include video frames and flipped examples in the keypoint dataset."
+    keywords: ["video frames","flips","missing segmentation labels","human annotations","generated normals","scene augmentation"]
+    source_terms: ["NYUv2","keypoint version","room annotations"]
+    operation: "Add video frames and flips to the indoor images. Use human room annotations for keypoint supervision and algorithmically generated normals alongside depth. Split the expanded set of about 90,000 images by scene."
+    condition: "The flip direction, label transformations and normal-generation algorithm remain unspecified. No comparison isolates adding frames or flipping images."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5 and Table 2. See the first indoor dataset paragraph on the keypoint version."
+    section: indoor-scenes
+  - id: scene-video-frames
+    pass: full-report
+    problem: "How can I expand an indoor image dataset with additional observations of the same scenes?"
+    purpose: "Add video frames as examples for joint keypoint, depth and normal prediction."
+    keywords: ["add video frames","extra frames","expand an image dataset","scene augmentation","related frames"]
+    source_terms: ["NYUv2","keypoint version","video frames"]
+    operation: "Supplement the indoor images with frames from video. The keypoint version uses human room annotations and generated normals alongside depth, and splits the expanded dataset 90/10 by scene."
+    condition: "The full dataset also includes flipped images. The report gives neither a frame sampling interval nor a comparison isolating the added frames. The reported size refers to the combined dataset."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5, keypoint dataset description. See the first paragraph of Indoor scenes, line 51, for extra frames and the split accompanying Table 2."
+    section: indoor-scenes
+  - id: scene-image-flips
+    pass: full-report
+    problem: "Which image transformation expanded the examples for joint keypoint, depth and surface-normal prediction?"
+    purpose: "Augment the scene dataset with flipped images."
+    keywords: ["image flips","flip augmentation","flipped examples","image transformation","data augmentation"]
+    source_terms: ["NYUv2","keypoint version","flips"]
+    operation: "Include flipped images in the indoor keypoint dataset alongside the additional video frames. The combined dataset uses a 90/10 scene split."
+    condition: "The report specifies neither the flip direction nor how to transform keypoint, depth and normal labels. The task requires aligned targets. No reported comparison isolates flipping."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5, keypoint dataset description. The first paragraph of Indoor scenes, line 51, lists flips in the dataset used for Table 2."
+    section: indoor-scenes
+  - id: split-by-scene
+    pass: full-report
+    problem: "How can I keep related frames from the same scene together when splitting a dataset?"
+    purpose: "Assign whole scenes to training or testing when videos supply correlated examples."
+    keywords: ["related frames","grouped split","same scene","split by scene","video frames","flips","correlated observations"]
+    source_terms: ["NYUv2","keypoints","90/10 split"]
+    operation: "For the roughly 90,000-image keypoint dataset with added video frames and flips, use a 90/10 split by scene. Keep images of the same scene in one partition."
+    condition: "Requires scene identities. The segmentation version uses a different split. The publication gives no isolated comparison with an image-level split."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5. See the keypoint dataset split in the first indoor paragraph and the Table 2 setup."
+    section: indoor-scenes
+  - id: pooling-index-decoder
+    pass: full-report
+    problem: "How can a dense decoder recover positions lost during pooling?"
+    purpose: "Reuse the encoder's pooling locations while upsampling shared features."
+    keywords: ["max pooling indices","unpooling","dense decoder","shared upsampling","scene prediction"]
+    source_terms: ["Visual Geometry Group","VGG16","SegNet"]
+    operation: "Use a symmetric SegNet with a 16-layer Visual Geometry Group backbone. Retain max-pooling indices to upsample decoder features. Share through the decoder and branch at the output layer."
+    condition: "The roughly 29-million-parameter scene host appears with both task sets. A comparison with the residual host changes the encoder and decoder together."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5 and Tables 1–2. See the architecture paragraph on symmetric SegNet."
+    section: indoor-scenes
+  - id: learned-upsampling-decoder
+    pass: full-report
+    problem: "How can a smaller shared dense network restore spatial resolution?"
+    purpose: "Use a thin residual encoder and learned upsampling."
+    keywords: ["learnable upsampling","shallow decoder","shared feature maps","smaller backbone"]
+    source_terms: ["ResNet","50-layer encoder","NYUv2"]
+    operation: "Feed scene images through a modified 50-layer residual encoder and shallow fully convolutional decoder with learned upsampling. Share until the depth, keypoint and normal outputs."
+    condition: "This roughly 15-million-parameter host appears on the keypoint version. Parameter count alone gives no inference timing or isolated upsampling effect."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5 and Table 2. See the architecture paragraph on the residual host."
+    section: indoor-scenes
+  - id: depth-squared-error
+    pass: full-report
+    problem: "How can I supervise a continuous distance map beside other dense outputs?"
+    purpose: "Train the depth head with squared error."
+    keywords: ["pixel regression","depth map","squared loss","dense supervision"]
+    source_terms: ["NYUv2","depth","root mean square error"]
+    operation: "Compare predicted depth with target depth by squared error. Feed this task loss into joint training and report root mean square depth error in metres on the test set."
+    condition: "The paper does not fully resolve masks or reductions. A loss weight changes training emphasis, not the depth units at prediction."
+    origin: paper-or-release
+    evidence: "Chen et al., Sections 5–5.2, loss paragraph and test metric definitions before Tables 1–2."
+    section: indoor-scenes
+  - id: semantic-cross-entropy
+    pass: full-report
+    problem: "How can I train a semantic label map alongside continuous maps?"
+    purpose: "Use cross-entropy on the segmentation head."
+    keywords: ["pixel classification","semantic segmentation","cross entropy","classification and regression"]
+    source_terms: ["NYUv2","13 classes","intersection over union"]
+    operation: "Train the output layer to classify each supervised site among 13 semantic classes with cross-entropy. Combine this scalar loss with depth and normals. Evaluate using 100 minus percentage intersection over union."
+    condition: "Requires semantic labels. The keypoint data use another target. The exact pixel mask and reduction are unresolved."
+    origin: paper-or-release
+    evidence: "Chen et al., Sections 5–5.2 and Table 1. See the loss and test-error paragraphs."
+    section: indoor-scenes
+  - id: keypoint-heatmaps
+    pass: full-report
+    problem: "How can I train a dense predictor of room corners without class labels for every pixel?"
+    purpose: "Regress Gaussian keypoint maps as one prediction task."
+    keywords: ["landmark heatmaps","spatial localization","room layout","corner maps","squared error"]
+    source_terms: ["NYUv2","48 Gaussian heatmaps","keypoints"]
+    operation: "Predict 48 Gaussian heatmaps on the shared scene grid and train them with squared error alongside depth and normals. The paper reports keypoint error in percent."
+    condition: "Heatmap construction, reductions and conversion to geometry are partly unknown. A lower training loss cannot establish a lower geometric error."
+    origin: paper-or-release
+    evidence: "Chen et al., Sections 5–5.2 and Table 2. See the description of the 48 heatmaps and test triples."
+    section: indoor-scenes
+  - id: normal-cosine
+    pass: full-report
+    problem: "How can I train a field of surface directions alongside depth?"
+    purpose: "Use angular agreement to supervise normal predictions."
+    keywords: ["cosine loss","unit vectors","dense orientation","surface normals"]
+    source_terms: ["NYUv2","cosine objective","absolute cosine error"]
+    operation: "Train the normal output with a cosine objective against target normals. Include that task in the shared model loss. Score predictions with the reported $1-|\\cos|$ test error."
+    condition: "This metric assigns the same error to opposite directions. The paper leaves the exact training orientation convention and masks unresolved."
+    origin: paper-or-release
+    evidence: "Chen et al., Sections 5–5.2, architecture and error definitions before Tables 1–2."
+    section: indoor-scenes
+  - id: single-task-baseline
+    pass: full-report
+    problem: "Does fitting one shared model help compared with fitting each task separately?"
+    purpose: "Remove sharing and task competition entirely."
+    keywords: ["single task training","separate models","no shared parameters","independent networks","negative transfer"]
+    source_terms: ["NYUv2","Single tasks","GradNorm"]
+    operation: "Fit an independent scene network for each of the three target types. Use each trained network for its own output and collect the three test errors into a single comparison row."
+    condition: "This requires three fits and three networks. The errors do not come from a joint predictor and there is no common probe."
+    origin: paper-or-release
+    evidence: "Chen et al., Tables 1–2. See the test-triple definition and Single tasks column."
+    section: indoor-scenes
+  - id: equal-weight-baseline
+    pass: full-report
+    problem: "Can the shared model learn all required tasks without choosing their relative weights?"
+    purpose: "Keep all task losses and omit the coefficient learner."
+    keywords: ["equal weights","uniform weighting","unweighted sum","no adaptive loss balancing","multitask baseline","equal task weights"]
+    source_terms: ["GradNorm","NYUv2","Equal"]
+    operation: "Fix every task coefficient at one throughout training. Optimize the sum of task losses over the trunk and private heads and deploy the fitted shared network."
+    condition: "This baseline retains the task loss units and all heads. Unequal gradient magnitudes can persist. Equalizing target norms would still require per-task measurements."
+    origin: paper-or-release
+    evidence: "Chen et al., Tables 1–2, Equal column and comparison paragraph. See also start and train_candidate for the all-ones construction."
+    section: indoor-scenes
+  - id: seg-vgg-separate
+    pass: full-report
+    problem: "What errors were reported with three independent networks for depth, segmentation and normals on VGG16?"
+    purpose: "Measure each output without shared training."
+    keywords: ["segmentation","separate models","single task baseline","no sharing","scene prediction","depth","surface normals"]
+    source_terms: ["NYUv2","VGG16","Single tasks","Table 1"]
+    operation: "On New York University Depth Dataset V2 use a symmetric SegNet with pooling indices on 795 training and 654 test images. For $320\\times320$ inputs and $80\\times80$ outputs use squared depth error, 13-class cross-entropy and a normal cosine objective for the corresponding outputs. Train one copy per task and use each for its own predictions."
+    condition: "Test errors were 1.038 / 70.0 / 0.169 for root mean square depth error in metres, 100 minus percentage intersection over union and $1-|\\cos|$ respectively. Three independent model results form this triple. No seed spread is given."
+    origin: paper-or-release
+    evidence: "Chen et al., Table 1, segmentation with VGG16, Single tasks column. See the test triples, dataset paragraph and metric definitions."
+    section: indoor-scenes
+  - id: seg-vgg-equal
+    pass: full-report
+    problem: "What errors were reported with equal weights for depth, segmentation and normals on VGG16?"
+    purpose: "Measure joint learning with no adaptive controller."
+    keywords: ["segmentation","equal weights","fixed ones","unweighted baseline","scene prediction","depth","surface normals"]
+    source_terms: ["NYUv2","VGG16","Equal","Table 1"]
+    operation: "On New York University Depth Dataset V2 use a symmetric SegNet with pooling indices on 795 training and 654 test images. For $320\\times320$ inputs and $80\\times80$ outputs use squared depth error, 13-class cross-entropy and a normal cosine objective for the corresponding outputs. Share through the decoder and train all heads with the sum of losses at fixed unit weights."
+    condition: "Test errors were 0.944 / 70.1 / 0.192 for root mean square depth error in metres, 100 minus percentage intersection over union and $1-|\\cos|$ respectively. Each task keeps its original loss units. No seed spread is given."
+    origin: paper-or-release
+    evidence: "Chen et al., Table 1, segmentation with VGG16, Equal column. See the test triples, dataset paragraph and metric definitions."
+    section: indoor-scenes
+  - id: seg-vgg-static
+    pass: full-report
+    problem: "What errors were reported with fixed time-averaged coefficients for depth, segmentation and normals on VGG16?"
+    purpose: "Measure a fresh fit using learned static scales."
+    keywords: ["segmentation","static weights","average task weights","pilot run","retrain","scene prediction","depth","surface normals"]
+    source_terms: ["NYUv2","VGG16","GradNorm Static","Table 1"]
+    operation: "On New York University Depth Dataset V2 use a symmetric SegNet with pooling indices on 795 training and 654 test images. For $320\\times320$ inputs and $80\\times80$ outputs use squared depth error, 13-class cross-entropy and a normal cosine objective for the corresponding outputs. Share through the decoder, average coefficients over an adaptive pilot and retrain a fresh joint model with that fixed vector."
+    condition: "Test errors were 0.939 / 67.5 / 0.171 for root mean square depth error in metres, 100 minus percentage intersection over union and $1-|\\cos|$ respectively. Include the pilot in cost. The averaging window is unresolved. No seed spread is given."
+    origin: paper-or-release
+    evidence: "Chen et al., Table 1, segmentation with VGG16, GradNorm Static column. See the test triples, dataset paragraph and metric definitions."
+    section: indoor-scenes
+  - id: seg-vgg-adaptive
+    pass: full-report
+    problem: "What errors were reported with online gradient balancing for depth, segmentation and normals on VGG16?"
+    purpose: "Measure live feedback from gradient norms and progress."
+    keywords: ["segmentation","adaptive weighting","online feedback","alpha 1.5","scene prediction","depth","surface normals"]
+    source_terms: ["NYUv2","VGG16","GradNorm","Table 1"]
+    operation: "On New York University Depth Dataset V2 use a symmetric SegNet with pooling indices on 795 training and 654 test images. For $320\\times320$ inputs and $80\\times80$ outputs use squared depth error, 13-class cross-entropy and a normal cosine objective for the corresponding outputs. Share through the decoder. With $\\alpha=1.5$, fit weights to detached targets using relative progress and shared gradient norms. Train all heads and the trunk with current weights."
+    condition: "Test errors were 0.925 / 67.8 / 0.174 for root mean square depth error in metres, 100 minus percentage intersection over union and $1-|\\cos|$ respectively. The exponent accompanies this full training setup. No seed spread is given. Here static retraining had lower segmentation and normal errors, and a separate normals model did better still for that output."
+    origin: paper-or-release
+    evidence: "Chen et al., Table 1, segmentation with VGG16, GradNorm column. See the test triples, dataset paragraph and metric definitions."
+    section: indoor-scenes
+  - id: key-resnet-separate
+    pass: full-report
+    problem: "What errors were reported with three independent networks for depth, keypoints and normals on ResNet?"
+    purpose: "Measure each output without shared training."
+    keywords: ["keypoints","separate models","single task baseline","no sharing","scene prediction","depth","surface normals"]
+    source_terms: ["NYUv2","ResNet","Single tasks","Table 2"]
+    operation: "On New York University Depth Dataset V2 use a modified 50-layer residual encoder with learned upsampling on about 90,000 images split 90/10 by scene. For $320\\times320$ inputs and $80\\times80$ outputs use squared depth error, squared error on 48 keypoint heatmaps and a normal cosine objective for the corresponding outputs. Train one copy per task and use each for its own predictions."
+    condition: "Test errors were 0.725 / 7.90 / 0.155 for root mean square depth error in metres, keypoint error in percent and $1-|\\cos|$ respectively. Three independent model results form this triple. No seed spread is given."
+    origin: paper-or-release
+    evidence: "Chen et al., Table 2, keypoints with ResNet, Single tasks column. See the test triples, dataset paragraph and metric definitions."
+    section: indoor-scenes
+  - id: key-resnet-equal
+    pass: full-report
+    problem: "What errors were reported with equal weights for depth, keypoints and normals on ResNet?"
+    purpose: "Measure joint learning with no adaptive controller."
+    keywords: ["keypoints","equal weights","fixed ones","unweighted baseline","scene prediction","depth","surface normals"]
+    source_terms: ["NYUv2","ResNet","Equal","Table 2"]
+    operation: "On New York University Depth Dataset V2 use a modified 50-layer residual encoder with learned upsampling on about 90,000 images split 90/10 by scene. For $320\\times320$ inputs and $80\\times80$ outputs use squared depth error, squared error on 48 keypoint heatmaps and a normal cosine objective for the corresponding outputs. Share through the decoder and train all heads with the sum of losses at fixed unit weights."
+    condition: "Test errors were 0.697 / 7.80 / 0.172 for root mean square depth error in metres, keypoint error in percent and $1-|\\cos|$ respectively. Each task keeps its original loss units. No seed spread is given."
+    origin: paper-or-release
+    evidence: "Chen et al., Table 2, keypoints with ResNet, Equal column. See the test triples, dataset paragraph and metric definitions."
+    section: indoor-scenes
+  - id: key-resnet-uncertainty
+    pass: full-report
+    problem: "What errors were reported with uncertainty weighting for depth, keypoints and normals on ResNet?"
+    purpose: "Measure joint learning with learned task uncertainty."
+    keywords: ["keypoints","uncertainty weighting","learned scales","noise model","scene prediction","depth","surface normals"]
+    source_terms: ["NYUv2","ResNet","Uncertainty","Table 2"]
+    operation: "On New York University Depth Dataset V2 use a modified 50-layer residual encoder with learned upsampling on about 90,000 images split 90/10 by scene. For $320\\times320$ inputs and $80\\times80$ outputs use squared depth error, squared error on 48 keypoint heatmaps and a normal cosine objective for the corresponding outputs. Share through the decoder and jointly train the model and task uncertainty parameters. Use the fitted heads for prediction."
+    condition: "Test errors were 0.702 / 7.96 / 0.182 for root mean square depth error in metres, keypoint error in percent and $1-|\\cos|$ respectively. The exact comparator schedule and loss conventions remain open. No seed spread is given."
+    origin: paper-or-release
+    evidence: "Chen et al., Table 2, keypoints with ResNet, Uncertainty column. See the test triples, dataset paragraph and metric definitions."
+    section: indoor-scenes
+  - id: key-resnet-static
+    pass: full-report
+    problem: "What errors were reported with fixed time-averaged coefficients for depth, keypoints and normals on ResNet?"
+    purpose: "Measure a fresh fit using learned static scales."
+    keywords: ["keypoints","static weights","average task weights","pilot run","retrain","scene prediction","depth","surface normals"]
+    source_terms: ["NYUv2","ResNet","GradNorm Static","Table 2"]
+    operation: "On New York University Depth Dataset V2 use a modified 50-layer residual encoder with learned upsampling on about 90,000 images split 90/10 by scene. For $320\\times320$ inputs and $80\\times80$ outputs use squared depth error, squared error on 48 keypoint heatmaps and a normal cosine objective for the corresponding outputs. Share through the decoder, average coefficients over an adaptive pilot and retrain a fresh joint model with that fixed vector."
+    condition: "Test errors were 0.695 / 7.63 / 0.156 for root mean square depth error in metres, keypoint error in percent and $1-|\\cos|$ respectively. Include the pilot in cost. The averaging window is unresolved. No seed spread is given."
+    origin: paper-or-release
+    evidence: "Chen et al., Table 2, keypoints with ResNet, GradNorm Static column. See the test triples, dataset paragraph and metric definitions."
+    section: indoor-scenes
+  - id: key-resnet-adaptive
+    pass: full-report
+    problem: "What errors were reported with online gradient balancing for depth, keypoints and normals on ResNet?"
+    purpose: "Measure live feedback from gradient norms and progress."
+    keywords: ["keypoints","adaptive weighting","online feedback","alpha 1.5","scene prediction","depth","surface normals"]
+    source_terms: ["NYUv2","ResNet","GradNorm","Table 2"]
+    operation: "On New York University Depth Dataset V2 use a modified 50-layer residual encoder with learned upsampling on about 90,000 images split 90/10 by scene. For $320\\times320$ inputs and $80\\times80$ outputs use squared depth error, squared error on 48 keypoint heatmaps and a normal cosine objective for the corresponding outputs. Share through the decoder. With $\\alpha=1.5$, fit weights to detached targets using relative progress and shared gradient norms. Train all heads and the trunk with current weights."
+    condition: "Test errors were 0.663 / 7.32 / 0.155 for root mean square depth error in metres, keypoint error in percent and $1-|\\cos|$ respectively. The exponent accompanies this full training setup. No seed spread is given."
+    origin: paper-or-release
+    evidence: "Chen et al., Table 2, keypoints with ResNet, GradNorm column. See the test triples, dataset paragraph and metric definitions."
+    section: indoor-scenes
+  - id: key-vgg-separate
+    pass: full-report
+    problem: "What errors were reported with three independent networks for depth, keypoints and normals on VGG16?"
+    purpose: "Measure each output without shared training."
+    keywords: ["keypoints","separate models","single task baseline","no sharing","scene prediction","depth","surface normals"]
+    source_terms: ["NYUv2","VGG16","Single tasks","Table 2"]
+    operation: "On New York University Depth Dataset V2 use a symmetric SegNet with pooling indices on about 90,000 images split 90/10 by scene. For $320\\times320$ inputs and $80\\times80$ outputs use squared depth error, squared error on 48 keypoint heatmaps and a normal cosine objective for the corresponding outputs. Train one copy per task and use each for its own predictions."
+    condition: "Test errors were 0.689 / 8.39 / 0.142 for root mean square depth error in metres, keypoint error in percent and $1-|\\cos|$ respectively. Three independent model results form this triple. No seed spread is given."
+    origin: paper-or-release
+    evidence: "Chen et al., Table 2, keypoints with VGG16, Single tasks column. See the test triples, dataset paragraph and metric definitions."
+    section: indoor-scenes
+  - id: key-vgg-equal
+    pass: full-report
+    problem: "What errors were reported with equal weights for depth, keypoints and normals on VGG16?"
+    purpose: "Measure joint learning with no adaptive controller."
+    keywords: ["keypoints","equal weights","fixed ones","unweighted baseline","scene prediction","depth","surface normals"]
+    source_terms: ["NYUv2","VGG16","Equal","Table 2"]
+    operation: "On New York University Depth Dataset V2 use a symmetric SegNet with pooling indices on about 90,000 images split 90/10 by scene. For $320\\times320$ inputs and $80\\times80$ outputs use squared depth error, squared error on 48 keypoint heatmaps and a normal cosine objective for the corresponding outputs. Share through the decoder and train all heads with the sum of losses at fixed unit weights."
+    condition: "Test errors were 0.658 / 8.39 / 0.155 for root mean square depth error in metres, keypoint error in percent and $1-|\\cos|$ respectively. Each task keeps its original loss units. No seed spread is given."
+    origin: paper-or-release
+    evidence: "Chen et al., Table 2, keypoints with VGG16, Equal column. See the test triples, dataset paragraph and metric definitions."
+    section: indoor-scenes
+  - id: key-vgg-uncertainty
+    pass: full-report
+    problem: "What errors were reported with uncertainty weighting for depth, keypoints and normals on VGG16?"
+    purpose: "Measure joint learning with learned task uncertainty."
+    keywords: ["keypoints","uncertainty weighting","learned scales","noise model","scene prediction","depth","surface normals"]
+    source_terms: ["NYUv2","VGG16","Uncertainty","Table 2"]
+    operation: "On New York University Depth Dataset V2 use a symmetric SegNet with pooling indices on about 90,000 images split 90/10 by scene. For $320\\times320$ inputs and $80\\times80$ outputs use squared depth error, squared error on 48 keypoint heatmaps and a normal cosine objective for the corresponding outputs. Share through the decoder and jointly train the model and task uncertainty parameters. Use the fitted heads for prediction."
+    condition: "Test errors were 0.649 / 8.00 / 0.158 for root mean square depth error in metres, keypoint error in percent and $1-|\\cos|$ respectively. The exact comparator schedule and loss conventions remain open. No seed spread is given."
+    origin: paper-or-release
+    evidence: "Chen et al., Table 2, keypoints with VGG16, Uncertainty column. See the test triples, dataset paragraph and metric definitions."
+    section: indoor-scenes
+  - id: key-vgg-static
+    pass: full-report
+    problem: "What errors were reported with fixed time-averaged coefficients for depth, keypoints and normals on VGG16?"
+    purpose: "Measure a fresh fit using learned static scales."
+    keywords: ["keypoints","static weights","average task weights","pilot run","retrain","scene prediction","depth","surface normals"]
+    source_terms: ["NYUv2","VGG16","GradNorm Static","Table 2"]
+    operation: "On New York University Depth Dataset V2 use a symmetric SegNet with pooling indices on about 90,000 images split 90/10 by scene. For $320\\times320$ inputs and $80\\times80$ outputs use squared depth error, squared error on 48 keypoint heatmaps and a normal cosine objective for the corresponding outputs. Share through the decoder, average coefficients over an adaptive pilot and retrain a fresh joint model with that fixed vector."
+    condition: "Test errors were 0.638 / 7.69 / 0.137 for root mean square depth error in metres, keypoint error in percent and $1-|\\cos|$ respectively. Include the pilot in cost. The averaging window is unresolved. No seed spread is given."
+    origin: paper-or-release
+    evidence: "Chen et al., Table 2, keypoints with VGG16, GradNorm Static column. See the test triples, dataset paragraph and metric definitions."
+    section: indoor-scenes
+  - id: key-vgg-adaptive
+    pass: full-report
+    problem: "What errors were reported with online gradient balancing for depth, keypoints and normals on VGG16?"
+    purpose: "Measure live feedback from gradient norms and progress."
+    keywords: ["keypoints","adaptive weighting","online feedback","alpha 1.5","scene prediction","depth","surface normals"]
+    source_terms: ["NYUv2","VGG16","GradNorm","Table 2"]
+    operation: "On New York University Depth Dataset V2 use a symmetric SegNet with pooling indices on about 90,000 images split 90/10 by scene. For $320\\times320$ inputs and $80\\times80$ outputs use squared depth error, squared error on 48 keypoint heatmaps and a normal cosine objective for the corresponding outputs. Share through the decoder. With $\\alpha=1.5$, fit weights to detached targets using relative progress and shared gradient norms. Train all heads and the trunk with current weights."
+    condition: "Test errors were 0.629 / 7.73 / 0.139 for root mean square depth error in metres, keypoint error in percent and $1-|\\cos|$ respectively. The exponent accompanies this full training setup. No seed spread is given. In this setting depth error fell about 4.4% relative to equal weighting, while the static fit had lower keypoint and normal errors."
+    origin: paper-or-release
+    evidence: "Chen et al., Table 2, keypoints with VGG16, GradNorm column. See the test triples, dataset paragraph and metric definitions. See also the final paragraph on Figure 3."
+    section: indoor-scenes
+  - id: sampled-fixed-search
+    pass: full-report
+    problem: "How can I benchmark a learned task tradeoff against random static weighting?"
+    purpose: "Sample fixed vectors under a common total weight and refit each model."
+    keywords: ["random search","fixed weight search","static loss weights","uniform draws","same update budget","fixed weights","sample task weights"]
+    source_terms: ["VGG16","100 networks","15000 steps","Figure 4"]
+    operation: "Sample 100 sets of uniform weights and rescale each vector to sum to three. Train each scene network from scratch for 15,000 of the usual 80,000 steps with its vector held fixed. Compare average relative performance to the adaptive run at 15,000 steps."
+    condition: "Each fit consumes its own budget. Rescaled uniform draws need not be uniform over the simplex. This search cannot identify a full-schedule optimum."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5.3 and Figure 4. See the opening search paragraph."
+    section: how-much-search-was-avoided
+  - id: short-adaptive-reference
+    pass: full-report
+    problem: "What reference lets me compare online adaptation with many shortened fixed-weight fits?"
+    purpose: "Match model update counts in the adaptive and fixed arms."
+    keywords: ["matched updates","short schedule","adaptive baseline","equal training steps","limited budget"]
+    source_terms: ["GradNorm","VGG16","Figure 4","15000 steps"]
+    operation: "Evaluate adaptive GradNorm at 15,000 VGG16 scene training steps. Use its average performance as the zero line for all 100 fixed vectors trained to that horizon."
+    condition: "Matching steps per fit leaves per-step overhead and total search costs unequal. This comparison gives no 80,000-step ranking."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5.3, Figure 4. The opening paragraph identifies the zero line and schedule."
+    section: how-much-search-was-avoided
+  - id: weight-distance-diagnostic
+    pass: full-report
+    problem: "Do static vectors farther from learned task scales give less predictable performance?"
+    purpose: "Plot performance relative to a matched adaptive reference against distance from its mean weights."
+    keywords: ["Euclidean distance","static weights","random search","average performance","weight sensitivity"]
+    source_terms: ["GradNorm Static","VGG16","Figure 4"]
+    operation: "For each of the 100 fixed VGG16 runs at 15,000 steps, plot distance to the time-averaged vector against relative mean performance with adaptive training as zero. Negative points spread at large distances."
+    condition: "The exact averaging window is unclear. Distance alone cannot locate the best static vector or establish generalization of the pattern."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5.3 and Figure 4. See the distance and dispersion sentences."
+    section: how-much-search-was-avoided
+  - id: unit-exponent
+    pass: full-report
+    problem: "How can slower tasks get proportionally larger targets without changing their total target norm?"
+    purpose: "Use linear progress feedback as the milder comparison."
+    keywords: ["linear progress","alpha 1","task weighting","moderate asymmetry"]
+    source_terms: ["GradNorm","Figure 5","normals"]
+    operation: "Set $\\alpha=1$ so each detached target is the current mean norm times the relative inverse training rate. Compare task weight trajectories with the stronger 1.5 setting in the scene model."
+    condition: "Weights for surface normals already exceed the other two at this setting. The target total is preserved, but coefficients need not fit every target exactly."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5.4 and Figure 5. See the comparison of 1 and 1.5. Quantities and ownership explains the target sum."
+    section: how-much-search-was-avoided
+  - id: stronger-exponent
+    pass: full-report
+    problem: "How can I increase emphasis on a task with a larger remaining loss fraction?"
+    purpose: "Test stronger progress feedback in joint scene learning."
+    keywords: ["alpha 1.5","task imbalance","slow task","exponent tuning","progress weighting"]
+    source_terms: ["GradNorm","Figure 5","Figure 7","NYUv2"]
+    operation: "Raise the exponent from 1 to 1.5 in the detached targets and monitor all three task coefficients. In the published comparison the normals weight separates further from depth and keypoints."
+    condition: "The supplement plots mean keypoint-scene test gains over equal weighting near a peak around 1.5. This is a test-set sweep with insufficient selection details for a new tuning rule."
+    origin: paper-or-release
+    evidence: "Chen et al., Figure 5 and supplement Figure 7. See the second paragraph and the source record for supplement page 1."
+    section: how-much-search-was-avoided
+  - id: near-zero-depth-weight
+    pass: full-report
+    problem: "How can I detect when stronger feedback almost suppresses a required task?"
+    purpose: "Check the minimum coefficient under a more aggressive exponent."
+    keywords: ["alpha 1.75","weight collapse","vanishing loss weight","task starvation"]
+    source_terms: ["GradNorm","depth weight","Section 5.4"]
+    operation: "Use $\\alpha=1.75$ for the scene balancing target and inspect the depth coefficient alongside normal and keypoint weights. The text reports a depth coefficient below 0.02 in that setting."
+    condition: "A low coefficient does not on its own measure the gradient reaching the shared model. The observation supplies no portable cutoff."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5.4. See the reported depth weight in the second paragraph."
+    section: how-much-search-was-avoided
+  - id: vgg-exponent-sweep
+    pass: full-report
+    problem: "How far did the progress exponent sweep remain reportable on the pooling-index scene model?"
+    purpose: "Check instability alongside gains over equal weighting."
+    keywords: ["exponent sweep","upper limit","instability","alpha 2","equal baseline"]
+    source_terms: ["VGG16","GradNorm","Figure 7"]
+    operation: "Vary the exponent for the keypoint scene task set with VGG16 and compare mean test gains to equal weighting. The published curve ends at 2 because of instability beyond it."
+    condition: "The curve does not supply a general stability guarantee up to 2 or a shared cutoff across backbones."
+    origin: paper-or-release
+    evidence: "Chen et al., supplement Section 7.1 and Figure 7. See the VGG16 limit in the second paragraph."
+    section: how-much-search-was-avoided
+  - id: residual-exponent-sweep
+    pass: full-report
+    problem: "Does the residual scene network exhibit the same limit on progress feedback?"
+    purpose: "Inspect a broader exponent sweep on the residual host."
+    keywords: ["alpha 3","exponent sensitivity","near zero weights","residual encoder"]
+    source_terms: ["ResNet","GradNorm","Figure 7"]
+    operation: "Compare mean test gains over equal weighting as the exponent varies for the residual keypoint scene model. The dashed curve extends to 3."
+    condition: "The note on near-zero coefficients at 3 or above gives no universal failure threshold. Selection bias remains unresolved."
+    origin: paper-or-release
+    evidence: "Chen et al., supplement Section 7.1 and Figure 7. See the dashed curve and footnote discussion."
+    section: how-much-search-was-avoided
+  - id: face-multitask-outputs
+    pass: full-report
+    problem: "How can one face model learn positions and attributes together?"
+    purpose: "Predict five landmark pairs and give each of four attribute classifiers two scores."
+    keywords: ["facial landmarks","mixed tasks","classification and regression","multiple heads"]
+    source_terms: ["18 outputs","Figure 8","Table 3"]
+    operation: "Train one network with five landmark pairs plus two scores each for gender, smile, glasses and pose. Read the 18 outputs from the trained network."
+    condition: "Approximately 10,000 training and 3,000 test faces were used. The mapping of poses to two scores and exact preprocessing remain unresolved."
+    origin: paper-or-release
+    evidence: "Chen et al., supplement Section 7.2, Figure 8 and Table 3. See the opening face description."
+    section: a-task-can-stall
+  - id: face-40-equal
+    pass: full-report
+    problem: "How well does equal weighting work for small face inputs?"
+    purpose: "Set a fixed baseline for the smaller landmark and attribute model."
+    keywords: ["equal weights","40 pixel faces","small face input","landmark baseline"]
+    source_terms: ["Table 3","gender","smile","glasses","pose"]
+    operation: "Train the $40\\times40$ network on about 10,000 faces with equal task weights for five landmark pairs and four two-score classifiers. Evaluate on about 3,000 test faces."
+    condition: "Gender, smile, glasses and pose errors were 20.3%, 19.2%, 8.1% and 38.9%. Mean landmark distance was 8.3% of eye separation and 27.4% exceeded 10%. No run variation is given."
+    origin: paper-or-release
+    evidence: "Chen et al., supplement Table 3, smaller equal-weight row. See both face paragraphs for classification errors and landmark metrics."
+    section: a-task-can-stall
+  - id: face-40-adaptive
+    pass: full-report
+    problem: "What happens when small-input face tasks receive adaptive weights?"
+    purpose: "Measure gradient balancing for the smaller network."
+    keywords: ["adaptive weighting","40 pixel faces","alpha 0.3","landmarks","attribute classification"]
+    source_terms: ["GradNorm","Table 3","gender","smile","glasses","pose"]
+    operation: "Train the $40\\times40$ network with shared-gradient balancing at $\\alpha=0.3$ for five landmark pairs and four two-score classifiers on about 10,000 faces. Evaluate on about 3,000 test faces."
+    condition: "Gender, smile, glasses and pose errors were 17.3%, 16.9%, 8.1% and 38.9%. Mean landmark distance was 8.0% of eye separation and 25.0% exceeded 10%. The larger experiment changes architecture and exponent too. Glasses and pose remained at majority predictions."
+    origin: paper-or-release
+    evidence: "Chen et al., supplement Table 3, smaller GradNorm row. See both face paragraphs."
+    section: a-task-can-stall
+  - id: face-160-equal
+    pass: full-report
+    problem: "What baseline fits the deeper face network without online balancing?"
+    purpose: "Evaluate the high-resolution model under equal task weights."
+    keywords: ["equal weights","160 pixel faces","deeper network","landmark baseline"]
+    source_terms: ["Table 3","gender","smile","glasses","pose"]
+    operation: "Train the deeper $160\\times160$ network on about 10,000 faces with equal weights for five landmark pairs and four two-score classifiers. Evaluate on about 3,000 test faces."
+    condition: "Gender, smile, glasses and pose errors were 18.6%, 17.4%, 8.1% and 38.9%. Mean landmark distance was 6.8% of eye separation and 15.2% exceeded 10%. Input size and architecture differ from the smaller model."
+    origin: paper-or-release
+    evidence: "Chen et al., supplement Table 3, larger equal-weight row. See both face paragraphs."
+    section: a-task-can-stall
+  - id: face-160-adaptive
+    pass: full-report
+    problem: "How does adaptive weighting perform on the deeper face model?"
+    purpose: "Measure progress feedback on the larger inputs."
+    keywords: ["adaptive weighting","160 pixel faces","alpha 0.2","landmarks","attribute classification"]
+    source_terms: ["GradNorm","Table 3","gender","smile","glasses","pose"]
+    operation: "Train the deeper $160\\times160$ network on about 10,000 faces with shared-gradient balancing at $\\alpha=0.2$ for five landmark pairs and four two-score classifiers. Evaluate on about 3,000 test faces."
+    condition: "Gender, smile, glasses and pose errors were 14.4%, 15.4%, 8.1% and 38.9%. Mean landmark distance was 6.5% of eye separation and 14.3% exceeded 10%. No separate effect of resolution, architecture or exponent follows. Glasses and pose remained at majority predictions."
+    origin: paper-or-release
+    evidence: "Chen et al., supplement Table 3, larger GradNorm row. See both face paragraphs."
+    section: a-task-can-stall
+  - id: exclude-stalled-weight
+    pass: full-report
+    problem: "Can I stop a stalled task from drawing increasing weight?"
+    purpose: "Identify the authors' untested exclusion from weight adaptation."
+    keywords: ["stalled tasks","majority prediction","exclude task","skip coefficient update","weight inflation"]
+    source_terms: ["GradNorm","glasses","pose","supplement Section 7.2"]
+    operation: "Exclude a stalled task from coefficient updates during training. The motivating facial classifiers for glasses and pose kept predicting the majority class."
+    condition: "This suggestion is untested. Detection, subsequent normalization and treatment of the remaining model loss are unspecified. It does not prescribe removing required outputs."
+    origin: paper-or-release
+    evidence: "Chen et al., supplement Section 7.2, future work. See the last sentence of the cap comparison and A task can stall."
+    section: limit-how-much-weight-a-stalled-task-can-absorb
+  - id: toy-input-sampling
+    pass: full-report
+    problem: "What input distribution can I use for a portable correlated regression example?"
+    purpose: "Generate unit-length inputs for the synthetic shared and perturbed maps."
+    keywords: ["normalized input","toy regression","random directions","input generation"]
+    source_terms: ["brianlan","RegressionDataset","normalized uniform input"]
+    operation: "Sample a 250-vector from a uniform distribution and normalize it to unit length for the target generator. Use common inputs across tasks."
+    condition: "The original paper does not identify its exact input distribution. Resampling zeros and the explicit split plan in toy_data are tutorial choices."
+    origin: other-publication
+    evidence: "Independent brianlan/pytorch-grad-norm revision 975ee855, dataset.py lines 21–50 and train.py lines 27–31. See the paragraph after losses."
+    section: data-features-and-losses
+  - id: toy-matrix-scales
+    pass: full-report
+    problem: "What relative variation can I give shared and private parts of related synthetic targets?"
+    purpose: "Set distinct standard deviations for shared structure and per-task perturbations."
+    keywords: ["Gaussian matrices","synthetic labels","shared structure","task perturbation"]
+    source_terms: ["brianlan","RegressionDataset","train_toy_example"]
+    operation: "Draw the shared matrix with standard deviation 10 and Gaussian task perturbations with standard deviation 3.5. Use the shared matrix plus a task's perturbation inside each hyperbolic tangent."
+    condition: "These scales follow the independent implementation. The paper's notation alone does not settle the reconstruction convention."
+    origin: other-publication
+    evidence: "Independent brianlan/pytorch-grad-norm revision 975ee855, dataset.py lines 21–50 and train.py lines 27–31. See the closing toy paragraph."
+    section: data-features-and-losses
+  - id: first-layer-tensor
+    pass: full-report
+    problem: "Which coordinates can I use if I want a narrower probe than all final-layer parameters?"
+    purpose: "Measure only the first returned gradient tensor on the fourth layer."
+    keywords: ["only first gradient tensor","omit other tensors","shared layer","gradient norm"]
+    source_terms: ["brianlan","train_toy_example","fourth layer"]
+    operation: "Differentiate each toy task loss at the fourth shared layer. Take only the first returned derivative, multiply by the task coefficient and use its norm for balancing."
+    condition: "The parameter ordering determines which tensor contributes. This is an independent implementation choice. The paper leaves exact tensor identities open."
+    origin: other-publication
+    evidence: "Independent brianlan/pytorch-grad-norm revision 975ee855, model.py lines 65–91 and train.py lines 63–150. See the first implementation bullet."
+    section: what-the-public-implementations-actually-do
+  - id: replace-weight-derivatives
+    pass: full-report
+    problem: "How can one optimizer update model and loss weights using different objectives?"
+    purpose: "Overwrite coefficient derivatives before the optimizer step."
+    keywords: ["gradient overwrite","shared optimizer","auxiliary gradient","coefficient update"]
+    source_terms: ["brianlan","train_toy_example"]
+    operation: "Backpropagate the ordinary weighted sum, retain its model gradients and replace the task-weight derivatives with those from the auxiliary objective. Step both parameter groups."
+    condition: "The replacement must remove the ordinary loss term from each coefficient derivative. The independent toy code also uses a first-tensor probe."
+    origin: other-publication
+    evidence: "Independent brianlan/pytorch-grad-norm revision 975ee855, train.py lines 63–150. See the first implementation bullet."
+    section: what-the-public-implementations-actually-do
+  - id: common-optimizer-rate
+    pass: full-report
+    problem: "Can a toy model use one learning rate for the network and task coefficients?"
+    purpose: "Keep both groups in a common optimizer."
+    keywords: ["single optimizer","shared learning rate","coefficient rate","model rate"]
+    source_terms: ["brianlan","train_toy_example","Adam"]
+    operation: "Use one optimizer at $10^{-4}$ for the model and task weights in the independent two-task loop. Supply the ordinary model derivative and the replacement auxiliary weight derivative."
+    condition: "A dataset of 100 and configured batch size of 200 yield one batch. The historical scene model used different rates."
+    origin: other-publication
+    evidence: "Independent brianlan/pytorch-grad-norm revision 975ee855, train.py lines 21–44 and 63–150. See the first bullet and Settings and a discriminating comparison."
+    section: what-the-public-implementations-actually-do
+  - id: outer-loop-reference
+    pass: full-report
+    problem: "When can a second batch overwrite the starting loss used to measure task progress?"
+    purpose: "Identify when the independent toy implementation writes its loss reference."
+    keywords: ["reference overwrite","starting loss","first epoch reference","reference initialization","multiple batches","first outer iteration"]
+    source_terms: ["brianlan","train_toy_example","RegressionDataset"]
+    operation: "Write the task losses as the progress reference when processing a batch in the first outer iteration. With 100 examples and a batch size of 200, this happens only once."
+    condition: "If the dataset length exceeded 200 with the same batch size, later batches in the first outer iteration would overwrite that reference. This is a conditional consequence of the loop, with no measured result for the longer dataset. The timing of coefficient normalization is a separate decision."
+    origin: other-publication
+    evidence: "Independent brianlan/pytorch-grad-norm revision 975ee855, train.py lines 63–150 and dataset.py lines 33–34. See the first implementation bullet, report line 508, for the current batch count and conditional overwrite."
+    section: what-the-public-implementations-actually-do
+  - id: outer-loop-normalization
+    pass: full-report
+    problem: "When does rescaling once per outer iteration match rescaling every optimizer step?"
+    purpose: "Identify the batch-count dependency in the public toy loop."
+    keywords: ["normalization frequency","one batch per epoch","first epoch reference","update order","coefficient rescaling","multiple optimizer steps"]
+    source_terms: ["brianlan","train_toy_example","RegressionDataset"]
+    operation: "Normalize coefficients once at the end of each outer iteration. With 100 examples and a batch size of 200 each iteration contains one update, so every optimizer step is followed by normalization."
+    condition: "If the dataset length exceeded 200 at the same batch size, multiple optimizer steps would occur between normalizations. The first epoch reference would also be overwritten in that hypothetical setup. No multi-batch result was measured here."
+    origin: other-publication
+    evidence: "Independent brianlan/pytorch-grad-norm revision 975ee855, train.py lines 63–150 and dataset.py lines 33–34. See the first bullet's batch discussion."
+    section: what-the-public-implementations-actually-do
+  - id: lucas-first-tensor
+    pass: full-report
+    problem: "Can the balancing objective use just the first gradient returned for a supplied layer?"
+    purpose: "Identify the probe scope in a second public training path."
+    keywords: ["first tensor","partial layer","gradient norm","detached targets"]
+    source_terms: ["LucasBoTang","gradNorm"]
+    operation: "Use only the first returned gradient tensor to compute each task norm and detach its target. The implementation retains a differentiable graph for the measured gradients."
+    condition: "The caller's layer and parameter order determine the probe. Detaching the target leaves the norm itself differentiable."
+    origin: other-publication
+    evidence: "Independent LucasBoTang/GradNorm revision a12e5d01, gradnorm.py lines 49–87. See the second implementation bullet."
+    section: what-the-public-implementations-actually-do
+  - id: reset-coefficient-adam
+    pass: full-report
+    problem: "What happens to optimizer history if I replace task weights after rescaling?"
+    purpose: "Rebuild the coefficient parameter and its optimizer after normalization."
+    keywords: ["reset moments","discard optimizer history","recreate optimizer","task weight normalization"]
+    source_terms: ["LucasBoTang","gradNorm","Adam"]
+    operation: "Normalize updated coefficients and create a fresh parameter and adaptive moment estimation optimizer for them. The next coefficient update begins without the previous moments."
+    condition: "This describes the public path. It does not establish how the original experiments handled moments. Compare at least the second step to detect a reset."
+    origin: other-publication
+    evidence: "Independent LucasBoTang/GradNorm revision a12e5d01, gradnorm.py lines 81–87. See the second bullet and the final second-step diagnostic."
+    section: what-the-public-implementations-actually-do
+  - id: unrestricted-auxiliary-backward
+    pass: full-report
+    problem: "Could a balancing loss affect network gradients even with a detached target?"
+    purpose: "Locate an unrestricted second backward pass in a public implementation."
+    keywords: ["extra model gradients","gradient accumulation","second derivatives","auxiliary loss leakage"]
+    source_terms: ["LucasBoTang","gradNorm","backward"]
+    operation: "Build a differentiable graph for the task gradients, clear the coefficient optimizer and backpropagate the auxiliary loss without restricting the recipient parameters before stepping the model."
+    condition: "The implementation permits extra model derivatives where the measured norms depend on model parameters. The report derives the risk without measuring its training effect."
+    origin: other-publication
+    evidence: "Independent LucasBoTang/GradNorm revision a12e5d01, gradnorm.py lines 49–87. See the second bullet and the linked backward contract."
+    section: what-the-public-implementations-actually-do
+  - id: equal-first-epoch
+    pass: full-report
+    problem: "How can I delay loss adaptation while all tasks start learning?"
+    purpose: "Train one epoch at equal weights before enabling learned scores."
+    keywords: ["equal weight warmup","delay balancing","first epoch","fixed start"]
+    source_terms: ["LibMTL","GradNorm.backward"]
+    operation: "Use equal task weighting for the first epoch. Then enable trainable scores with scaled softmax weights and progress feedback."
+    condition: "The model already changes during this epoch. This is a warm start for the controller and differs from a full equal-weight run."
+    origin: other-publication
+    evidence: "Independent LibMTL revision 43368048, GradNorm.py lines 21–49. See the third implementation bullet."
+    section: what-the-public-implementations-actually-do
+  - id: first-epoch-buffer
+    pass: full-report
+    problem: "Can I use more than the first batch to define starting losses?"
+    purpose: "Take reference losses from a first-epoch buffer during training."
+    keywords: ["epoch loss reference","initial loss buffer","first epoch","relative progress","first epoch reference"]
+    source_terms: ["LibMTL","GradNorm.backward","Trainer.train_singlelevel"]
+    operation: "Collect task losses in the first epoch under equal weighting and use the epoch buffer as the denominator for later progress ratios."
+    condition: "Parameters change during collection. Pooling batches with a frozen initial model measures a different reference."
+    origin: other-publication
+    evidence: "Independent LibMTL revision 43368048, trainer.py lines 247–289 and GradNorm.py lines 21–49. See the third bullet."
+    section: what-the-public-implementations-actually-do
+  - id: softmax-task-scores
+    pass: full-report
+    problem: "How can trainable scores produce positive task weights with a fixed sum?"
+    purpose: "Parameterize coefficients by a scaled softmax."
+    keywords: ["positive task weights","fixed sum","softmax weights","learned logits"]
+    source_terms: ["LibMTL","GradNorm.backward"]
+    operation: "After the equal-weight epoch learn scores $u$ and convert them to $w=T\\operatorname{softmax}(u)$ for $T$ tasks. Optimize the scores through the balancing objective."
+    condition: "This couples coefficient derivatives. The report derives attenuation of a small weight's score gradient. The original algorithm updates independent scalars before normalization."
+    origin: other-publication
+    evidence: "Independent LibMTL revision 43368048, GradNorm.py lines 21–49. See the third bullet and its derivative calculation."
+    section: what-the-public-implementations-actually-do
+  - id: encoder-probe
+    pass: full-report
+    problem: "Can I measure task gradients over the common encoder instead of one layer?"
+    purpose: "Use the default shared parameter scope in the library."
+    keywords: ["shared encoder","all shared parameters","encoder gradient","gradient norm"]
+    source_terms: ["LibMTL","AbsWeighting","GradNorm.backward"]
+    operation: "Collect each task's derivatives on the shared encoder parameters, compute the norms there and reconstruct the weighted shared gradient from the task derivatives."
+    condition: "This scope depends on the architecture's shared parameter definition. Under the default disjoint-head path the private derivatives remain unweighted."
+    origin: other-publication
+    evidence: "Independent LibMTL revision 43368048, abstract_weighting.py lines 37–122 and abstract_arch.py lines 57–65. See the third bullet."
+    section: what-the-public-implementations-actually-do
+  - id: representation-probe
+    pass: full-report
+    problem: "Can I measure task competition at shared features instead of model weights?"
+    purpose: "Use summed representation derivatives for the controller."
+    keywords: ["feature gradients","representation gradients","shared features","activation gradient","probe location"]
+    source_terms: ["LibMTL","AbsWeighting","GradNorm.backward"]
+    operation: "Select the helper's representation path. Sum derivatives with respect to shared representations for each task and use these quantities for norm measurement."
+    condition: "Requires accessible shared representations. Feature derivatives and parameter derivatives can give different norms. The default encoder path's private-head behavior is not established here."
+    origin: other-publication
+    evidence: "Independent LibMTL revision 43368048, abstract_weighting.py lines 37–122. See the third bullet and the affine example under Quantities and ownership."
+    section: what-the-public-implementations-actually-do
+  - id: unweighted-private-heads
+    pass: full-report
+    problem: "How can weighting affect only the shared encoder while each head keeps its raw gradient?"
+    purpose: "Replace only shared derivatives after separate backward calls."
+    keywords: ["unweighted private heads","shared gradient only","task specific parameters","encoder weighting"]
+    source_terms: ["LibMTL","GradNorm.backward","AbsWeighting"]
+    operation: "Run raw per-task backward calls, combine and replace the shared encoder gradient using task weights, then step with private head derivatives left unscaled."
+    condition: "This description requires separate private heads and the default encoder parameter path. It differs from weighting the full model gradient in Algorithm 1."
+    origin: other-publication
+    evidence: "Independent LibMTL revision 43368048, abstract_weighting.py lines 37–122 and abstract_arch.py lines 57–65. See the private derivative example in the third bullet."
+    section: what-the-public-implementations-actually-do
+  - id: scene-two-rates
+    pass: full-report
+    problem: "How can the loss controller and scene network adapt on different step scales?"
+    purpose: "Use separate reported learning rates for two parameter groups."
+    keywords: ["separate learning rates","controller rate","model rate","task weights","Adam optimizer"]
+    source_terms: ["NYUv2","GradNorm","batch size 24"]
+    operation: "In the indoor scene runs use adaptive moment estimation with batch size 24 across four Titan X processors. Start the network at $2\\times10^{-5}$ and use the reported coefficient rate 0.025. Decay the model rate on the dataset-specific schedule."
+    condition: "The coefficient schedule, exact moment settings, warmup and weight decay remain unclear. The published test errors apply to complete scene recipes."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5.1. See the opening settings paragraph."
+    section: settings-and-a-discriminating-comparison
+  - id: segmentation-schedule
+    pass: full-report
+    problem: "Which model schedule accompanied the smaller scene dataset?"
+    purpose: "Use the shorter segmentation horizon with repeated decay."
+    keywords: ["step decay","short training schedule","segmentation","model learning rate"]
+    source_terms: ["NYUv2","6000 steps","20000 steps"]
+    operation: "For the segmentation scene experiment train for 20,000 steps at batch size 24. Start the network learning rate at $2\\times10^{-5}$. Every 6,000 steps multiply the current rate by 0.2."
+    condition: "This describes the network schedule. Applying these milestones to the coefficient learner would be an extra assumption."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5.1. See the segmentation milestones in the opening paragraph."
+    section: settings-and-a-discriminating-comparison
+  - id: keypoint-schedule
+    pass: full-report
+    problem: "Which full schedule accompanied training with the additional video frames?"
+    purpose: "Use the longer keypoint horizon and a later model-rate decay."
+    keywords: ["step decay","long training schedule","keypoints","full length budget"]
+    source_terms: ["NYUv2","25000 steps","80000 steps"]
+    operation: "Train the keypoint scene model for 80,000 updates with batch size 24. Start the network learning rate at $2\\times10^{-5}$. Every 25,000 steps multiply the current rate by 0.2."
+    condition: "The shortened random-weight search stops at 15,000 steps. No coefficient decay schedule follows from these milestones."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 5.1. See the keypoint milestones in the opening paragraph."
+    section: settings-and-a-discriminating-comparison
+  - id: bias-corrected-adam
+    pass: full-report
+    problem: "How can each group of parameters use its own history of gradient magnitudes?"
+    purpose: "Apply bias-corrected adaptive moment estimation to the supplied gradient."
+    keywords: ["bias correction","first moment","second moment","adaptive optimizer"]
+    source_terms: ["Adam","Kingma and Ba","Algorithm 1"]
+    operation: "Update exponential means of the gradient and its square from zero, correct each for its step count and subtract the learning rate times the corrected first moment divided by the square root of the corrected second moment plus $\\epsilon$."
+    condition: "The example uses 0.9, 0.999 and $\\epsilon=10^{-8}$ outside the square root. These are tutorial settings from the optimizer source. GradNorm does not establish these exact choices for its historical runs."
+    origin: other-publication
+    evidence: "Kingma and Ba, Adam, Section 2, Algorithm 1. See propose and the attribution immediately after start under One update, including rejection."
+    section: select-and-measure-shared-parameters
+  - id: project-conflicts
+    pass: full-report
+    problem: "What if balanced task gradients still point against each other?"
+    purpose: "Use directional projection when conflicting gradients cancel."
+    keywords: ["negative dot product","gradient conflict","projection","opposing gradients","gradient surgery","conflicting gradients"]
+    source_terms: ["Project Conflicting Gradients","PCGrad","Yu et al."]
+    operation: "Inspect task gradient dot products. When a pair has a negative dot product, project the affected gradient to remove its component along the other before combining updates."
+    condition: "Requires task gradient vectors. Exact opposites can still project to zero. The report gives no direct comparison with GradNorm on the listed scenes."
+    origin: other-publication
+    evidence: "Yu et al., Gradient Surgery for Multi-Task Learning, Section 2.3 and Algorithm 1. See the first alternative and its opposing gradients."
+    section: when-another-method-addresses-the-actual-constraint
+  - id: epoch-loss-ratios
+    pass: full-report
+    problem: "How can I adapt task weights without a separate gradient query per task?"
+    purpose: "Use recent changes in epoch losses to set the next weights."
+    keywords: ["no per task gradients","cheap loss balancing","loss ratios","temperature","epoch weighting","avoid per-task backward passes","training loss history"]
+    source_terms: ["Dynamic Weight Average","DWA","Liu Johns and Davison"]
+    operation: "Form each task's ratio of successive epoch losses and transform the ratios into task weights with a temperature-scaled softmax. Train on the resulting weighted losses."
+    condition: "This needs comparable epoch histories and omits measured gradient magnitudes. The cited architecture comparison omitted GradNorm."
+    origin: other-publication
+    evidence: "Liu, Johns and Davison, End-to-End Multi-Task Learning with Attention, Section 4.1.3, Equation 7. See the second alternative and the comparison caveat from Section 4.1.4."
+    section: when-another-method-addresses-the-actual-constraint
+  - id: held-out-probes
+    pass: full-report
+    problem: "What signal can reveal that a training objective hurts generalization even while its loss improves?"
+    purpose: "Measure held-out deterioration with isolated probes."
+    keywords: ["overfitting","held out feedback","validation signal","isolated probes","multimodal learning"]
+    source_terms: ["Gradient-Blending"]
+    operation: "Probe supervision paths separately and measure held-out behavior to inform weighting. Use this route when deterioration away from the fitting data is the concern."
+    condition: "Requires held-out observations and isolatable paths. This report supplies the signal distinction only. The linked study covers the weighting procedure and its assumptions."
+    origin: other-publication
+    evidence: "Gradient-Blending, linked study in the third alternative under When another method addresses the actual constraint."
+    section: when-another-method-addresses-the-actual-constraint
+  - id: branch-score-modulation
+    pass: full-report
+    problem: "How can I rebalance input branches when there is only one classification loss?"
+    purpose: "Use branch scores to modulate encoder gradients."
+    keywords: ["single fused loss","branch imbalance","modality dominance","encoder gradients","multimodal classification"]
+    source_terms: ["On-the-fly Gradient Modulation with Generalization Enhancement","OGM-GE"]
+    operation: "For different modalities trained through one classifier, derive branch scores and use them to change the encoder gradients during training."
+    condition: "Requires meaningful branch scores. The report identifies the affected parameters and feedback source only. It gives no equivalent per-task losses or scene comparison."
+    origin: other-publication
+    evidence: "On-the-fly Gradient Modulation with Generalization Enhancement, linked study in the third alternative."
+    section: when-another-method-addresses-the-actual-constraint
+  - id: direct-coefficient-update
+    pass: full-report
+    problem: "Can I train task coefficients without coupling their derivatives through softmax scores?"
+    purpose: "Use direct scalar variables during the balancing step."
+    keywords: ["direct weights","independent scalars","no softmax","loss coefficients","gradient matching"]
+    source_terms: ["GradNorm","Algorithm 1","auxiliary loss"]
+    operation: "Hold the complete targets fixed, differentiate the absolute norm deviations with respect to individual scalar coefficients and step those variables directly. Only afterward rescale the vector to sum to the task count."
+    condition: "The independent derivatives assume losses do not depend on the coefficients. Normalization still couples final values. The positive-weight shortcut in the report needs a separate validity check."
+    origin: paper-or-release
+    evidence: "Chen et al., Section 3.2 and Algorithm 1. See the paragraph immediately below the target equations and the normalization discussion after normalize."
+    section: quantities-and-ownership
+  - id: face-failure-rate
+    pass: full-report
+    problem: "Can a small mean landmark error hide occasional poor localizations?"
+    purpose: "Track threshold failures alongside scale-normalized landmark error."
+    keywords: ["landmark failure rate","threshold metric","eye separation","facial landmarks"]
+    source_terms: ["Table 3","mean landmark distance","10 percent"]
+    operation: "Express a face's mean landmark distance relative to eye separation. Report the mean and the proportion of faces above 10% alongside the attribute errors."
+    condition: "Requires valid eye separation. The paper supplies no run variability to assess small differences."
+    origin: paper-or-release
+    evidence: "Chen et al., supplement Section 7.2, definition on page 1 and Table 3 on page 2. See the paragraph on mean distance and the 10% threshold."
+    section: a-task-can-stall
+  - id: visual-ranking-check
+    pass: full-report
+    problem: "How can I inspect where joint learning changes a spatial prediction?"
+    purpose: "Compare selected prediction maps with ground truth and independent networks."
+    keywords: ["qualitative comparison","segmentation boundaries","room layout","prediction examples"]
+    source_terms: ["Figure 6","NYUv2","GradNorm"]
+    operation: "Align ground truth, separate models, equal weighting and adaptive predictions on the same keypoint or segmentation scenes and inspect highlighted layout and boundary differences."
+    condition: "The published illustrations are selected examples. They supply neither a frequency estimate nor a complete layout decoder."
+    origin: paper-or-release
+    evidence: "Chen et al., Figure 6 and the source record for page 8. See the paragraph after the error table."
+    section: indoor-scenes
+report_notes:
+  - id: analytic-weight-step
+    pass: full-report
+    problem: "How can I update loss weights without differentiating model gradients twice?"
+    purpose: "Use an exact scalar derivative with a frozen target."
+    keywords: ["avoid second derivatives","no higher order graph","coefficient gradient"]
+    source_terms: ["positive coefficients","sign","measure"]
+    operation: "Compute $a_i=\\|\\nabla_W L_i\\|_2$ once as a number. For positive direct weights use $d_i=a_i\\operatorname{sign}(w_i a_i-H_i)$ with zero at equality. Apply only this derivative to the coefficient."
+    condition: "Losses must be independent of the weights and the entire target detached. Softmax scores, negative weights or a live target require different derivatives."
+    origin: report-analysis
+    evidence: "Report derivation below the target equations and the sign convention in measure. Chen et al., Equations 1–2 supply the objective."
+    section: quantities-and-ownership
+  - id: zero-probe-check
+    pass: full-report
+    problem: "How can I distinguish a disconnected task from a zero gradient on a valid path?"
+    purpose: "Check connectivity and cancellation before changing the exponent."
+    keywords: ["zero gradient","missing gradient","frozen layers","vanishing gradients","gradient cancellation"]
+    source_terms: ["probe","zero derivative","private head"]
+    operation: "Check shared trainability and every path. Reject missing derivatives but permit a connected zero. At zero probe norm the direct coefficient derivative vanishes even if the target is positive. Inspect private gradients separately."
+    condition: "Optimizer history and normalization can still move the coefficient. A nonzero head derivative can still change predictions. If all probe norms vanish no fresh balancing signal remains."
+    origin: report-analysis
+    evidence: "Report paragraph after start on exactly zero probe norms and the structural checks before measure."
+    section: one-update-including-rejection
+  - id: feature-versus-kernel
+    pass: full-report
+    problem: "Will feature gradients give the same ranking as parameter gradients?"
+    purpose: "Check how input size and cancellation affect a probe change."
+    keywords: ["activation gradient","kernel gradient","representation probe","outer products"]
+    source_terms: ["affine map","shared parameters"]
+    operation: "For $h=Wx$, compare the feature derivative to $(\\nabla_h L)x^\\top$. Sum row contributions before measuring the kernel norm. Adding the bias as another measured tensor changes it again."
+    condition: "The relation is for a linear map. Multiple inputs can cancel in parameter space. Matching features alone does not justify replacing one probe with the other."
+    origin: report-analysis
+    evidence: "Report opening affine example in Quantities and ownership."
+    section: quantities-and-ownership
+  - id: kernel-and-bias
+    pass: full-report
+    problem: "How can I include the shared bias in a reproducible gradient measurement?"
+    purpose: "Bind both final-layer tensors to the same probe."
+    keywords: ["kernel and bias","all layer parameters","flatten gradients","shared probe"]
+    source_terms: ["make_model","F[4]","vector trunk"]
+    operation: "For the four-layer vector model, record the fourth matrix and bias by identity. Concatenate the two derivatives for each task before computing its norm."
+    condition: "Keep identical coordinates on every task path and step. Compare with a first-tensor probe on a common saved state. The paper's exact tensor scope remains unknown."
+    origin: report-proposal
+    evidence: "Report make_model, vector branch, and the opening probe paragraph under Quantities and ownership."
+    section: data-features-and-losses
+  - id: valid-element-losses
+    pass: full-report
+    problem: "How can partially labeled tasks share a step without smaller batches getting excess weight?"
+    purpose: "Pool loss numerators and valid counts over the logical batch."
+    keywords: ["missing labels","valid masks","unequal batch sizes","loss normalization","partial annotations"]
+    source_terms: ["totals","losses","logical batch"]
+    operation: "Accumulate squared error and count valid scalar coordinates for regression. Count valid sites for class cross-entropy and normal loss. Divide the summed numerator of each task by its own summed count after combining all parts."
+    condition: "A part may lack a task, but every task needs positive total support. Vector masks assume a whole valid vector. Test with unequal counts and per-task label coverage."
+    origin: report-proposal
+    evidence: "Report totals and losses, including the two-batch numerical check at the end of Data, features and losses."
+    section: data-features-and-losses
+  - id: one-map-task
+    pass: full-report
+    problem: "How can I stop dozens of heatmap channels from outvoting another task?"
+    purpose: "Use one average loss and progress vote for the full map set."
+    keywords: ["task grouping","heatmap channels","one task per output type","sparse labels"]
+    source_terms: ["48 maps","channel mean","zero background"]
+    operation: "Include intended zero background in regression targets. Average squared error over all valid scalar entries across 48 maps and assign the resulting loss one task weight and one progress ratio."
+    condition: "This reconstruction assumes complete vectors at valid sites. Channel-specific masks need matching counts. Validate spatial performance separately because the historical decoder is unresolved."
+    origin: report-proposal
+    evidence: "Report paragraph after losses on Gaussian maps, background and complete vectors."
+    section: data-features-and-losses
+  - id: oriented-normal-loss
+    pass: full-report
+    problem: "How can I penalize reversed directions that absolute cosine error would accept?"
+    purpose: "Train against oriented unit targets with half squared distance."
+    keywords: ["orientation","unit normal","cosine loss","opposite directions"]
+    source_terms: ["normal_min","oriented training"]
+    operation: "Require each raw predicted vector to exceed a positive norm threshold, normalize it and use half the squared distance to the unit target. Opposite directions incur loss 2."
+    condition: "Use only when orientation is observable. The reported absolute-cosine metric assigns zero error to a reversal. Evaluate orientation separately before adopting this choice."
+    origin: report-proposal
+    evidence: "Report outputs, totals and the paragraph on opposite normals after losses."
+    section: data-features-and-losses
+  - id: distributed-probe
+    pass: full-report
+    problem: "How can multiple workers measure a global task gradient norm correctly?"
+    purpose: "Reduce vectors before norms and use the same global counts as the model gradient."
+    keywords: ["distributed training","gradient accumulation","missing task","global batch","vector reduction"]
+    source_terms: ["logical batch","probe gradients"]
+    operation: "Sum task loss numerators, counts and corresponding derivative vectors across parts or workers. Divide vectors by global counts before taking norms. Missing local observations contribute zeros. Commit or reject jointly."
+    condition: "The forward values must match the logical batch. Live batch statistics or changed random masks can invalidate the comparison. Check cancellation with opposite gradients. The tutorial itself is single-process."
+    origin: report-proposal
+    evidence: "Report final paragraph after normalize, including the opposite scalar derivatives."
+    section: select-and-measure-shared-parameters
+  - id: recompute-probe
+    pass: full-report
+    problem: "How can I measure task gradients without retaining all microbatch graphs?"
+    purpose: "Trade an extra forward computation for lower activation storage."
+    keywords: ["recomputation","memory saving","gradient accumulation","microbatches"]
+    source_terms: ["logical batch","ordinary derivative"]
+    operation: "Accumulate derivatives of task loss numerators over parts, normalize by global counts and measure norms. Recompute identical forward values for the weighted model backward pass."
+    condition: "Requires deterministic replay without changes to state or masks. Verify gradients against the retained-graph path and measure extra work."
+    origin: report-proposal
+    evidence: "Report closing paragraph after normalize on deterministic recomputation."
+    section: select-and-measure-shared-parameters
+  - id: retain-probe-graph
+    pass: full-report
+    problem: "How can the model update and task probes use the identical forward computation?"
+    purpose: "Keep the logical batch graph until all derivatives are available."
+    keywords: ["retain graph","same batch","shared forward","no recomputation"]
+    source_terms: ["grad","measure"]
+    operation: "Query each task derivative on the existing graph without populating ordinary model gradients. Keep the graph for the final weighted backward pass. Discard it after both derivatives are available."
+    condition: "Storage grows with all parts' activations. Check memory and agreement with deterministic recomputation before scaling."
+    origin: report-proposal
+    evidence: "Report grad contract before measure and final paragraph on retaining graphs."
+    section: select-and-measure-shared-parameters
+  - id: stream-probe-vectors
+    pass: full-report
+    problem: "How much memory can I save by consuming task gradients one at a time?"
+    purpose: "Store per-task norms instead of all shared derivative vectors."
+    keywords: ["memory cost","stream gradients","per task storage","probe workspace"]
+    source_terms: ["probe coordinates","numeric workspace"]
+    operation: "Reduce each of $T$ task derivatives of length $p$ to a norm before taking the next. Extra numeric storage becomes $O(p+T)$ instead of $O(Tp)$ for a full collection."
+    condition: "This excludes the model, graph, full backward buffers and staged updates. A direction-dependent method can require vectors. These are storage estimates, not measured runtimes."
+    origin: report-analysis
+    evidence: "Report first cost paragraph, streamed versus retained probe vectors."
+    section: cost-and-evidence-gaps
+  - id: reject-nonpositive
+    pass: full-report
+    problem: "How can I prevent negative task weights from reversing a task gradient?"
+    purpose: "Reject invalid coefficient proposals before normalization."
+    keywords: ["positivity check","weight crossing zero","negative loss weights","minimum mass"]
+    source_terms: ["normalize","min_weight","min_sum"]
+    operation: "Reject any nonpositive raw coefficient or inadequate total mass. Rescale to the task count and check each stored weight and sum tolerance before committing either parameter group."
+    condition: "This guard extends the paper. A small positive weight can still cross zero on a later proposal. Track failures and inspect scale and rate before repeating."
+    origin: report-proposal
+    evidence: "Report normalize and the paragraph on nonpositive proposals. The last hand check gives a failed update."
+    section: select-and-measure-shared-parameters
+  - id: keep-coefficient-moments
+    pass: full-report
+    problem: "How can I preserve optimizer memory across task weight normalization?"
+    purpose: "Carry the coefficient optimizer state across rescaling."
+    keywords: ["keep moments","optimizer state","normalization","second step"]
+    source_terms: ["Adam","Ow","Om"]
+    operation: "Maintain distinct model and coefficient moments. Normalize coefficient values after their update and keep the new first and second moments and step count for the next proposal."
+    condition: "The historical moment convention is unresolved. Compare the second step with optimizer recreation on a matched state."
+    origin: report-proposal
+    evidence: "Report step and paragraph immediately after start on separate states and coefficient moments."
+    section: one-update-including-rejection
+  - id: plain-descent-control
+    pass: full-report
+    problem: "What control removes adaptive optimizer history from a balancing step?"
+    purpose: "Use plain gradient descent for a selected parameter group."
+    keywords: ["no momentum","plain descent","optimizer control","one step check"]
+    source_terms: ["propose","descent"]
+    operation: "Subtract the group learning rate times the supplied gradient directly and advance its step counter. Use the same starting model, weights, batch and detached targets for a comparison with moment-based updates."
+    condition: "The derivative source remains different for model and coefficients. Compare raw proposals and the post-normalization vector. This is a diagnostic control without a measured training gain."
+    origin: report-proposal
+    evidence: "Report propose, descent branch, and Hand checks through the caller, first example."
+    section: select-and-measure-shared-parameters
+  - id: atomic-rejection
+    pass: full-report
+    problem: "How can a failed weight proposal avoid leaving a partially updated network?"
+    purpose: "Commit or reject all training state together."
+    keywords: ["atomic update","overflow","failed step","rollback","optimizer moments"]
+    source_terms: ["step","FAIL","sum_used"]
+    operation: "Stage both optimizers, model, coefficient vector, initial reference and accumulated pre-update weights. Check stored values, moments, counters and sums. On error return the prior state with a diagnostic and reject the candidate."
+    condition: "A mutable host also needs staged statistics, sampler and random state. Test with a negative proposal and overflow during squaring as well as finite inputs."
+    origin: report-proposal
+    evidence: "Report step, start and the final hand check. See also the failure discussion after select_and_predict."
+    section: one-update-including-rejection
+  - id: scaled-retry
+    pass: full-report
+    problem: "How should I handle overflow when training uses scaled gradients?"
+    purpose: "Unscale before measuring and replay the full step under a bounded retry policy."
+    keywords: ["mixed precision","gradient scaling","overflow retry","same data"]
+    source_terms: ["numerical scale","staged reference"]
+    operation: "Remove the numerical scale before norm measurement and either update. On overflow discard both proposals and the tentative reference, reduce only the numerical scale, then replay the same data with a retry limit."
+    condition: "Requires restorable model and data state. Compare to immediate rejection and unscaled arithmetic. The displayed pseudocode stops on failure."
+    origin: report-proposal
+    evidence: "Report last paragraph after select_and_predict on limited precision and retries."
+    section: training-static-extraction-selection-and-prediction
+  - id: resume-by-phase
+    pass: full-report
+    problem: "How can I restart a partially trained model without mixing pilot and retraining state?"
+    purpose: "Give each candidate, repetition and phase a separate verified checkpoint."
+    keywords: ["resume training","checkpoint isolation","pilot","static retraining","deterministic replay"]
+    source_terms: ["fit","sum_used","source_phase"]
+    operation: "Save the complete committed state and diagnostics at each step under the phase identity. Before resuming verify configuration, input plan, initialization, shapes, counters, weights, reference and accumulator against the committed record."
+    condition: "Only that specific fit can resume. Check a resumed trajectory against uninterrupted training. The example assumes immutable records and deterministic host state."
+    origin: report-proposal
+    evidence: "Report fit, checkpoint verification and the final paragraph on static pilot isolation."
+    section: training-static-extraction-selection-and-prediction
+  - id: static-average-endpoints
+    pass: full-report
+    problem: "Which weights should count toward a static retraining vector?"
+    purpose: "Give each successful model update one vote."
+    keywords: ["pre update weights","averaging window","static retraining","exclude final proposal"]
+    source_terms: ["sum_used","GradNorm Static"]
+    operation: "Sum the weights actually used before each of $K$ committed model updates, including the first ones. Divide by $K$, restore the required sum and fit from the same initial parameters and plan with fresh optimizer state."
+    condition: "Exclude the final unused proposal. Test the accumulation on a short trace and account for both runs. This window is a report convention."
+    origin: report-proposal
+    evidence: "Report step and train_candidate, with the two-step example in Hand checks through the caller. Chen et al., Section 5.2 leaves endpoints unresolved."
+    section: training-static-extraction-selection-and-prediction
+  - id: replay-weight-schedule
+    pass: full-report
+    problem: "Does adaptive weighting need live feedback or just a useful time schedule?"
+    purpose: "Replay learned weights in a new fit without learning coefficients again."
+    keywords: ["open loop","trajectory replay","no online feedback","matched steps","independent seed"]
+    source_terms: ["replay","source_phase","trace"]
+    operation: "Save one pre-update vector per step from a completed pilot. Train a new model with the saved vector at each matching step and no controller update. Compare with live adaptation and the fixed average at matched horizons."
+    condition: "Align task names, units and order. Use an independent seed to test transfer. Charge the pilot and trace storage. Similar performance would weaken the case for current-batch feedback."
+    origin: report-proposal
+    evidence: "Report train_candidate, replay branch, and final paragraph of Settings and a discriminating comparison."
+    section: training-static-extraction-selection-and-prediction
+  - id: choose-by-priority
+    pass: full-report
+    problem: "How can I compare weight learners without scoring each one by its own training objective?"
+    purpose: "Rank candidates using fixed application priorities and enforce per-task limits."
+    keywords: ["model selection","hard constraints","held out evaluation","task priorities","scale normalization"]
+    source_terms: ["development","select_and_predict","upper"]
+    operation: "Measure unweighted development losses after each completed fit. Reject failed runs and any task above its preset limit. Minimize the sum of priority times error divided by a fixed positive scale. Keep the earlier candidate on ties and return no model if all fail."
+    condition: "Choose scales and nonnegative priorities in advance, with at least one positive priority. Check whether these losses match deployment requirements. Geometric tasks may need a separate decoder and metric."
+    origin: report-proposal
+    evidence: "Report select_and_predict and the screening paragraph on ties and hard requirements."
+    section: training-static-extraction-selection-and-prediction
+  - id: toy-held-out-control
+    pass: full-report
+    problem: "How can I tune synthetic regressions without using test errors for selection?"
+    purpose: "Separate starting denominators for development, testing and controller feedback."
+    keywords: ["held out selection","initial error","loss ratios","untouched test set"]
+    source_terms: ["toy_trial","units","ratios"]
+    operation: "Rank fits using equal priorities and positive losses of the initial model on the development objects as scales. After selection compute test ratios against the initial model on the same test objects and report their sum and percentage mean."
+    condition: "Use separate splits with common target matrices. The test set must never guide the controller or tuning. Check that denominators are meaningful and positive."
+    origin: report-proposal
+    evidence: "Report toy_trial and the screening paragraph after select_and_predict."
+    section: preserve-the-retained-outputs-when-changing-the-task-set
+  - id: requested-heads
+    pass: full-report
+    problem: "How can I request only some trained outputs without training state or labels?"
+    purpose: "Return keyed outputs in input order and preserve task semantics."
+    keywords: ["inference","selected heads","no labels","probabilities","heatmaps"]
+    source_terms: ["predict","smallest_argmax"]
+    operation: "Run the shared forward and requested private heads. For a class head return softmax probabilities and the smallest maximizing class index. Return regressions in target units, unit normals and heatmaps in their declared coordinates."
+    condition: "Use valid object and site keys. Do not multiply outputs by training weights. Validate any geometry decoder separately and check retained predictions after export."
+    origin: report-proposal
+    evidence: "Report predict and the paragraph on raw predictions and missing layout decoding."
+    section: training-static-extraction-selection-and-prediction
+  - id: unit-conversion-control
+    pass: full-report
+    problem: "What if regression scales differ only because of units?"
+    purpose: "Compare adaptive weighting to a direct change of target units."
+    keywords: ["unit normalization","scaled targets","regression baseline","inverse conversion"]
+    source_terms: ["toy case","unit conversion"]
+    operation: "Convert target values to comparable units before training. Invert the transformation on predictions and evaluate in the original units alongside the weighted runs."
+    condition: "Requires a known reversible mapping. Match initialization, inputs and update budget and check each original-unit error. The paper does not isolate this control."
+    origin: report-proposal
+    evidence: "Report opening paragraph on changing units and the controlled-problem criterion paragraph."
+    section: choose-a-task-definition-before-turning-the-controller-on
+  - id: loss-offset-sensitivity
+    pass: full-report
+    problem: "Can the balance signal change even when the model gradient stays the same?"
+    purpose: "Check the origin and units of each loss before comparing progress."
+    keywords: ["loss offset","negative optimum","scale invariance","loss units"]
+    source_terms: ["relative loss","fractional progress"]
+    operation: "Compare $L_i/b_i$ with the ratio after a common additive offset to both current and starting loss. The gradient is unchanged but the ratio can move. A positive multiplier cancels in the ratio yet scales the derivative."
+    condition: "An arbitrary zero or negative optimum makes remaining fractions difficult to interpret. This algebra does not predict which task weighting will win."
+    origin: report-analysis
+    evidence: "Report opening paragraph on ratios, rescaling and loss offsets."
+    section: choose-a-task-definition-before-turning-the-controller-on
+  - id: group-landmarks
+    pass: full-report
+    problem: "How can I change the vote given to a set of related coordinate outputs?"
+    purpose: "Compare separate landmark losses with a pooled landmark task."
+    keywords: ["group tasks","landmark pairs","task granularity","pool losses"]
+    source_terms: ["five landmarks","nine tasks","face attributes"]
+    operation: "Give five coordinate pairs separate two-output squared-error heads and add four two-logit attribute heads. Compare against one pooled landmark loss while retaining all predictions. Recompute the task count and controller references."
+    condition: "Requires defensible binary mappings and a specified pooled reduction. Check all tasks after the change because the progress mean and network gradient scale change. The pose mapping remains open."
+    origin: report-proposal
+    evidence: "Report second paragraph on the facial host and pooling landmarks."
+    section: choose-a-task-definition-before-turning-the-controller-on
+  - id: sensor-transfer
+    pass: full-report
+    problem: "Can one sensor record train a state classifier and a continuous predictor?"
+    purpose: "Test joint weighting on paired discrete and continuous supervision."
+    keywords: ["sensor data","classification and regression","shared features","split by session"]
+    source_terms: ["machine state","continuous quantity"]
+    operation: "Use the same observation key for the class and scalar labels, attach two heads to a shared trunk and keep acquisition sessions disjoint across splits. Compare weighted training to equal weighting."
+    condition: "A continuous residual near the measurement noise floor may not reflect useful remaining progress. Check plateau behavior and held-out performance. Independent models or a single fused label lack the required common signal."
+    origin: report-proposal
+    evidence: "Report final paragraph on fixed-dimensional sensor observations."
+    section: choose-a-task-definition-before-turning-the-controller-on
+  - id: convert-heads
+    pass: full-report
+    problem: "How can I add or remove tasks without changing existing predictions at conversion?"
+    purpose: "Reuse compatible shared features and private heads by stable name."
+    keywords: ["task transfer","add head","remove head","preserve predictions","feature reuse"]
+    source_terms: ["convert","transfer_trial","trunk_signature"]
+    operation: "Copy the unchanged trunk, fixed buffers and retained heads with matching transforms, dimensions, class order, units and loss conventions. Discard removed heads and initialize new ones independently. Restart optimizers and references. Compare retained predictions before fitting."
+    condition: "Reject incompatible copies. A changed class order needs an explicit mapping or a new head. Equality can end after the first update. Recheck retained outputs after training and export."
+    origin: report-proposal
+    evidence: "Report convert and transfer_trial plus the paragraph on retaining task A while changing B to C."
+    section: preserve-the-retained-outputs-when-changing-the-task-set
+  - id: new-head-initialization
+    pass: full-report
+    problem: "Can a new output affect shared features on the very first update?"
+    purpose: "Compare zero and independent random regression matrices."
+    keywords: ["zero initialization","random head","new task","shared features","first gradient"]
+    source_terms: ["affine head","task C"]
+    operation: "For a new affine regression output, examine the product of its transposed matrix and output derivative. At an exactly zero matrix this path contributes nothing to shared features even when the head can learn. Independent small random entries allow immediate influence."
+    condition: "Nonzero residuals and features matter. Random entries can still give weak or noisy signals. The comparison is analytical and does not establish a training advantage."
+    origin: report-analysis
+    evidence: "Report paragraph after transfer_trial on the derivative of a new regression head."
+    section: preserve-the-retained-outputs-when-changing-the-task-set
+  - id: normal-direction-bias
+    pass: full-report
+    problem: "How can a new unit-vector head handle a zero shared feature vector?"
+    purpose: "Test a nonzero initial bias direction while retaining the strict norm check."
+    keywords: ["zero norm","normal prediction","unit vector initialization","unlabeled sites"]
+    source_terms: ["normal_min","initial_direction"]
+    operation: "Initialize the new normal head bias to a finite unit direction. Check every raw norm again before normalizing, including unlabeled sites. Compare with zero bias and evaluate held-out directional bias."
+    condition: "Normalization precedes masking. A random matrix cannot rescue zero input with zero bias. The proposed direction can introduce systematic error."
+    origin: report-proposal
+    evidence: "Report paragraph on zero shared features and new normal outputs, plus make_model."
+    section: preserve-the-retained-outputs-when-changing-the-task-set
+  - id: matched-restart
+    pass: full-report
+    problem: "How can I isolate a change of task weighting when restarting a trained model?"
+    purpose: "Match reset state and inputs in both arms."
+    keywords: ["checkpoint transfer","matched restart","equal first step","optimizer history"]
+    source_terms: ["first dynamic step","retained tasks"]
+    operation: "Start both equal and adaptive runs from the same converted model with reset optimizers, common step count, inputs and rates. Check that initial all-one coefficients give the same first ordinary model update, then compare each retained task."
+    condition: "First-step equality requires unchanged losses and features. It does not imply later equality or justify reusing prior task references and moments."
+    origin: report-proposal
+    evidence: "Report final paragraph on the equal first step and checkpoint restarts."
+    section: preserve-the-retained-outputs-when-changing-the-task-set
+  - id: scene-controller-trial
+    pass: full-report
+    problem: "How can I test unstable weight proposals without changing a stable scene network schedule?"
+    purpose: "Screen the controller rate separately from the progress exponent."
+    keywords: ["weight oscillation","negative proposal","controller learning rate","alpha sweep"]
+    source_terms: ["NYUv2","zero warmup","alpha 0.5"]
+    operation: "Keep the reported model milestones. Start with constant coefficient rate 0.025, zero warmup and no added weight decay or clipping. If weights oscillate or cross zero, repeat at one fifth the controller rate. Compare exponents 0, 0.5 and 1.5 if target separation matters."
+    condition: "These are reconstruction trials. Track raw proposals and held-out outcomes against equal weights. A smaller rate can still be too large near zero."
+    origin: report-proposal
+    evidence: "Report second settings paragraph following the published scene rates."
+    section: settings-and-a-discriminating-comparison
+  - id: vector-controller-trial
+    pass: full-report
+    problem: "What starting trial can test a direct controller on the small vector task?"
+    purpose: "Combine a plot-based horizon with an independent implementation's optimizer scale."
+    keywords: ["toy regression","controller tuning","constant rate","batch size 100"]
+    source_terms: ["GradNorm","alpha 0.12","25000 updates"]
+    operation: "Use 25,000 steps, effective batch 100, constant Adam rates of $10^{-4}$ for both groups, no warmup and $\\alpha=0.12$. For persistent signed norm errors check the probe before trying a doubled controller rate."
+    condition: "This combination is a proposed trial. Monitor the minimum raw proposal and compare held-out error to fixed weighting. It does not recover the historical recipe."
+    origin: report-proposal
+    evidence: "Report third settings paragraph. The horizon follows Figure 2 and the rate and effective batch come from the independent brianlan toy path."
+    section: settings-and-a-discriminating-comparison
+  - id: new-domain-schedule
+    pass: full-report
+    problem: "How can I avoid mistaking an unstable network schedule for a weighting failure?"
+    purpose: "Establish a stable equal-weight schedule and vary training length fairly."
+    keywords: ["matched schedule","warmup","extended budget","learning rate tuning","head learning rate"]
+    source_terms: ["equal-weight network","5 percent warmup"]
+    operation: "For a small vector host test a threefold bracket around $10^{-4}$ under equal weighting. Compare a lower peak and a linear warmup over 5% of updates if unstable. If still improving, double both horizons and delay decay proportionally."
+    condition: "Tune on development data. For transferred models test a smaller trunk rate and a separate new-head rate if needed. The ranges require validation in the new domain."
+    origin: report-proposal
+    evidence: "Report fourth settings paragraph on new domains and converted models."
+    section: settings-and-a-discriminating-comparison
+  - id: matched-compute
+    pass: full-report
+    problem: "How can I compare dynamic weighting fairly with a two-run static approach?"
+    purpose: "Distinguish matched updates from matched total tuning cost."
+    keywords: ["equal compute budget","pilot cost","tuning budget","paired seeds","matched updates","uncertainty baseline"]
+    source_terms: ["GradNorm Static","adaptive","equal"]
+    operation: "First match model recipe, data and updates across equal, adaptive and static runs. Then give each route comparable tuning compute including all pilots and separate rate tuning for uncertainty weighting. Repeat with paired starts across independent seeds."
+    condition: "Report per-task uncertainty and hard requirements. A shorter or poorly tuned comparison cannot locate the cause of differences. No matched-compute result is supplied."
+    origin: report-proposal
+    evidence: "Report last paragraph on three distinct comparisons and learning-rate tuning."
+    section: settings-and-a-discriminating-comparison
+  - id: pooled-reference
+    pass: full-report
+    problem: "How can I stabilize references when the first batch is unusually easy or sparsely labeled?"
+    purpose: "Pool several training batches at the unchanged initialization."
+    keywords: ["reference calibration","initial loss","first batch bias","pooled counts","frozen model"]
+    source_terms: ["calibration","training groups","start"]
+    operation: "For a trial use four fixed disjoint training groups. Freeze the host and preprocessing, sum loss numerators and valid counts per task, divide once and save the references. Compare with first-batch and theory-based starts on matched data orders."
+    condition: "Require nonzero support and positive references. Charge four extra forwards. Check ratio stability, failures and held-out outcomes, including rare conditions."
+    origin: report-proposal
+    evidence: "Report calibration example and start, calibration branch. Contrast the changing-model first epoch in LibMTL."
+    section: stabilize-the-starting-reference
+  - id: cap-task-weight
+    pass: full-report
+    problem: "How can I limit a stalled task's influence without removing any required output?"
+    purpose: "Shrink extreme weight vectors toward equal weighting while preserving their sum."
+    keywords: ["upper bound","coefficient cap","stalled task","task starvation","retain all tasks"]
+    source_terms: ["cap","normalize","shrinkage"]
+    operation: "Check labels and separate-model performance first. After positive proposals are normalized, if $\\max_i v_i>c$ for $1<c<T$, set $\\rho=(c-1)/(\\max_i v_i-1)$ and use $1+\\rho(v-1)$ next step. Keep optimizer history."
+    condition: "For three tasks try 1.5. Compare with no cap and a lower exponent at matched cost. This pulls every task toward equality and can harm hard tasks. Check required outcomes beyond smoother traces."
+    origin: report-proposal
+    evidence: "Report optional cap in normalize and the three-task numerical example."
+    section: limit-how-much-weight-a-stalled-task-can-absorb
+  - id: late-training-gap
+    pass: full-report
+    problem: "Does higher training error and lower test error prove that task balancing reduces overfitting?"
+    purpose: "Separate observed train-test differences from competing explanations."
+    keywords: ["overfitting","training test gap","regularization","task allocation"]
+    source_terms: ["VGG16","keypoints","Figure 3"]
+    operation: "Compare the shared VGG16 keypoint, depth and normal model using equal weights with its adaptive counterpart at $\\alpha=1.5$. Late depth and keypoint training errors rise relative to equal weighting while test errors fall. Normals improve on both."
+    condition: "The report also considers changed head updates, training effort and static scales. These curves do not identify a causal mechanism."
+    origin: report-analysis
+    evidence: "Report last paragraph of Indoor scenes on Figure 3 and Table 2, keypoint VGG16 comparison."
+    section: indoor-scenes
+  - id: target-gradient-check
+    pass: full-report
+    problem: "How can I detect a controller accidentally differentiating through its own mean target?"
+    purpose: "Compare coefficient derivatives on the same later batch with and without the stop operation."
+    keywords: ["gradient check","target mean","detach regression","auxiliary objective"]
+    source_terms: ["Why freeze the target","sign"]
+    operation: "Use ratios $(0.25,0.75)$, unit weights, probe norms $(1,3)$ and exponent 2. Detached targets give coefficient derivatives $(1,-3)$. Leaving the mean differentiable changes them to $(2,0)$."
+    condition: "This is a constructed calculation. The second derivative vector illustrates an implementation error and supplies no measured alternative training outcome."
+    origin: report-analysis
+    evidence: "Report hand check on freezing the target and derivation after the paired derivatives."
+    section: hand-checks-through-the-caller
+  - id: compare-optimizer-paths
+    pass: full-report
+    problem: "How can I find why two balancing implementations diverge?"
+    purpose: "Compare the probe, derivative ownership and optimizer state over two steps."
+    keywords: ["implementation parity","optimizer reset","second step check","gradient debugging"]
+    source_terms: ["GradNorm","probe","detached targets"]
+    operation: "Load a common saved state. Check starting references, measured tensors, raw and weighted norms, targets and both derivative groups. Trace the second optimizer step to detect lost moments."
+    condition: "Inputs, initial state and update timing must agree. Numerical agreement at the first step cannot rule out state reset. No public implementation was executed for the report."
+    origin: report-proposal
+    evidence: "Report final paragraph on comparing public implementations from a saved state."
+    section: what-the-public-implementations-actually-do
+  - id: reference-floor-check
+    pass: full-report
+    problem: "How can I avoid treating nearly zero initial losses as reliable progress scales?"
+    purpose: "Set per-task minimum references in native loss units."
+    keywords: ["tiny denominator","near zero loss","reference error","finite precision"]
+    source_terms: ["min_loss","initial losses"]
+    operation: "Estimate variation from repeated training-only groups and choose a loss floor separately for each task. If a starting loss is indistinguishable from zero, use a defensible independent positive reference or reject the step."
+    condition: "Check failure rates and ratio stability against a zero-floor mathematical control. The report gives no universal threshold. Blindly replacing the denominator changes the progress rule."
+    origin: report-proposal
+    evidence: "Report final two paragraphs after start on minimum losses, tolerances and finite precision."
+    section: one-update-including-rejection
+  - id: first-batch-start
+    pass: full-report
+    problem: "How can I initialize loss ratios with no extra forward pass?"
+    purpose: "Use the unweighted losses of the first logical training batch."
+    keywords: ["first batch reference","initial loss","zero extra cost","no calibration"]
+    source_terms: ["first","b0","step"]
+    operation: "Start with an empty reference. Before the first update freeze each task's loss on the current logical batch. Keep the vector for all successful updates and discard tentative values on failure."
+    condition: "Check positive support and acceptable starting levels. Compare with pooled and theoretical starts on matched orders. This batch convention is a reconstruction of the starting-loss rule."
+    origin: report-proposal
+    evidence: "Report step and start, first reference branch, plus Stabilize the starting reference. The original initial-loss definition appears in Section 3.1."
+    section: one-update-including-rejection

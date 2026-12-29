@@ -1,0 +1,734 @@
+report: ../adapters-2019-parameter-efficient-transfer.md
+choices:
+- id: dual-serial-bottleneck-adapters
+  pass: full-report
+  problem: Can a frozen encoder acquire task-specific hidden-state changes throughout its depth?
+  purpose: Insert separate trainable residual bottlenecks after both projected sublayer outputs.
+  keywords:
+  - bottleneck adapter
+  - task-specific residual
+  - frozen encoder
+  source_terms:
+  - Houlsby adapters
+  - Figure 2
+  - serial double insertion
+  operation: Apply a down projection, activation and up projection to each token after attention output or feed-forward
+    projection and dropout. Add the inner adapter shortcut before the outer sublayer residual and host normalization; fit
+    the adapters, private norms and task head.
+  condition: Both placements act on different signals and own different parameters. Frozen backbone operations retain derivatives
+    with respect to their inputs.
+  origin: paper-or-release
+  evidence: Figure 2, §2.1 and the released block show each projection, both shortcuts and normalization order.
+  section: construction-and-development
+- id: private-affine-normalization
+  pass: full-report
+  problem: Can independent tasks adapt normalization without affecting each other's predictions?
+  purpose: Keep task-specific copies of the pretrained affine normalization parameters.
+  keywords:
+  - private normalization
+  - task isolation
+  - train gain and bias
+  source_terms:
+  - gamma and beta
+  - BERT embedding norm
+  - two block norms
+  operation: Initialize task-specific gain and offset from the shared pretrained normalization parameters and update those
+    copies with the adapter and readout.
+  condition: The release includes embedding normalization. Each task must own both affine values; the shared base retains
+    its original values.
+  origin: paper-or-release
+  evidence: Section 2.1 and release collections identify trainable norms alongside bottlenecks.
+  section: construction-and-development
+- id: adapter-width-sweep
+  pass: full-report
+  problem: How much trainable capacity should each bottleneck use for a new task?
+  purpose: Select the bottleneck width on the task's validation split.
+  keywords:
+  - adapter bottleneck width
+  - tune capacity
+  - width sensitivity
+  source_terms:
+  - m=8,64,256
+  - GLUE
+  - Tables 1–2
+  operation: Try alternative hidden widths using the same bottleneck placement and select the validation winner with its
+    learning rate and training duration.
+  condition: The paper uses widths 8, 64 and 256 in GLUE and powers of two from 2 to 64 in additional datasets. Scores also
+    vary with task metric and trainable count.
+  origin: paper-or-release
+  evidence: Tables 1–2 and §3.6 give width grids and their separately scoped comparisons.
+  section: what-the-figures-and-experiments-establish
+- id: fixed-width-adapter-control
+  pass: full-report
+  problem: Can all tasks share one adapter width to avoid a separate capacity sweep?
+  purpose: Fix the bottleneck width and tune the remaining settings.
+  keywords:
+  - fixed adapter width
+  - common task recipe
+  - reduce tuning
+  source_terms:
+  - width 64
+  - GLUE fixed width
+  - Table 1
+  operation: Set adapter width to 64 across tasks while selecting training settings on validation.
+  condition: The published comparison scores 79.6 at 2.1% average trainable parameters versus 80.0 at 3.6% for selected
+    widths. The aggregate's exact reconstruction is unavailable.
+  origin: paper-or-release
+  evidence: Table 1 distinguishes fixed width 64 from task-selected widths and full tuning.
+  section: what-the-figures-and-experiments-establish
+- id: near-identity-adapter-initialization
+  pass: full-report
+  problem: Can a new bottleneck have little initial effect while both projection matrices receive a task gradient?
+  purpose: Initialize both matrices with small nonzero random values and zero biases.
+  keywords:
+  - small residual initialization
+  - both projections train early
+  - truncation
+  source_terms:
+  - paper scale 0.01
+  - TensorFlow demonstration 0.001
+  - truncated normal
+  operation: Start both bottleneck projections with small truncated normal weights and zero biases so the shortcut dominates
+    the initial output.
+  condition: The paper and demonstration use different scales. Nonzero gradients do not ensure an update at a zero learning-rate
+    warmup step.
+  origin: paper-or-release
+  evidence: The implementation section distinguishes the two scales, derives both matrix gradients, and cites the initializer.
+  section: construct-a-task-without-changing-another-task
+- id: initialization-scale-ablation
+  pass: full-report
+  problem: Does keeping the starting residual small matter for downstream training?
+  purpose: Test different initial parameter scales at fixed adapter placement.
+  keywords:
+  - initialization scale sweep
+  - near identity
+  - sensitivity control
+  source_terms:
+  - Figure 6
+  - CoLA
+  - MNLI
+  operation: Vary the initialization magnitude of fresh adapter parameters and measure validation performance under the
+    paper protocol.
+  condition: Large scales harm CoLA especially in the reported comparison. Retain task and initialization mode when interpreting
+    the result.
+  origin: paper-or-release
+  evidence: Figure 6's separate initialization panel compares scales.
+  section: what-the-figures-and-experiments-establish
+- id: top-block-tuning
+  pass: full-report
+  problem: Can adaptation train only the task-near part of an encoder without adding modules?
+  purpose: Unfreeze an upper block suffix and retain the frozen lower stack.
+  keywords:
+  - top layers only
+  - partial fine-tuning
+  - freeze lower blocks
+  source_terms:
+  - Figure 4
+  - top-layer-only
+  - top-block count
+  operation: Update the head and selected last encoder blocks; a sentence-level fit also trains its pooler, while a span
+    readout does not use it.
+  condition: The additional datasets sweep suffix size. This changes both active parameter count and placement compared
+    with adapters.
+  origin: paper-or-release
+  evidence: Figure 4 and Table 2 compare upper-block tuning; the construction section defines the portable parameter selection.
+  section: what-the-figures-and-experiments-establish
+- id: norm-only-control
+  pass: full-report
+  problem: Can affine normalization changes adapt the encoder without bottleneck transformations?
+  purpose: Train only normalization affine tensors and the task head.
+  keywords:
+  - normalization-only fine-tuning
+  - gain and offset
+  - no adapters
+  source_terms:
+  - Figure 4
+  - layer normalization only
+  - CoLA and MNLI
+  operation: Maintain the frozen main weights, learn the available normalization gains and offsets under task supervision,
+    and omit all bottlenecks.
+  condition: Reports losses of roughly four MNLI points and 3.5 CoLA points in the cited comparison.
+  origin: paper-or-release
+  evidence: Figure 4 distinguishes the normalization-only branch and other update routes.
+  section: what-the-figures-and-experiments-establish
+- id: full-fine-tuning-control
+  pass: full-report
+  problem: What does a task gain by adapting all weights instead of storing a private module bank?
+  purpose: Train a separate full task model as an accuracy and storage comparator.
+  keywords:
+  - full fine-tuning
+  - separate weights per task
+  - baseline
+  source_terms:
+  - GLUE Table 1
+  - additional tasks Table 2
+  - SQuAD Figure 5
+  operation: Fit the supervised head and all host parameters on its output path, retaining a separate resulting host state
+    for each task.
+  condition: The pooler is outside the span route. Published full and adapter runs can differ in optimization and selection
+    settings.
+  origin: paper-or-release
+  evidence: Tables 1–2 and Figure 5 include the distinct full-tuning results.
+  section: what-the-figures-and-experiments-establish
+- id: head-only-control
+  pass: full-report
+  problem: Can the checkpoint's existing output representation support the task without internal adaptation?
+  purpose: Fit the supervised task readout on original frozen states.
+  keywords:
+  - head-only training
+  - frozen pooled features
+  - task-head baseline
+  source_terms:
+  - frozen native host
+  - task head
+  - pooled sentence
+  operation: Leave the base weights and normalization unchanged, omit bottlenecks, and train a new readout on the received
+    host states.
+  condition: The head can use the supplied representation but cannot change earlier attention computations. Input and readout
+    must match the task.
+  origin: paper-or-release
+  evidence: The opening paragraph defines this design choice; the construction section implements head_only as a portable
+    comparator.
+  section: construction-and-development
+- id: postfit-adapter-layer-removal
+  pass: full-report
+  problem: Which depths does a fitted task currently rely on?
+  purpose: Delete trained adapter pairs over a selected interval and score without recovery.
+  keywords:
+  - post-training ablation
+  - remove adapters
+  - layer dependence
+  source_terms:
+  - Figure 6
+  - inclusive interval
+  - no retraining
+  operation: Mask both trained adapters in each selected block, leave the rest of the fitted task fixed, and score validation
+    accuracy.
+  condition: Single-layer removal changes accuracy by up to about two points; this cannot predict training the architecture
+    from scratch. CoLA here uses accuracy.
+  origin: paper-or-release
+  evidence: Figure 6 specifies the inclusive ranges, item metric and all-pair majority-class controls.
+  section: what-the-figures-and-experiments-establish
+- id: attention-only-adapter-placement
+  pass: full-report
+  problem: Can a bottleneck update be limited to attention sites?
+  purpose: Compare one attention-side insertion with two sites per block.
+  keywords:
+  - attention-only adapter
+  - single insertion
+  - placement ablation
+  source_terms:
+  - Sections 3.4–3.6
+  - attention-only site
+  operation: Keep bottlenecks on the attention path without adding the ordinary feed-forward site.
+  condition: The report records the tested structural alternative but no complete numerical comparisons.
+  origin: paper-or-release
+  evidence: Sections 3.4–3.6 mention attention-only alongside the other architectural alternatives.
+  section: what-the-figures-and-experiments-establish
+- id: sentence-classification-readout
+  pass: full-report
+  problem: How can a task turn one or two packed sentences into one class prediction?
+  purpose: Use the original first-token pooler and fit a linear classifier.
+  keywords:
+  - sentence pair
+  - first-token pooling
+  - task classification
+  source_terms:
+  - BERT CLS
+  - WordPiece
+  - tanh pooler
+  operation: Pack the sentences with boundary and type markers, mask padded keys, pool the final first-token state through
+    the frozen tanh pooler, and train the private affine head with class cross-entropy.
+  condition: Fit and decode using the same ordered mapping. The release classifies CoLA, matched MNLI and MRPC; configurations
+    and report metrics vary.
+  origin: paper-or-release
+  evidence: The released feature packing and classifier implement the pooled route.
+  section: encode-raw-records-and-reach-the-task-head
+- id: sentence-regression-readout
+  pass: full-report
+  problem: Can the same task-specific encoder predict a continuous sentence score?
+  purpose: Use one scalar output instead of a class vocabulary.
+  keywords:
+  - scalar regression
+  - continuous target
+  - rank correlation
+  source_terms:
+  - STS-B
+  - Spearman
+  - scalar head
+  operation: Adapt the model for a scalar relatedness score from the pooled sentence representation, reporting held-out
+    rank correlation.
+  condition: STS-B is published, while the adapter demo implements only classification. The report reconstructs squared-error
+    fitting and proposes validation Spearman; the exact historical selection rule is unavailable.
+  origin: paper-or-release
+  evidence: Table 1 provides STS-B evidence and the implementation section scopes the reconstruction.
+  section: learn-select-and-evaluate-through-the-same-output-path
+- id: token-span-adapter-readout
+  pass: full-report
+  problem: Can task adaptation localize a span rather than classify pooled sentence features?
+  purpose: Predict start and end token scores directly from adapted sequence states.
+  keywords:
+  - token-level span head
+  - extractive question answering
+  - no pooler
+  source_terms:
+  - SQuAD v1.1
+  - Figure 5
+  - start and end logits
+  operation: Fit two per-position output scores on adapted sequence features using annotated endpoints and select a passage
+    span across windows.
+  condition: The paper reports span F1. The adapter demo omits this runner; the report uses Google's upstream token head
+    and windowing as its reference.
+  origin: paper-or-release
+  evidence: Paper §3.5 and Figure 5 provide the adaptation evidence; the upstream runner gives the inherited head and decoder
+    mechanics.
+  section: learn-select-and-evaluate-through-the-same-output-path
+- id: max-context-span-decoding
+  pass: full-report
+  problem: How can several overlapping windows yield one extractive answer per input?
+  purpose: Restrict scored spans to valid passage indices and the best-context start window.
+  keywords:
+  - overlapping windows
+  - maximum context
+  - passage offsets
+  source_terms:
+  - Google BERT run_squad
+  - start and end candidates
+  - SQuAD v1.1
+  operation: For each possible start token retain its best-context window, combine top start and end logits over legal passage
+    spans, and recover text from the original input.
+  condition: Disallow question and padding tokens, reversed spans and overlength answers. The report's direct offsets are
+    a portable choice; upstream remaps and realigns WordPieces.
+  origin: other-publication
+  evidence: The implementation cites the upstream feature and decoding code and gives examples of excluded candidates.
+  section: learn-select-and-evaluate-through-the-same-output-path
+- id: best-validation-start-selection
+  pass: full-report
+  problem: How can a benchmark select among initialization seeds and candidate schedules?
+  purpose: Choose the fitted state with the best development score before evaluation.
+  keywords:
+  - best seed selection
+  - tune with validation
+  - selected checkpoint
+  source_terms:
+  - GLUE five random starts
+  - Table 1
+  - test server
+  operation: Fit candidate widths, rates or durations for several starts, choose by development performance and report the
+    chosen state on the held-out server.
+  condition: This evaluates a selected model, not a mean over independent replications. Exact historical regression selection
+    is unknown.
+  origin: paper-or-release
+  evidence: GLUE settings describe the five starts and best-model selection, with test numbers taken from the server.
+  section: what-the-figures-and-experiments-establish
+- id: release-adapter-optimizer
+  pass: full-report
+  problem: How does the published demonstrator update a small set of task parameters?
+  purpose: Use the released moment, clipping, decay and warmup policy for the private tensors.
+  keywords:
+  - uncorrected Adam
+  - global gradient clipping
+  - warmup and linear decay
+  source_terms:
+  - TensorFlow adapter-bert
+  - optimizer collections
+  - first 10 percent
+  operation: Clip global gradient norm at one; update with uncorrected Adam moments and decoupled matrix decay; linearly
+    warm up for ten percent of steps, then use the absolute-horizon linear rate.
+  condition: Bias and normalization are exempt from decay. The demonstration selection metric and initialization differ
+    from some paper settings.
+  origin: paper-or-release
+  evidence: The linked optimizer and step reconstruction specify effective groups and schedule.
+  section: learn-select-and-evaluate-through-the-same-output-path
+- id: projected-attention-multitask-control
+  pass: full-report
+  problem: Can multiple tasks jointly improve a shared encoder while keeping private adaptation capacity?
+  purpose: Train task-specific projected attention together with a shared host on multiple tasks.
+  keywords:
+  - joint multitask training
+  - projected attention
+  - task-specific capacity
+  source_terms:
+  - Stickland and Murray
+  - BERT and PALs
+  - concurrently updated host
+  operation: Attach each task's projected attention mechanism while jointly optimizing shared encoder weights under multiple
+    task losses.
+  condition: Requires access to multiple tasks during training; changing shared weights differs from independent task retention
+    with fixed host parameters.
+  origin: other-publication
+  evidence: The construction section cites Stickland and Murray and identifies this distinction.
+  section: construction-and-development
+- id: vision-domain-residual-predecessor
+  pass: full-report
+  problem: Can one fixed feature extractor serve different domains using task-specific residual corrections?
+  purpose: Use private residual modules to alter intermediate features.
+  keywords:
+  - residual adapter predecessor
+  - shared visual encoder
+  - domain-specific modules
+  source_terms:
+  - earlier residual adapters
+  - visual domains
+  - paper §§1–2
+  operation: Add small domain-specific residual transformations to a common visual backbone, leaving the common host available
+    for multiple domains.
+  condition: This predecessor motivated the language adaptation. The report does not supply a full reconstruction of the
+    vision branches.
+  origin: other-publication
+  evidence: Paper §§1–2 attribute the idea of domain-specific residual adapters to earlier visual work.
+  section: construction-and-development
+- id: adapterdrop-remove-early-adapters
+  pass: full-report
+  problem: Can concurrent tasks reuse early processing by omitting early adapter computation?
+  purpose: Compare an early-adapter-dropping variant for simultaneous inference.
+  keywords:
+  - AdapterDrop
+  - early layer omission
+  - multi-task inference
+  source_terms:
+  - Rücklé et al.
+  - first five layers
+  - eight simultaneous tasks
+  operation: Remove early adapters in a Houlsby-style system and measure inference across multiple task adaptations.
+  condition: The later study reports a 39% speedup for eight simultaneous tasks at five omitted layers. Private normalization
+    in the original implementation may still prevent shared identical computation.
+  origin: other-publication
+  evidence: AdapterDrop Tables 1–2 give measured throughput and scope; the report qualifies transfer.
+  section: convert-trained-adapters-into-candidates-with-a-shared-lower-encoder
+- id: double-site-library-variant
+  pass: full-report
+  problem: Can a maintained library provide two serial insertions with different default activation and width?
+  purpose: Use the library's two-site houlsby preset while exposing its recipe differences.
+  keywords:
+  - adapter library
+  - two bottlenecks
+  - preset defaults
+  source_terms:
+  - DoubleSeqBnConfig
+  - swish
+  - reduction factor 16
+  operation: Use two post-sublayer bottlenecks, swish, the preset reduction factor, and its standard BERT-style untruncated
+    normal initialization.
+  condition: Width is 48 for hidden width 768. The separately named houlsby initializer uses truncated 0.01; private base
+    norms are not automatically trained and saved.
+  origin: other-publication
+  evidence: Pinned configuration and method source distinguish the later preset from the source paper and demo.
+  section: porting-to-a-different-library
+- id: single-ffn-library-variant
+  pass: full-report
+  problem: Can a library adapter edit the feed-forward output alone?
+  purpose: Choose its single insertion preset with its own nonlinearity and norm behavior.
+  keywords:
+  - single-site adapter
+  - feed-forward only
+  - ReLU
+  source_terms:
+  - SeqBnConfig
+  - adapter library
+  - norm configuration
+  operation: Attach one trainable bottleneck at the feed-forward output with the library's ReLU and host normalization settings.
+  condition: This later architecture also changes normalization policy relative to the double-site preset.
+  origin: other-publication
+  evidence: The library configuration paragraph identifies the single-site variant and its independent defaults.
+  section: porting-to-a-different-library
+- id: parallel-adapter-construction
+  pass: full-report
+  problem: Can the bottleneck correction branch run alongside the original sublayer instead of after its projection?
+  purpose: Compare parallel and serial adapter placements.
+  keywords:
+  - parallel adapter
+  - placement control
+  - residual correction
+  source_terms:
+  - Houlsby §§3.4–3.6
+  - parallel construction
+  operation: Use the published parallel construction as a comparison to the serial residual bottleneck.
+  condition: The report records the variant at structural level; exact tap, merge and numerical rows are not recovered here.
+  origin: paper-or-release
+  evidence: The architecture-ablation paragraph identifies this parallel variant among the tested alternatives.
+  section: what-the-figures-and-experiments-establish
+- id: multiplicative-adapter-construction
+  pass: full-report
+  problem: Can hidden-state adaptation use multiplication instead of the ordinary additive residual correction?
+  purpose: Compare the reported multiplicative construction with the main additive branch.
+  keywords:
+  - multiplicative adapter
+  - alternative correction
+  - architectural ablation
+  source_terms:
+  - Houlsby §§3.4–3.6
+  - multiplicative construction
+  operation: Choose the reported multiplicative adapter family as the comparison rather than the serial additive construction.
+  condition: The exact factorization, affected tensor and complete quantitative rows are not reconstructed in this report.
+  origin: paper-or-release
+  evidence: The experimental discussion identifies the tested family and the evidence gap.
+  section: what-the-figures-and-experiments-establish
+- id: adapter-activation-variant
+  pass: full-report
+  problem: Can hyperbolic tangent change the adapter result when used as the bottleneck activation?
+  purpose: Use tanh as the bottleneck nonlinearity.
+  keywords:
+  - hyperbolic tangent
+  - tanh bottleneck
+  - adapter activation ablation
+  source_terms:
+  - Houlsby Section 3.6
+  - tanh
+  operation: Apply tanh to the down-projected bottleneck before the up projection. This changes the activation itself, unlike
+    the release's tanh approximation to GELU.
+  condition: The paper names tanh among tried alternatives and gives only a qualitative summary across the discussed variants,
+    with no separate tanh score or complete settings.
+  origin: paper-or-release
+  evidence: Section 3.6 explicitly names tanh. The linked release defines its activation separately.
+  section: what-the-figures-and-experiments-establish
+- id: adapter-extra-norm-depth
+  pass: full-report
+  problem: Does adding batch normalization inside the adapter make the bottleneck more effective?
+  purpose: Add internal batch normalization as an adapter architecture alternative.
+  keywords:
+  - adapter batch normalization
+  - bottleneck normalization
+  - internal batch norm
+  source_terms:
+  - Houlsby Section 3.6
+  - batch normalization
+  operation: Insert batch normalization within the adapter branch. Keep the host normalization decision separate.
+  condition: The source does not report its internal insertion point, handling of batch statistics or separate result. Its
+    architecture summary is qualitative.
+  origin: paper-or-release
+  evidence: Section 3.6 mentions batch normalization inside the adapter separately from layer count.
+  section: what-the-figures-and-experiments-establish
+- id: later-houlsby-truncated-init
+  pass: full-report
+  problem: Can a later library adapter choose the original-style truncated start separately from its architecture preset?
+  purpose: Select the named truncated initialization option explicitly.
+  keywords:
+  - truncated normal
+  - adapter library initialization
+  - explicit recipe
+  source_terms:
+  - Adapters houlsby initializer
+  - scale 0.01
+  - BERT initializer 0.02
+  operation: Configure the named houlsby initializer for truncated normal at scale 0.01 as a separate choice from the library's
+    double-site preset.
+  condition: The double-site preset otherwise inherits untruncated normal at 0.02. Its activation, width and private host-norm
+    handling still differ from the paper.
+  origin: other-publication
+  evidence: The library port paragraph and pinned configuration distinguish initializer from architecture.
+  section: porting-to-a-different-library
+- id: adapter-internal-layer-normalization
+  pass: full-report
+  problem: Can normalization within each adapter example improve the bottleneck?
+  purpose: Add layer normalization inside the trainable branch.
+  keywords:
+  - adapter layer normalization
+  - bottleneck internal norm
+  - per-example normalization
+  source_terms:
+  - Houlsby Section 3.6
+  - layer normalization
+  operation: Insert layer normalization within the adapter. Keep the existing host affine updates and the new internal normalization
+    as independent configuration decisions.
+  condition: The exact location, normalized axes and score for this arm are not given. The publication reports a qualitative
+    summary of the alternative design search.
+  origin: paper-or-release
+  evidence: Section 3.6 names added layer normalization as a tested architecture alternative.
+  section: what-the-figures-and-experiments-establish
+- id: deeper-internal-adapter
+  pass: full-report
+  problem: Can additional transforms inside one adapter improve its adaptation?
+  purpose: Increase the number of internal layers without increasing the number of adapter sites.
+  keywords:
+  - deep bottleneck
+  - additional adapter layers
+  - internal depth ablation
+  source_terms:
+  - Houlsby Section 3.6
+  - increasing number of layers
+  operation: Use additional internal adapter layers between its input and residual output while distinguishing its depth
+    from the count of adapted transformer blocks.
+  condition: The paper does not specify the hidden sizes, exact graph or individual arm scores. Its architecture summary
+    is qualitative.
+  origin: paper-or-release
+  evidence: Section 3.6 describes changing each adapter's internal number of layers.
+  section: what-the-figures-and-experiments-establish
+- id: learning-rate-robustness-with-reselection
+  pass: full-report
+  problem: How sensitive are adapters and tuning top transformer layers to the chosen rate when other settings may change?
+  purpose: Compare validation-selected performance at each fixed candidate learning rate.
+  keywords:
+  - learning rate sensitivity
+  - retuned per-rate upper envelope
+  - top-layer tuning comparison
+  source_terms:
+  - Supplement B
+  - Supplement Figure 1
+  - F1
+  operation: For each learning rate in the reported range of 0.00002 to 0.001, separately select the best other hyperparameters
+    for adapters and top-layer fine-tuning and compare their F1 curves. Plot standard errors across three seeds.
+  condition: 'The figure supports stability under reselection: at 0.001 the adapter curve stays around 90 and top-layer
+    tuning falls to around 73. The supplement does not name the task and does not hold other settings fixed.'
+  origin: paper-or-release
+  evidence: Supplement Section B and Figure 1 specify reselection at each rate and the uncertainty measure.
+  section: what-the-figures-and-experiments-establish
+- id: automated-baseline-without-bert
+  pass: full-report
+  problem: How competitive is an independently searched text classifier without a pretrained BERT backbone?
+  purpose: Compare the selected automated search recipe on 17 text classification tasks.
+  keywords:
+  - no BERT baseline
+  - automatic model selection
+  - pretrained text embeddings
+  source_terms:
+  - Table 2
+  - Section 3.3
+  - Supplement Tables 3–5
+  operation: Search candidate pretrained embedding modules, whether to update embeddings, optional convolutions, upper layers
+    and training settings per task. Select and evaluate the resulting task configuration. Supplement Table 5 records the
+    chosen configurations.
+  condition: The selected baseline yields 72.7 mean test accuracy after exploring more than 10,000 candidates per task on
+    average. This compares different pretrained representations and search budgets, without isolating the value of BERT
+    pretraining.
+  origin: paper-or-release
+  evidence: Section 3.3 and Table 2 give the comparison and budget. Supplement Tables 3–5 give the search space, five embedding
+    choices and selected recipes.
+  section: what-the-figures-and-experiments-establish
+report_notes:
+- id: exact-identity-bottleneck-start
+  pass: full-report
+  problem: Can a new bottleneck preserve the original function exactly at initialization?
+  purpose: Set the up projection and output bias to zero with a nonzero down projection.
+  keywords:
+  - exact residual identity
+  - zero up matrix
+  - first-step gradients
+  source_terms:
+  - random D
+  - zero U and b_u
+  - alternative initialization
+  operation: Add the bottleneck shortcut with nonzero random down weights and zero up weights and output bias.
+  condition: The first data gradient can reach the up projection and bias, while the down matrix waits for a nonzero up
+    map.
+  origin: report-proposal
+  evidence: The implementation derives gradients and presents this optional alternative separately from paper and release
+    starts.
+  section: construct-a-task-without-changing-another-task
+- id: adapter-norm-prefix-conversion
+  pass: full-report
+  problem: Can separately adapted tasks reuse a lower encoder on exactly the same inputs?
+  purpose: Remove early private branches and restore early normalization to shared base values.
+  keywords:
+  - shared lower layers
+  - same-input reuse
+  - restore private norms
+  source_terms:
+  - prefix conversion
+  - three interventions
+  - recovery tuning
+  operation: Compare removing early adapters, restoring early norms, and both; for the joint edit remove the private embedding
+    norm and all early norm overrides, tune the remaining private state, and share the prefix only for identical features.
+  condition: Conversion changes fitted functions. Share only when exact tokens, type IDs, positions, key masks, unchanged
+    base and dtype match, all private early norms and adapters are absent, and at least two tasks can use the bucket. Otherwise
+    run independent forwards.
+  origin: report-proposal
+  evidence: The conversion procedure and examples show how a branch-only edit can leave incompatible normalization.
+  section: convert-trained-adapters-into-candidates-with-a-shared-lower-encoder
+- id: retrain-matched-adapter-depth-masks
+  pass: full-report
+  problem: Do upper adapters help because of location or because a fitted network has learned to rely on them?
+  purpose: Compare equally sized upper, lower and random site sets with and without retraining.
+  keywords:
+  - adapter location controls
+  - match active site count
+  - retraining contrast
+  source_terms:
+  - Figure 6
+  - bottom, top and random masks
+  - matched budgets
+  operation: Apply equally sized masks to fitted adapters, score their immediate effect, then compare candidates trained
+    or recovered under the same budget.
+  condition: Keep normalization, width, batch settings and learning-rate budgets comparable. Immediate removal and recovered
+    accuracy answer different questions.
+  origin: report-proposal
+  evidence: The discussion following the experiments proposes matched masks beyond the published removal ablation.
+  section: what-the-figures-and-experiments-establish
+- id: private-task-bundle-switch
+  pass: full-report
+  problem: Can a new task be fitted and served without changing an existing task's responses?
+  purpose: Pin an immutable base and load independent task-specific state for each request.
+  keywords:
+  - shared backbone storage
+  - task isolation
+  - versioned task weights
+  source_terms:
+  - adapter bank
+  - private norms
+  - ordered labels
+  - switch test
+  operation: Save the task's adapters, affine norm values and head with schema and tokenizer metadata, check raw predictions
+    after reload and interleave requests for both versions.
+  condition: Requires stable base and task IDs and no mutation of the shared host. Full or top-block tuning also needs changed
+    base tensors.
+  origin: report-proposal
+  evidence: The task-pack and switch procedures are engineering extensions of the publication's isolation model.
+  section: save-a-task-switch-requests-and-check-retention
+- id: score-and-tail-latency-prefix-selection
+  pass: full-report
+  problem: How can a service choose a shared prefix that preserves every task's quality and meets a latency target?
+  purpose: Evaluate candidate task bundles on grouped workloads and require both quality and latency thresholds.
+  keywords:
+  - p95 latency
+  - per-task score floor
+  - grouped requests
+  source_terms:
+  - choose_service
+  - AdapterDrop-inspired recovery
+  - prefix reuse
+  operation: Compare grouped and independent outputs, reject candidates without real sharing or sufficient per-task scores,
+    time complete request groups and select a qualifying configuration.
+  condition: Include queueing, warmup, shared and fallback paths, identical runtime precision and realistic lengths. No
+    service speedup was measured for this proposal.
+  origin: report-proposal
+  evidence: The conversion section defines candidate eligibility, grouped parity, and the median/throughput selection rule.
+  section: convert-trained-adapters-into-candidates-with-a-shared-lower-encoder
+- id: remove-prefix-adapters-only
+  pass: full-report
+  problem: How much do early fitted bottlenecks contribute when private normalization stays in place?
+  purpose: Delete early adapter pairs while retaining the task's original affine norm state.
+  keywords:
+  - adapter-only deletion
+  - lower-layer ablation
+  - keep private norms
+  source_terms:
+  - remove_branches arm
+  - prefix conversion
+  - AdapterDrop inspiration
+  operation: Remove both adapter sites from the first selected blocks, keep task-specific embedding and block normalization,
+    and compare immediate and recovered scores.
+  condition: Private normalization can still change early representations and prevent sharing. Match recovery updates with
+    the other interventions.
+  origin: report-proposal
+  evidence: The conversion's remove_branches branch and private-embedding normalization example establish this separate
+    outcome.
+  section: convert-trained-adapters-into-candidates-with-a-shared-lower-encoder
+- id: restore-prefix-norms-only
+  pass: full-report
+  problem: How much do private early normalization parameters contribute when fitted residual branches remain?
+  purpose: Restore base embedding and early affine norms while leaving trained adapters in use.
+  keywords:
+  - normalization-only restoration
+  - early-private-state ablation
+  - shared prefix control
+  source_terms:
+  - restore_norms arm
+  - base gamma and beta
+  - prefix conversion
+  operation: Remove the private embedding norm and early block normalization overrides, leaving all fitted bottlenecks in
+    the actual forward.
+  condition: Remaining early adapters generally prevent identical prefix features. Compare the immediate and recovery outcomes
+    under the same budget.
+  origin: report-proposal
+  evidence: The conversion candidate builder defines the restore_norms intervention separately.
+  section: convert-trained-adapters-into-candidates-with-a-shared-lower-encoder

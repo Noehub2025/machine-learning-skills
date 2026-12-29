@@ -1,0 +1,488 @@
+report: ../swin-2021-shifted-windows.md
+choices:
+  - id: merge
+    origin: paper-or-release
+    problem: How can later layers process fewer positions while learning which combinations of nearby inputs matter?
+    purpose: Give each group one learned feature vector with a width the next stage can use.
+    keywords: [fewer positions, local groups, learned downsampling, feature width]
+    case_problem: Later image stages need a smaller feature map while drawing on all four sites in each local group.
+    case_purpose: Learn which combinations of neighboring values to carry to a coarser grid.
+    case_keywords: [downsampling, local detail, fewer spatial positions, output width]
+    transfer_condition: Members need a consistent within-group layout for the shared projection. Check the returned width and any preprocessing before requiring reconstruction.
+    source_terms: [patch merging, linear projection]
+    operation: Gather four C-wide vectors, normalize the concatenation, and project from 4C to 2C. Each spatial axis halves.
+    condition: All four sites enter the projection. The returned vector cannot distinguish every possible input group.
+    evidence: Published construction and a dimensional consequence. The report gives no isolated estimate of detail retained by this width.
+    section: 45-merge-patches-and-expose-stage-outputs
+  - id: shift
+    origin: paper-or-release
+    problem: Features on opposite sides of a window boundary cannot communicate inside that partition.
+    purpose: Give features in neighboring windows a path to one another while keeping attention local in each layer.
+    keywords: [window boundaries, cross-window communication, local context]
+    source_terms: [shifted windows, cyclic shift, attention mask]
+    operation: The next block changes the partition so that some positions separated in the previous block share a window.
+    condition: Feature maps must be accessible across the old partition. A shift inside an isolated image crop cannot supply observations outside that crop.
+    evidence: Table 4 compares the shift with fixed windows under the reported training recipes.
+    section: 42-construct-windows-before-optimizing-their-packing
+    comparison: 32-results-that-affect-engineering-decisions
+  - id: stage-outputs
+    origin: paper-or-release
+    pass: audit
+    problem: How can a prediction use precise locations when later stages have combined several positions?
+    purpose: Make features from multiple resolutions available to the prediction head.
+    keywords: [fine detail, localization, features before downsampling, multiscale outputs]
+    case_problem: Dense predictions need access to finer spatial features after the next stage has reduced resolution.
+    case_purpose: Let the prediction head read a fine-scale feature grid alongside the coarser grid.
+    case_keywords: [fine detail, pre-merge features, multiscale outputs, localization]
+    transfer_condition: This requires a receiving head that can read and align the additional feature tensors.
+    source_terms: [stage outputs, feature pyramid]
+    operation: Export a normalized copy of each stage output before merging and pass the merged representation into the next stage.
+    condition: The head reads additional tensors. A saved normalized feature map does not reconstruct every value from the coarse tensor alone.
+    evidence: Documented dense-backbone interface. The full detector comparison changes several components.
+    section: 45-merge-patches-and-expose-stage-outputs
+    comparison: 64-detection-handoff-and-its-boundary
+  - id: crop-scores
+    origin: paper-or-release
+    pass: audit
+    problem: How can predictions from independently processed, overlapping parts be combined when the same position appears in several outputs?
+    purpose: Combine predictions aligned to the same original position so that different surrounding contexts can contribute.
+    keywords: [overlapping segments, chunk boundaries, combine predictions, align outputs]
+    case_problem: A large image must be predicted in pieces. At an internal tile edge one crop has only part of the surrounding image.
+    case_purpose: Let another overlapping crop contribute a prediction from a different neighborhood at the same location.
+    case_keywords: [independent crop inference, tile edges, overlapping crops, stitch dense predictions]
+    transfer_condition: Predictions must refer to the same position and use comparable scores. At least one part must contain the context that matters there.
+    source_terms: [slide inference, crop logits, coverage count]
+    operation: Run the segmentation model on each crop. Align its scores with the image, accumulate them, and divide by the number of contributing crops at each pixel.
+    condition: Crops can be processed independently. Overlap must place the neighborhood of interest in a contributing crop. Averaging also includes partially informed predictions and gives no guarantee of whole-image equivalence.
+    evidence: Segmentation inference implementation described in the report. Restoring useful border context is a possible use of the overlap. The report supplies no isolated border-quality comparison.
+    section: 63-segmentation-loss-aggregation-and-output
+  - id: initial-units
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a network retain fine input locations without paying for all-to-all interactions on the initial grid?"
+    purpose: "Balance early token density with later reduction and local computation."
+    keywords: ["fine detail","too many tokens","multiple feature scales"]
+    source_terms: ["patch embedding","hierarchical stages"]
+    operation: "Start with small nonoverlapping patches, restrict interactions at high resolution and reduce the feature grid between stages."
+    condition: "Requires meaningful neighborhoods and a downstream use for the spatial detail. Patch size and later windows jointly determine context."
+    evidence: "Published architecture. System comparisons do not isolate initial patch size."
+    section: 2-construction-and-development
+  - id: local-attention
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can each position use nearby content without computing a score for every pair in a large input?"
+    purpose: "Bound the number of directly compared neighbors."
+    keywords: ["pairwise cost","local context","limit attention range"]
+    source_terms: ["window attention","disjoint windows"]
+    operation: "Use shared attention within each regular window and keep one feature vector for each member."
+    condition: "A single block cannot read outside its window. Fixed window size bounds pair work per position, including padding overhead."
+    evidence: "Paper construction and cost analysis. Cross-window reach is a separate choice in the shift entry."
+    section: 42-construct-windows-before-optimizing-their-packing
+  - id: packing
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can offset neighborhoods be evaluated in regular batches without joining opposite input edges?"
+    purpose: "Retain the intended neighborhood while using equal-sized computation blocks."
+    keywords: ["window packing","false neighbors","wraparound","boundary mask"]
+    source_terms: ["cyclic shift","attention mask"]
+    operation: "Roll the grid, pack regular windows, mask pairs separated by a true boundary and undo the roll after attention."
+    condition: "The cyclic boundary mask and the policy on artificial padding answer separate questions. Restore each output to its original position."
+    evidence: "Paper Table 5 compares packing implementations on its hardware, distinct from the shift ablation in Table 4."
+    section: 42-construct-windows-before-optimizing-their-packing
+  - id: edge-padding
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should incomplete neighborhoods at the edge of a variable-size input participate?"
+    purpose: "Choose whether artificial positions influence real features."
+    keywords: ["partial windows","padded keys","irregular input size"]
+    source_terms: ["dynamic padding","valid-key mask"]
+    operation: "The dense release pads normalized features, applies the cyclic-boundary mask and allows padded slots to participate in attention."
+    condition: "Keep partially real edge patches. A boundary mask alone does not prevent projection biases on padded keys from affecting real queries."
+    evidence: "Released dense behavior and an explicitly proposed variant. The stricter rule changes the checkpoint's boundary behavior."
+    section: 42-construct-windows-before-optimizing-their-packing
+  - id: relative-offsets
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a model prefer particular directions or distances consistently across local groups?"
+    purpose: "Use relative position to modulate pairwise interactions."
+    keywords: ["relative distance", "directional preference", "position within neighborhood", "use relative displacement in the attention score"]
+    source_terms: ["relative position bias","offset table"]
+    operation: "Add a learned head-specific bias indexed by query-minus-key offset to each allowed attention score."
+    condition: "Preserve axis order, sign convention and window size. Offsets do not enable access to masked neighbors."
+    evidence: "Paper Table 4 compares no positional term, relative bias and absolute encodings."
+    section: 43-compute-attention-and-relative-positions
+  - id: spatial-mixer
+    origin: paper-or-release
+    pass: full-report
+    problem: "Do repeated local groups need a different interaction weight for each input example?"
+    purpose: "Compare content-dependent attention with learned but input-independent spatial mixing."
+    keywords: ["fixed mixing weights","local interaction","replace attention"]
+    source_terms: ["Swin MLP-Mixer","spatial linear layer"]
+    operation: "Replace the attention branch by a head-specific spatial matrix shared across windows and keep the shifted hierarchy."
+    condition: "The appendix mixer uses padding and cropping for its shift. Removing the attention dot product alone gives a different operator."
+    evidence: "Paper appendix, Table 10, and later LinMapper comparisons. Depth, width and training affect the relative rankings."
+    section: 46-implement-the-appendixs-swin-mlp-mixer
+  - id: residual-order
+    origin: paper-or-release
+    pass: full-report
+    problem: "Where should normalization sit in a windowed residual block when network depth or scale changes?"
+    purpose: "Control the signal carried along the identity and update paths."
+    keywords: ["unstable deep residuals","normalization placement","larger models"]
+    source_terms: ["Swin V1","pre-normalization","residual branch input"]
+    operation: "Normalize the input to each attention or feed-forward branch. Add the branch output back to the unchanged shortcut."
+    condition: "The shortcut retains the incoming features. Moving normalization to the branch output changes this mapping."
+    evidence: "The V1 block in Figure 3 normalizes branch inputs. The V2 branch-output design has a separate record."
+    section: 44-put-attention-inside-the-residual-block
+  - id: drop-path
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a model drop local transformations while preserving a coherent branch decision within each example?"
+    purpose: "Regularize deep residual paths at the sample level."
+    keywords: ["drop residual branches","inconsistent window dropout","depth regularization","skip residual branches during training"]
+    source_terms: ["stochastic depth","drop path"]
+    operation: "Draw one keep/drop multiplier per example and residual branch and share it across that example's windows and channels."
+    condition: "Use the undropped path in evaluation. Changing stage depth changes the schedule; locally dropped attention weights are a different operation."
+    evidence: "Inherited training choice documented in the releases. The report does not attribute overall accuracy to it."
+    section: 44-put-attention-inside-the-residual-block
+  - id: class-readout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should many final feature positions provide one sample-level prediction?"
+    purpose: "Normalize each final feature vector and average the positions for one prediction with equal weight per position."
+    keywords: ["whole sample prediction","one label per input","pool final tokens","padded sequence","pool local features","equal weight per position"]
+    source_terms: ["global average pooling","class token"]
+    operation: "Normalize the final tokens, average positions and apply the class head."
+    condition: "For variable sizes, define which positions and denominator participate. The fixed-grid classification release assumes compatible dimensions."
+    evidence: "The default classifier averages the normalized final tokens. Appendix A2.1 reports comparable accuracy for an extra class token in ImageNet classification. Variable-size pooling is a report extension."
+    section: 61-classification
+  - id: decoder-context
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a dense prediction use broad context while keeping a finer localization grid?"
+    purpose: "Combine pooled global-to-local evidence with features from multiple depths."
+    keywords: ["large context","localize small structures","multiscale decoder"]
+    source_terms: ["UperNet","pyramid pooling","feature pyramid"]
+    operation: "Pool the coarsest map over several bin sizes, then fuse lateral maps from coarse to fine and align all outputs to the finest decoder grid."
+    condition: "Export aligned stage maps. The decoder's global pooling can connect positions that the local backbone cannot connect directly."
+    evidence: "Inherited segmentation decoder in the authors' release. Whole-system segmentation scores do not isolate its effect."
+    section: 62-semantic-segmentation-data-and-decoder
+  - id: auxiliary-feedback
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can an intermediate representation receive direct supervision without enlarging the deployed predictor?"
+    purpose: "Train a second dense head and discard it at prediction."
+    keywords: ["deep supervision","training only head","intermediate loss","supervise intermediate features"]
+    source_terms: ["auxiliary head","auxiliary cross entropy"]
+    operation: "Attach an auxiliary predictor to the third stage and combine its supervised loss with the final predictor's loss during training."
+    condition: "Both heads send gradients into shared features. Record the loss denominator when crops have different numbers of labeled sites."
+    evidence: "Release configuration and report reconstruction; the valid-pixel denominator differs from a default in the inspected wrapper."
+    section: 63-segmentation-loss-aggregation-and-output
+  - id: test-views
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should differently scaled or flipped dense predictions be combined?"
+    purpose: "Make scores refer to the same original location before ensembling views."
+    keywords: ["multiscale inference","align flipped predictions","test time ensemble"]
+    source_terms: ["sliding inference","augmented testing"]
+    operation: "Average overlapping crop logits within a view, undo the view geometry, and combine aligned class probabilities across views."
+    condition: "Within-crop and cross-view aggregation occur at different stages. Record actual enabled views and inference cost."
+    evidence: "Paper multiscale testing and inspected release. A default single-scale configuration does not reproduce the multiscale result."
+    section: 63-segmentation-loss-aggregation-and-output
+  - id: extend-axes
+    origin: other-publication
+    pass: full-report
+    problem: "How can a pretrained local grid model use an added ordered axis without immediately reducing it away?"
+    purpose: "Introduce temporal context while retaining spatial pretraining and temporal positions."
+    keywords: ["new time axis","video from image weights","preserve temporal resolution","streaming video","future frames","online prediction","causal forecasting"]
+    source_terms: ["Video Swin","weight inflation","spatiotemporal windows"]
+    operation: "Extend patches and windows through time, copy spatial patch weights to two time slices at half amplitude, and merge only spatial axes."
+    condition: "The transferred projection preserves the patch response for identical frames. Moving inputs may change the response variance and the full prediction. For online prediction at time t, trace which frames can reach that output through sampling, patches, windows and readout. A clip that includes later frames may expose them to the prediction."
+    evidence: "Video Swin, sections 3–4, evaluates clip recognition. The report derives the identical-frame property and discusses future-frame access as a transfer condition. The clip results supply no test of streaming accuracy."
+    section: 8-map-the-method-across-scenarios
+  - id: backbone-handoff
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a hierarchical encoder replace the feature extractor in an existing detector?"
+    purpose: "Reuse a detector's region and box machinery with compatible multiscale features."
+    keywords: ["replace detection backbone","pyramid interface","box coordinates"]
+    source_terms: ["feature pyramid","Cascade Mask R-CNN"]
+    operation: "Deliver the stage maps in the detector's stride and channel order, update lateral adapters, and preserve the mapping from feature coordinates to boxes."
+    condition: "The detector still supplies proposal, refinement and prediction procedures. Headline systems include additional training and inference changes."
+    evidence: "Paper Table 2 and report's feature-interface analysis. A backbone alone does not reproduce a detector benchmark."
+    section: 64-detection-handoff-and-its-boundary
+  - id: video-finetune
+    origin: other-publication
+    pass: full-report
+    problem: "Should a pretrained feature extractor and a new prediction head move at the same rate?"
+    purpose: "Adapt transferred features more slowly when the target head starts fresh."
+    keywords: ["pretrained encoder","fine-tune head faster","different learning rates"]
+    source_terms: ["Video Swin","backbone learning-rate multiplier"]
+    operation: "Give the transferred backbone a smaller learning rate than the new head and compare group rates in the target training setup."
+    condition: "The tested ratio depends on the video task and recipe. It is not a default for other adaptations."
+    evidence: "Later Video Swin Table 7 as discussed in the report."
+    section: 8-map-the-method-across-scenarios
+  - id: global-reach
+    origin: other-publication
+    pass: full-report
+    problem: "How can fine features obtain distant evidence without comparing every pair of fine positions?"
+    purpose: "Trade the detail of remote evidence against the number of layers needed to reach it."
+    keywords: ["distant context","reduced keys","global reach"]
+    source_terms: ["Pyramid Vision Transformer","spatial reduction attention"]
+    operation: "Let each fine query read a spatially reduced set of keys and values across the grid. The local-window alternative expands reach across successive blocks."
+    condition: "Reduced sources lose within-region detail. Choose the target feature stage before comparing reach or cost."
+    evidence: "Published PVT alternative compared in the report. The later proposed pre-merge context branch in this report is a separate adaptation."
+    section: 2-construction-and-development
+  - id: stable-attention
+    origin: other-publication
+    pass: full-report
+    problem: "How can attention score magnitudes be controlled in a larger model?"
+    purpose: "Reduce sensitivity of similarities to the norms of queries and keys."
+    keywords: ["unstable attention scores","large model stability","query key norms"]
+    source_terms: ["Swin V2","scaled cosine attention"]
+    operation: "Use scaled cosine similarity instead of raw dot-product similarity in the later model's attention."
+    condition: "The later model also changes normalization and position bias. Retuning or checking one component is necessary to attribute the effect."
+    evidence: "Follow-up design reported by Swin V2, not a component result of the original window model."
+    section: 9-specific-limits-and-candidate-improvements
+  - id: mixed-targets
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should the target change when training combines two labeled examples into one input?"
+    purpose: "Weight two whole-example labels by the same fraction used to blend their inputs, or by the actual area replaced when a region is pasted."
+    keywords: ["mixed examples","pasted region","soft training target","blend labeled examples","interpolate training examples","labels for mixed inputs","mix labels by region size"]
+    source_terms: ["Mixup","CutMix","label smoothing"]
+    operation: "Use the same blending coefficient for images and targets, or use the actual clipped area of a pasted rectangle for the class mixture."
+    condition: "This choice addresses sample-level labels. Keep dense labels spatially aligned when training the segmentation model."
+    evidence: "The published ImageNet-1K recipe used these methods alongside RandAugment, random erasing and stochastic depth. The inspected release supplies classification defaults. The study does not isolate the gain from mixed targets."
+    section: 52-define-the-objective-and-parameter-update
+  - id: resize-bias-table
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a pretrained model reuse its position preferences after changing the window size?"
+    purpose: "Initialize relative position weights for the new range of offsets."
+    keywords: ["different window size","transfer position preferences","resize position table"]
+    source_terms: ["relative position bias","bicubic interpolation"]
+    operation: "Reshape each head's learned offsets into a grid and interpolate the bias table to the offsets needed by the new window."
+    condition: "Keep head correspondence and the direction of each offset. Changing the window changes the set of positions in attention even with the transferred weights."
+    evidence: "Swin §3.2 describes bicubic interpolation to initialize fine-tuning. The report supplies a particular interpolation convention for its example."
+    section: w-change-window-size-shape-or-shift-frequency
+  - id: continuous-position-bias
+    origin: other-publication
+    pass: full-report
+    problem: "How can a local model reuse its position preferences at offsets outside the training window?"
+    purpose: "Generate biases at the relative coordinates of a new window."
+    keywords: ["different window size", "transfer position preferences", "unseen relative offsets", "use relative displacement in the attention score"]
+    source_terms: ["Swin V2","continuous position bias","log-spaced coordinates"]
+    operation: "Learn a function from transformed relative coordinates to attention biases. Evaluate that function on the offsets required by the new window."
+    condition: "The continuous function must have been learned. Transferring it directly and fine-tuning it at the new size are different tests."
+    evidence: "Swin V2 §§3.2–3.3 and Table 1 examine window transfer. This is the follow-up's construction. V1 starts with a discrete table."
+    section: 9-specific-limits-and-candidate-improvements
+  - id: normalize-branch-output
+    origin: other-publication
+    pass: full-report
+    problem: "Where can a larger residual model normalize an update before it enters the carried features?"
+    purpose: "Control the scale of each contribution to the residual sum."
+    keywords: ["unstable deep residuals","normalization placement","large model stability"]
+    source_terms: ["Swin V2","residual post-normalization"]
+    operation: "Normalize the output of each residual branch before adding it to the shortcut."
+    condition: "Moving this operation changes a fitted V1 block. V2 also changes attention and relative position bias."
+    evidence: "Swin V2 §3 studies this placement within its scaling design. A result for that entire model does not isolate normalization."
+    section: 9-specific-limits-and-candidate-improvements
+  - id: offset-only-attention
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can nearby features be mixed using positions alone, with no input-dependent similarity scores?"
+    purpose: "Test how much local mixing can rely on relative offsets."
+    keywords: ["position only attention", "fixed mixing weights", "remove content similarity", "use relative displacement in the attention score"]
+    source_terms: ["relative bias without appearance","positional softmax"]
+    operation: "Remove the query-key dot product, keep the relative biases and window mask, and apply softmax across the allowed keys before combining values."
+    condition: "The weights still depend on relative offset and the mask. The appendix spatial mixer uses a learned linear map with a different parameterization."
+    evidence: "Table 4 compares this ablation on Swin-T with content-dependent attention. The paper reports 79.3% and 81.3% ImageNet top-1, respectively."
+    section: 32-results-that-affect-engineering-decisions
+  - id: partial-patch
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a patch encoder keep observations at the edge when the input size does not divide by the patch width?"
+    purpose: "Include the final partial patch in the feature map."
+    keywords: ["edge rows lost","partial input patch","arbitrary input size"]
+    source_terms: ["patch embedding","input padding","dense backbone"]
+    operation: "Before patch projection, pad the normalized image at the bottom and right to complete the final patch along each axis."
+    condition: "This preserves edge observations at the projection input. Padding inside later attention windows serves a different purpose."
+    evidence: "The inspected semantic-segmentation backbone pads patch inputs. The report's explicit validity maps and decoder alignment rules extend this design."
+    section: 41-define-the-tensors-and-basic-operations
+  - id: synchronize-decoder-statistics
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a pooled feature be normalized when each worker has very few samples?"
+    purpose: "Increase the number of observations contributing to per-channel training statistics."
+    keywords: ["small decoder batches","pooled feature normalization","batch size one per worker"]
+    source_terms: ["synchronized batch normalization","UperNet decoder"]
+    operation: "Synchronize batch-normalization statistics across participating workers in the segmentation decoder, including the pooled feature branches."
+    condition: "For a globally pooled feature there is only one spatial value per image and channel. Accumulating gradients from successive forward passes does not pool their normalization statistics."
+    evidence: "The released segmentation decoder selects synchronized batch normalization. The report proposes within-sample group normalization as an alternative."
+    section: 62-semantic-segmentation-data-and-decoder
+  - id: ignored-label-reduction
+    origin: paper-or-release
+    pass: full-report
+    problem: "When only some positions have labels, does the mean loss still count every position in its denominator?"
+    purpose: "Determine how much a partly annotated example contributes when unknown positions have zero error but still count toward the mean."
+    keywords: ["incomplete annotations","ignored pixels","loss denominator","unequal supervised area","partially labeled positions","average over all positions","mask unknown targets","partly labeled crops"]
+    source_terms: ["ignore index","averaging factor","cross entropy reduction"]
+    operation: "The inspected segmentation wrapper sets ignored terms to zero and, by default, takes the mean over all positions. A caller may provide an averaging factor."
+    condition: "Two crops with identical labeled errors can have different contributions when the fraction of ignored positions changes. A valid-only denominator requires a different reduction."
+    evidence: "The report traces the C2 wrapper separately from its tutorial objective, which divides by the valid count."
+    section: 63-segmentation-loss-aggregation-and-output
+report_notes:
+  - id: window-transfer
+    origin: report-proposal
+    pass: full-report
+    problem: "Which interpolation convention should a reconstruction use to initialize a larger relative bias table?"
+    purpose: "Initialize positional preferences on the new offset grid."
+    keywords: ["different window size","resize position table","resolution transfer"]
+    source_terms: ["relative-bias interpolation","half-pixel coordinates"]
+    operation: "The report uses half-pixel coordinates, replicated boundaries and a specified cubic coefficient. Rebuild indices and masks for the new window."
+    condition: "Head correspondence and orientation matter. Direct transfer and fine-tuning give different evidence."
+    evidence: "The detailed resampling convention is the report's choice. V1's bicubic initialization and V2's continuous bias each have a published record."
+    section: w-change-window-size-shape-or-shift-frequency
+  - id: delay-merge
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a later stage accept the expected width while retaining more localized features?"
+    purpose: "Change resolution independently of the next stage's channel interface."
+    keywords: ["delay downsampling","thin targets","fixed next width"]
+    source_terms: ["per-token projection","delayed patch merging"]
+    operation: "Replace one spatial merge with a per-token projection to the next width and update downstream strides and decoder geometry."
+    condition: "Later stages now process more positions. Shape compatibility does not preserve the original neighborhood mixing or model function."
+    evidence: "Report proposal, with a specified initialization and no measured target-task gain."
+    section: p-change-patch-size-or-delay-merging
+  - id: insert-block
+    origin: report-proposal
+    pass: full-report
+    problem: "Can extra depth be added to a fitted windowed model while keeping its initial predictions?"
+    purpose: "Insert a trainable block that initially returns the old feature map."
+    keywords: ["grow pretrained network","extra depth","preserve initial predictions"]
+    source_terms: ["zero output projection","shift schedule"]
+    operation: "Zero the attention output projection and final feed-forward projection, including their biases, in a new same-width residual block."
+    condition: "Keep the old blocks and an identity path. The initial equivalence concerns deterministic evaluation."
+    evidence: "Report adaptation with an initial-equivalence argument, not a measured efficiency or quality result."
+    section: d-add-or-remove-blocks
+  - id: edit-width
+    origin: report-proposal
+    pass: full-report
+    problem: "Can the hidden features of a feed-forward branch be enlarged without changing the surrounding network?"
+    purpose: "Add trainable capacity while initially preserving the output."
+    keywords: ["expand hidden layer","preserve predictions","widen pretrained branch"]
+    source_terms: ["MLP expansion","zero output rows"]
+    operation: "Keep existing units, append new hidden units and zero their outgoing weights."
+    condition: "Shrinking usually changes the function. Changing heads or the common residual width also changes attention, normalization and interfaces."
+    evidence: "Report derivation for deterministic inference. No evidence that these added units improve the task."
+    section: c-change-channels-heads-or-the-mlp-expansion
+  - id: replace-mixer
+    origin: report-proposal
+    pass: full-report
+    problem: "Can the model move gradually from a fitted content-dependent mixer to a fixed spatial mixer?"
+    purpose: "Preserve initial behavior while learning a branch that cannot directly inherit the old operation."
+    keywords: ["replace attention","transition between mixers","keep initial behavior"]
+    source_terms: ["branch interpolation","spatial MLP"]
+    operation: "Retain both complete branches and gradually change their mixture from the old output to the new one."
+    condition: "The new branch receives no task gradient at exactly zero weight. Only the final new-only branch can be deployed by itself."
+    evidence: "Report proposal. The appendix's from-scratch mixer results do not validate this conversion."
+    section: r-replace-attention-or-insert-a-new-route
+  - id: coarse-context
+    origin: report-proposal
+    pass: full-report
+    problem: "How can fine features use distant context before a reduction removes their detail?"
+    purpose: "Provide a short path from a coarse global summary to each fine query."
+    keywords: ["long-range context","fine positions","early loss of detail"]
+    source_terms: ["pooled keys and values","coarse-context branch"]
+    operation: "Form coarse summaries from valid members, let fine queries read them and add the result before the chosen merge."
+    condition: "Coarse averaging loses distinctions within bins. A zero output projection can preserve the initial fitted function until training changes it."
+    evidence: "Report proposal motivated by existing reduced-key/value attention and decoder context. No demonstrated gain over those alternatives."
+    section: 9-specific-limits-and-candidate-improvements
+  - id: padded-decoding
+    origin: report-analysis
+    pass: full-report
+    problem: "How can edge predictions remain aligned when an input size is not divisible by the patch size?"
+    purpose: "Retain observations in partial edge patches and put decoded scores back at the correct coordinates."
+    keywords: ["edge rows lost","arbitrary input size","predictions shifted"]
+    source_terms: ["patch padding","patch-padded extent"]
+    operation: "Pad the input to complete patches. In the report's explicit-padding profile, resize logits to that extent, remove padding and map back to the original grid."
+    condition: "Track true sizes separately from temporary attention padding. Changing only the resize target moves predictions near the border."
+    evidence: "Released profiles and report's explicit dense alignment construction. Whole-image and internal-padding conventions can differ."
+    section: 63-segmentation-loss-aggregation-and-output
+  - id: decoder-norm
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a dense prediction head train when a pooled feature contains just one value per channel per worker?"
+    purpose: "Choose a normalization population that has enough observations."
+    keywords: ["batch size one","pooled feature normalization","small decoder batches"]
+    source_terms: ["synchronized batch normalization","group normalization"]
+    operation: "For the report's small-batch alternative, normalize groups of channels within each sample. Select a group size that supplies multiple values even on the pooled feature."
+    condition: "Gradient accumulation alone does not enlarge the normalization population of a forward pass. Group size must leave enough values to normalize."
+    evidence: "This decoder substitution and group-size rule are proposed in the report. The released decoder uses synchronized batch normalization."
+    section: 62-semantic-segmentation-data-and-decoder
+  - id: loss-reduction
+    origin: report-analysis
+    pass: full-report
+    problem: "Should crops with many missing labels contribute as much as fully supervised crops?"
+    purpose: "Make the weight of each observed target explicit across batches and workers."
+    keywords: ["ignored pixels","unequal labels","loss denominator"]
+    source_terms: ["ignore index","averaging factor","valid-pixel mean"]
+    operation: "Pool supervised loss sums and valid counts across the update, then divide once to give each labeled position equal weight."
+    condition: "Ignoring a label alone does not determine the denominator. The two rules differ with varying padding or annotation coverage."
+    evidence: "The report derives this valid-pixel objective. The inspected default wrapper averages all positions and has a separate record."
+    section: 63-segmentation-loss-aggregation-and-output
+  - id: volumetric-support
+    origin: report-proposal
+    pass: full-report
+    problem: "How can local groups cover comparable physical neighborhoods when grid axes have different spacing?"
+    purpose: "Choose which axes to aggregate and which retain their resolution."
+    keywords: ["anisotropic spacing","preserve depth resolution","three dimensional neighborhoods"]
+    source_terms: ["anisotropic windows","axis-specific merge"]
+    operation: "Use axis-specific patch and window sizes and choose stride one or two independently per axis at each merge."
+    condition: "Requires known spacing and a target with spatial correspondence. Token counts alone do not describe equal physical extent."
+    evidence: "Report's untested volumetric adaptation. The cited video follow-up concerns temporal data rather than physical voxel spacing."
+    section: 8-map-the-method-across-scenarios
+  - id: head-repartition
+    origin: report-analysis
+    pass: full-report
+    problem: "Can a trained attention block keep its function when its number of heads changes at fixed width?"
+    purpose: "Identify which weights are reusable before changing interaction groups."
+    keywords: ["change head count","same tensor shape","reuse attention weights"]
+    source_terms: ["head width","attention scale","bias table"]
+    operation: "Repartition the feature coordinates, update the dot-product scaling and remap or reinitialize the head-indexed relative-position bias."
+    condition: "The dots now compare different coordinate subsets. Reusing identically shaped projection matrices is only approximate initialization."
+    evidence: "Report's structural analysis. No exact general conversion or gain claimed."
+    section: c-change-channels-heads-or-the-mlp-expansion
+  - id: recompute-blocks
+    origin: report-analysis
+    pass: full-report
+    problem: "Can the existing model train with less activation memory without changing the forward network?"
+    purpose: "Spend extra forward computation during backpropagation and release intermediate activations earlier."
+    keywords: ["lower training memory","keep existing layers","recompute activations"]
+    source_terms: ["activation checkpointing","stochastic depth"]
+    operation: "Save inputs to selected blocks and recompute their internal forward operations for the backward pass."
+    condition: "Reproduce the original dropout and drop-path draws. Replay must not update decoder normalization buffers twice."
+    evidence: "Implementation tradeoff discussed in the report's cost analysis, without a Swin-specific memory or runtime comparison."
+    section: 53-count-the-whole-procedure
+  - id: remove-blocks
+    origin: report-proposal
+    pass: full-report
+    problem: "Which layers can be removed from a pretrained local model without losing all paths across boundaries?"
+    purpose: "Reduce depth while preserving a chosen communication pattern."
+    keywords: ["prune pretrained depth","remove blocks","preserve cross-window routes"]
+    source_terms: ["block pruning","shift schedule"]
+    operation: "Retain an explicitly ordered subset of blocks and inspect which original regular and shifted windows remain in each stage."
+    condition: "Reassigning a retained block to a different partition is another edit. Pruning has no stated initial-prediction guarantee."
+    evidence: "Report adaptation with a structural reachability check; the resulting accuracy is unmeasured."
+    section: d-add-or-remove-blocks
+  - id: transfer-partial-windows
+    origin: report-proposal
+    pass: full-report
+    problem: "How should group extent and shift frequency change when features need more context or more precise localization?"
+    purpose: "Choose the interaction span in original input units and decide how often boundaries must be crossed."
+    keywords: ["larger neighborhood","rectangular windows","cross-boundary reach"]
+    source_terms: ["window size","shift frequency","interaction span"]
+    operation: "Convert the stage stride to source units, choose axis-specific window extents, and schedule offset blocks where earlier boundaries must be crossed."
+    condition: "Changing the window affects padding, attention cost and positional parameters. Removing shifts can isolate groups until a later stage."
+    evidence: "Report synthesis of the geometry and the paper's controlled shift comparison. Arbitrary widths were not validated."
+    section: w-change-window-size-shape-or-shift-frequency

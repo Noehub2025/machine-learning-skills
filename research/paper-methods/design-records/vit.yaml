@@ -1,0 +1,597 @@
+report: ../vit-2021-vision-transformer.md
+choices:
+  - id: shared-patch-projection
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a grid be turned into fewer vectors without selecting a single value from each region?"
+    purpose: "Present local arrangements to a sequence model at a predictable token count."
+    keywords: ["group neighboring inputs", "reduce sequence length", "local patch token", "shared input projection"]
+    source_terms: ["ViT patch embedding", "Equation 1"]
+    operation: "Partition an image into nonoverlapping patches; map the ordered values of each patch with the same learned affine map. Keep the patch grid for spatial correspondence."
+    condition: "The pretrained projection requires compatible channels, layout and patch size. The operation need not reduce feature width or preserve all values."
+    evidence: "Figure 1 and Eq. 1; the released valid convolution uses kernel and stride equal to the patch size."
+    section: "2-turn-a-patch-into-a-token"
+  - id: class-token
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the model learn which parts of an input contribute to one sample prediction?"
+    purpose: "Learn a readout through interaction instead of prescribing equal weights for all parts."
+    keywords: ["whole sample prediction", "learned aggregation", "global summary token", "image-level classification", "one decision per sample", "whole sequence readout"]
+    source_terms: ["class token", "CLS"]
+    operation: "Prepend a learned vector shared across images. Let it query and be read by the patch tokens in every encoder layer. Normalize its final state and feed it to the trained image-level classifier."
+    condition: "Requires the trained encoder, a head for the desired label set and compatible image preprocessing. Retain the token's own position when resizing. Compare pooling with its own selected learning rate."
+    evidence: "Eqs. 1 and 4 and Appendix D.3; pooling and class-token results were similar after learning-rate selection."
+    section: "2-turn-a-patch-into-a-token"
+  - id: absolute-patch-position
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a sequence of patches distinguish identical content at different grid locations?"
+    purpose: "Give each input position its own learned offset."
+    keywords: ["spatial order", "absolute position", "location-dependent representation"]
+    source_terms: ["1D position embedding", "raster order"]
+    operation: "Add a learned position vector to each projected patch and a distinct vector to the class token before the first block."
+    condition: "A flat index refers to a specific grid and raster order; resizing requires the old two-dimensional layout."
+    evidence: "Eq. 1 and Appendix D.4; several positional schemes were close on the tested grid."
+    section: "2-turn-a-patch-into-a-token"
+  - id: encoder-pre-norm
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Where should normalization go when features pass through attention and a pointwise network?"
+    purpose: "Keep a residual path through both transformations."
+    keywords: ["normalization placement", "pre normalization", "pre norm", "normalize before residual branch", "residual feature propagation"]
+    source_terms: ["pre-LayerNorm", "GELU", "Equations 2–4"]
+    operation: "Normalize the input to each branch, add each result to its input, and normalize the last encoder state. The second branch uses two affine maps with a Gaussian error linear unit between them."
+    condition: "The inherited translation architecture normalizes in a different place. A swap changes the checkpoint computation."
+    evidence: "Figure 1, Eqs. 2–4 and the implementation; no isolated gain from normalization placement is established here."
+    section: "3-define-one-encoder-block"
+  - id: global-patch-interaction
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can distant regions exchange information within one layer?"
+    purpose: "Give every patch a direct path to every other patch."
+    keywords: ["distant inputs", "global context", "dense attention", "full input attention", "context on both sides", "multiple retrieval patterns"]
+    source_terms: ["multi-head self-attention", "ViT encoder"]
+    operation: "Project normalized patch and class states into each head's queries, keys and values. Scale the query-key dot products by the square root of per-head width, softmax across all tokens in the same image, mix their values and project concatenated heads back to residual width."
+    condition: "All patches in an image must be visible together; under the class-token design that token participates in both directions. Work depends on the patch count. Routing weight alone cannot establish which evidence caused the output."
+    evidence: "ViT Eqs. 2–4 and Appendix A; comparison to axial replacements in D.6 changes more than the number of pairs."
+    section: "3-define-one-encoder-block"
+  - id: transfer-head
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a pretrained sample representation predict a different set of labels?"
+    purpose: "Reuse the encoder while learning a new output mapping."
+    keywords: ["new label set", "replace classifier", "supervised transfer"]
+    source_terms: ["pre-logits", "tanh representation layer", "zero-initialized linear head"]
+    operation: "Pretrain with a hidden tanh classification head; discard the pretraining head on transfer, attach a zero-initialized linear classifier and fine-tune the encoder and head."
+    condition: "Compatible widths do not imply compatible label identities. At the first update the new head passes no loss gradient to the encoder."
+    evidence: "Section 3 and the inspected release; training details for private JFT labels are not fully available."
+    section: "4-connect-the-representation-to-learning-and-inference"
+  - id: transfer-optimizer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should optimization change when adapting a pretrained encoder on a small labeled dataset?"
+    purpose: "Select the transfer rate and duration without inheriting pretraining moments."
+    keywords: ["fine tuning budget", "reset optimizer", "transfer learning rate"]
+    source_terms: ["momentum SGD", "Table 4", "global norm clipping"]
+    operation: "Switch from pretraining with Adam to momentum stochastic gradient descent without weight decay; clip the total gradient and select the transfer rate on permitted validation data."
+    condition: "Original rates and step counts depend on dataset; applying the same rate to both classifiers confounded the readout comparison."
+    evidence: "Appendix B and Tables 3–4 distinguish actual pretraining and fine-tuning schedules."
+    section: "4-connect-the-representation-to-learning-and-inference"
+  - id: averaged-transfer-weights
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which set of weights should be evaluated when fine-tuning results fluctuate?"
+    purpose: "Average successive fine-tuning states before evaluation."
+    keywords: ["weight averaging", "average weights", "single inference model", "evaluation checkpoint", "smooth parameters"]
+    source_terms: ["Polyak averaging", "0.9999"]
+    operation: "During the headline high-resolution ImageNet fine-tunes, average successive model weights using the reported factor 0.9999. Evaluate and deploy the averaged encoder and matched task head."
+    condition: "The report's proposed initialization and inclusion rules are not confirmed private evaluation details. Do not average optimizer moments as prediction weights."
+    evidence: "ViT §4.2 and Table 2 run conditions report this extra evaluation technique; the report's §4 declares separate tutorial initialization, parameter eligibility and update rules."
+    section: "4-connect-the-representation-to-learning-and-inference"
+  - id: pretrain-data-recipe
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should a supervised pretraining comparison account for training data and budget?"
+    purpose: "Avoid attributing a data or recipe difference entirely to the architecture."
+    keywords: ["pretraining data scale", "training duration", "regularization", "transfer comparison"]
+    source_terms: ["ImageNet-21k", "JFT", "Table 3"]
+    operation: "Pretrain variants with dataset-specific duration, decay and regularization. For the controlled data subset study, hold the recipe fixed and select using held-out results."
+    condition: "Data diversity, labels and compute vary across the main system comparisons. Five-shot and full fine-tuning rankings answer different questions."
+    evidence: "Report §4 and Appendix B/Tables 3–4 give dataset-specific optimization. Figures 3–5 and the report's Evidence and possible causes section distinguish full transfer, frozen few-shot and computation comparisons."
+    section: "4-connect-the-representation-to-learning-and-inference"
+  - id: resize-position-grid
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a pretrained encoder take a new grid size while keeping its learned spatial positions?"
+    purpose: "Reuse the patch encoder on a different number of input locations."
+    keywords: ["change input resolution", "resize learned positions", "transfer to larger grid"]
+    source_terms: ["position embedding interpolation", "higher resolution"]
+    operation: "Separate the class position, reshape the patch-position rows to the old grid, interpolate to the new grid, and join the unchanged class row."
+    condition: "Keep the original patch dimensions, channel contract and traversal order. Interpolation adjusts positions; it cannot create missing source detail."
+    evidence: "Section 3.2 and the public checkpoint loader; the report states its exact interpolation convention separately."
+    section: "5-transfer-to-a-new-image-grid"
+  - id: hybrid-feature-input
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When should local feature extraction precede global token interaction?"
+    purpose: "Compare learned local features with direct projections of raw patches."
+    keywords: ["local inductive bias", "replace raw patch input", "convolutional frontend"]
+    source_terms: ["ViT hybrid", "BiT backbone", "ResNet"]
+    operation: "Use spatial sites of a convolutional feature map as tokens and project their channels to encoder width; keep the subsequent Transformer and readout."
+    condition: "A grid of the same size does not make raw patch projection weights compatible. Compare the full cost and task results."
+    evidence: "Section 3.1, Fig. 5 and the released hybrid configuration; hybrid models helped more at the smaller tested budgets."
+    section: "6-hybrid-features-instead-of-raw-patches"
+  - id: hybrid-stage-stride
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a local frontend supply more token positions without simply discarding the final stage's depth?"
+    purpose: "Control total stride and receptive field before global processing."
+    keywords: ["feature map stride", "retain spatial resolution", "redistribute layers"]
+    source_terms: ["R50+ViT", "stride 16", "stride 32"]
+    operation: "Compare the four-stage stride-32 frontend with the stride-16 variant that moves the last three blocks into stage three; project the resulting feature map."
+    condition: "Changes the channel and spatial contract of the input projection as well as the number of tokens."
+    evidence: "Appendix and the released hybrid configurations; the change is not an isolated proof that smaller stride is better."
+    section: "6-hybrid-features-instead-of-raw-patches"
+  - id: few-shot-ridge
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a small labeled support set evaluate a representation without updating the encoder?"
+    purpose: "Measure what a frozen feature vector already makes linearly predictable."
+    keywords: ["few labeled examples", "frozen backbone", "linear probe", "few shot classification"]
+    source_terms: ["five-shot", "regularized least squares", "ridge regression"]
+    operation: "Extract features with a fixed encoder, solve a regularized linear least-squares classifier on the labeled support examples and score unseen examples."
+    condition: "Select regularization with permitted data; do not equate five-shot transfer with end-to-end tuning. Centering and solve details in the report are explicit conventions."
+    evidence: "Figure 4 and Appendix B on frozen few-shot evaluation; the private figure pipeline is not reproduced."
+    section: "7-frozen-feature-few-shot-classification"
+  - id: masked-patch-corruption
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can local inputs be hidden without shortening the encoder sequence?"
+    purpose: "Supervise selected positions from their surrounding context."
+    keywords: ["full sequence masking", "corrupt input", "mask before encoder", "self supervised learning"]
+    source_terms: ["masked patch prediction", "B.1.2", "80/10/10"]
+    operation: "Retain the full sequence. Select half the image patches; among selected positions replace 80% by a learned mask embedding, 10% by another patch embedding, and keep 10% unchanged. Add positions and train the encoder and patch head on clean targets at every selected position."
+    condition: "At classification transfer remove the prediction head and mask vector, supply every uncorrupted patch and fit a label head. The report's selection and replacement pool are tutorial conventions."
+    evidence: "Appendix B.1.2; different from the later visible-only encoder."
+    section: "8-original-masked-patch-pretraining"
+  - id: masked-mean-color
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which prediction target can summarize a masked region with one discrete label?"
+    purpose: "Avoid predicting every original value when coarse content is enough."
+    keywords: ["discrete reconstruction", "predict average", "quantized target"]
+    source_terms: ["mean color", "512 classes"]
+    operation: "Predict one joint 512-way class for the quantized mean of the original red, green and blue channels at each selected patch. Train the full-token encoder and patch head with classification loss; remove the training head and classify uncorrupted images on transfer."
+    condition: "Patches with the same quantized means share a target. The bin-edge convention is the report's, not specified by the paper."
+    evidence: "Appendix B.1.2 preliminary pretraining study; the downstream result is not an isolated comparison of target definitions."
+    section: "8-original-masked-patch-pretraining"
+  - id: masked-subcell-target
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a discrete reconstruction target retain positions within a masked region?"
+    purpose: "Keep more spatial detail without making every raw scalar a regression target."
+    keywords: ["within patch layout", "structured reconstruction", "multiple discrete targets"]
+    source_terms: ["4x4 downsized patch", "512 colors"]
+    operation: "From each selected patch's contextual state predict sixteen separate 512-way color distributions for the clean four-by-four subcell grid. Train the full-token encoder and prediction heads, then discard those heads and fit the classifier using uncorrupted images."
+    condition: "Subcell ordering matters; the exact area-averaging implementation is the report's convention."
+    evidence: "Appendix B.1.2 explicitly lists this alternative. It does not establish that a particular resampling convention is best."
+    section: "8-original-masked-patch-pretraining"
+  - id: masked-pixel-regression
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a masked region supply supervision without quantization or a learned vocabulary?"
+    purpose: "Retain a continuous target for every original coordinate."
+    keywords: ["predict raw values", "reconstruct missing input", "pixel regression"]
+    source_terms: ["full-patch regression", "mean squared error"]
+    operation: "From each selected state predict the clean patch pixels with a regression head and mean squared error, updating both head and full-token encoder. Transfer the encoder with all uncorrupted patches and a task classifier after removing the regression head."
+    condition: "This changes the output and error, not which tokens the encoder sees. Distinguish it from subsequently dropping masked tokens before encoding."
+    evidence: "Appendix B.1.2 includes full-patch regression as an alternative target."
+    section: "8-original-masked-patch-pretraining"
+  - id: visible-only-encoder
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can reconstruction pretraining reduce work inside the expensive encoder?"
+    purpose: "Move prediction of missing inputs into a separate decoder."
+    keywords: ["drop masked tokens", "visible tokens only", "asymmetric encoder decoder"]
+    source_terms: ["Masked Autoencoders", "MAE"]
+    operation: "He et al. encode only visible patches, add mask tokens in a smaller decoder, and train encoder and decoder to reconstruct pixels for hidden patches. Discard the reconstruction decoder and use the encoder with a downstream readout at transfer."
+    condition: "This later model changes both the task construction and encoder workload; it is not ViT's masked-patch experiment."
+    evidence: "He et al., MAE Section 3, linked in the report."
+    section: "8-original-masked-patch-pretraining"
+  - id: mean-readout
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a single sample prediction use every final feature without a learned summary token?"
+    purpose: "Compare a fixed mean readout against a trainable aggregation token."
+    keywords: ["whole sample prediction", "pool element features", "global average", "image-level classification", "one decision per sample", "image classification"]
+    source_terms: ["GAP", "Appendix D.3"]
+    operation: "Omit the class token, average final patch states and train the task head. Retune learning rate for this readout."
+    condition: "The near-tie emerged after selecting rates; simply changing the readout at a fixed rate can change the conclusion."
+    evidence: "Appendix D.3, Fig. 9 compares global average pooling and the class token."
+    section: "9-other-ablations-and-diagnostics"
+  - id: no-position-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a comparison isolate the value of positional input?"
+    purpose: "Test what a content-only encoder can infer about arrangement."
+    keywords: ["remove position", "content only", "no coordinate encoding"]
+    source_terms: ["no positional embeddings", "Table 8"]
+    operation: "Omit the positional table and train the otherwise comparable encoder and readout."
+    condition: "Token row order alone does not encode spatial arrangement in this attention/readout. Results come from the reported five-shot setup."
+    evidence: "Appendix D.4 Table 8 compares no positions with multiple position variants."
+    section: "9-other-ablations-and-diagnostics"
+  - id: factorized-grid-positions
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should a model distinguish the axes of a structured grid?"
+    purpose: "Share position information between sites on the same row or column."
+    keywords: ["two dimensional positions", "encode each axis", "grid coordinates"]
+    source_terms: ["2D positional embedding", "row and column"]
+    operation: "Learn separate row and column vectors and concatenate them for each patch position."
+    condition: "Separate interpolation or special-token behavior on transfer needs a declared convention. Original comparison used a given grid."
+    evidence: "Appendix D.4 Table 8 reports this absolute alternative."
+    section: "9-other-ablations-and-diagnostics"
+  - id: position-reinjection
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should coordinates enter only at the input or again at every layer?"
+    purpose: "Learn distinct absolute position representations for successive encoder blocks."
+    keywords: ["position information", "repeat position encoding", "position at each layer", "independent position tables"]
+    source_terms: ["Every Layer", "layer-specific positional embeddings", "Table 8"]
+    operation: "Instead of the stem addition, add a separately learned absolute position embedding at the beginning of each encoder block. Use an independent table per block and preserve the chosen flat or factorized grid scheme at every depth."
+    condition: "Only one- and two-dimensional absolute schemes received these repeated-insertion comparisons. The shared-table and once-only stem variants have different parameter ownership."
+    evidence: "Appendix D.4/Table 8, Every Layer column, distinguishes this from Every Layer-Shared and Default/Stem."
+    section: "9-other-ablations-and-diagnostics"
+  - id: relative-position-score
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the same displacement affect two queries differently?"
+    purpose: "Let the query content interact with a learned offset in the pairwise score."
+    keywords: ["relative order", "query dependent position", "relative attention", "use relative displacement in the attention score", "relative distance", "token distance"]
+    source_terms: ["1D relative position embedding", "Appendix D.4"]
+    operation: "Add a query-dependent term for the difference between patch sequence indices to the content score."
+    condition: "The reported offset is one-dimensional; adjacent raster indices can straddle a row boundary. Special-token handling and clipping in a port need explicit decisions."
+    evidence: "Appendix D.4; the report separates the published comparison from its fully specified tutorial form."
+    section: "9-other-ablations-and-diagnostics"
+  - id: axial-interaction
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can distant grid sites communicate without comparing every pair in one operation?"
+    purpose: "Factor interaction along successive axes."
+    keywords: ["row then column", "separable interactions", "reduce attention pairs", "connect distant regions one axis at a time"]
+    source_terms: ["axial self-attention", "Appendix D.6"]
+    operation: "Replace one global attention and feed-forward block with a row block and then a column block, each with its own feed-forward sublayer."
+    condition: "This doubles dense sublayers. Fewer score pairs did not translate into lower total cost in this comparison; the exact classifier convention is not specified."
+    evidence: "Appendix D.6 and Figure 13 compare axial and global variants."
+    section: "9-other-ablations-and-diagnostics"
+  - id: routing-distance
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I see whether a representation mostly uses nearby or distant input locations?"
+    purpose: "Measure the spatial range of the learned attention weights by head and layer."
+    keywords: ["local versus global", "attention distance", "routing diagnostic"]
+    source_terms: ["mean attention distance", "Figure 11"]
+    operation: "Weight patch-center distances by the attention weights across inputs. Report results separately by head and depth."
+    condition: "This describes routing, not the causal effect of a distant observation. The treatment of class entries in the report is a reconstruction."
+    evidence: "Appendix D and Fig. 11 report attention distances averaged over 128 images."
+    section: "9-other-ablations-and-diagnostics"
+  - id: attention-rollout
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I trace a summary token's approximate dependence across multiple attention layers?"
+    purpose: "Follow indirect routes rather than only inspecting the last layer."
+    keywords: ["indirect attention", "propagate attention maps", "attention visualization"]
+    source_terms: ["attention rollout", "Appendix D.8"]
+    operation: "Average attention across heads and recursively multiply maps across layers to obtain patch weights for the final readout."
+    condition: "Ignores value transforms and nonlinearities; the exact residual convention for the original figure is not established."
+    evidence: "Appendix D.8, with the related rollout construction of Abnar and Zuidema distinguished in the report."
+    section: "9-other-ablations-and-diagnostics"
+  - id: scale-axes
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which change to network size is worth testing at a comparable computational budget?"
+    purpose: "Separate token size, depth and hidden width when choosing how to scale."
+    keywords: ["width versus depth", "patch size versus depth", "architecture scaling"]
+    source_terms: ["Figure 8", "Appendix D.2", "five-shot"]
+    operation: "Compare changes in depth, representation width, feed-forward width and patch size against a common architecture, recording five-shot transfer and relative computation."
+    condition: "These are frozen five-shot comparisons on one architecture and regime; diminishing returns and observed rankings do not establish an optimum for a new task."
+    evidence: "Appendix D.2 and Figure 8, including the reference model and evaluation conditions."
+    section: "evidence-and-possible-causes"
+  - id: recipe-limited-data
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a patch encoder train satisfactorily with less pretraining data?"
+    purpose: "Test whether the data requirement changes with augmentation, regularization and training duration."
+    keywords: ["limited pretraining data", "augmentation and duration", "teacher free training"]
+    source_terms: ["DeiT", "Steiner et al."]
+    operation: "In the non-distilled DeiT-B image-classification comparison, train the patch model on ImageNet without teacher targets, then classify at resolution 384. Steiner et al. separately compare longer augmented and regularized training to larger-data reference runs."
+    condition: "Smaller datasets do not guarantee comparable transfer; the cited experiments vary recipes, resolution and compute."
+    evidence: "DeiT Table 5 reports 83.1% top-1 with no teacher at 384, versus the longer-schedule distilled model at 85.2%. Steiner et al. §§3–4 supply the separate duration/augmentation evidence."
+    section: "evidence-and-possible-causes"
+  - id: "shared-layer-position-table"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can repeated position inputs reuse the same learned coordinates at every depth?"
+    purpose: "Keep position parameters tied across all encoder layers."
+    keywords: ["position information", "repeated position embedding", "shared position table", "position at each layer"]
+    source_terms: ["Every Layer-Shared", "Table 8"]
+    operation: "Add one shared learned position table at the beginning of each block, using either the flat one-dimensional or factorized two-dimensional representation. Omit the usual once-only stem addition. Train the same table through every participating block."
+    condition: "At prediction use the same table at all layers. Table 8 tests repeated insertion only for the two absolute schemes; it supplies no repeated relative-position or no-position arm."
+    evidence: "Appendix D.4/Table 8, shared column versus every-layer and default/stem columns, for ViT-B/16 frozen ImageNet five-shot linear evaluation."
+    section: "9-other-ablations-and-diagnostics"
+  - id: "pretraining-image-head"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one image-level state supply supervised class predictions during initial training?"
+    purpose: "Use a nonlinear source-label classifier before replacing it for transfer."
+    keywords: ["whole sample prediction", "supervised pretraining", "nonlinear classification head", "image-level readout", "image classification"]
+    source_terms: ["tanh representation layer", "pretraining MLP head"]
+    operation: "Pass the normalized class-token output through a hidden affine layer with tanh and a second affine layer for the source classes. Supervise the network with source labels; remove both head layers for transfer to a new label set."
+    condition: "A predicting checkpoint needs its own input pipeline, trained source head and matching class mapping. The original private JFT multi-label objective and all label treatment are not recovered."
+    evidence: "ViT §3.1 and Appendix D.3; report's pretraining-head paragraph contrasts this with the zero-initialized linear transfer head."
+    section: "4-connect-the-representation-to-learning-and-inference"
+  - id: "single-transfer-checkpoint"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a transferred classifier use one fine-tuned model without averaging late weights?"
+    purpose: "Use the published ordinary transfer evaluation as a single-model inference choice."
+    keywords: ["single checkpoint", "unaveraged weights", "live parameters", "no weight averaging"]
+    source_terms: ["Table 5", "Figure 3", "without Polyak averaging"]
+    operation: "Fine-tune the selected pretrained encoder and new label head at ordinary resolution and evaluate its weights directly. Table 5's ImageNet cells explicitly omit Polyak averaging and the increased resolution used for headline results."
+    condition: "The documented Table 5 runs fine-tune at 384. Comparison to Table 2 also changes resolution; it cannot isolate the effect of averaging. Both procedures need the final task head and class map."
+    evidence: "ViT Appendix C/Table 5 caption versus Table 2 and the report's historical transfer paragraph in §4."
+    section: "evidence-and-possible-causes"
+  - id: "shape-depth"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a fixed patch model scale the number of global processing stages?"
+    purpose: "Add or remove complete blocks while keeping connected widths and patch geometry fixed."
+    keywords: ["stack depth", "number of layers", "additional refinement stages", "depth ablation"]
+    source_terms: ["Figure 8", "depth", "ViT shape study"]
+    operation: "Train variants at different encoder depths around the reference with eight layers, residual width 1024, feed-forward width 2048 and patch size 32. Measure frozen five-shot performance against relative pretraining computation."
+    condition: "This is an architecture training comparison, not a trained checkpoint-pruning procedure. Depth gave the strongest gains in this study, with diminishing returns after roughly sixteen layers."
+    evidence: "Appendix D.2 and Figure 8; report's model-shape paragraph and its explanation of depth."
+    section: "evidence-and-possible-causes"
+  - id: "shape-residual-width"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should hidden representation width change when every token must keep a common state dimension?"
+    purpose: "Vary the residual dimension and all the layers that receive or return it."
+    keywords: ["residual width", "embedding dimension", "model width", "representation width"]
+    source_terms: ["Figure 8", "hidden size D"]
+    operation: "Scale the patch embedding, position table, attention and normalization dimensions and connected readout together in a model-shape comparison. Keep a valid head arrangement; evaluate frozen representations using the same five-shot protocol."
+    condition: "This involves new model shapes, not arbitrary coordinate slicing of a trained encoder. Width gave the smallest gains among the axes in this setting. Parameter counts were not equalized."
+    evidence: "Appendix D.2/Figure 8, common reference and relative compute; report's residual-width explanation."
+    section: "evidence-and-possible-causes"
+  - id: "shape-feedforward-width"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can per-position nonlinear capacity change without widening the entire encoder?"
+    purpose: "Vary only the inner dimension of the token-wise network."
+    keywords: ["feed-forward width", "intermediate units", "token-wise capacity", "hidden expansion"]
+    source_terms: ["Figure 8", "D MLP", "feed-forward dimension"]
+    operation: "Change the expanded dimension and both connected maps of the per-token feed-forward sublayer, keep residual width and patch sequence fixed, train and evaluate frozen features at five shots."
+    condition: "Changes per-token dense work and parameters without adding attention connections. The experiment compares relative computation, not equal parameters or compression of a trained checkpoint."
+    evidence: "Appendix D.2/Figure 8 and the report's explanation of independently changing M."
+    section: "evidence-and-possible-causes"
+  - id: "shape-patch-size"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does increasing token granularity change the image evidence available at a given compute budget?"
+    purpose: "Compare patch width independently of depth or feature width."
+    keywords: ["patch size", "spatial granularity", "token count", "pixel support per token", "finer patches"]
+    source_terms: ["Figure 8", "patch size P", "sequence length"]
+    operation: "Train model variants with different widths of nonoverlapping raw patches; adapt each patch projection and position-table shape to its grid, then compare frozen five-shot accuracy against compute."
+    condition: "At fixed image size, smaller patches increase token count and attention pairs. This published shape study does not convert an existing checkpoint or establish an optimal patch size for another task."
+    evidence: "Appendix D.2 and Figure 8, shared reference P=32; the report distinguishes this from raising input resolution."
+    section: "evidence-and-possible-causes"
+  - id: "release-image-transforms"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the training and inference image pipelines supply consistent inputs to pretrained patch weights?"
+    purpose: "Keep the released image scaling and distinguish stochastic training geometry from evaluation geometry."
+    keywords: ["image normalization", "pixel scaling", "crop and resize", "training augmentation", "checkpoint preprocessing"]
+    source_terms: ["ViT input_pipeline.py", "RGB", "random horizontal flip"]
+    operation: "During training the released path crops, resizes to the configured square size and uses horizontal flips. At evaluation resize directly. Map byte-range RGB channels to the trained input range from minus one to one."
+    condition: "Coordinate/label meaning must allow the chosen transforms. A crop-size-matched array with a different color scale, orientation convention or channel order changes the trained predictor. The report's explicit crop sampler is its own."
+    evidence: "Report §1 and pinned input_pipeline.py at 4711b6d, training and evaluation branches."
+    section: "1-fix-the-image-and-label-contract"
+  - id: "flexible-patch-kernel"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can one trained patch encoder run at several patch sizes without storing an independent input network per size?"
+    purpose: "Share learned patch weights while adapting the kernel and position geometry to each token budget."
+    keywords: ["variable patch size", "shared backbone", "multiple compute budgets", "resize patch kernel"]
+    source_terms: ["FlexiViT", "PI-resize", "patch-size randomization"]
+    operation: "FlexiViT trains across sampled patch sizes and resizes the underlying patch embedding kernel and position embeddings for each selected geometry. Use the same trained network at the chosen patch size for inference."
+    condition: "Requires the patch-size-flexible training recipe and compatible learned kernel; position-only interpolation of an ordinary fixed-patch checkpoint does not give the same guarantee. FlexiViT compares kernel resize rules, including pseudoinverse resizing."
+    evidence: "FlexiViT §§3.2–3.5 cited in the report's checkpoint reuse paragraph. The report's separate front-end bank is a different proposal."
+    section: "use-and-adapt-the-method"
+  - id: "parallel-adapter"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a frozen pretrained encoder learn a new task with a small branch alongside each selected feed-forward layer?"
+    purpose: "Learn a scaled low-dimensional residual adjustment while keeping the original backbone weights."
+    keywords: ["parameter efficient transfer", "parallel adapter", "frozen encoder", "trainable bottleneck"]
+    source_terms: ["AdaptFormer", "parallel AdaptMLP", "zero up projection"]
+    operation: "AdaptFormer sends the normalized block input through a down projection, ReLU and a zero-initialized up projection, scales the update and adds it alongside the frozen feed-forward path. Fit the new task parameters, and retain the frozen base, trained branches and head for prediction."
+    condition: "Compare width, scale and placement at matched trainable parameter count. In the reported six-branch comparison later placement beat earlier placement on Something-Something V2. It does not establish a universal placement."
+    evidence: "AdaptFormer §3.2/Figure 2, §4.5/Table 3 and Figure 6; report distinguishes its own post-block GELU branch."
+    section: "add-a-residual-branch-while-preserving-the-initial-predictor"
+  - id: "sequential-adapter"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a trained bottleneck adapt the output of the existing branch rather than run beside it?"
+    purpose: "Test the serial placement of an adaptation branch against a parallel one."
+    keywords: ["sequential adapter", "serial branch", "frozen encoder", "insertion position"]
+    source_terms: ["AdaptFormer", "sequential insertion", "Figure 6"]
+    operation: "Use the sequential insertion in AdaptFormer's Figure 6: feed the result of the frozen feed-forward path into the residual bottleneck, rather than giving the two branches the same input. Fit the task adapter and retain it with the pretrained encoder at inference."
+    condition: "Compare the published configurations with the same branch count and width. The tested all-layer parallel and sequential forms were 59.02 and 58.17 top-1 on Something-Something V2. This is distinct from the report's post-block tutorial."
+    evidence: "AdaptFormer §4.5/Table 3b and Figure 6 as cited in the report."
+    section: "add-a-residual-branch-while-preserving-the-initial-predictor"
+  - id: "distilled-image-model"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a patch classifier learn from an existing image classifier as well as the labelled images?"
+    purpose: "Use a separate student prediction for teacher supervision and combine student heads at inference."
+    keywords: ["teacher predictions", "distillation token", "student classifier", "separate heads", "whole sample prediction"]
+    source_terms: ["DeiT", "hard distillation", "Table 5"]
+    operation: "DeiT adds a distillation token that interacts with the image patches and class token. Train its head to predict the teacher's class alongside the supervised class head. At inference combine the two student heads' probabilities without the training teacher."
+    condition: "Needs a trained teacher during distillation and a compatible training recipe. The cited 85.2% distilled comparison changes duration as well as teacher use relative to the 83.1% non-distilled model; the difference is not attributable to patching or teacher alone."
+    evidence: "Report's DeiT comparison citing Table 5; Touvron et al. §4 and Figure 2 specify the student and its inference readout."
+    section: "evidence-and-possible-causes"
+  - id: "retime-training-budget"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a learning-rate schedule cover a shorter planned training budget?"
+    purpose: "Retain the shape of the decay as a function of progress through the available updates."
+    keywords: ["budget-relative schedule", "shorter training", "compressed learning rate decay", "retime duration"]
+    source_terms: ["Budgeted Training", "budget-aware conversion"]
+    operation: "Following Li et al., express learning-rate decay as a function of the fraction of the finite budget completed and rescale it when the planned run changes. Compare against simply truncating a schedule designed for a longer run."
+    condition: "Needs a declared update budget and consistent definition of completed updates. The cited work does not determine a ViT-specific warmup, floor or endpoint; these are report conventions."
+    evidence: "Budgeted Training §3.1 and report paragraph following its endpoint-inclusive schedule."
+    section: "retune-the-settings-affected-by-the-edit"
+  - id: "low-mask-rate-control"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much of an input can be selected for masked training while keeping every position in the encoder?"
+    purpose: "Test a lower proportion of supervised patches without changing the participating sequence."
+    keywords: ["masking ratio", "lower corruption rate", "fewer selected positions", "self supervised learning"]
+    source_terms: ["15 percent corruption", "masked patch prediction", "Appendix B.1.2"]
+    operation: "Select 15% of patch embeddings under the original full-sequence masked-prediction setup instead of half of them. Predict the clean target for every selected position, then use uncorrupted inputs and a fitted task head at transfer."
+    condition: "The paper reports slightly worse few-shot metrics under this 15% control but no numeric breakdown. The rate selects target positions; it is distinct from the 80/10/10 replacement choices within that selected set."
+    evidence: "Report's original masked-patch section links ViT Appendix B.1.2; the final part of that source paragraph explicitly reports the 15% comparison."
+    section: "8-original-masked-patch-pretraining"
+  - id: "retain-pretraining-hidden-head"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a new label set reuse the hidden part of the old classifier during transfer?"
+    purpose: "Keep the learned nonlinear representation layer and reinitialize only the output layer as a control."
+    keywords: ["transfer classifier", "retain pre-logits", "replace last layer only", "new label set"]
+    source_terms: ["fine-tuning", "representation layer", "Appendix B.1.1"]
+    operation: "Retain the pretrained encoder and tanh hidden classifier layer; reinitialize only the final layer for the new class count and fine-tune on labelled target images. Use the retained hidden layer and fitted target output at inference."
+    condition: "This differs from removing the whole pretraining head and adding a fresh linear map directly to the encoder. The paper calls complete replacement somewhat more robust and provides no isolated numerical effect."
+    evidence: "Report §4 separates pretraining and transfer head constructions. ViT Appendix B.1.1, p. 14, explicitly identifies the last-layer-only comparison."
+    section: "4-connect-the-representation-to-learning-and-inference"
+report_notes:
+  - id: channel-adaptation
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a pretrained input projection accept a different number of measured attributes?"
+    purpose: "Compare retaining the old input projection with fitting one directly to the new channels."
+    keywords: ["different number of bands", "reuse input channels", "channel bottleneck"]
+    source_terms: ["RGB channel adapter", "fresh patch projection"]
+    operation: "The report compares a learned pointwise map into three channels followed by the old weights, with a fresh projection using all measured channels."
+    condition: "Three output channels constrain the first route; compare on the same task and budget. No gain was measured."
+    evidence: "Report adaptation; not an original paper experiment."
+    section: "use-and-adapt-the-method"
+  - id: dense-patch-output
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can patch outputs be aligned to predictions at the original resolution?"
+    purpose: "Use patch states rather than the sample readout for dense supervision."
+    keywords: ["per position labels", "partial annotation", "align output to source"]
+    source_terms: ["segmentation adaptation", "coverage mask"]
+    operation: "Remove the trained image head; train a shared classifier on normalized patch states with logits upsampled to the label grid and loss on observed aligned pixels. During evaluation restore the logits and coverage mask to source coordinates before assigning labels."
+    condition: "Predicting from one feature per patch can miss fine boundaries. Never treat an uncovered region as background."
+    evidence: "Report's worked extension, not an original ViT segmentation result."
+    section: "use-and-adapt-the-method"
+  - id: reduce-blocks
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I reduce the number of processing stages in an existing checkpoint?"
+    purpose: "Construct a reproducible depth baseline and measure the loss after recovery."
+    keywords: ["remove layers", "depth reduction", "reuse blocks"]
+    source_terms: ["ordered subset of blocks"]
+    operation: "Keep a spaced subset of entire blocks in their original order, then select and evaluate a recovery recipe."
+    condition: "Removing a residual block need not preserve the function. The chosen spacing is not an importance ranking."
+    evidence: "Report baseline; no measured speed or task result."
+    section: "reduce-depth-or-width-without-confusing-the-operations"
+  - id: narrow-ffn
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I narrow per-token processing without changing the token width or its connections?"
+    purpose: "Distinguish feed-forward compression from lowering the residual width."
+    keywords: ["reduce hidden width", "prune intermediate units", "preserve interface"]
+    source_terms: ["paired feed-forward slices"]
+    operation: "Select intermediate coordinates and slice both affine maps and the matching bias using the same indices."
+    condition: "Lost units can change the nonlinear output immediately. Changing residual width requires broader reconfiguration."
+    evidence: "Report comparison protocol; not a published best pruning rule."
+    section: "reduce-depth-or-width-without-confusing-the-operations"
+  - id: residual-adapter
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a trainable branch preserve an existing prediction when it is inserted?"
+    purpose: "Start adaptation from the original deterministic function."
+    keywords: ["zero initialized residual", "preserve checkpoint output", "train fewer weights"]
+    source_terms: ["zero up-projection", "bottleneck adapter"]
+    operation: "Add a residual bottleneck branch with zero output projection, initially freezing the original layers while keeping input gradients through them."
+    condition: "Exact initial equality requires a retained head, unchanged inputs and deterministic evaluation. Later adaptation may change predictions."
+    evidence: "Report construction and gradient argument; benefits require testing."
+    section: "add-a-residual-branch-while-preserving-the-initial-predictor"
+  - id: variable-size-stems
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can one encoder serve different token budgets?"
+    purpose: "Compare several patch-size-specific input mappings with separate fixed-size models."
+    keywords: ["variable patch size", "shared backbone", "multiple compute budgets"]
+    source_terms: ["separate patch front ends"]
+    operation: "Select one supported patch size per training batch and update only its stem and the shared encoder."
+    condition: "Inactive stems need separate optimizer state; multiple stems cost storage. No tested benefit is claimed."
+    evidence: "Report proposal; FlexiViT cited as a distinct published remedy."
+    section: "specific-limits-and-candidate-improvements"
+  - id: edge-weighted-reconstruction
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a reconstruction loss emphasize variation within a group?"
+    purpose: "Increase the influence of high-contrast positions in the target."
+    keywords: ["within patch detail", "edge weighted loss", "reconstruction weights"]
+    source_terms: ["intensity differences", "pixel regression"]
+    operation: "Compute detached local differences in the clean target and use them to weight squared pixel errors normalized within each selected patch."
+    condition: "Same corruption, encoder and targets as the unweighted control; must test downstream behavior, not only reconstruction."
+    evidence: "Untested report proposal, not ViT Appendix B.1.2."
+    section: "specific-limits-and-candidate-improvements"
+  - id: shared-axial-ffn
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Can separable interactions avoid duplicating per-position processing?"
+    purpose: "Test whether a pair of axial reads needs two feed-forward networks."
+    keywords: ["reduce axial overhead", "single feed forward", "two axis interaction"]
+    source_terms: ["one feed-forward residual"]
+    operation: "Keep row and column attention residuals, then apply one feed-forward block after both."
+    condition: "This changes the architecture and requires training; fewer operations alone do not establish better throughput or accuracy."
+    evidence: "Report proposal; distinguished from D.6's two feed-forward blocks."
+    section: "specific-limits-and-candidate-improvements"
+  - id: "patch-width-reinitialization"
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can an ordinary fixed-patch checkpoint be adapted when the desired patch covers a new number of pixels?"
+    purpose: "Retain the old encoder and start a new input projection at the required width."
+    keywords: ["new patch size", "reuse encoder", "reinitialize patch kernel", "spatial granularity"]
+    source_terms: ["fresh patch projection", "new grid"]
+    operation: "Initialize a new projection from the new patch width and channels, interpolate the old patch-position grid, retain the encoder and compatible head, and jointly train the new projection and retained encoder with fresh optimizer state."
+    condition: "This conversion changes both token content and sequence geometry. It discards the old projection and differs from a FlexiViT kernel transformation. Evaluate recovery at fixed geometry against an appropriate baseline."
+    evidence: "Report's new projection construction in Change spatial granularity."
+    section: "change-spatial-granularity-with-the-right-recovery-conditions"
+  - id: "observed-label-objective"
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can an image classifier learn multiple binary outputs when some labels are missing?"
+    purpose: "Weight only observed target entries and avoid treating unknown classes as absent."
+    keywords: ["partial labels", "multilabel classification", "unknown is not negative", "observed target mask"]
+    source_terms: ["masked binary cross-entropy", "observed-label count"]
+    operation: "Use independent sigmoid heads with binary cross-entropy over observed labels. Aggregate loss sums and counts across the effective batch, skip updates when no labels are observed and choose decision thresholds on validation."
+    condition: "Requires the observed-label mask during learning. At prediction use the trained encoder, class head and task thresholds. The private JFT label treatment was not recovered."
+    evidence: "Report §4's multi-label adaptation and effective-batch paragraph."
+    section: "4-connect-the-representation-to-learning-and-inference"
+  - id: "fresh-residual-width"
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a model fit a narrower receiving interface when the old representation cannot be ported exactly?"
+    purpose: "Rebuild all layers connected to residual width and train the new network at that width."
+    keywords: ["new model width", "narrow residual dimension", "compatible head count", "fresh training"]
+    source_terms: ["fresh narrower residual stream", "D prime"]
+    operation: "Rebuild patch projection, class and position parameters, attention projections, normalization, feed-forward maps and head at the new width. Choose compatible head count and train from the declared fresh initialization."
+    condition: "No exact mapping through changed normalization and head partition is supplied. This route does not retain pretraining benefit; assess full training and prediction at the new shapes."
+    evidence: "Report's fresh-model route following the feed-forward slicing example."
+    section: "reduce-depth-or-width-without-confusing-the-operations"

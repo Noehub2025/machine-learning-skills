@@ -1,0 +1,454 @@
+report: ../vjepa-2024-video-feature-prediction.md
+choices:
+  - id: image-block-predecessor
+    pass: full-report
+    problem: "How can I predict what is missing in one unlabeled image when no video is available?"
+    purpose: "Learn a spatial image representation from visible context and several disjoint prediction targets."
+    keywords: ["single image","unlabeled images","predict missing regions","contextual targets","predict features at hidden positions"]
+    source_terms: ["I-JEPA","target blocks","context block"]
+    operation: "Encode the visible part of one image after removing overlap with target blocks. Predict each block at its original coordinates. Match stopped patch features from a moving-average encoder applied to the whole image. Update the online encoder and predictor."
+    condition: "This predecessor uses image patches and its own positional embeddings and weights. The original paper describes squared error and its release uses smooth absolute error."
+    origin: other-publication
+    evidence: "The report's opening design-history paragraph attributes this construction to Assran et al., I-JEPA. The V-JEPA video, mask and loss comparisons are separate."
+    section: how-the-design-developed
+  - id: video-tubelet-input
+    pass: full-report
+    problem: "How can a transformer process video while keeping each token tied to a time and image location?"
+    purpose: "Make one feature per short block of frames and pixels and retain its original position after masking."
+    keywords: ["video patches","video tokens","frame pairs","spatial and temporal position","fixed position embedding"]
+    source_terms: ["tubelets","3D convolution","3D sinusoidal positional embedding"]
+    operation: "A learned convolution with matching kernel and stride (2 frames by 16 by 16 pixels) embeds nonoverlapping tubelets. Flatten in time, row and column order and add fixed sinusoidal positions. Gather visible IDs for the student and keep all positions for the teacher and frozen encoder."
+    condition: "The 16-frame, 224-pixel path gives 1,568 tokens. The predictor needs its own fixed position vectors at its narrower width. Each feature is a patch row with no class token."
+    origin: paper-or-release
+    evidence: "The first two paragraphs and encode procedure give the Large/16 position construction and released tokenizer."
+    section: learn-the-features
+  - id: consistent-clip-crop
+    pass: full-report
+    problem: "How can I augment video for masked training without adding artificial motion between frames?"
+    purpose: "Preserve spatial correspondence across the sampled frames and both prediction problems."
+    keywords: ["shared crop","consistent video augmentation","frame sampling","clip identity","same transform across time"]
+    source_terms: ["frame skip","random resized crop","horizontal flip"]
+    operation: "Choose one temporal window per clip and sample 16 decoded frames at nominal stride four. Apply the same resized spatial crop and horizontal flip to the complete clip used by both mask families. Compute masked and full-clip inputs from that same result."
+    condition: "The release's actual decoded indices follow a clamped grid and can repeat on short clips. A fresh crop for each frame would alter the motion, and separate crops for teacher and student would change which scene region each ID refers to."
+    origin: paper-or-release
+    evidence: "Appendix B and the released reader, transforms and data-manager defaults are linked in the input convention. The report distinguishes sampling source frames from selecting tubelet IDs."
+    section: from-frames-to-the-two-training-masks
+  - id: contiguous-video-blocks
+    pass: full-report
+    problem: "How can I hide moving content without letting a student copy it from adjacent frames or nearby patches?"
+    purpose: "Remove contiguous spatial regions across the full duration and learn from the remaining visible tubes."
+    keywords: ["mask moving objects","adjacent frames","avoid trivial interpolation","large holes","spatiotemporal masking"]
+    source_terms: ["3D multi-block","full-duration blocks","short-range and long-range masking"]
+    operation: "Sample overlapping rectangles, take their union at every temporal position, and use the complement as context. The two configured families sample eight rectangles of 15% area or two of 70% before overlap. Encode retained visible IDs and regress teacher features at retained hidden IDs."
+    condition: "Each mask must leave visible input. The expected union covers about 90%, not eight times 15%. Table 4 allows later frames to supply visible context and does not test action-conditioned forecasting."
+    origin: paper-or-release
+    evidence: "Section 3.2 and the release mask collator supply the operation. Table 4 reports SSv2 67.4 for full-duration multi-block on Large/16 versus 46.4 for random tubes and 63.6 for 12-frame context."
+    section: from-frames-to-the-two-training-masks
+  - id: two-masks-per-clip
+    pass: full-report
+    problem: "How can two masks on the same example share one set of teacher features while the student learns from a different context for each mask?"
+    purpose: "Train on short- and long-range holes from each example without recomputing the dense targets."
+    keywords: ["multiple masks per example","reuse teacher targets","equal mask weights","short and long range","reuse target encoder output"]
+    source_terms: ["multi-mask prediction","family mask tokens","Equation 2","decoded video"]
+    operation: "Compute a stopped whole-clip target once. Run the same online encoder and narrower predictor separately for each mask family. Average absolute errors within each family, then average the two losses equally and update the online networks once."
+    condition: "Each family has its own learned placeholder. Different retained target counts do not change family weights. The second mask costs another student and predictor pass."
+    origin: paper-or-release
+    evidence: "The pretrain_forward procedure and the two-family worked example specify the implementation. Figure 8(a), a separate Base/16 Kinetics linear-probe comparison, favors two masks over one without equalizing their compute."
+    section: learn-the-features
+  - id: one-mask-per-clip
+    pass: full-report
+    problem: "Can training use a single mask per example when a second student pass is too costly?"
+    purpose: "Train the same feature predictor with a single sampled mask per example."
+    keywords: ["single mask","one mask per sample","lower training compute","one prediction task"]
+    source_terms: ["Figure 8(a)","single mask","multi-masking ablation"]
+    operation: "Use one mask, encode its visible tokens, and predict the teacher features for its hidden regions. Optimize that mask's loss without a second student or predictor evaluation."
+    condition: "One sampled mask can itself be a union of many blocks. The Base/16 Kinetics experiment used a linear probe, unlike Table 4's Large/16 attentive probe."
+    origin: paper-or-release
+    evidence: "The masking row cites Figure 8. Appendix E.4 compares one task per clip against two masks with different block sizes. [Figure 8(a) and discussion](https://arxiv.org/html/2404.08471v1#A5.SS4)"
+    section: what-the-experiments-distinguish
+  - id: block-size-and-coverage
+    pass: full-report
+    problem: "At a fixed hidden fraction, should I make one large hole or distribute it over several smaller holes?"
+    purpose: "Control how much surrounding context the student must use by changing mask geometry."
+    keywords: ["single large block","number of blocks","mask coverage","spatial masking ratio","temporal masking ratio"]
+    source_terms: ["Figure 8(b,c)","effective masking ratio","3D multi-block"]
+    operation: "Vary block area and count together to hold effective spatial coverage near 90% and cover the full clip. Separately vary spatial and temporal coverage to test how much redundancy remains available."
+    condition: "Use unions when measuring actual coverage because blocks can overlap. A single rectangle per mask and a single mask per clip are independent choices."
+    origin: paper-or-release
+    evidence: "Appendix E.4 Figure 8b compares 1, 2, 4, 8 and 16 blocks with near-90% union coverage and full temporal coverage. Figure 8c varies the spatial and temporal fractions. The panel uses a Base model and a linear probe, unlike Table 4. See the report’s mask comparison paragraph."
+    section: what-the-experiments-distinguish
+  - id: random-spatial-tubes
+    pass: full-report
+    problem: "Can scattered hidden positions be predicted without visible copies at the same position in other frames?"
+    purpose: "Use randomly selected individual spatial tubes as a simpler masking baseline."
+    keywords: ["random masking","noncontiguous holes","hide same location in all frames","random tubes"]
+    source_terms: ["random-tube[0.9]","Table 4"]
+    operation: "Draw 90% of spatial patch positions and hide each throughout the clip. Use the other tubes to predict the hidden features under the same video pretraining objective."
+    condition: "The target is a feature in this comparison. This mask can also be used with a pixel target, but Table 4 does not change that target."
+    origin: paper-or-release
+    evidence: "The masking row and Table 4 report single-center frozen Kinetics-400 51.5 and Something-Something v2 46.4 for random tubes after training on K710 and SSv2."
+    section: what-the-experiments-distinguish
+  - id: prefix-multi-block
+    pass: full-report
+    problem: "How can I train on a video prefix when future frames must stay hidden from the context encoder?"
+    purpose: "Restrict the source of predictions to a partially observed beginning of a clip."
+    keywords: ["prefix only","predict future","future frames unavailable","causal context","past observations only"]
+    source_terms: ["causal multi-block[6]","causal multi-block[12]"]
+    operation: "Use only the first six or twelve frames of a 16-frame clip for context and additionally mask blocks within those frames. Regress representations of withheld locations, including later frames, against full-clip teacher targets."
+    condition: "This restricts the student's input while the teacher still sees the complete training example. Shortening the context also changes task difficulty. Neither version takes hypothetical actions."
+    origin: paper-or-release
+    evidence: "Table 4 on the Large/16 lists frozen single-view SSv2 top-1 of 49.8, 63.6 and 67.4 for six-frame, twelve-frame and unrestricted multi-block context respectively."
+    section: what-the-experiments-distinguish
+  - id: batch-mask-trimming
+    pass: full-report
+    problem: "How can I batch overlapping block masks whose unions leave different numbers of tokens?"
+    purpose: "Give the transformer a rectangular batch while preserving the correspondence between visible inputs and scored targets."
+    keywords: ["unequal target counts","mask padding alternative","batch unequal sequences","keep original positions","align mask indices within a batch"]
+    source_terms: ["mask collator","prefix truncation","multiblock3d"]
+    operation: "Sort visible and hidden IDs separately for each example. Within each family truncate each list to its own smallest batch count. Pass both resulting lists to the encoder, predictor and target gather."
+    condition: "Both lists must remain available because some positions are in neither after truncation. Ascending truncation may remove later tubelets. Redraw masks with no context."
+    origin: paper-or-release
+    evidence: "The released mask assembly lines 152–208 and the four-versus-six example establish this batching behavior."
+    section: from-frames-to-the-two-training-masks
+  - id: contextual-feature-target
+    pass: full-report
+    problem: "How can visible context teach a predictor to recover features at hidden positions without labels or raw-value reconstruction?"
+    purpose: "Predict a representation that includes information about the whole clip at the location of each hole."
+    keywords: ["predict hidden features", "unlabeled video", "feature targets", "representation prediction", "contextual target", "no negative examples", "video alone", "recordings without controls", "passive video", "predict features at hidden positions", "encode only visible tokens", "features instead of pixels"]
+    source_terms: ["Video Joint-Embedding Predictive Architecture","feature prediction","absolute error"]
+    operation: "Compute target rows with a stopped teacher on all tubelets. Normalize each row across channels and select only the retained hidden positions. From visible student features and target positions predict continuous vectors and minimize mean absolute coordinate error. Update the online encoder and predictor, then average encoder weights into the teacher."
+    condition: "The student cannot see the target pixels or teacher vectors. Reuse the trained teacher without the predictor for recognition. The matched pixel control changes the target generator and loss as well as the output units."
+    origin: paper-or-release
+    evidence: "The trainer and Equation 2 are linked here. Table 1 holds model, 90,000 updates, batch, data and masks fixed and sweeps optimizer settings for both arms. Frozen single-view K400 rises from 68.6 to 73.7, SSv2 from 66.0 to 66.2, and fine-tuned K400 from 85.4 to 85.6."
+    section: learn-the-features
+  - id: slow-target-encoder
+    pass: full-report
+    problem: "How can slowly changing training targets also produce a feature extractor for downstream tasks?"
+    purpose: "Separate the teacher that defines the targets from the student updated by gradients."
+    keywords: ["moving average teacher","momentum encoder","stop gradient","target stabilization","which encoder to keep","average weights for training targets","export a teacher trained on unlabeled video"]
+    source_terms: ["exponential moving average","target encoder","teacher momentum"]
+    operation: "Initialize the teacher as an exact copy of the student. Run it on the unmasked clip without gradients. After the shared student and predictor update, interpolate each teacher parameter toward the corresponding student parameter. Export the teacher for frozen tasks."
+    condition: "Only the student and predictor use the optimizer. For the released Large path the teacher momentum starts at 0.998 and rises with training. A skipped scaled optimizer step can still move the public teacher."
+    origin: paper-or-release
+    evidence: "The update pseudocode, release update-order link and stopped teacher call show the full training and export path, inherited from image-based predictive pretraining."
+    section: learn-the-features
+  - id: position-queries
+    pass: full-report
+    problem: "How can a predictor return a feature for each hidden position without seeing the content at that position?"
+    purpose: "Ask for a particular hidden location with a placeholder and a position while encoding only visible content in the larger network."
+    keywords: ["target position","mask token","which patch to predict","small predictor","visible-only encoder"]
+    source_terms: ["learned mask token","predictor positional embeddings","multimask wrapper"]
+    operation: "Project visible rows into the narrower predictor width and add their fixed positions. Append a family-specific learned placeholder plus position for each hidden ID. Use bidirectional attention over the combined rows and project only the final target rows back to encoder width."
+    condition: "Keep context first and targets last in this release. Preserving target-list order aligns predictions with teacher rows. The configured branch never reads hidden feature values as input."
+    origin: paper-or-release
+    evidence: "The predictor and wrapper links and the [1,4] context example explain the released row ordering. The Large encoder uses width 1,024 and the 12-block predictor uses 384."
+    section: learn-the-features
+  - id: pixel-reconstruction-control
+    pass: full-report
+    problem: "Can a video representation be learned directly from missing pixel values without a moving teacher?"
+    purpose: "Use normalized patch pixels as fixed targets for masked video reconstruction."
+    keywords: ["predict hidden pixels","pixel reconstruction","no target encoder","normalized pixels","masked autoencoder"]
+    source_terms: ["pixel target","squared error","VideoMAE"]
+    operation: "Encode visible tubelets, use positional placeholders to decode hidden regions and minimize squared error against their normalized pixels. Train the encoder and decoder and evaluate the encoder on labeled tasks."
+    condition: "V-JEPA's matched Table 1 baseline uses its multi-block masks on VideoMix2M. The original Video Masked Autoencoder (VideoMAE) used random tubes and high masking. These are distinct instances."
+    origin: paper-or-release
+    evidence: "Table 1 and Section 4.1 describe the normalized-pixel control. Single-view frozen K400, SSv2 and ImageNet scores were 68.6, 66.0 and 73.3; five-clip K400 fine-tuning reached 85.4."
+    section: what-the-experiments-distinguish
+  - id: videomae-tube-reconstruction
+    pass: full-report
+    problem: "How can I pretrain on redundant video without constructing learned teacher targets?"
+    purpose: "Make copying adjacent frames harder while reconstructing raw visual content from sparse context."
+    keywords: ["masked autoencoder video","no teacher network","random tubes","reconstruct pixels","high masking ratio"]
+    source_terms: ["VideoMAE","tube masking","pixel reconstruction"]
+    operation: "In VideoMAE, hide a high fraction of randomly selected spatial tubes across all frames. Encode the few visible tokens and decode the hidden normalized patch pixels using a smaller decoder and squared error. Keep the pretrained encoder."
+    condition: "This predecessor combines random tubes with pixel targets. V-JEPA's matched pixel control instead holds multi-block geometry fixed. Wider evaluation coverage also improves VideoMAE in V-JEPA's Table 14."
+    origin: other-publication
+    evidence: "The design-history paragraph cites Tong et al., Sections 3–4, and distinguishes geometry, target construction and loss. [VideoMAE](https://arxiv.org/html/2203.12602v3)"
+    section: how-the-design-developed
+  - id: pretraining-data-mixture
+    pass: full-report
+    problem: "Which unlabeled video sources should I mix if the downstream task depends on motion rather than appearance?"
+    purpose: "Choose or compare source distributions under the same number of training examples seen."
+    keywords: ["data mixture","domain match","motion recognition","appearance recognition","which videos","fixed training budget"]
+    source_terms: ["VideoMix2M","K710","Something-Something v2","HowTo100M"]
+    operation: "Train on Kinetics alone, Kinetics plus SSv2, Kinetics plus HowTo100M, or their full union. Remove reported validation overlap and compare frozen single-view probes at fixed training updates and batch size."
+    condition: "Dataset size, content and sampling vary together. Choose the target task explicitly. The full mixture has the highest Large/16 average across the three reported probes."
+    origin: paper-or-release
+    evidence: "Table 2 gives K400/SSv2 of 75.8/63.2 on Kinetics alone and 72.9/67.4 on Kinetics plus SSv2. Kinetics plus HowTo100M and the full mix both yield 74.8 on ImageNet. [Table 2](https://arxiv.org/html/2404.08471v1#S3.T2)"
+    section: what-the-experiments-distinguish
+  - id: attentive-probe
+    pass: full-report
+    problem: "How can a classifier select the local features that reveal an example's label while the encoder stays frozen?"
+    purpose: "Learn which positions to read using task labels while sharing the pretrained encoder across tasks."
+    keywords: ["attention pooling","frozen features","train head only","video classification","learned pooling","readout","few labels","pool local features"]
+    source_terms: ["attentive probe","single learnable query","cross-attention"]
+    operation: "Discard the mask predictor, freeze the target encoder and encode all positions. Train a query that attends over the patch rows, a residual feed-forward layer and a linear classifier with labeled cross-entropy. At test time use the trained head with the same frozen encoder."
+    condition: "Match the task, clip and crop policy and checkpoint. For multiple segments the released configuration joins their rows before the head. A supervised head still needs labeled training examples."
+    origin: paper-or-release
+    evidence: "The pooler, encoder loader and video caller specify which weights update. The single-view Table 3 compares 73.7% K400 and 66.2% SSv2 with 56.7% and 50.1% from simple averaging."
+    section: turn-frozen-features-into-one-prediction-per-video
+  - id: average-linear-probe
+    pass: full-report
+    problem: "How can a linear classifier combine a frozen feature map without learning weights for individual positions?"
+    purpose: "Measure which labels a linear classifier can recover from an equally weighted patch average."
+    keywords: ["global average pooling","mean pooling","linear probe","no attention","fixed pooling","pool local features","linear classifier on frozen features","without learning attention weights"]
+    source_terms: ["average pooling","linear probing","Table 3"]
+    operation: "Average the frozen patch vectors across the input view, then fit a linear classifier with task labels. Keep the encoder fixed at training and inference."
+    condition: "A uniform average removes the ability to upweight selected patches. The Table 3 pair uses the same Large/16 representation and a single center view."
+    origin: paper-or-release
+    evidence: "The pooling row and Table 3 compare average and learned attention. The K400 gap from the printed cells is 17.0 percentage points and the SSv2 gap is 16.1."
+    section: what-the-experiments-distinguish
+  - id: single-clip-probe
+    pass: full-report
+    problem: "Can I classify a video from one sampled clip when decoding several segments is too expensive?"
+    purpose: "Use a single temporal view as a lower-coverage frozen evaluation or deployment route."
+    keywords: ["one clip","single view","short video","limited temporal coverage","lower inference cost"]
+    source_terms: ["single-clip attentive probe","Table 14"]
+    operation: "Sample and encode one 16-frame clip. Use its complete patch map as input to the task-specific supervised attention head instead of joining several clip maps."
+    condition: "Fleeting events may fall outside the selected window. The published comparison fits the head for each coverage setting. Short or repeated clips can reduce the effective difference."
+    origin: paper-or-release
+    evidence: "The coverage row cites Table 14. On K400, one versus eight clips gives 73.7 versus 80.9 for V-JEPA and 69.4 versus 77.8 for VideoMAE."
+    section: what-the-experiments-distinguish
+  - id: joint-multiclip-readout
+    pass: full-report
+    problem: "How can a classifier read evidence spread across a long recording without encoding every frame together?"
+    purpose: "Increase temporal coverage by bringing separately encoded segments into one attention query."
+    keywords: ["multiple clips","long video","temporal coverage","combine segments","concatenate tokens","one prediction per video","pool local features"]
+    source_terms: ["cross-segment attention","eight clips","Table 14"]
+    operation: "Divide a recording into segments, take one 16-frame clip per segment and encode each separately. For each spatial crop concatenate their patch rows and apply one learned classification query over all segments."
+    condition: "K400 uses eight segments and SSv2 uses two in the configs and Appendix D text. Within-clip positions reset. Without external segment tags, reordering complete clip maps leaves the pooled result unchanged."
+    origin: paper-or-release
+    evidence: "The video_result procedure and released aggregation link describe the joint readout. The separate Table 14 coverage control raises K400 from 73.7 to 80.9 with eight clips. The report derives the segment permutation property under its stated positional assumptions. The paper does not test that property as a separate result."
+    section: turn-frozen-features-into-one-prediction-per-video
+  - id: probability-view-aggregation
+    pass: full-report
+    problem: "How can I combine differently cropped views into one class decision for the original recording?"
+    purpose: "Combine crop predictions after each crop has pooled the video's temporal segments."
+    keywords: ["ensemble crops","average probabilities","multiple views","one score per video","crop aggregation"]
+    source_terms: ["three spatial crops","softmax","video aggregation"]
+    operation: "Take three spatial crops per segment. For each crop location classify all of that video's segment features together. Convert the three resulting logit vectors to probabilities, take their arithmetic mean, then select the maximum class."
+    condition: "Keep one set of crops and recording identities. Averaging logits can give a different class. A dataset score computed from unique video IDs is separate from the released batch-percentage meter."
+    origin: paper-or-release
+    evidence: "The video_result procedure, three-crop example and linked release give the order of temporal pooling, softmax and view averaging."
+    section: turn-frozen-features-into-one-prediction-per-video
+  - id: segment-time-embedding
+    pass: full-report
+    problem: "How can my frozen-video classifier distinguish the same two clips shown in the opposite order?"
+    purpose: "Supply the downstream head with each segment's location on a shared timeline."
+    keywords: ["segment order","event order","reverse two clips","long-video position","temporal embeddings"]
+    source_terms: ["optional temporal embedding","aggregation interface"]
+    operation: "Use the release's optional temporal-position table to add time information to feature rows before probing. The new rows affect the attention keys and values. Retain the frozen within-clip encoder and train a compatible labeled head."
+    condition: "The configured K400 and SSv2 heads leave the extra table off. Use correct frame-index units and sufficient table capacity. This branch has no isolated accuracy result in the report."
+    origin: paper-or-release
+    evidence: "The proposed-change paragraph identifies an existing optional release path separately from the report's slope proposal and links its aggregation implementation."
+    section: where-to-use-or-change-the-method
+  - id: repeated-image-probe
+    pass: full-report
+    problem: "How can I classify a still photo with a pretrained video encoder and no real sequence?"
+    purpose: "Fit an image-label head while retaining the video model's expected temporal input format."
+    keywords: ["still image","duplicate frames","image recognition","repeated image","video model on images"]
+    source_terms: ["image adapter","still clip","ImageNet-1K"]
+    operation: "Repeat the same image to make a 16-frame clip, encode every tubelet with the frozen video target encoder, and train an image-task attention classifier on the resulting rows. Appendix D.1 also identifies two copies as sufficient for one temporal tubelet."
+    condition: "Repetition creates no motion evidence. Appendix D.1 states the shorter route is sufficient for tokenization. The reported image scores use the published evaluation setup."
+    origin: paper-or-release
+    evidence: "The image-adapter link supplies the actual 16-frame interface. Table 6 evaluates image recognition, including ImageNet, Places205 and iNaturalist. [Appendix D.1](https://arxiv.org/html/2404.08471v1#A4.SS1)"
+    section: turn-frozen-features-into-one-prediction-per-video
+  - id: deeper-image-probe
+    pass: full-report
+    problem: "Can a more capable image classifier improve the readout of a frozen video encoder?"
+    purpose: "Change the depth of the supervised attention probe while keeping the image representation frozen."
+    keywords: ["probe depth","deeper readout","two-layer probe","image classification"]
+    source_terms: ["one-layer attentive probe","two-layer attentive probe","ImageNet"]
+    operation: "Feed the repeated-image encoder features to a two-layer attentive probe in place of the one-layer image probe and fit it on the labeled image task."
+    condition: "Compare depths on the same frozen image adapter. This alteration changes supervised readout capacity and cannot establish a change in the encoder's representation."
+    origin: paper-or-release
+    evidence: "The headline-comparison row and Section 5.2 distinguish the one-layer 77.4 ImageNet score for Huge/16 at 384 pixels from the two-layer 77.9 score."
+    section: what-the-experiments-distinguish
+  - id: image-encoder-for-video
+    pass: full-report
+    problem: "Can a frozen image model recognize a video when a video-specific encoder is unavailable?"
+    purpose: "Read the sequence of per-frame patch features through one task-specific video head."
+    keywords: ["image model on video","independent frames","appearance versus motion","frozen image encoder"]
+    source_terms: ["DINOv2","OpenCLIP","frame-level feature maps"]
+    operation: "Run the image encoder independently on each sampled frame. Concatenate its feature maps and train an attentive classifier on the video label. At inference repeat the same frame extraction and pooling."
+    condition: "The image encoder does not mix motion within each frame representation. Performance in Table 6 varies across appearance- and motion-dependent tasks, and pretrained data and models differ."
+    origin: paper-or-release
+    evidence: "The report's Table 6 comparison cites Bardes et al. Appendix D.1 describes the reverse of the still-image adapter. [Image models on videos](https://arxiv.org/html/2404.08471v1#A4.SS1)"
+    section: what-the-experiments-distinguish
+  - id: low-label-probe
+    pass: full-report
+    problem: "How can I adapt the frozen encoder when only a small fraction of clips have action labels?"
+    purpose: "Train a supervised readout on labeled subsets and quantify variability across the sampled subsets."
+    keywords: ["few labels","label efficiency","small labeled set","sample efficient transfer","low-shot recognition"]
+    source_terms: ["low-shot frozen evaluation","Table 7","attentive probe"]
+    operation: "Keep the target encoder fixed and fit the attention head using 5%, 10% or 50% of the labeled training set. Repeat with three random splits per fraction and evaluate on the validation set with the same multi-clip protocol."
+    condition: "This uses labeled examples from the target class set. The variation in Table 7 is across labeled-data splits, with the pretrained encoder held fixed."
+    origin: paper-or-release
+    evidence: "The headline-comparison row and Table 7 give 54.0 ± 0.2 SSv2 top-1 for the 384-pixel Huge/16 using 5% of the labels. [Table 7](https://arxiv.org/html/2404.08471v1#S5.T7)"
+    section: what-the-experiments-distinguish
+  - id: region-action-localization
+    pass: full-report
+    problem: "How can a video encoder assign actions to individual people instead of one label for a whole clip?"
+    purpose: "Combine person regions from an external detector with localized features from several encoder layers."
+    keywords: ["action localization","person boxes","region classification","spatiotemporal detection","intermediate features"]
+    source_terms: ["AVA","Faster R-CNN","region of interest","frozen detection"]
+    operation: "Obtain person proposals from a separately pretrained detector. Concatenate features from three intermediate encoder layers and the last layer, then train a region-level linear classifier on the proposed people with the video encoder frozen."
+    condition: "Region proposals and region labels are prerequisites. The paper reports mean average precision for 60 AVA classes conditional on the external proposals."
+    origin: paper-or-release
+    evidence: "The published-transfer paragraph cites Appendix D.2, whose Table 10 lists the four layers for each encoder. [Frozen detection](https://arxiv.org/html/2404.08471v1#A4.SS2)"
+    section: where-to-use-or-change-the-method
+  - id: supervised-fine-tuning
+    pass: full-report
+    problem: "How can target labels update both a pretrained encoder and its final classifier?"
+    purpose: "Update the pretrained encoder and the supervised classification head end to end."
+    keywords: ["end-to-end fine-tuning","unfreeze encoder","labeled adaptation","supervised transfer","fit the encoder and classifier together"]
+    source_terms: ["fine-tuning","layer decay","mixup"]
+    operation: "Initialize from the pretrained video encoder and attach a linear classifier. Train both on task labels with per-layer learning-rate decay and mixed-example augmentation. Use the configured temporal segments and spatial crops for inference."
+    condition: "This needs gradients through the backbone and produces weights specific to the task. Fine-tuned scores use their own view protocol and should be read separately from frozen-probe scores."
+    origin: paper-or-release
+    evidence: "The published-transfer paragraph and Appendix D.3 identify the update boundary. In the matched Table 1, five-clip, three-crop K400 reaches 85.6 after feature prediction and 85.4 after pixel prediction."
+    section: where-to-use-or-change-the-method
+  - id: visualize-hidden-features
+    pass: full-report
+    problem: "How can I inspect what a predicted hidden representation says about visual content?"
+    purpose: "Decode missing-region feature predictions into several plausible pixel illustrations."
+    keywords: ["visualize predictions","decode features","conditional diffusion","what information is retained"]
+    source_terms: ["Figure 6","conditional diffusion decoder"]
+    operation: "Freeze the pretrained encoder and predictor and train a separate diffusion decoder from predicted features of missing regions to pixels. Draw several samples with different decoder noise for the same predicted features."
+    condition: "The decoder gets no original visible context. It brings its own learned priors. Variation among its samples does not establish the real conditional distribution of futures."
+    origin: paper-or-release
+    evidence: "The final paragraph of the comparison section and the paper's Figure 6 describe the offline visualization and its limitations."
+    section: what-the-experiments-distinguish
+  - id: surprise-from-prefix
+    pass: full-report
+    problem: "How can I score whether an observed physical event violated what a video prefix predicted?"
+    purpose: "Turn short-horizon latent prediction error into a surprise score and compare matched events."
+    keywords: ["physical plausibility","possible and impossible videos","surprise","violation of expectation","future observation"]
+    source_terms: ["Garrido et al.","AvgSurprise","MaxSurprise"]
+    operation: "Slide a short prediction window along the video. Predict withheld future features from the preceding context and compare them to the observed target features with absolute error. Aggregate by mean or maximum and compare matched possible and impossible examples."
+    condition: "Requires future observations for scoring. No command enters the predictor. Results depend on the property and context and include weaknesses on precise collisions."
+    origin: other-publication
+    evidence: "The invalid-mapping paragraph cites the follow-up by Garrido et al. Appendix A.7 gives the scoring equations and describes the aggregation alternatives. [Evaluation protocol](https://arxiv.org/html/2502.11831v1#A1.SS7) The later study tunes context by property/model and includes untrained controls. Maximum and aggregated errors answer different questions. Appendix A.7: https://arxiv.org/html/2502.11831v1#A1.SS7"
+    section: where-to-use-or-change-the-method
+  - id: action-conditioned-successor
+    pass: full-report
+    problem: "How can an observed-video model compare the consequences of different proposed robot movements?"
+    purpose: "Use action-conditioned dynamics trained on robot interaction data and a goal-dependent planning rule."
+    keywords: ["predict effect of action","robot planning","control from video","counterfactual actions","goal image"]
+    source_terms: ["V-JEPA 2-AC","action-conditioned predictor","goal feature distance"]
+    operation: "The later V-JEPA 2 freezes its pretrained video encoder, trains a fresh predictor on synchronized frame, pose and action histories to predict next-frame features, and searches candidate moves by their predicted distance to a goal image. It executes the first move and observes again."
+    condition: "Requires synchronized robot observations and compatible actions as well as a goal view. The 2024 bidirectional mask predictor accepts positions and visible video alone."
+    origin: other-publication
+    evidence: "The invalid-mapping paragraph attributes the robot experiments to the newer Assran et al. work and links its separate study. [V-JEPA 2, Sections 3–4](https://arxiv.org/html/2506.09985v1#S3)"
+    section: where-to-use-or-change-the-method
+  - id: "mask-count-sweep"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How many masks per example are worth evaluating when each mask adds a student pass but all masks reuse the same teacher features?"
+    purpose: "Evaluate whether additional mask samples per clip justify their extra student computation."
+    keywords: ["masks per example", "reuse teacher forward", "multiple prediction targets", "same video different masks"]
+    source_terms: ["multi-masking", "1, 2 or 3 masks per example"]
+    operation: "Vary the number of prediction masks for one source video and score each mask’s targets against its unmasked teacher features. The Figure 8a comparison covers one, two and three masks."
+    condition: "The two-mask recipe has documented short- and long-range mask families. The figure does not specify the exact third-mask geometry. Extra context/predictor passes change compute."
+    evidence: "Appendix E.4 Figure 8a, Base model and linear evaluation. https://arxiv.org/abs/2404.08471"
+    section: "what-the-experiments-distinguish"
+  - id: "static-scene-probe"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can features learned on moving images support recognition of a whole scene in a still photograph?"
+    purpose: "Transfer a frozen video encoder to scene-category labels."
+    keywords: ["scene recognition", "scene classification", "still photograph", "frozen video features"]
+    source_terms: ["Places205"]
+    operation: "Repeat each still image across frames, run the frozen video encoder, and fit a supervised attention reader for Places205."
+    condition: "The copies provide no motion information. This shares the image adapter with other classification tasks, but uses different target labels."
+    evidence: "Section 5, Table 6, image-recognition evaluation. The report’s repeated-image adapter describes the input. https://arxiv.org/html/2404.08471v1"
+    section: "turn-frozen-features-into-one-prediction-per-video"
+  - id: "static-species-probe"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a frozen video representation distinguish species from individual still images?"
+    purpose: "Adapt a labeled reader to fine-grained biological categories."
+    keywords: ["species recognition", "wildlife classification", "fine-grained categories", "still image"]
+    source_terms: ["iNaturalist 2021", "iNat21"]
+    operation: "Repeat each still image across frames, run the frozen video encoder, and fit a supervised attention reader for iNaturalist 2021."
+    condition: "The copies provide no motion information. This shares the image adapter with other classification tasks, but uses different target labels."
+    evidence: "Section 5, Table 6, image-recognition evaluation. The report’s repeated-image adapter describes the input. https://arxiv.org/html/2404.08471v1"
+    section: "turn-frozen-features-into-one-prediction-per-video"
+  - id: "noisy-target-input"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What alternative lets a video predictor read a corrupted version of its feature target during training?"
+    purpose: "Replace position-only placeholders with projected noisy target features."
+    keywords: ["noisy hidden features", "feature denoising", "corrupted teacher target"]
+    source_terms: ["mask_tokens is None", "diffusion noise"]
+    operation: "In the optional release branch project detached target vectors to predictor width, normalize, add sampled noise and retain position information. Condition on visible context and train against clean teacher features."
+    condition: "Training needs teacher target values for the corruption. This branch was not the Large position-query recipe or the separately trained pixel visualization decoder."
+    evidence: "Release predictor.py covers both noise injection and branch selection, and app/vjepa/train.py uses the stopped teacher features and training loss. https://github.com/facebookresearch/jepa/blob/0f772c5a1ace97e4899220bc8c99dbf212d557ca/src/models/predictor.py#L154-L226 and https://github.com/facebookresearch/jepa/blob/0f772c5a1ace97e4899220bc8c99dbf212d557ca/app/vjepa/train.py#L420-L459"
+    section: "learn-the-features"
+  - id: "patch-variance-diagnostic"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I detect predicted features that barely vary across hidden positions?"
+    purpose: "Track within-example spread over predicted patch positions."
+    keywords: ["low spatial variance", "collapse diagnostic", "patch variance monitoring"]
+    source_terms: ["pstd_z", "reg_fn", "reg_coeff"]
+    operation: "Compute each predicted channel’s sample variance across target positions, take its stabilized square root and average over mask families. The code computes a one-sided shortfall below one."
+    condition: "The reference configuration multiplies this term by zero, so it supplies a diagnostic without a gradient penalty. It cannot establish useful noncollapse by itself."
+    evidence: "Pinned trainer, predictor variance across patches. https://github.com/facebookresearch/jepa/blob/0f772c5a1ace97e4899220bc8c99dbf212d557ca/app/vjepa/train.py"
+    section: "learn-the-features"
+  - id: "independent-segment-vote"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one video score be formed without a trainable interaction between its clips?"
+    purpose: "Pool class probabilities after independent segment classification."
+    keywords: ["classify clips independently", "average segment probabilities", "no cross-clip attention"]
+    source_terms: ["attend_across_segments=False"]
+    operation: "Run the same classifier independently on each segment and crop. Average the corresponding training losses and average normalized class probabilities when constructing the video prediction."
+    condition: "This optional release path differs from concatenating tokens before the shared query. Averaging logits can change the ranking. No isolated accuracy is documented here."
+    evidence: "Pinned evaluation caller eval.py and utils.py. https://github.com/facebookresearch/jepa/blob/51c59d518fc63c08464af6de585f78ac0c7ed4d5/evals/video_classification_frozen/eval.py#L336-L357"
+    section: "turn-frozen-features-into-one-prediction-per-video"
+  - id: "temporal-coverage-control"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a video target be recovered too easily from nearby frames that remain visible?"
+    purpose: "Vary the time span of the mask separately from how many blocks it contains."
+    keywords: ["temporal redundancy", "frame copying", "part-duration masks", "mask length"]
+    source_terms: ["temporal coverage", "spatial coverage", "Figure 8c"]
+    operation: "Compare masks that cover 50, 75 or 100 percent of the temporal dimension at multiple spatial coverage levels (25, 50, 75 and 90 percent). Evaluate the pretrained features with a frozen linear classifier."
+    condition: "This is a Base-model probe study. The prefix-with-spatial-masking comparison in Table 4 instead restricts which past frames can supply context."
+    evidence: "Appendix E.4 Figure 8c. https://arxiv.org/html/2404.08471v1"
+    section: "what-the-experiments-distinguish"
+report_notes:
+  - id: order-slope
+    pass: full-report
+    problem: "How could a trained multi-clip head tell A-then-B from B-then-A with very few new parameters?"
+    purpose: "Test an order signal that starts from the exact trained logits and changes only the attention weights."
+    keywords: ["segment order","reverse event order","preserve initial predictions","small adapter"]
+    source_terms: ["signed time slope","beta","slope-only head"]
+    operation: "Add one learned slope per attention head times the normalized segment slot to the query-key score. Initialize at zero. Train only these slopes with task labels through the frozen head and encoder. Reuse the same altered scoring at test time."
+    condition: "Needs a compatible trained head and distinguishable chronological segments. Test balanced reversal pairs and ordinary clips at matched coverage and budget. The change cannot help with duplicated observations or a single segment."
+    origin: report-proposal
+    evidence: "The report proposes this feature and demonstrates the zero-slope equivalence and a two-segment derivative. No accuracy gain was measured."
+    section: where-to-use-or-change-the-method
+  - id: invariant-clip-order
+    pass: full-report
+    problem: "Why does swapping two whole clips leave my trained video prediction unchanged?"
+    purpose: "Identify when the classifier loses order between clips although the encoder keeps order within them."
+    keywords: ["permutation invariance","same prediction after reordering","lost segment order"]
+    source_terms: ["fixed-query attention","reset segment positions"]
+    operation: "Encode each clip independently using reset positions. Permuting complete segment maps permutes keys and values together. The fixed-query weighted sum and output logits therefore stay the same."
+    condition: "The argument concerns the reference head without an explicit inter-segment position or time-dependent query. It does not erase within-clip timing."
+    origin: report-analysis
+    evidence: "The report's proposed-change paragraph derives the invariance and explains its assumptions."
+    section: where-to-use-or-change-the-method
+  - id: strict-update-replay
+    pass: full-report
+    problem: "How could I retry a failed masked-video update without changing its target network or masks?"
+    purpose: "Keep the training state and sampled example together at an update boundary."
+    keywords: ["replay failed update","mixed-precision overflow","teacher drift","checkpoint random states"]
+    source_terms: ["portable stricter policy","teacher update","mask counters"]
+    operation: "Stage weights, optimizer moments, teacher, step and sampler state together. On a failed check discard the update and retry with the same clip, IDs and corrected scale. Store the exact cursor and worker random state for strict continuation."
+    condition: "The release's epoch checkpoint and scheduler advancement do not guarantee this replay. A saved batch or sufficient random state and complete checkpoint are prerequisites."
+    origin: report-proposal
+    evidence: "The paragraph after the main optimizer loop labels this as a portable stricter policy, distinct from the release's update on a skipped optimizer step."
+    section: learn-the-features

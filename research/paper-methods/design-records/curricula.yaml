@@ -1,0 +1,432 @@
+report: ../curricula-2021-when-do-curricula-work.md
+choices:
+  - id: snapshot-loss
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I rank labeled training examples by how hard a fitted reference model finds them at a chosen point in training?"
+    purpose: "Use per-example loss at a common checkpoint as a static difficulty score."
+    keywords: ["rank training examples", "example difficulty", "teacher confidence", "training loss", "early checkpoint", "score examples for training"]
+    source_terms: ["loss snapshot", "cross-entropy", "epoch 10"]
+    operation: "Fit a reference classifier on the training examples. At a named checkpoint score each example by cross-entropy for its observed label. Sort low-to-high for easy-first eligibility in a fresh classifier or compare the rank with other references."
+    condition: "In-sample scores reflect the teacher and checkpoint. Memorization can erase late differences. The trained student predicts without the teacher or ranking."
+    evidence: "Wu et al., §3.1, Figs. 2–3 and 11–13. Epoch-10 snapshots in Fig. 3. The release's within-epoch logger is a separate measurement."
+    section: "what-counts-as-easy"
+  - id: stable-learning-onset
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I rank examples by when they become consistently correct during training?"
+    purpose: "Record the earliest checkpoint after which the prediction stays correct."
+    keywords: ["learning order", "example difficulty", "when a sample is learned", "forgetting and relearning", "training trajectory", "score examples for training"]
+    source_terms: ["learned epoch", "learned iteration", "implicit curriculum"]
+    operation: "Evaluate each reference example over a fixed training trajectory. For each ID find the first checkpoint from which every remaining prediction is correct. Give examples still wrong at the end a post-horizon position. Average across seeds when comparing ranks."
+    condition: "Horizon and logging frequency change onset. Early transient correctness need not imply early stable learning. This score measures ordering, not downstream accuracy gain."
+    evidence: "Wu et al., §2 and Fig. 3, learned epochs averaged across five seeds. The report explains zero/on-horizon sentinel conventions."
+    section: "what-counts-as-easy"
+  - id: onset-plus-loss
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I order examples that are learned at similar times but receive different confidence throughout training?"
+    purpose: "Combine stable-learning onset with the trajectory's average loss."
+    keywords: ["example difficulty", "rank training samples", "trajectory loss", "time to learn", "confidence"]
+    source_terms: ["Algorithm 3", "learned iteration", "mean cross-entropy"]
+    operation: "Compute when the example becomes consistently correct, average its observed-label losses across the tracked epochs, and add the two quantities. Sort examples by that scalar for a fixed rank."
+    condition: "The loss can shift examples across onset groups. Requires consistent IDs, labels and checkpoint horizon. Different from onset alone and from one snapshot."
+    evidence: "Wu et al., Appendix Algorithm 3. Report example gives onset 3 and combined score 3.8."
+    section: "what-counts-as-easy"
+  - id: held-out-loss-proxy
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I rank examples by how predictable their labels are to models that never trained on those examples?"
+    purpose: "Use repeated out-of-fold prediction loss as difficulty."
+    keywords: ["out-of-fold loss", "held-out difficulty", "rank examples", "suspect labels", "teacher never saw the example", "uncertain labels", "score examples for training"]
+    source_terms: ["estimated c-score", "loss proxy", "Algorithm 4"]
+    operation: "Repeatedly partition fitting IDs into folds, train a fresh teacher on each complement, and score excluded IDs by observed-label cross-entropy. Average each ID's losses, then form a fixed order for fresh student training. The paper used four folds, ten repeats and 30 teacher epochs in its stated setup."
+    condition: "Requires stable IDs and observed labels. After label permutation recompute scores on those labels. Forty teacher fits can outweigh student savings. The original generated clean/noisy order files are unavailable."
+    evidence: "Wu et al., Algorithm 4 and §5. Release orders README identifies the loss proxy, while its default consumes Jiang's archive."
+    section: "what-counts-as-easy"
+  - id: archive-order
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I reuse existing difficulty rankings without fitting new teachers for every student?"
+    purpose: "Map published consistency scores back to the original examples."
+    keywords: ["reuse ranking", "precomputed difficulty scores", "no teacher training", "static training order"]
+    source_terms: ["Jiang c-score archive", "CIFAR order file"]
+    operation: "Load public consistency scores in the original CIFAR order. Align each retained record to its source index, then use descending agreement for easy-first eligibility. Student updates use ordinary labels and no teacher is required at prediction."
+    condition: "Requires the same dataset/label version, matching IDs and suitable fitting population. The release default and the loss-proxy ranks described for the paper are different inputs."
+    evidence: "Wu et al., pinned orders README and scoring discussion; Jiang et al.'s published original scores, not the missing exact per-run order files."
+    section: "what-counts-as-easy"
+  - id: subset-agreement
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I score an example by whether models trained on other data agree with its recorded label?"
+    purpose: "Estimate the frequency of correct predictions from independently trained models."
+    keywords: ["held-out agreement", "example difficulty", "predictability from peers", "correct prediction frequency", "out-of-sample score"]
+    source_terms: ["consistency score", "C-score", "Jiang et al."]
+    operation: "Train models on sampled subsets excluding the scored example. Average the indicator of correct prediction over training randomness and eligible subsets at a chosen size. Jiang et al. also average these values over sampled sizes for the public score."
+    condition: "Requires labeled identifiable examples and a specified subset-size distribution. Loss can vary while all models predict the right label. A single fold size does not recreate the archive."
+    evidence: "Jiang et al., Characterizing Structural Regularities of Labeled Data in Overparameterized Models, Eqs. 1–3, linked in the report's consistency-score paragraph."
+    section: "what-counts-as-easy"
+  - id: easy-prefix
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which examples should a learner see first if training time is short or observed labels may be wrong?"
+    purpose: "Restrict early batches to the easier end of a fixed order, then expand eligibility."
+    keywords: ["easy examples first", "short training budget", "noisy labels", "training data order", "rank training examples", "learning pace"]
+    source_terms: ["curriculum", "easy-to-hard", "expanding prefix"]
+    operation: "Rank labeled examples once from easy to hard. At each refresh expose a scheduled prefix and draw shuffled batches within it. Fit a fresh classifier with the usual supervised loss. Predict without a score or teacher."
+    condition: "Requires a static ranking available before training. Standard-time clean CIFAR showed no significant advantage over search-adjusted full data. Gains on 352/1,760-step CIFAR-100 or noisy labels are conditional on ranking and pace."
+    evidence: "Wu et al., Algorithm 1, Figs. 5–10, based on Hacohen and Weinshall's score-plus-pace construction. At standard time CIFAR sweep covered 180 schedules per direction."
+    section: "2-build-an-order-and-expose-a-prefix"
+  - id: hard-prefix
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What happens if the highest-loss or least predictable examples become eligible first?"
+    purpose: "Reverse the same ranked training pool while holding the pacing rule fixed."
+    keywords: ["hard examples first", "difficult examples", "reverse data order", "training difficulty control", "noisy labels", "learning pace"]
+    source_terms: ["anti-curriculum", "hard-to-easy", "anti_curr"]
+    operation: "Reverse the easy ordering and draw training batches from an expanding hard-first prefix. Optimize the same fresh supervised student using its observed labels. Only the student is needed at prediction."
+    condition: "Ranking and pace must match the easy control. In the release the anti branch spelling differs from its README. Rank and class-interleaving policy affect which examples are repeated."
+    evidence: "Wu et al., §3.2 and Figs. 5–10, Algorithm 1 and release-order paragraph. The difficult-first condition did not match the easy-first gains in the reported short/noisy regimes."
+    section: "2-build-an-order-and-expose-a-prefix"
+  - id: random-prefix
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does a small early pool help even if the learner cannot identify easy examples?"
+    purpose: "Keep the changing eligibility budget and remove difficulty information from the order."
+    keywords: ["random order", "score-free curriculum", "small training pool", "random pacing", "short training budget", "learning pace"]
+    source_terms: ["random-curriculum", "random ordering"]
+    operation: "Randomly permute the training IDs once and keep that order fixed. Grow its prefix using the same pace as a ranked arm, shuffling batches inside each eligible pool. Train the usual classifier with no ranking at prediction."
+    condition: "Holds prefix sizes fixed but changes class composition, multiplicities and which records repeat. A fixed random order differs from fresh sampling of unrestricted full data."
+    evidence: "Wu et al., §3.2, Figs. 5–6, including a benefit at 352 CIFAR-100 updates, and release reseeding caveat in How to use the result."
+    section: "2-build-an-order-and-expose-a-prefix"
+  - id: full-data
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What baseline checks whether the cost of ranking and pacing is worthwhile?"
+    purpose: "Make every example eligible from the first student update."
+    keywords: ["full-data shuffle", "ordinary training", "no ranking", "no teacher", "no pacing", "full data without a difficulty filter", "train from the full pool"]
+    source_terms: ["standard training", "i.i.d. training", "full prefix"]
+    operation: "Train the same fresh classifier on shuffled ordinary batches from the complete fitting pool through the matched horizon. Select a checkpoint under the comparison's validation rule and use the classifier directly at prediction."
+    condition: "Match optimization horizon, search opportunities and model recipe. At clean standard-time CIFAR and Food-101 the best paced results did not significantly improve their search-adjusted comparisons."
+    evidence: "Wu et al., §§4–6, Fig. 5 and 10; 540 ordinary runs support the CIFAR standard-time comparisons."
+    section: "2-build-an-order-and-expose-a-prefix"
+  - id: global-order
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should early eligible examples follow one global ranking even if most belong to the same class?"
+    purpose: "Expose the highest-ranked IDs regardless of class."
+    keywords: ["global difficulty order", "class imbalance in early batches", "rank examples", "unconstrained prefix"]
+    source_terms: ["Algorithm 1", "global ordering"]
+    operation: "Sort all training IDs by their score without class interleaving. For each scheduled pool size admit its prefix and sample batches from it. Use the selected direction to determine which IDs enter first."
+    condition: "A class can be absent from a short prefix. The global paper description and the released class-interleaved implementation can present different training signals."
+    evidence: "Wu et al., Algorithm 1. The report's six-ID example contrasts A,B from the global easy order with A,D from the release-style prefix."
+    section: "2-build-an-order-and-expose-a-prefix"
+  - id: class-interleaved
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I keep early eligible data from concentrating in one observed class while still using difficulty ranks?"
+    purpose: "Interleave per-class rankings before growing the training pool."
+    keywords: ["class balance", "class coverage", "balanced sampling", "early pool", "rank within class"]
+    source_terms: ["class-balanced order", "per-class queues", "release make order"]
+    operation: "Sort examples by difficulty, split into queues by observed label, and append the next item from each nonempty queue each round in its original relative rank order. Use the resulting easy order, its reverse or a shuffled order to build prefixes."
+    condition: "Class balance applies to the constructed order and changes when classes exhaust or the order is globally shuffled. It does not force exact class counts per minibatch. Observed labels determine the queues."
+    evidence: "Wu et al., pinned release utils.py class balance and pacing. Report contrasts the global paper pseudocode and balanced first prefix with a different gradient."
+    section: "2-build-an-order-and-expose-a-prefix"
+  - id: start-fraction
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much of a ranked data pool should be available at the start of training?"
+    purpose: "Vary the starting fraction independently of the rate of expansion."
+    keywords: ["initial pool size", "minimum class coverage", "training eligibility", "starting fraction"]
+    source_terms: ["b", "initial subset", "minimum 256"]
+    operation: "Choose fraction b of the N fitting examples to admit initially. Apply the schedule and minimum pool size, then draw batches inside that prefix. During the sweep vary b at the same family and expansion time."
+    condition: "Small nominal fractions can be overridden by the release minimum of 256, which would admit 25.6% of 1,000 records. With b=1 the full set is eligible."
+    evidence: "Wu et al., §3.2 grid and release pacing helper. The main grid and appendix captions disagree at some upper endpoints."
+    section: "2-build-an-order-and-expose-a-prefix"
+  - id: expansion-time
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How long should a learner train before exposing every example, and may difficult records remain unseen?"
+    purpose: "Set the time for reaching full eligibility relative to the student budget."
+    keywords: ["expansion time", "exclude examples until late", "incomplete coverage", "training horizon", "data filtering"]
+    source_terms: ["aT", "pacing parameter a", "full eligibility"]
+    operation: "Choose a nominal full-pool time a times the total number of updates T. Keep family and starting fraction fixed and vary a. When a exceeds one, the hardest end of the order can remain inaccessible at the endpoint."
+    condition: "Changing T also changes the absolute time of expansion and the rate schedule. Actual admissions are at refresh boundaries. With a=0 use the full-data control directly."
+    evidence: "Wu et al., §3.2 and the report's pacing example. The sample helper divides by aT in several branches."
+    section: "2-build-an-order-and-expose-a-prefix"
+  - id: step-pace
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I hold an early subset fixed, then admit all remaining data at once?"
+    purpose: "Use a single abrupt expansion of eligibility."
+    keywords: ["step schedule", "fixed early subset", "sudden data expansion", "delay hard examples", "noisy labels"]
+    source_terms: ["step pacing", "a", "b"]
+    operation: "Before aT updates use the initial fraction b. At the refresh after the threshold open the full pool, subject to integer counts, minimum size and the available budget. Train uniformly within the current prefix."
+    condition: "Direction is a separate choice. With easy-first and heavy label corruption, this schedule can act as a filter, so outcomes do not establish a chronology-only advantage."
+    evidence: "Wu et al., pacing grid and Fig. 8, selected step curves at 20% and 60% label permutation reported 71.5 ± 0.7% and 54.6 ± 0.6%."
+    section: "2-build-an-order-and-expose-a-prefix"
+  - id: root-pace
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I expand the eligible training data quickly at first and then more slowly?"
+    purpose: "Use square-root growth of the eligible prefix."
+    keywords: ["fast early expansion", "increasing dataset size", "decelerating pace", "training eligibility"]
+    source_terms: ["root pacing", "square root"]
+    operation: "For normalized progress u=t/(aT) between zero and one set the eligible fraction to b+(1-b)√u. Apply pool bounds and draw batches from that prefix. Use the full pool after the threshold."
+    condition: "Hold ranking and horizon fixed to compare curves. Actual integer counts and refresh frequency can make nearby curves coincide."
+    evidence: "Wu et al., §3.2 six-function sweep and release pacing helper. No universal advantage for this shape is established."
+    section: "2-build-an-order-and-expose-a-prefix"
+  - id: linear-pace
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I add eligible training examples at a constant rate until the pool is full?"
+    purpose: "Use linear growth in prefix size."
+    keywords: ["constant expansion rate", "linear growth", "progressive data selection", "training eligibility"]
+    source_terms: ["linear pacing"]
+    operation: "For u=t/(aT) up to one admit fraction b+(1-b)u of the sorted pool. Sample within the bounded prefix and expose all IDs at completion."
+    condition: "Assumes fixed ordered IDs, nonzero expansion time and a defined clock. Compare at the same start, horizon and direction."
+    evidence: "Wu et al., §3.2, Algorithm 1 and the six-family sweep. Release applies integer and minimum-size bounds."
+    section: "2-build-an-order-and-expose-a-prefix"
+  - id: quadratic-pace
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I add few new examples early and speed up admission later?"
+    purpose: "Use quadratic growth of the eligible prefix."
+    keywords: ["slow early expansion", "accelerating data coverage", "training eligibility"]
+    source_terms: ["quadratic pacing"]
+    operation: "For progress u=t/(aT) below one admit fraction b+(1-b)u², draw batches from the eligible IDs and finish with the full pool if the threshold is reached."
+    condition: "The curve controls eligibility, not the order within a batch. Minimum pool size and pass-boundary updates can hide small changes."
+    evidence: "Wu et al., §3.2 and released pacing helper. Included in the common directional and schedule search."
+    section: "2-build-an-order-and-expose-a-prefix"
+  - id: exponential-pace
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I defer most expansion until near the end of a training phase?"
+    purpose: "Use an exponential increase in the eligible prefix."
+    keywords: ["late data admission", "slow early exposure", "noisy examples", "exponential growth"]
+    source_terms: ["exponential pacing", "c=10"]
+    operation: "For u=t/(aT) below one admit fraction b+(1-b)(exp(10u)-1)/(exp(10)-1). Sample batches from this prefix. At full eligibility admit every ID."
+    condition: "A late pace can repeatedly expose the initial group while barely training later examples. Choice of direction and student horizon determine which labels are suppressed."
+    evidence: "Wu et al., §3.2, released helper and Fig. 8. Slow exponential schedules were among favored choices under the studied label noise."
+    section: "2-build-an-order-and-expose-a-prefix"
+  - id: logarithmic-pace
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I expand a small initial training pool very early in the schedule?"
+    purpose: "Use logarithmic growth in prefix size."
+    keywords: ["rapid early admission", "logarithmic expansion", "training eligibility"]
+    source_terms: ["log pacing", "c=10"]
+    operation: "For u=t/(aT) below one use h=1+log(u+exp(-10))/10 and admit fraction b+(1-b)h. Bound the prefix by the pool size, then sample within it."
+    condition: "Can hit the full-pool cap fractionally before u=1. Must keep actual counts, minimum and refresh clock when comparing schedules."
+    evidence: "Wu et al., §3.2 and release pacing helper, reconstructed in prefix_count. This schedule was tested with the same directions as the other five."
+    section: "2-build-an-order-and-expose-a-prefix"
+  - id: pass-boundary-refresh
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When should a student update the size of its eligible data pool?"
+    purpose: "Refresh the prefix after finishing a pass through the previous eligible set."
+    keywords: ["data sampler refresh", "elapsed optimizer updates", "pass boundary", "training eligibility"]
+    source_terms: ["dynamic epochs", "pass through prefix", "Appendix B"]
+    operation: "Read elapsed optimizer updates after a pass through the previous prefix, evaluate the pace, reshuffle the admitted IDs and train through the next pass. The released trainer may finish that pass beyond the nominal horizon."
+    condition: "This differs from recalculating eligibility after every gradient step. Pass lengths alter validation frequency, actual updates and sample exposure."
+    evidence: "Wu et al., Appendix B, release main_w_test.py training loop, and the report's comparison with Algorithm 1 and an exactly capped tutorial."
+    section: "from-a-score-to-an-actual-optimizer-step"
+  - id: shortened-horizon
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I test whether ordering matters when only a small number of student updates is affordable?"
+    purpose: "Compare pacing and rank directions at shortened training durations."
+    keywords: ["short training budget", "few updates", "time-limited training", "student compute", "training horizon"]
+    source_terms: ["17,600 steps", "1,760 steps", "352 steps", "cosine decay"]
+    operation: "Shorten the student update budget and fit easy-first, hard-first, random-paced and full-data controls. Compress the learning-rate decay to each horizon and choose pace/checkpoint using validation. Test the resulting student."
+    condition: "On CIFAR-100, little advantage at 17,600 updates but easy-first led at 1,760 and 352 and random pacing helped at 352. On Food-101 the short run was 296×5 updates. Teacher and search costs are additional."
+    evidence: "Wu et al., Figs. 6 and 10 and Appendix B; Fig. 6 gives approximate 352-step readings around 7% easy, 5.6% random and 3.5% mean top-three full-data runs."
+    section: "reading-the-experiments"
+  - id: permuted-labels
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I test an example-selection rule under controlled levels of label corruption without letting it see the clean targets?"
+    purpose: "Permute available training labels at selected fractions and recompute difficulty."
+    keywords: ["synthetic label noise", "suspect labels", "rank noisy examples", "label permutation", "corrupted targets", "wrong labels"]
+    source_terms: ["noisy CIFAR-100", "20 40 60 80 percent", "recomputed c-score"]
+    operation: "Randomly choose the designated fraction of fitting examples and permute their labels. Re-estimate the ordering using these observed labels and train the fresh student on the same labels. Evaluate on clean held-out labels."
+    condition: "A permuted record can retain its original label. High loss does not identify a corrupt label by itself. This experiment constructs artificial noise in the fitting data."
+    evidence: "Wu et al., Section 5 and Figures 7–9, noisy CIFAR-100. The observed change belongs to scoring, direction and pace together. The released corruption routine permutes selected labels within data partitions."
+    section: "reading-the-experiments"
+  - id: rank-agreement
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can I tell whether different teachers tend to learn the same examples early?"
+    purpose: "Compare aligned per-example rankings across training configurations."
+    keywords: ["transfer difficulty rankings", "agreement between teachers", "implicit ordering", "rank correlation"]
+    source_terms: ["Spearman rank correlation", "implicit curricula", "142 configurations"]
+    operation: "Score the same fitting IDs under distinct reference architectures, optimizers or trajectories, convert them to comparable difficulty ranks and compute rank correlations. Inspect blocks by model family or direction of presentation."
+    condition: "A high correlation is about ordering of those examples. It does not establish improved student test accuracy or transfer to changed labels."
+    evidence: "Wu et al., Figs. 2–3 and §2/3.1, 142 CIFAR-10 settings and weaker agreement under hard-first presentation."
+    section: "reading-the-experiments"
+  - id: mean-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What is an ordinary run's typical performance before accounting for selection over many attempts?"
+    purpose: "Average all unrestricted training runs."
+    keywords: ["typical baseline", "mean over seeds", "tuning comparison", "unselected baseline"]
+    source_terms: ["standard1", "540 standard runs"]
+    operation: "Train 540 full-data students under the matched standard regime and average their ordinary performance to obtain a baseline for the curriculum sweep."
+    condition: "The best of 180 paced configurations gets more selection opportunities than a plain mean. This reference describes typical performance only."
+    evidence: "Wu et al., §4/Fig. 5 standard1, compared against separately defined standard2 and standard3."
+    section: "reading-the-experiments"
+  - id: best-triplet-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much can a search over many configurations appear to improve performance just by selecting among repeated ordinary runs?"
+    purpose: "Match selection over equally sized groups of seeds on full-data training."
+    keywords: ["search-matched baseline", "control for tuning budget", "best grouped runs", "selection bias", "multiple trials"]
+    source_terms: ["standard2", "180 groups of three", "best triplet mean"]
+    operation: "Split 540 ordinary full-data runs into 180 groups of three, average each group, then take the highest group mean. Compare it with the best three-seed paced configuration."
+    condition: "Matches opportunities for a winning group. It is a selection reference, not an unbiased estimate of typical deployment accuracy."
+    evidence: "Wu et al., §4/Fig. 5 standard2. The standard-time comparison found no significant advantage over search-adjusted ordinary training."
+    section: "reading-the-experiments"
+  - id: best-individual-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How strong a full-data baseline results if I keep only the best individual training runs?"
+    purpose: "Inspect an optimistic selection bound independent of grouping."
+    keywords: ["search-matched baseline", "top runs", "best individual seeds", "selection bias"]
+    source_terms: ["standard3", "top three standard runs"]
+    operation: "Rank the 540 ordinary full-data run outcomes, take the top three individual values and average them. Compare this selected baseline with the paced sweep under the same training regime."
+    condition: "This differs from selecting the best mean of a prespecified triplet. It rewards individual favorable runs and is not typical single-run performance."
+    evidence: "Wu et al., §4/Fig. 5 standard3. The report distinguishes all three controls and describes validation-selected stopping."
+    section: "reading-the-experiments"
+  - id: within-pass-logger
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I record per-example difficulty during ordinary updates without evaluating every example on the same frozen checkpoint?"
+    purpose: "Log predictions on the training views as their minibatches pass."
+    keywords: ["in-training loss logging", "example difficulty", "per-example learning trajectory", "no separate evaluation pass"]
+    source_terms: ["sample trajectory logger", "augmented fitting images"]
+    operation: "At each minibatch forward record each augmented training example's prediction/loss under its current teacher before taking that minibatch update. Associate each observation with its training ID and position."
+    condition: "Images from the same epoch see different teacher states and stochastic transforms. These values need not reproduce a common checkpoint score."
+    evidence: "Wu et al.'s released trajectory logger as reconciled in the report's final release paragraph, contrasting snapshot_loss."
+    section: "how-to-use-the-result"
+  - id: release-proxy-recipe
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Why could the provided scoring script give a different training-example ranking from the published held-out procedure?"
+    purpose: "Identify the teacher optimization and evaluation views used by the release."
+    keywords: ["teacher recipe", "ranking reproducibility", "held-out loss", "augmentation", "unstepped scheduler"]
+    source_terms: ["loss-based-cscore.py", "sample scorer", "scheduler"]
+    operation: "Fit the release's held-out loss teachers using its supplied training loop: the example creates a scheduler without stepping it and aliases evaluation data to the teacher's training dataset object. Accumulate held-out losses from the resulting views over excluded IDs."
+    condition: "Differs from the paper's 30-epoch cosine and unaugmented scoring description. The released script is not a manifest of the original scored runs."
+    evidence: "Wu et al., pinned loss-based-cscore.py, reconciled in How to use the result and linked in What counts as easy."
+    section: "how-to-use-the-result"
+  - id: transfer-confidence
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a pretrained representation provide a static difficulty ranking without relying on the student's training trajectory?"
+    purpose: "Fit a scoring classifier on features from an external teacher."
+    keywords: ["rank training examples", "pretrained features", "teacher confidence", "difficulty ranking"]
+    source_terms: ["transfer scoring", "penultimate layer", "Hacohen and Weinshall"]
+    operation: "Extract the pretrained Inception model's penultimate features for target images, fit a classifier to their labels and rank by its confidence. Train a new student on paced prefixes of that order."
+    condition: "Requires suitable pretrained features and target labels. This predecessor's CIFAR/ImageNet experiments do not establish a benefit under Wu et al.'s clean standard-time budget."
+    evidence: "Hacohen and Weinshall, On the Power of Curriculum Learning §§2.2–2.3, linked as the score-and-pace predecessor."
+    section: "what-the-study-changes"
+  - id: self-taught-confidence
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I bootstrap a static difficulty order using the same kind of learner that will later consume it?"
+    purpose: "Use a separately trained ordinary model as the confidence teacher."
+    keywords: ["bootstrapped rank", "training difficulty", "self-taught ordering", "teacher confidence"]
+    source_terms: ["self-taught scoring", "vanilla training"]
+    operation: "Train a reference network on uniformly sampled ordinary minibatches, use its confidence on the original labeled training examples to rank them, and train a fresh student on paced subsets of this fixed order."
+    condition: "Requires an additional teacher fit. A static self-taught order differs from repeatedly rescoring examples using the live student."
+    evidence: "Hacohen and Weinshall §§2.2–2.3, cited in What the study changes; Wu et al. compare their static scores and budgets separately."
+    section: "what-the-study-changes"
+  - id: natural-noise-pacing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a ranking help when noisy training labels arrive as recorded and the correct labels are unavailable?"
+    purpose: "Test the value of paced example selection under naturally occurring label errors."
+    keywords: ["naturally noisy labels", "real label errors", "training sample selection", "unverified annotations", "wrong labels"]
+    source_terms: ["Food-101N", "natural label noise", "Figure 10"]
+    operation: "Train students on the existing noisy Food-101N labels under easy-first, hard-first and random-paced orders, with full-data training as a comparator. Evaluate accuracy using the shared Food-101 evaluation images."
+    condition: "Food-101N used 121,100 updates, 72 schedules per direction and one fixed seed. Dataset size and composition also differ from clean Food-101. The original Food score files were unavailable."
+    evidence: "Reading the experiments, Food-101 and Food-101N row, and Wu et al., Section 6 and Figure 10. The best easy-first result led in this setting."
+    section: "reading-the-experiments"
+  - id: shrinking-prefix
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can training start with every example and progressively stop sampling part of the pool?"
+    purpose: "Compare removing examples over time with expanding the set eligible for training."
+    keywords: ["shrink training pool", "remove examples over time", "decreasing eligible set", "reverse pacing"]
+    source_terms: ["reverse pacing functions", "Figure 16 camera-ready"]
+    operation: "Begin with the full ordered fitting set. At each refresh keep only the prefix up to the decreasing eligibility count and sample training batches from that prefix. Keep the ranking direction as a separate choice."
+    condition: "This is a CIFAR-100 appendix experiment at 39,100 steps using all 50,000 fitting examples and test-based selection. Its accuracy is not directly comparable with the main validation-selected sweep."
+    evidence: "The report links the growing-prefix comparison and distinguishes the two manuscript versions in its source inspection. The additional reverse arm and its selection policy are specified in the [camera-ready paper, Appendix Figure 16](https://openreview.net/pdf/a6f2f483d8e768e936c0ab7b9c6f8209e4fb79a4.pdf#page=19). Section 4 reports no additional benefit in that comparison."
+    section: "reading-the-experiments"
+report_notes:
+  - id: matched-exposure-shuffle
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Does the chronology of training batches affect predictions when every example appears exactly as often in both arms?"
+    purpose: "Change batch timing while keeping exposure, augmentations and companions fixed."
+    keywords: ["same examples same counts", "order versus exposure", "match batch composition", "chronology control", "same exposure at different training steps"]
+    source_terms: ["time_shuffle", "equal-length batch slots", "fixed endpoint"]
+    operation: "Record the complete ranked student plan including ID occurrences and augmentation keys. Permute whole batches only among update slots of equal size. Train from the same initialization with the same rate schedule, update count and validation looks. Compare the common endpoint."
+    condition: "Requires a nontrivial permutation and a fixed endpoint. Moving a batch changes its interaction with the rate, momentum and running statistics. It does not isolate an intrinsic effect of easy subject matter."
+    evidence: "Report proposal, Test timing with exactly matched exposure and its two-update worked example. No result from this control is reported by Wu et al."
+    section: "4-test-timing-with-exactly-matched-exposure"
+  - id: class-matched-random
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Do per-example difficulty scores improve training after holding the class mix of every eligible prefix fixed?"
+    purpose: "Scramble which examples occupy slots of the same class."
+    keywords: ["within-class shuffle", "class-balanced random baseline", "same class mix", "value of difficulty scores", "random ranking with the same class counts"]
+    source_terms: ["class_random", "class-matched random"]
+    operation: "Keep the observed class at every position of the easy order. Independently shuffle IDs within each class, grow prefixes with the same schedule and train a paired student. Compare with the original order."
+    condition: "Matches the class sequence and prefix class counts, but different IDs can receive different repetition counts. Requires labels and independent randomization. Published global random pacing does not implement it."
+    evidence: "Report proposal, class_random in make_order and timing_comparison, worked six-example plan and Limited student time."
+    section: "4-test-timing-with-exactly-matched-exposure"
+  - id: fixed-ranked-subset
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Does simply excluding difficult records explain a gain attributed to changing their timing?"
+    purpose: "Test a constant top-ranked training subset against a growing curriculum."
+    keywords: ["fixed subset", "permanent filtering", "omit difficult examples", "suspect labels", "filter versus schedule"]
+    source_terms: ["fixed top-subset control"]
+    operation: "Select a fixed high-ranked pool from the same score and train on this pool throughout the same number of updates. Compare its held-out performance and class coverage with a growing easy-first schedule and full data."
+    condition: "Subset size and update budget must be specified. Use observed training labels to rank. Performance on rare valid examples can degrade. No matched fixed-subset result is supplied here."
+    evidence: "Report proposal in Ordinary clean classification and Possibly wrong labels. Distinct from the published step family which can open to full data."
+    section: "how-to-use-the-result"
+  - id: end-to-end-budget
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Does a difficulty ranking save resources after paying for scoring, search and validation?"
+    purpose: "Compare ranked and unrestricted training at the same total investment."
+    keywords: ["teacher cost", "total accelerator time", "end-to-end compute", "short training budget", "amortize ranking", "cost of score construction"]
+    source_terms: ["forty reference fits", "student steps", "KR fits"]
+    operation: "Charge reference fitting and scoring, schedule search and student updates. Compare against an unrestricted full-data student given the same total compute. Separately show fixed-student-step results and how reuse across students spreads the score cost."
+    condition: "Needs measured cost on the receiving system and comparable validation opportunities. Neither published short-student improvements nor the total count of paper fits establishes a local saving."
+    evidence: "Report proposal and cost analysis in Limited student time and the final cost paragraphs."
+    section: "how-to-use-the-result"
+  - id: one-size-heldout-error
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Can repeated excluded predictions yield an agreement score without reproducing the full published subset-size distribution?"
+    purpose: "Compute observed-label agreement at the actual fold complement sizes."
+    keywords: ["held-out agreement", "fixed-size consistency", "cross-fit accuracy", "hard labels"]
+    source_terms: ["held_error", "one minus correct fraction"]
+    operation: "In repeated folds score each held-out ID for correctness, average its correct indicators across repeated exclusions, and return one minus the fraction as difficulty. Use the same fitted models as the held-out loss computation."
+    condition: "Equal folds measure agreement at one complement size. Unequal folds mix actual sizes. It is neither the size-averaged archive nor a continuous confidence score."
+    evidence: "Report crossfit_scores second return value, and What counts as easy, five-record complement example. This is a report-derived construction."
+    section: "1-score-the-original-training-ids"
+  - id: isolate-ranking-data
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I check a difficulty order when duplicates, validation leakage or changed labels could distort estimated gains?"
+    purpose: "Build the teacher and the student on a frozen outer training population."
+    keywords: ["grouped folds", "teacher leakage", "hold out validation before scoring", "changed labels", "duplicate groups"]
+    source_terms: ["training-only scores", "original label version"]
+    operation: "Fix outer held-out data first, place dependent records together in outer and teacher splits, and recompute ranks from authorized fitting IDs and their current labels. On noisy data keep clean labels and corruption flags outside rank generation and student training."
+    condition: "An archive scored on a wider population may include future validation peers. Requires identifiable groups and a consistent ID map. No isolated performance gain from this procedure was measured."
+    evidence: "Report proposal, Possibly wrong labels, Domain changes and release-validation reconciliation."
+    section: "how-to-use-the-result"

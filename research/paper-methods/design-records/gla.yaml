@@ -1,0 +1,564 @@
+report: ../gla-2024-gated-linear-attention.md
+choices:
+  - id: ungated-additive-memory
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a streaming model accumulate associations in a fixed-size state without learning what to forget?"
+    purpose: "Provide an additive control for testing whether retention gates help."
+    keywords: ["fixed memory", "online association", "no forgetting", "additive writes", "gate ablation", "fixed memory for streaming prediction"]
+    source_terms: ["ungated linear attention","outer product","no gate"]
+    operation: "Add the outer product of each signed key and value to the preceding matrix, then read the updated matrix with the current query. Maintain one matrix per stream and head."
+    condition: "Uses identity features and no attention denominator. Repeated overlapping writes accumulate. This is the ungated control in the GLA wrapper."
+    evidence: "Construction identifies the predecessor. P1 Table 4 gives 23.21 average training perplexity over the last 200 updates at 340M parameters and 7B tokens."
+    section: construction-and-development
+  - id: fixed-scalar-retention
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can old associations fade with age even when every input uses the same forgetting schedule?"
+    purpose: "Add recency to a streaming matrix without fitting a token-dependent gate."
+    keywords: ["fixed decay","exponential forgetting","recency","input-independent gate","scalar per head"]
+    source_terms: ["data independent scalar decay","RetNet","Table 4"]
+    operation: "Multiply each head's old matrix by a fixed scalar retention before adding the current key–value outer product. Read the updated state."
+    condition: "Every direction in a head receives the same decay at a given step. The RetNet-style ablation tests the decay rule inside the comparison model."
+    evidence: "P1 Table 4, 340M parameters and 7B tokens, reports 16.55 terminal training perplexity versus 23.21 without a gate. Construction describes the state update."
+    section: evidence-and-possible-causes
+  - id: input-scalar-retention
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a change of context erase much of a stream's memory at once?"
+    purpose: "Make forgetting depend on current input while using one retention rate for an entire head."
+    keywords: ["context switch","global forgetting","adaptive scalar decay","whole memory","adaptive retention"]
+    source_terms: ["data dependent scalar gate","scalar retention"]
+    operation: "Project the input to a scalar retention per head. Scale the preceding matrix uniformly, add the new key–value write and read it with the query."
+    condition: "Within a head the update cannot retain one key coordinate longer than another. The measured comparison changes the form of the gate in a language model."
+    evidence: "Construction and P1 Table 4 describe the scalar control. The 340M/7B run reports training perplexity 15.56 versus 16.55 for input-independent decay."
+    section: evidence-and-possible-causes
+  - id: row-selective-memory
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a streaming model keep some key features longer than others with a cache that stays the same size?"
+    purpose: "Learn how much prior information to retain for each key coordinate at each step."
+    keywords: ["bounded decoding cache", "streaming state", "featurewise forgetting", "different timescales", "selective retention", "fixed-size associative memory", "fixed memory for streaming prediction"]
+    source_terms: ["GLA","row gate","featurewise gate","key–value outer product"]
+    operation: "From the current input compute one retention per key coordinate. Scale each old matrix row across all its value columns, add the current signed key–value outer product, then multiply the updated matrix by the current query."
+    condition: "Every layer and head has its own matrix. Retention affects only history. Overlapping keys share rows; the additive write cannot explicitly replace a retrieved value. There is no token-weight denominator."
+    evidence: "P1 Sections 3–4 and the reference recurrence specify the operation. Table 4 reports 14.77 terminal training perplexity with four heads versus 15.56 with a scalar input gate at 340M/7B. Figure 4 and Table 3 qualify recall under load."
+    section: 2-build-the-recurrent-reference-first
+  - id: signed-unnormalized-read
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a memory return a signed combination of earlier values without normalizing scores over the stream?"
+    purpose: "Allow positive and negative contributions with one matrix and no running denominator."
+    keywords: ["signed weights","negative contributions","no attention denominator","fixed decoding state","not a convex average"]
+    source_terms: ["identity features","linear queries and keys","head LayerNorm"]
+    operation: "Use linear query and key projections, accumulate gated outer products, and read the matrix with the query. The block subsequently normalizes across value features within each head."
+    condition: "A consumer needing probabilities over individual past events cannot obtain them from this readout. Per-head feature normalization plays a different role."
+    evidence: "P1 architecture and construction contrast this model with the maintained 2020 Linear Attention study; C0 and C1 use different head normalizers."
+    section: construction-and-development
+  - id: positive-normalized-kernel-memory
+    origin: other-publication
+    pass: full-report
+    problem: "How can streaming attention return a normalized weighted average while using a fixed-size cache?"
+    purpose: "Track how much total positive weight participates in each query as well as the weighted value sum."
+    keywords: ["normalizing vector", "convex average", "streaming attention", "positive kernel", "running denominator", "fixed memory for streaming prediction"]
+    source_terms: ["Linear Attention","positive-feature attention","association matrix"]
+    operation: "In Katharopoulos et al.'s Linear Attention, accumulate positive feature-mapped keys in a normalizing vector and their outer products with values in a matrix. Divide the query-feature read of the matrix by its read of the vector."
+    condition: "Requires a meaningful nonzero normalizer. This predecessor differs from GLA's signed, denominator-free core; it is not the no-gate Table 4 row."
+    evidence: "Construction explicitly points to the maintained 2020 Linear Attention report for both accumulators and distinguishes GLA's normalization."
+    section: construction-and-development
+  - id: mao-decaying-fast-weights
+    origin: other-publication
+    pass: full-report
+    problem: "How can a pretrained sequence model decay both key and value coordinates when adapting its memory?"
+    purpose: "Give a matrix-valued fast weight separate input-dependent decay on two axes."
+    keywords: ["fine-tune pretrained model","row and column forgetting","two-sided decay","stored token states"]
+    source_terms: ["Mao","decaying fast weights","identity features"]
+    operation: "Mao's earlier model applies input-dependent elementwise decay from both key and value sides to old fast weights and adds the new association. Use identity features and omit an attention denominator."
+    condition: "Its implementation retained token states for backward; its principal comparison fine-tuned GPT-2. Its cost or measured quality cannot be assigned to GLA's training algorithm."
+    evidence: "M1, Mao 2022 Sections 2–3.1, as summarized in Construction; P1 Appendix C separately considers two-sided gating."
+    section: construction-and-development
+  - id: scalar-head-state-space
+    origin: other-publication
+    pass: full-report
+    problem: "What alternative makes each head's decay common to all coordinates to facilitate matrix-based training?"
+    purpose: "Restrict the transition shape so scalar retention can be used in a different sequence mixer."
+    keywords: ["state space","shared scalar decay","matrix computation","fixed state","per-head timescale"]
+    source_terms: ["Mamba-2","state space duality","headwise scalar decay"]
+    operation: "Mamba-2 uses one scalar decay within a head to scale old state, incorporates the current input write and produces a state readout. Its architecture and normalization follow the Mamba-2 wrapper."
+    condition: "The shared interpretation applies to the recurrence. Different state layouts, readout and wrapper prevent checkpoint interchange. Mamba-2 is distinct from the Table 4 scalar ablation."
+    evidence: "Construction links the maintained Mamba-2 study and identifies its scalar restriction and matrix computation."
+    section: construction-and-development
+  - id: later-targeted-write
+    origin: other-publication
+    pass: full-report
+    problem: "How can a memory revise a value associated with a repeated key instead of adding another copy?"
+    purpose: "Contrast global forgetting with a correction at the location selected by a key."
+    keywords: ["replace stale value", "overwriting association", "repeated keys", "corrective memory", "prediction error", "overwrite a stored value"]
+    source_terms: ["Gated Delta Networks","delta rule","retrieved old value"]
+    operation: "In later Gated Delta Networks, decay the old matrix with a scalar per head, retrieve at the write key, and write a strength-weighted outer product of key and new-value error. Read after updating."
+    condition: "This later alternative does not identify the cause of a GLA score. The row-decay adaptation proposed in this report is a different combination."
+    evidence: "Construction cites R1 Sections 1–3.1 for targeted correction; the maintained Gated Delta Networks report gives the ordered update and its separate experiments."
+    section: construction-and-development
+  - id: low-rank-retention-logits
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can each memory row have an input-dependent gate without a full projection to all its gate logits?"
+    purpose: "Generate many retention logits from a narrow learned representation."
+    keywords: ["low-rank gate","gate parameter cost","feature-dependent forgetting","bottleneck","factorized gate"]
+    source_terms: ["gate rank","rank 16","low-rank projections"]
+    operation: "Project the normalized input through two linear factors of inner width 16 and add a bias at the second projection. Transform the resulting key-coordinate logits to retentions and split them among heads."
+    condition: "Rank constrains input-to-logit dependence. It does not reduce the number of memory rows. Both factors need a learning path."
+    evidence: "P1 Section 4 and the C0/C1 gate modules support the projection and default rank. No rank-16 optimum is established."
+    section: 1-fix-the-model-and-state-contract
+  - id: retention-temperature
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a sigmoid forget gate retain information over more steps without changing the size of the memory?"
+    purpose: "Set the scale of log retention before applying it to old associations."
+    keywords: ["memory half-life","gate timescale","slow forgetting","temperature","log decay"]
+    source_terms: ["log-sigmoid","gate_logit_normalizer","temperature 16"]
+    operation: "Compute log retention as log(sigmoid(z)) divided by a positive temperature and exponentiate it to obtain the row multiplier. The default is 16."
+    condition: "Dividing the logit before the sigmoid changes the function. When z is near zero the constant-gate half-life is near 16 steps; inputs and learned biases change it."
+    evidence: "P1/C0/C1 specify the transformation. Step 5 derives the initial half-life; the checkpoint timescale changes proposed later are untested."
+    section: 1-fix-the-model-and-state-contract
+  - id: head-count-capacity
+    origin: paper-or-release
+    pass: full-report
+    problem: "At fixed total query, key and value widths, how does splitting memory among more heads change cache size and capacity?"
+    purpose: "Choose head geometry under a memory and quality budget."
+    keywords: ["number of heads","head width","state bytes","cache size","memory capacity","one versus many heads"]
+    source_terms: ["Table 4","one head","four heads","eight heads"]
+    operation: "Partition the total projected key and value widths into H independently updated matrices and normalize their readouts per head. One, four and eight heads were compared."
+    condition: "At fixed widths the total state size per layer and stream is total key width times total value width divided by H. Read geometry and work also change; the experiment does not isolate an intrinsic advantage of head count."
+    evidence: "P1 Table 4 reports 14.61, 14.77 and 15.29 terminal training perplexity for one, four and eight heads at 340M/7B. Step 8 derives the cost."
+    section: evidence-and-possible-causes
+  - id: two-sided-row-column-decay
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can old associations forget independently along both the key and value axes?"
+    purpose: "Extend row-only gating to distinguish different value coordinates within a row."
+    keywords: ["two-sided gates","column decay","key and value features","elementwise forgetting","value retention"]
+    source_terms: ["Appendix C","two-sided gate","row and column decay"]
+    operation: "Multiply the old state by one gate per key coordinate on the left and one gate per value coordinate on the right. Add the current outer product and read the updated matrix."
+    condition: "The two axis-wise factors are shared along their respective dimensions. The row-only kernel does not implement the full update. The paper reports marginal or no gain; the report's initialization and corrected chunk construction are separate."
+    evidence: "P1 Appendix C specifies the two-sided recurrent update. The report identifies inconsistencies in the printed parallel rescaling and derives its own correction."
+    section: add-value-coordinate-decay-when-rows-alone-are-insufficient
+  - id: per-head-layernorm
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a model center and rescale each memory head's output without creating weights over past tokens?"
+    purpose: "Control the scale of the value features before the output gate."
+    keywords: ["center readout","head normalization","per-head features","nonaffine normalization","value width"]
+    source_terms: ["original standalone","LayerNorm","nonaffine"]
+    operation: "For each head subtract the mean of its read over value coordinates and divide by the square root of the feature variance plus epsilon, with no learned affine parameters. Apply the output gate to the resulting normalized features."
+    condition: "C0 uses this wrapper. A scalar value head loses the centered signal. Its output gate includes a bias; using weights in the later wrapper changes the function."
+    evidence: "C0 original gla.py, as distinguished in Steps 1–2. No isolated quality comparison of historical normalizers is reported."
+    section: 1-fix-the-model-and-state-contract
+  - id: per-head-rmsnorm
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a model rescale each memory read without subtracting its feature mean?"
+    purpose: "Use the later library's affine normalization across value coordinates in each head."
+    keywords: ["preserve feature mean","uncentered normalization","root mean square","readout scale","wrapper compatibility"]
+    source_terms: ["Flash Linear Attention","head RMSNorm","affine norm"]
+    operation: "In C1 compute the root mean square of the head read, divide by the stabilized scale and apply learned feature weights. Combine the result with the library's bias-free output-gate projection."
+    condition: "The RMSNorm variant lacks the original centering operation. Matching tensor shapes do not make the two released models equivalent."
+    evidence: "C1 layer and normalization modules versus C0, distinguished in Step 1 and the adaptation table; their wrapper difference was not an isolated experiment."
+    section: 1-fix-the-model-and-state-contract
+  - id: output-silu-gate
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the current observation control which features of a retrieved value reach the residual stream without changing stored memory?"
+    purpose: "Condition the readout independently of the forgetting applied to the state."
+    keywords: ["output gate","gate readout","suppress retrieved features","memory read vs write","residual stream"]
+    source_terms: ["SiLU","output gate","Swish"]
+    operation: "Project the normalized current input to value-feature width, apply SiLU and multiply the concatenated normalized head reads elementwise. Project back to the residual width and add to the original input."
+    condition: "This path gates downstream use of the read. It does not modify the recurrent matrix. C0's projection has a bias parameter and C1's projection is bias-free."
+    evidence: "P1 Section 4.4 and the original/later wrappers, reconciled in Steps 1–2. End-to-end Table 2 scores include the rest of the model."
+    section: 2-build-the-recurrent-reference-first
+  - id: gated-feedforward-residual
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a sequence block transform each updated token after the memory read enters the residual stream?"
+    purpose: "Follow a token mixer with an independently normalized gated feature transformation."
+    keywords: ["after token mixer","feed-forward residual","gated MLP","updated residual","channel mixing"]
+    source_terms: ["SwiGLU","RMSNorm","second residual"]
+    operation: "Add the projected gated read to the block input; normalize this updated vector, multiply its SiLU-transformed first projection by a second projection, down-project and add to the updated vector."
+    condition: "Use the updated residual for the second addition. This is the language model wrapper, not a change to how state retains past keys."
+    evidence: "C0/C1 block implementations use the updated residual; Step 2 notes P1 Section 4.4 prints a different second skip source."
+    section: 2-build-the-recurrent-reference-first
+  - id: chunkwise-gated-forward
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can training process many positions together while streaming prediction keeps one bounded matrix per head?"
+    purpose: "Express the same causal recurrence as an incoming-state read plus masked within-chunk interactions."
+    keywords: ["parallel training","recurrent decoding","chunkwise recurrence","prefill","bounded inference memory","long sequence"]
+    source_terms: ["FlashLinearAttention","inter-chunk recurrence","intra-chunk attention"]
+    operation: "Carry the old matrix across chunks. Apply prefix decay to its contributions, add causal local key–value contributions weighted by intervening decays, and use suffix decays on local writes to form the outgoing matrix."
+    condition: "Chunking changes the execution order. Past information crosses chunk boundaries and so do gradients unless deliberately truncated. Use actual lengths at tails; outgoing state already includes writes and cannot serve as the incoming read."
+    evidence: "P1 Sections 3–4, Figure 3 and Appendix B; Step 3 derives the corrected factors from the recurrence. The report's direct interval-sum safeguard is separate."
+    section: 3-derive-a-stable-two-level-chunk-forward
+  - id: subtile-causal-decay
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can training use lower-precision matrix products for featurewise decay without forming unstable inverse cumulative products?"
+    purpose: "Group causal score calculations around local anchors to keep decay factors bounded."
+    keywords: ["numerical stability","featurewise gates","matrix multiplication","tensor cores","two-level tiling","causal diagonal"]
+    source_terms: ["secondary-level chunking","off-diagonal subtiles","full precision diagonal"]
+    operation: "Split a chunk into smaller tiles. Between distinct ordered tiles distribute the decay on either side of an anchor into query and key factors and multiply matrices. Compute causal pairs within a diagonal tile at higher precision."
+    condition: "The tiling sizes set work and memory traffic, not the context window. Never evaluate exponentials for masked future pairs. Extreme finite prefix cancellation requires additional care."
+    evidence: "P1 Figure 3, Section 4 and Appendix B; C1 uses 64/16 in the inspected later implementation. Step 3 distinguishes paper tiling from the report's precision remedy."
+    section: 3-derive-a-stable-two-level-chunk-forward
+  - id: materialized-chunk-states
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a small training batch use more parallel workers by spending memory on chunk boundaries?"
+    purpose: "Expose sequence parallelism when batch and head dimensions supply too little work."
+    keywords: ["small batch","parallel chunks","more parallelism","training throughput","saved boundary states","memory traffic"]
+    source_terms: ["materialization","incoming chunk states","Figure 1"]
+    operation: "First calculate and store the incoming matrix for every chunk, then compute outputs from those matrices and each chunk's local data in parallel. Backward may regenerate discarded boundaries and use stored adjoints for parallel local gradients."
+    condition: "The extra storage is one matrix per chunk, layer, stream and head, not one per token. Gains depend on hardware, batch and length."
+    evidence: "P1 Figures 1–2 compare schedules for the standalone ungated operator. Figure 6 uses materialization with recomputation for the 1.3B GLA model on one H100; it does not isolate this scheduling choice."
+    section: what-the-diagrams-establish
+  - id: stream-chunks-without-materialization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a model process chunks without saving a boundary matrix for every chunk?"
+    purpose: "Reduce boundary storage by processing chunk outputs in sequence."
+    keywords: ["low activation memory","streaming chunks","sequential chunk pass","no stored boundaries","on-chip state"]
+    source_terms: ["without materialization","sequential computation","FlashLinearAttention"]
+    operation: "Carry a state tile on chip, compute each chunk's output from the incoming state and its local contributions, advance the state, and proceed to the next chunk."
+    condition: "The sequential state pass restricts parallelism along sequence length. Token projections and local workspaces still occupy memory."
+    evidence: "P1 Section 3, Algorithm 1 and Figures 1–2 compare this schedule to materialization; Step 3 maps it to gated forward."
+    section: 3-derive-a-stable-two-level-chunk-forward
+  - id: checkpoint-recompute-boundaries
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can backward reconstruct recurrent activations without keeping every chunk matrix from forward?"
+    purpose: "Exchange an extra sequential scan for lower saved activation memory while training."
+    keywords: ["activation checkpointing","backward recomputation","regenerate state","chunk-level gradients","boundary checkpoints"]
+    source_terms: ["materialization with recomputation","hidden state recomputation"]
+    operation: "Discard incoming chunk matrices after forward. Regenerate them with a forward rescan during backward, propagate boundary adjoints in reverse, then evaluate local derivatives with the required boundary pairs."
+    condition: "Weights, streams and boundaries must match forward. Dropping gradient paths changes learning. The pinned C1 helper's gated terminal-gradient limitation matters for repeated calls."
+    evidence: "P1 Section 3.3 and Figure 6 describe the recomputation schedule used for full-model throughput; Step 4 explains the boundary requirements."
+    section: 4-differentiate-every-path-including-boundaries
+  - id: gate-gradient-reverse-sum
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can training obtain gradients of retention gates from query and key gradients without saving every token's matrix?"
+    purpose: "Differentiate the output loss with two sweeps and a reverse sum over the sequence."
+    keywords: ["gate gradients","no stored states","recurrent backward","reverse scan","memory-efficient differentiation"]
+    source_terms: ["query-minus-key identity","log gate","non-materialized backward"]
+    operation: "Compute complete query derivatives in a forward chunk sweep and key/value derivatives in a backward sweep. Reverse-cumulate query times its gradient minus key times its gradient, coordinate by coordinate, to obtain log-retention gradients."
+    condition: "Reset at true gradient boundaries. For a nonzero initial state include its decayed read; a separate final-state loss contributes another boundary term. Independent historical calls need explicit initial-state gradient support."
+    evidence: "P1 Section 4.3 and Appendix B p. 20. Step 4 and the worked two-token example resolve a printed sign conflict and state the output-only restriction."
+    section: 4-differentiate-every-path-including-boundaries
+  - id: detached-state-long-context
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can training condition on much older observations without backpropagating through their entire history?"
+    purpose: "Carry forward context while bounding the number of steps connected by gradients."
+    keywords: ["long context training", "truncated backpropagation", "detach state", "carry memory", "bounded gradient horizon", "segment recurrence", "gradient across chunks"]
+    source_terms: ["TBPTT","twelve 2K segments","24K sequence"]
+    operation: "Divide a contiguous 24K sequence into twelve 2K segments. Pass each final matrix to the next segment as its initial state, and detach it at the boundary so the later loss cannot train through earlier segments."
+    condition: "Computational chunk boundaries by themselves do not require detachment. The portable report holds weights fixed across the twelve segments before an update; that scheduling detail was not established for the paper."
+    evidence: "P1 Section 5.2 and Figure 5 compare detached 2K segments with 2K and extended-context runs on 1.3B models trained on 100B tokens. Position-wise perplexity measures prediction, not exact retrieval."
+    section: 5-initialize-and-train-the-complete-language-model
+  - id: longer-connected-context
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can training expose a recurrent model to longer contiguous context in each sequence?"
+    purpose: "Compare a longer training horizon against short contexts or state carried across detached segments."
+    keywords: ["longer training context", "8K training", "long-range learning", "length extrapolation", "training sequence length", "gradient across chunks"]
+    source_terms: ["2K context","8K context","Figure 5"]
+    operation: "Train the GLA or Mamba language model on 8K contexts in addition to the 2K comparison. Evaluate token perplexity by position on PG19 and SlimPajama."
+    condition: "The separate 24K construction carries state across detached 2K segments. Perplexity in long positions cannot establish exact recall at long delay."
+    evidence: "P1 Figure 5 and Section 5.2, 1.3B parameters and 100B training tokens. The curves depend on both model and training context."
+    section: what-the-diagrams-establish
+  - id: shift-labels-once
+    origin: paper-or-release
+    pass: full-report
+    problem: "For next-step prediction, where should inputs and targets be shifted so that each prefix predicts the next observation?"
+    purpose: "Choose a training interface that shifts targets exactly once."
+    keywords: ["next-token labels","double shift","training interface","target alignment"]
+    source_terms: ["C0 pre-aligned labels","C1 internal shift","causal language modeling"]
+    operation: "Give already aligned labels to the original standalone model. For the later library model pass labels in the order it expects and let its training forward shift them internally; both routes can supervise the next token."
+    condition: "The caller must match the released interface. The historical packing and boundary manifest and actual tokenizer for each checkpoint are unresolved."
+    evidence: "Step 5 identifies the C0/C1 label conventions and the P1 versus model-card tokenizer discrepancy. It marks the separate document-reset policy as a reconstruction."
+    section: 5-initialize-and-train-the-complete-language-model
+  - id: token-budget-training
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a causal model schedule learning against the number of training tokens at two different scales?"
+    purpose: "Reconstruct the disclosed token budget, warm-up, learning-rate decay and clipping of the language runs."
+    keywords: ["token budget","cosine decay","token warm-up","causal training","gradient clipping","language model training recipe"]
+    source_terms: ["SlimPajama","AdamW","15B and 100B tokens"]
+    operation: "Use AdamW with peak learning rate 0.0003, initial/final rate 0.00003, weight decay 0.01 and global norm clip 1. Smaller/larger runs used about 0.5M/2M tokens per update and 0.5B/1B warm-up tokens over 15B/100B total with cosine decay."
+    condition: "The resulting weights serve causal token prediction. The tutorial supplies optimizer coefficients, successful-update accounting and validation selection. Historical tokenizer, data order and checkpoint mapping are unresolved."
+    evidence: "P1 language training recipe in Step 5. Table 2 aggregate accuracy and WikiText perplexity concern the full systems, not the schedule alone."
+    section: 5-initialize-and-train-the-complete-language-model
+  - id: position-bucket-perplexity
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can evaluation reveal whether predictive quality changes farther into a long input?"
+    purpose: "Measure length extrapolation without conflating it with exact retrieval."
+    keywords: ["long positions","length extrapolation","perplexity by distance","token prediction quality","long context evaluation"]
+    source_terms: ["PG19","SlimPajama","Figure 5","position-bucket perplexity"]
+    operation: "Group held-out tokens by their position and report perplexity within those groups. Compare GLA and other language models under their actual 2K, 8K, or detached-segment training settings."
+    condition: "Dataset and training horizon matter. Different panel scales and a low loss over common tokens can obscure failures to preserve a rare association."
+    evidence: "P1 Figure 5 and Section 5.2 report position-based curves for 1.3B/100B runs; Table 3 and Figure 4 separately examine extraction and recall."
+    section: what-the-diagrams-establish
+  - id: multi-query-associative-recall
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can evaluation expose saturation when a fixed-size memory must store many distinct key–value associations?"
+    purpose: "Measure recall under controlled variation in memory load and model width."
+    keywords: ["associative recall","many simultaneous bindings","memory capacity","retrieval under load","narrow hidden width"]
+    source_terms: ["synthetic multi-query recall","MQAR","Figure 4"]
+    operation: "Train/evaluate the synthetic multi-query recall models while varying width and association load and score the queried values. Use ordinary attention as a full-access reference."
+    condition: "The 512-token, 64-association condition at width 64 separates models much more than some wider conditions. It tests one synthetic distribution."
+    evidence: "P1 Figure 4 as visually inspected: roughly 20% GLA, 80% Mamba, 100% ordinary attention in that condition; plotted results omit ordinary attention's perfect scores."
+    section: what-the-diagrams-establish
+  - id: "full-prefix-softmax-control"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When retrieval quality matters, how well does retaining access to every earlier token compare with compressing the prefix into a matrix?"
+    purpose: "Evaluate the full causal softmax baseline for factual retrieval and language modeling."
+    keywords: ["direct access to old tokens","exact softmax","full prefix","all previous keys","document extraction","unbounded key value cache"]
+    source_terms: ["Transformer++","LLaMA","rotary position embeddings","Table 3"]
+    operation: "Train the Transformer++ comparator on shifted tokens, using full causal softmax over projected keys and values with rotary positions, root-mean-square normalization and a gated feed-forward network. Each query can consult every permitted token individually."
+    condition: "At 1.3B parameters and 100B SlimPajama tokens the complete model gave FDA/SWDE extraction 27.4/66.6 vs GLA 19.9/50.6, but SQuAD 31.5 vs 42.6. Exact computation supplies direct access, not certain retrieval."
+    evidence: "P1 §5.1 and Tables 2–3 cited in Evidence; Fig. 4's ordinary attention is a distinct synthetic recall comparison."
+    section: "evidence-and-possible-causes"
+  - id: "fixed-decay-retnet-control"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How well does a complete model with a predetermined forgetting schedule compare with input-dependent memory?"
+    purpose: "Separate a trained fixed-retention baseline from a single-component gate ablation."
+    keywords: ["predetermined retention","fixed decay","data independent forgetting","language baseline","streaming memory"]
+    source_terms: ["RetNet","fixed head decay","SwiGLU"]
+    operation: "In the RetNet comparator, apply a head's data-independent decay to historical contributions and combine these with current key/value evidence. Use the modified SwiGLU feed-forward network and train the complete causal model on the shared token budget."
+    condition: "Its six-task accuracy average was 48.9 against GLA's 51.0 at 1.3B/100B. The separate Table 4 fixed-scalar ablation measures training perplexity at 340M/7B; it does not measure this whole RetNet baseline."
+    evidence: "P1 §5.1 and Tables 2–3 in Evidence; distinct from the comparison model in Table 4."
+    section: "evidence-and-possible-causes"
+  - id: "mamba-selective-state-baseline"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model use different input-dependent forgetting rates across individual memory entries rather than sharing one rate along a row?"
+    purpose: "Compare the original Mamba selective state-space model with GLA and with scalar-per-head Mamba-2."
+    keywords: ["content dependent decay","per-entry forgetting","selective state space","first generation Mamba","matrix of rates"]
+    source_terms: ["Mamba","Gu and Dao","Table 1","selection"]
+    operation: "Combine learned per-entry rates with positive input-conditioned step sizes before exponentiating the negative product to decay earlier state. Train the Mamba comparator to predict successive tokens. P1 Table 1 specifies the retention component; the complete model also has its own write and read paths."
+    condition: "The 1.3B/100B Mamba system achieved six-task mean accuracy 50.0 vs GLA 51.0; the smaller 340M/15B comparison gave 41.8 vs 41.5. This is distinct from the Table 4 scalar control and Mamba-2's scalar-within-head recurrence."
+    evidence: "P1 Table 1 and §5.1 Tables 2–3, referred to in Construction and the first Evidence paragraph."
+    section: "evidence-and-possible-causes"
+  - id: "scalar-sigmoid-mlstm"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "What simple input-dependent forget gate can all memory coordinates share?"
+    purpose: "Select an ordinary sigmoid on a single projected input logit as a whole-head retention."
+    keywords: ["shared scalar sigmoid","data dependent forget gate","whole memory decay","single projection"]
+    source_terms: ["mLSTM","Beck et al.","GLA Table 1"]
+    operation: "For the retention component represented in P1 Table 1, project the current input to one scalar, apply sigmoid and multiply the head's entire previous matrix by that result before the write."
+    condition: "This row describes the forget factor of a predecessor, not the full mLSTM wrapper or a matched score for the GLA scalar ablation."
+    evidence: "P1 §4 Table 1 attributes this gate to Beck et al. and Peng et al.; Construction distinguishes scalar and featurewise retention."
+    section: "construction-and-development"
+  - id: "tempered-scalar-gated-retention"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can the same learned scalar control every memory coordinate while allowing a slower nominal forgetting rate?"
+    purpose: "Stretch the single sigmoid retention by a positive power."
+    keywords: ["slower shared decay","scalar retention temperature","whole-head adaptive memory"]
+    source_terms: ["Gated Retention","Sun et al.","GLA Table 1"]
+    operation: "In the Gated Retention row, project the current input to a scalar z and multiply the entire preceding matrix by sigmoid(z) raised to 1/tau. This is a scalar cousin of GLA's row-by-row gate."
+    condition: "The Table 1 formulation describes the decay factor only; it is distinct from fixed-schedule RetNet and does not establish the complete earlier model's performance in Table 4."
+    evidence: "P1 §4 Table 1, Sun et al.'s Gated Retention row, qualifying the scalar predecessor in Construction."
+    section: "construction-and-development"
+  - id: "complex-row-retention"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a recurrent memory row rotate its stored signal while damping its magnitude?"
+    purpose: "Add an input-dependent phase to a featurewise retention."
+    keywords: ["memory phase","oscillatory state","complex decay","signed dynamics","row retention"]
+    source_terms: ["GateLoop","Katsch","complex exponential"]
+    operation: "In GateLoop's cited gate parameterization, project the current input to separate row-amplitude and row-phase vectors. Multiply each old row by sigmoid(amplitude) times exp(i times phase) before adding the new association."
+    condition: "This is a complex-valued gate, requiring compatible state and output representations. P1 lists its formula and does not present a matched GateLoop score in the reported GLA ablation."
+    evidence: "P1 §4 Table 1 attributes the gate formulation to Katsch; Construction explains GLA's restricted real row gate."
+    section: "construction-and-development"
+  - id: "lower-bounded-row-retention"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a recurrent model keep each memory row from erasing more than a prescribed amount in a single step?"
+    purpose: "Impose a lower bound on input-conditioned row retention."
+    keywords: ["minimum retention","lower bound on forgetting","gradual forgetting","rowwise memory"]
+    source_terms: ["HGRN-2","Qin et al.","Table 1"]
+    operation: "In the HGRN-2 parameterization project each input to row logits, apply sigmoid, scale by one minus the row's lower bound and add that bound. Use the resulting factor to damp the corresponding prior row."
+    condition: "The lower-bound vector lies between zero and one and restricts the minimum single-step retention. P1's formula covers the retention component; it does not supply a full GLA-vs-HGRN-2 benchmark in Table 4."
+    evidence: "P1 §4 Table 1, Qin et al. HGRN-2 row; the report's Construction distinguishes input-dependent row retention."
+    section: "construction-and-development"
+  - id: "double-exponential-row-retention"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "What alternative maps an input projection to a row-dependent memory decay using a positive exponential rate?"
+    purpose: "Select a double-exponential transform for featurewise forget rates."
+    keywords: ["exponential rate","double exponential decay","rowwise forgetting","alternative forget gate"]
+    source_terms: ["RWKV-6","Peng et al.","Table 1"]
+    operation: "Project the input to one log rate per row, exponentiate to get a positive rate, then exponentiate its negative to obtain each old row's retention before the write."
+    condition: "This records the component parameterization in P1's comparison; the rest of RWKV-6 and its training outcomes are not reconstructed or ablated in this comparison."
+    evidence: "P1 §4 Table 1 attributes this gate to Peng et al.; Construction gives the common row-decay setting."
+    section: "construction-and-development"
+report_notes:
+  - id: interval-sums-precision
+    origin: report-analysis
+    pass: full-report
+    problem: "Why can a finite chunk calculation forget the wrong amount after a very strong decay?"
+    purpose: "Recover the actual retention between two positions without subtracting nearly equal rounded prefixes."
+    keywords: ["prefix cancellation","finite precision","interval sums","strong forgetting","stable gate differences"]
+    source_terms: ["reverse exclusive sum","log interval","float32 prefix"]
+    operation: "For each causal pair sum the log gates strictly after the write through the read before exponentiating. Use analogous local sums on both sides of tile anchors and in backward. Check results against the recurrent reference."
+    condition: "The tradeoff is additional summation work. Numerical underflow of a truly tiny product and cancellation of two finite prefixes are distinct cases."
+    evidence: "Step 3 constructs a two-gate counterexample with logs minus 2^25 and minus one; algebra predicts exp(-1) where rounded prefix subtraction returns one. This is the report's derivation."
+    section: 3-derive-a-stable-two-level-chunk-forward
+  - id: boundary-aware-backward
+    origin: report-analysis
+    pass: full-report
+    problem: "How can training include both a loss on the final state and gradients into a supplied initial state?"
+    purpose: "Differentiate every causal state path across chunk boundaries."
+    keywords: ["terminal-state loss","trainable initial state","full backpropagation through time","nonzero boundary gradient","chunk adjoints"]
+    source_terms: ["state adjoint","recurrent reverse loop","initial-state gradient"]
+    operation: "Initialize the reverse pass with the supplied final-state derivative, add each read derivative to the state derivative, differentiate the write and row decay, and return the initial-state derivative. In a chunk pass include both inter-chunk state paths and local reads."
+    condition: "A fixed reset starts with no trainable initial state. The output-loss-only shortcut lacks a terminal term; C1's historical helper refuses gated terminal gradients."
+    evidence: "Step 4 gives the explicit recurrent and five-path chunk constructions and cites C1 chunk.py/common/chunk_h.py for its interface limit. Step 7 checks the sign on two tokens."
+    section: 4-differentiate-every-path-including-boundaries
+  - id: identity-padding-and-stream-boundaries
+    origin: report-analysis
+    pass: full-report
+    problem: "How can interior padding avoid shortening the lifetime of history in a resumed stream?"
+    purpose: "Keep every padded slot an identity transition while preserving real history across compute chunks."
+    keywords: ["padding mask","identity transition","ragged sequences","document reset","interior padding","resumed stream"]
+    source_terms: ["zero log decay","skip padding","incoming state"]
+    operation: "Skip padded positions before projection, or set projected queries, keys and values and log decay to zero and exclude predictions/loss. Reset matrices only at true independent stream boundaries."
+    condition: "Setting just values to zero can still decay memory; an end marker is a real event. Exact historical document packing was not recovered."
+    evidence: "Steps 2, 3 and 7 give the report's identity-transition construction and padding counterexample."
+    section: 2-build-the-recurrent-reference-first
+  - id: atomic-stream-cache
+    origin: report-proposal
+    pass: full-report
+    problem: "How can generation recover from a failed token without advancing some layers or output tokens twice?"
+    purpose: "Keep every layer cache synchronized with the exact successfully consumed prefix."
+    keywords: ["streaming generation","rollback","retry token","beam reorder","cache ownership","prefix replay"]
+    source_terms: ["whole-model cache transaction","pending token","processed-token count"]
+    operation: "Stage all updated head/layer states and next logits together, check them, then commit and append the successfully consumed token. Branch copies of the same prompt state for candidate scoring; reorder all layers together for beams."
+    condition: "Tag caches with stream, model and tokenizer; replay after incompatible changes. C0/C1 do not supply this complete rollback contract. Extra bookkeeping and latency remain to be measured."
+    evidence: "Step 6 proposes the generation and recovery contract and identifies the differing C0/C1 cache interfaces."
+    section: 6-return-predictions-and-manage-streaming-state
+  - id: sensor-forecast-transfer
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a bounded-memory model forecast the next measurements of a sensor stream despite missing observations and irregular timing?"
+    purpose: "Reuse causal matrix memory with numeric inputs and a point-prediction head."
+    keywords: ["sensor forecasting", "irregular sampling", "missing channels", "elapsed time", "next-step regression", "causal stream", "missing readings", "time since previous event"]
+    source_terms: ["observation mask","training-standardized channel values","observed-target mean squared error"]
+    operation: "Project observed standardized channel values, a missingness mask and scaled elapsed time. Predict the next channel values, train the stack and head with mean squared error over observed targets, and inverse-transform forecasts to physical units."
+    condition: "Fit scaling only on training observations and split by deployment time and entity. Real inputs with missing targets still update state. Compare architecture from scratch to compatible text blocks at matched budget; accuracy and continuous-time behavior are unproven."
+    evidence: "The sensor adaptation specifies target masking, clocks, selection and scratch comparison. No sensor experiment was run."
+    section: match-information-and-outputs-across-domains
+  - id: sequence-classification-transfer
+    origin: report-proposal
+    pass: full-report
+    problem: "Can the last valid representation supply one label for an entire ordered sequence?"
+    purpose: "Adapt the streaming encoder to offline sequence-level classification."
+    keywords: ["sequence classification","whole sequence label","final valid token","pooled feature","ordered observations"]
+    source_terms: ["linear class head","final valid hidden vector"]
+    operation: "Read all valid observations in order, project the final valid hidden representation to class logits and train the head and stack with mean example cross-entropy. Select by held-out accuracy and return the highest-scoring class."
+    condition: "Reject an empty stream and define the input mapping/class order. Bidirectional access changes deployment eligibility; text weight transfer needs a scratch comparison."
+    evidence: "The opening paragraph under cross-domain adaptation proposes these steps; the language results provide no classification evidence here."
+    section: match-information-and-outputs-across-domains
+  - id: expand-key-width-preserve-function
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a trained memory gain new key coordinates without changing its first outputs?"
+    purpose: "Expand a head while preserving trained reads and giving the new coordinates a gradient path."
+    keywords: ["widen keys","function-preserving growth","cold start","new memory rows","query scaling"]
+    source_terms: ["key-width expansion","zero key columns","nonzero query columns"]
+    operation: "At fixed head count, value width and residual width, copy old keys/gates, append zero key and independent nonzero query columns, scale copied raw queries by sqrt(new width/old width), and replay the prefix. Old reads stay the same in real arithmetic."
+    condition: "New key columns can learn first. New query/gate rows require nonzero new memory. Extra rows increase cache and work; changing the value width also changes readout normalization."
+    evidence: "The final paragraph of the structural-change section derives the conversion, gradient order and limits. Its performance was not measured."
+    section: couple-structural-changes-to-training
+  - id: grow-gate-rank
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a trained gate gain a wider bottleneck without changing its starting retention values?"
+    purpose: "Add trainable input-to-gate directions while preserving the original logits at conversion."
+    keywords: ["widen low-rank gate","gate capacity","function-preserving conversion","first gradient"]
+    source_terms: ["change gate rank","new A columns","zero B rows"]
+    operation: "Copy both factors and the bias, append random columns to the first factor and zero corresponding rows in the second. Start new optimizer slots fresh; the new second-factor rows can learn before the first-factor columns."
+    condition: "Test against equal-budget old-rank continuation. A larger bottleneck does not enlarge the recurrent matrix, and a performance benefit is unknown."
+    evidence: "The change-gate-rank row specifies the construction and initial learning paths."
+    section: couple-structural-changes-to-training
+  - id: insert-identity-block
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a pretrained residual sequence model gain depth without perturbing its starting predictions?"
+    purpose: "Initialize both new residual branches as zero updates while keeping their internal features trainable."
+    keywords: ["add depth","zero residual projection","identity insertion","staged learning","function-preserving expansion"]
+    source_terms: ["add a block","mixer output matrix","feed-forward output matrix"]
+    operation: "Insert a new mixer and gated feed-forward block with independently initialized internal weights and both final projections zero. Copy old layers, create new optimizer slots and replay caches. Final projections can learn before their upstream branches."
+    condition: "Applies to an added block, not removal of an arbitrary trained block. Compare against equal-cost further training; usefulness remains untested."
+    evidence: "Structural-change table, Add a block row."
+    section: couple-structural-changes-to-training
+  - id: row-decay-targeted-correction
+    origin: report-proposal
+    pass: full-report
+    problem: "Could a row-selective memory correct outdated values when the same key is written repeatedly?"
+    purpose: "Test targeted writing while retaining featurewise forgetting."
+    keywords: ["stale associations","repeated key","targeted correction","overwriting","normalized additive control"]
+    source_terms: ["featurewise gated delta variant","write gate beta","normalized keys"]
+    operation: "Normalize queries and keys, drop the old query-width scale, row-decay the old state, retrieve at the key, and write the strength-gated key outer product with the difference between observed and retrieved value. Read after the write."
+    condition: "Train freshly; initialize strength to one half. The control must keep the same normalization and use the raw value for its additive write. The original diagonal chunk kernel cannot implement these transitions unchanged."
+    evidence: "The proposed recurrence and matched control appear in the first improvement section. R1 motivates corrective writes; this proposal retains row gates and has no reported result."
+    section: row-decay-cannot-independently-control-every-stored-association
+  - id: initialize-extra-value-gate
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a row-gated checkpoint acquire value-coordinate gates while limiting the immediate change?"
+    purpose: "Start the added column gate close to identity and expose its cumulative effect."
+    keywords: ["add column gate","near identity","forgetting half-life","initial gradient","extend checkpoint"]
+    source_terms: ["value-coordinate decay","0.99 retention","two-sided chunk rescaling"]
+    operation: "Add a separate low-rank value-gate projection, randomize the first factor, zero the second and bias it to give initial column retention 0.99. Include column prefix/suffix factors in outputs, writes and gradients."
+    condition: "Retention 0.99 compounds to about 0.366 over 100 steps. This initialization changes the function; the second factor/bias can learn before the first. Compare to a row-only control and rebuild caches."
+    evidence: "Appendix C supplies the general gate. The initialization, two-sided parallel correction and backward formulas are this report's analyses and proposal."
+    section: add-value-coordinate-decay-when-rows-alone-are-insufficient
+  - id: add-window-retrieval
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a fixed-memory model retain direct access to recent observations at a bounded additional cost?"
+    purpose: "Add a local attention path to an existing recurrent model without changing its outputs at insertion."
+    keywords: ["recent token access","bounded attention window","hybrid recurrence","local retrieval","preserve existing weights"]
+    source_terms: ["sliding-window softmax","zero output projection","recent key/value cache"]
+    operation: "After a selected layer add a pre-normalized causal softmax residual block over the last W real keys and values including the current token. Initialize its output projection to zero; train, then evaluate retrieval both inside and outside the window."
+    condition: "Use a same-document mask and allow W cached key/value pairs per added layer. Direct access does not guarantee a correct learned answer. Compare equal-budget wider/deeper GLA; no added position encoding in this proposal."
+    evidence: "The final improvement specifies the insertion, initial gradient order, objective, cache, and controls; it has not been tested here."
+    section: preserve-an-explicit-recent-token-retrieval-path
+  - id: "regroup-memory-heads"
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I change the number of recurrent heads in a trained model while testing the effect of the new state layout?"
+    purpose: "Treat repartitioning as a model change and compare the new memory cost."
+    keywords: ["retained projection weights","change head count","cache geometry","compare state bytes","per-head normalization"]
+    source_terms: ["change head count","query scale","independent state blocks"]
+    operation: "Repartition projections into the new independent matrices, retain compatible arrays as an initialization, adjust query scaling and normalization widths, then reset optimizer and cache. Compare against the old grouping under matched tuning and parameter budgets."
+    condition: "Per-head normalization and available associations change even when tensor shapes can be reused. Measure state size, time and task loss separately."
+    evidence: "Report's change-head-count row, expanding on P1 Table 4's fresh-training head comparison."
+    section: "couple-structural-changes-to-training"
+  - id: "remove-readout-gate"
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Can a trained model use its normalized memory read directly instead of suppressing it with a learned output gate?"
+    purpose: "Test whether the separate readout nonlinearity contributes beyond the recurrent mechanism."
+    keywords: ["eliminate output gate","no gating after retrieval","bypass readout gate","compare wrappers"]
+    source_terms: ["remove output gate","head LayerNorm","RMSNorm"]
+    operation: "Bypass the post-read SiLU gate, project the concatenated normalized reads to the residual stream and discard the removed gate parameters and moments. Keep the memory write/forget operations fixed for the comparison."
+    condition: "This changes the checkpoint function immediately. Check output scale and re-evaluate peak rate and warm-up with an unchanged control. Neither C0 nor C1's different gate bias serves as an ablation of the entire gate."
+    evidence: "Report's structural-change row explicitly describes gate removal and the proposed retuning; GLA gives no isolated result here."
+    section: "couple-structural-changes-to-training"

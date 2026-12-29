@@ -1,0 +1,344 @@
+report: ../transolver-3-2026-industrial-scale-geometries.md
+choices:
+  - id: tied-slice-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can every field location use distant locations without comparing every pair?"
+    purpose: "Gather the geometry into a small set of interacting states and return an update to each cell."
+    keywords: ["global context", "distant points", "weighted summaries", "shared assignments", "irregular mesh", "nonlocal mixing", "pool information across irregular locations"]
+    source_terms: ["Physics-Attention", "slicing", "deslicing", "Transolver"]
+    operation: "Project each cell's normalized features into routing logits, softmax across slices, and form one mass-normalized weighted value per slice and head. Apply scaled dot-product attention among slices. Use the same assignments to return and merge their updates into the point residual stream, then apply the rowwise feed-forward residual."
+    condition: "Process one case and condition at a time with valid cells only. Transolver-3 retains learned slice attention and a separate value projection. Head-specific routing temperatures are learned and used directly in the release."
+    evidence: "Inherited from Wu et al. (2024), as identified under Where the method comes from. Zhou et al. Eqs. 1–5, Algorithm 1 and the report's weights, finish and advance show its role in the industrial field predictor. The nine-of-ten field result in Table 4 is for the full system."
+    section: "reconstruct-the-operator"
+  - id: project-gathered-values
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a layer project features into value channels when locations greatly outnumber summaries?"
+    purpose: "Move the expensive input value projection from individual cells to gathered summaries."
+    keywords: ["large point count", "reduce projection cost", "weighted mean", "move linear projection", "same predictions", "memory"]
+    source_terms: ["pre-slice projection", "associativity", "value projection", "slice mass"]
+    operation: "For each head contract assignments with raw features first, then multiply the gathered features by the same value matrix. In the chunk path add mass times value bias to the numerator and divide by total mass plus the offset. Routing and attention remain unchanged."
+    condition: "Exact for the same linear weights and normalization with positive ideal masses. The released single-tensor branch adds bias after dividing by mass plus an offset. Its result differs from the chunk branch by bias times offset divided by mass plus offset."
+    evidence: "Zhou et al. Eqs. 3–4, Fig. 2(a) and Algorithm 1. The report's stats and paragraph on chunk convention trace the released forward and chunk_stats. The pair of projection changes was timed together in Fig. 8."
+    section: "reconstruct-the-operator"
+  - id: project-before-return
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a layer expand summary channels into a wide output without applying that projection at every location?"
+    purpose: "Move the output-channel projection before distributing summaries to cells."
+    keywords: ["reduce projection cost", "many output points", "move linear projection", "same predictions", "head output bias"]
+    source_terms: ["post-deslice projection", "matrix reassociation", "deslicing"]
+    operation: "Split the existing output matrix into its head blocks. Multiply updated slices by each head block, distribute those results with that head's return weights, sum heads and add the output bias once. The point residual still carries local features."
+    condition: "The same linear map, assignments and bias placement must be preserved. Nonlinear operations or independent cellwise dropout generally cannot be moved through this product."
+    evidence: "Zhou et al. Eqs. 3–5 and Fig. 2(a). The return identity, finish and advance show when headwise matrices and their single bias reproduce the original. Fig. 8 measures the combined attention optimization."
+    section: "reconstruct-the-operator"
+  - id: fuse-routing-affines
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a fixed routing projection avoid an intermediate feature tensor at every point?"
+    purpose: "Compute slice logits with one composed affine map before the softmax."
+    keywords: ["reduce intermediate memory", "fuse linear maps", "routing logits", "large point count"]
+    source_terms: ["factorized slice-logit map", "input projection", "routing matrix"]
+    operation: "Compose each head's point-to-feature matrix with the shared feature-to-slice matrix, including the transformed first bias and the second bias. Apply that affine map to point rows and divide logits by the head temperature before the row softmax."
+    condition: "The two maps must be affine with no intervening nonlinearity. A precomputed composition depends on the current parameter version. The operation does not remove either set of trainable factors."
+    evidence: "The released _get_fused_weight_slice composes the weights and both biases. Both forward and chunk_stats call it before chunk_weights. The weights routine in the report expresses the same map. No timing comparison isolates this fusion."
+    section: "reconstruct-the-operator"
+  - id: global-tile-statistics
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can all locations influence each other when a complete input does not fit on one device?"
+    purpose: "Evaluate one global layer using bounded tiles without isolating the tiles from one another."
+    keywords: ["global context", "all points", "out of memory", "limited device memory", "streaming", "exact full mesh", "chunking", "pool information across irregular locations"]
+    source_terms: ["geometry slice tiling", "sufficient statistics", "chunk_stats", "slice mass"]
+    operation: "Accumulate each disjoint tile's weighted feature numerators and masses for each slice in the same case. Divide once after the last tile, attend globally, then revisit each tile to apply the common state. Repeat at each layer. The training graph passes gradients through both sums and return weights."
+    condition: "Match the dense branch's conventions for biases, offsets and dropout. Averaging normalized tile means is generally wrong. With fixed total rows, smaller tiles reduce peak memory but add repeated work."
+    evidence: "Zhou Fig. 2(b), Algorithm 1 and Appendix A.4. Table 5 varies tile size at 800,000 inputs. Reducing 800,000 to 5,000 rows per tile changes 22.16 to 11.04 GB and 404 to 1,307 ms. Fig. 6 is a single-pass capacity test."
+    section: "reconstruct-the-operator"
+  - id: checkpoint-tile-routing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training keep gradients across a huge input without retaining every assignment matrix?"
+    purpose: "Trade recomputation during the return and backward passes for less activation storage."
+    keywords: ["activation memory", "gradient checkpointing", "recompute assignments", "backpropagation", "global context"]
+    source_terms: ["geometry slice tiling", "checkpointed two-pass block", "recomputation"]
+    operation: "Release each tile's intermediate routing weights after collecting its statistics, recompute assignments for the return, and replay checkpointed operations in backward. Preserve gradients to the global statistics, value map and both occurrences of routing."
+    condition: "Tiles belong to one case and share parameters. Replay any stochastic operations with their original draws for an equivalent gradient. The default DrivAerML model uses zero dropout."
+    evidence: "Zhou Fig. 2(b), Algorithm 1 and the report's last paragraph in Reconstruct the operator identify the released checkpointed block. Table 5 measures tiling configurations, not the isolated contribution of checkpointing."
+    section: "reconstruct-the-operator"
+  - id: case-data-parallel
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should several devices train on independent cases while keeping their global states separate?"
+    purpose: "Increase case throughput by combining parameter gradients after local case predictions."
+    keywords: ["multiple devices", "parallel training", "independent cases", "data parallel", "gradient reduction"]
+    source_terms: ["distributed data parallel", "DrivAerML volume launcher", "parameter gradients"]
+    operation: "Replicate the model over training processes. Each processes its own examples with within-case statistics and loss. Reduce model gradients across replicas to update shared parameters. The released volume script launches four processes; the surface script launches one even though four devices are visible."
+    condition: "Never add slice masses from different geometries. This mechanism cannot distribute the storage of one case across the devices by itself."
+    evidence: "Zhou release training launcher and the last paragraph of Reconstruct the operator. The training table under Train on whole cases or random subsets and the supporting inspection distinguish the two launch scripts."
+    section: "reconstruct-the-operator"
+  - id: parallel-single-mesh
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can several devices process different parts of one sample while each prediction can still use the whole input?"
+    purpose: "Synchronize compact global slice statistics across the devices that own the same case."
+    keywords: ["multiple devices", "parallel execution", "shard one input", "all points", "global context", "distributed mesh"]
+    source_terms: ["parallel Transolver++", "AllReduce", "slice weights norm", "Luo et al."]
+    operation: "Luo et al. split one mesh along the point axis, compute local weighted totals and masses, combine contributions across devices, attend on the common slice states and return results to local points. Parameters and global states are shared across partitions."
+    condition: "The participating devices must hold pieces of the same mesh. Zhou's sequential single-device tiling and released data-parallel training of independent cases are separate execution choices."
+    evidence: "Where the method comes from cites Luo et al., Transolver++, §4.2, Eq. 5 and Algorithm 1. Reconstruct the operator distinguishes within-case statistic reductions from reductions of parameter gradients at Zhou's training entry points."
+    section: "where-the-method-comes-from"
+  - id: adaptive-local-routing
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can assignment sharpness depend on the point being routed to a summary?"
+    purpose: "Let different parts of the same geometry use different slice membership distributions."
+    keywords: ["local routing", "adaptive sharpness", "diffuse assignments", "mesh summaries"]
+    source_terms: ["Transolver++", "local adaptive mechanism", "Ada-Temp", "eidetic states"]
+    operation: "Luo et al. use projected local point features to adjust the slice assignment temperature per point and route points to summaries. Their full model also uses a slice reparameterization and parallel execution."
+    condition: "The mechanism belongs to Transolver++. Zhou's release uses trainable per-head temperatures directly. A pressure difference between complete model variants does not isolate local adaptation."
+    evidence: "The cited Transolver++ §4.1 and Algorithm 1 specify the local adjustment. The report's Where the method comes from and Reconstruct the operator separate it from Zhou's retained routing and projection changes."
+    section: "where-the-method-comes-from"
+  - id: reuse-routing-as-values
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a layer save memory if it can share the feature streams used to route and gather points?"
+    purpose: "Avoid storing a second projected feature vector at every point."
+    keywords: ["reduce activation memory", "shared value features", "omit projection", "simpler baseline"]
+    source_terms: ["Transolver++", "drop value projection", "separate value projection"]
+    operation: "Luo et al.'s optimized Transolver++ uses the same projected point features to score assignments and contribute values to weighted slice means. This removes the separate point value stream present in Wu's irregular head."
+    condition: "Removing a projection generally changes the learned operator and needs its own fit. Zhou preserves the value projection but moves its work to the gathered side."
+    evidence: "Where the method comes from attributes this omission to Transolver++; Luo §4.2 Further speedup and Algorithm 1 identify the shared input stream. Zhou's comparison does not measure the isolated effect of sharing it."
+    section: "where-the-method-comes-from"
+  - id: independent-identity-routing
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can sources contribute differently from the way each destination reads summaries without a middle attention layer?"
+    purpose: "Learn separate gathering and return weights, then send gathered values directly to each point."
+    keywords: ["asymmetric routing", "global context", "remove attention", "separate gather and return", "distant points"]
+    source_terms: ["LinearNO", "Hu et al.", "independent keys", "identity middle"]
+    operation: "Hu et al. normalize independent key logits across one mesh's source points to pool projected values, normalize query logits across slices at each output point, and multiply those weights into the pooled rows without slice attention."
+    condition: "A different trained architecture is required. Zhou retains tied routing and learned slice-to-slice attention. Hu's six main benchmark comparisons concern its own field models and do not establish a result for this industrial cache system."
+    evidence: "Where the method comes from explicitly contrasts Hu et al. The linked Hu report, The change in one head and Tables 4/10, documents the two normalization axes and identity-middle instance."
+    section: "where-the-method-comes-from"
+  - id: whole-case-training
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When can training see all labeled locations and condition every prediction on the complete case?"
+    purpose: "Use full geometry during each update when its cost is feasible."
+    keywords: ["whole mesh", "all points", "full context training", "complete labels", "subset baseline"]
+    source_terms: ["NASA-CRM", "full surface", "relative L2", "whole cases"]
+    operation: "Embed the active surface rows of a complete case. At each layer pool all rows, update summaries and return to the same rows. Compare the predicted fields with aligned field labels and update the model. The paper uses the full NASA-CRM surface."
+    condition: "Training needs complete input and label coverage of the chosen case and adequate memory/time, with tiling if used. Whole-case and random-subset updates generally optimize different expected losses."
+    evidence: "Zhou Appendix A.3 and Table 9, NASA-CRM full-surface recipe with 24 layers. Evidence, costs, and possible explanations gives roughly 400,000 surface cells and Table 4 results of 8.71% pressure and 5.85% skin friction for the complete method."
+    section: "train-on-whole-cases-or-random-subsets"
+  - id: sample-training-cells
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a field predictor train when using every location for every update is too expensive?"
+    purpose: "Spend each update on fewer labeled cells while learning global interactions among the selected cells."
+    keywords: ["subsample points", "training subset", "large geometry", "random observations", "limited training memory"]
+    source_terms: ["amortized training", "random subsets", "training subset size", "DrivAerML"]
+    operation: "For a training case sample one subset of cell rows and labels. Use this same subset for all layers and the field loss, and draw a new subset on a later visit. Recover full-reference influence at evaluation by building layer states from its own chosen reference set."
+    condition: "The subset changes both the labels in the loss and the context of each prediction. Rare regions can be absent. The report reconstructs uniform sampling without replacement; pinned DrivAerML loaders use a separate stride-based procedure."
+    evidence: "Zhou §3.2, Fig. 2(c), Tables 6 and 9. AhmedML and DrivAerML use 100,000-cell subsets. DrivAerML volume pressure goes from 7.94% at 1,000 to 5.72% at 100,000 training cells in Table 6."
+    section: "train-on-whole-cases-or-random-subsets"
+  - id: strided-part-training
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training draw aligned feature and target rows from prepartitioned data without random access to the full sample?"
+    purpose: "Sample a stored interleaved part and then a stride offset to reduce rows entering a case update."
+    keywords: ["training subset", "subsample points", "strided sampling", "stable point identity", "disk parts"]
+    source_terms: ["DrivAerML loaders", "random part", "stride four", "surface and volume"]
+    operation: "The release writes cell i into part i modulo K. Select a part randomly and take every fourth row starting at a random offset, preserving matched features and standardized labels. Feeding selected rows through all layers gives a structured sample."
+    condition: "The result depends on original cell ordering. The surface uses K=20 and offsets 0–3; volume uses K=400 and inclusive offsets 0–4, with 4 dropping the first member of residue zero. It does not implement uniform cell sampling."
+    evidence: "The release table's Geometry row, preprocessing scripts and both loaders at ef4fee9. The original ID is k+(r+4j)K within its run; no explicit ID array is stored."
+    section: "train-on-whole-cases-or-random-subsets"
+  - id: paper-relative-field-training
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should supervised field training compare prediction error with the size of each case's target?"
+    purpose: "Use relative field error with case-level normalization."
+    keywords: ["relative field loss", "normalize by target", "field supervision", "case scale"]
+    source_terms: ["relative L2", "standardized targets", "Table 9", "AdamW"]
+    operation: "Fit the case's predicted fields to the corresponding selected labels under the published relative Euclidean norm recipe. Table 9 uses AdamW, clipping, 5% warmup and cosine decay; reverse training target scaling for physical field evaluation."
+    condition: "The report's portable version makes the standardized per-case denominator explicit and requires a positive target norm. The paper does not resolve every per-field optimization detail. Released DrivAerML trainers use squared element error instead."
+    evidence: "Zhou Appendix A and Table 9; the paragraph following train_step states the reconstruction's aggregation boundary. The comparison with the release appears in the Optimization row."
+    section: "train-on-whole-cases-or-random-subsets"
+  - id: released-squared-field-training
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can surface or volume field labels train a checkpoint using the released loss and schedule?"
+    purpose: "Match the objective and target units actually used by the DrivAerML training scripts."
+    keywords: ["field supervision", "standardized targets", "mean squared error", "per-cell regression"]
+    source_terms: ["DrivAerML trainers", "AdamW", "squared residuals", "epochwise cosine"]
+    operation: "Standardize labels with training statistics. Sum squared errors over the selected cells and channels and divide by the element count, clip gradients at one and step AdamW. Both trainers decay the rate each epoch to 1% of its initial value."
+    condition: "The scripts and Table 9 differ in loss description, warmup, epoch count and volume depth. Mean squared error weights normalized elements differently from a relative norm per case. Neither set of settings proves the recipe behind every table result."
+    evidence: "The release table's Optimization row, train_surface.py and train_volume.py; the cited launch scripts request 800 surface or 600 volume epochs. The report's candidate verification pass is a separate tutorial safeguard."
+    section: "train-on-whole-cases-or-random-subsets"
+  - id: surface-field-inputs
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What inputs let a mesh model distinguish surface orientation when predicting pressure and tangential traction?"
+    purpose: "Supply coordinates and surface normals to a separate surface field model."
+    keywords: ["surface information", "surface normals", "geometry to field", "pressure", "wall shear", "force prediction"]
+    source_terms: ["DrivAerML surface", "pressure", "wall-shear components"]
+    operation: "Feed the three raw coordinates and three raw normal components of each surface cell into the released surface model. Supervise one pressure and three wall-shear outputs using standardized training fields. Invert scaling and align IDs for physical measurements."
+    condition: "Match the checkpoint's coordinate and normal conventions. Forces additionally need areas, signed traction and physical reference quantities. Normal features alone do not measure force."
+    evidence: "Reconstruct the operator opening paragraph, surface entry point and surface loader. Table 4 records 3.71% surface pressure and 5.85% wall shear for the complete DrivAerML method."
+    section: "reconstruct-the-operator"
+  - id: volume-field-inputs
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When are positions enough to fit volume fields for a geometry?"
+    purpose: "Predict pressure and velocity from mesh geometry under the benchmark's operating conditions."
+    keywords: ["coordinate only", "fixed conditions", "geometry to field", "volume field", "velocity prediction"]
+    source_terms: ["DrivAerML volume", "pressure coefficient", "three velocity components"]
+    operation: "The separate released volume model accepts raw 3D coordinates, forms global slice states for that reference and regresses a pressure coefficient and three velocity components with training target scaling. Return the fields at query coordinates."
+    condition: "Identical coordinates at different operating conditions lack a distinguishing input. Bound evaluation coverage to the actual files visited; the default loader limits both reference and output cells."
+    evidence: "Opening paragraph, volume entry point and volume loader. Table 4 reports 4.14% volume velocity and 5.72% volume pressure for the full paper method. The default release traversal does not verify these full-volume results."
+    section: "reconstruct-the-operator"
+  - id: cache-projected-states
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can many output queries share a complete reference larger than device memory?"
+    purpose: "Build one reusable state per layer and reference, then decode individual points or query chunks."
+    keywords: ["reuse reference", "out of memory", "global context", "shared summaries", "many queries", "query chunks", "inference cache"]
+    source_terms: ["physical state caching", "projected post-attention states", "amortized inference"]
+    operation: "With frozen weights, rebuild each reference chunk's inputs to the current layer by replaying completed preceding layers. Accumulate over all reference chunks before publishing each layer's post-attention projected head states. Each query computes its own return weights and reads each completed layer state."
+    condition: "Every reference cell must contribute at every layer for dense-equivalent coverage; query chunks need not match reference chunks. Keep the same case, condition, inputs, denominator convention and deterministic weights. Prefix replay costs computation."
+    evidence: "Zhou §3.3 and Fig. 3 distinguish layer-specific cache construction from decoding. The build and decode reconstruction implements the projected representation; its cache identity checks are report additions."
+    section: "build-and-use-an-inference-cache"
+  - id: cache-pre-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a decoder store smaller shared states while answering many queries on a frozen reference?"
+    purpose: "Save normalized summary tokens and repeat their attention and output projections for each query batch."
+    keywords: ["reuse reference", "cache memory", "shared summaries", "query chunks", "recompute attention"]
+    source_terms: ["pre-attention cache", "slice_attend", "_CachingBlock", "_DecodingBlock"]
+    operation: "The release accumulates chunk statistics across the selected parts of one run, normalizes once, and saves pre-attention slice tokens per layer. For each query batch, recompute token attention and head output projections before returning updates to queries."
+    condition: "With deterministic identical weights, denominator and reference coverage this agrees with caching projected states up to rounding. Both traversals use the volume loader, which first retains at most 20 of usually 400 parts."
+    evidence: "Paragraph contrasting the paper and release caches, and ef4fee9 _CachingBlock, _DecodingBlock and outer evaluation loops. Pre-attention storage scales with head width, while projected head states store output width."
+    section: "build-and-use-an-inference-cache"
+  - id: reference-coverage
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How many source locations should contribute to the summaries used for full-field prediction?"
+    purpose: "Trade reference coverage and cache construction cost against error without confusing source count with requested output count."
+    keywords: ["reference subset", "global context", "query coverage", "large input", "reference resolution"]
+    source_terms: ["reference volume cells", "Figure 9(a)", "max_ref_chunks"]
+    operation: "Build layer states from the chosen reference cells; decode the desired output rows against those states. Fig. 9(a) varies the number of volume reference cells. The release can cap the first enumerated reference chunks per run and layer."
+    condition: "The paper's coverage sweep does not specify the report's uniform Monte Carlo design. A release prefix depends on enumeration and the volume loader's prior limit. Increasing output queries alone does not add source context."
+    evidence: "Zhou Fig. 9(a), Evaluation loop and the smaller-reference paragraph. Reported pressure and velocity errors flatten at large reference counts, without strict monotonicity or a universal stopping count."
+    section: "build-and-use-an-inference-cache"
+  - id: chunk-independent-baseline
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a predictor cover all locations of one large sample when each call accepts only a subset?"
+    purpose: "Run complete predictions on separate chunks as a baseline for globally shared context."
+    keywords: ["independent chunks", "limited memory", "local context", "partitioned inference", "no global summaries"]
+    source_terms: ["starred baselines", "chunk-independent inference", "Table 4"]
+    operation: "Partition one case, infer its field independently on each part from that part's input, and assemble the outputs on the original geometry. No state is shared between chunks at any layer."
+    condition: "Predictions cannot use reference cells outside the current chunk. Recipes of the reported baselines also vary; their errors do not isolate the effect of absent global context."
+    evidence: "Zhou Table 4 footnote and the paragraph following the evidence table identify the starred methods' chunk-independent inference protocol. Fig. 3 contrasts the layer-by-layer global dependency."
+    section: "evidence-costs-and-possible-explanations"
+  - id: surface-load-integration
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can pointwise predictions yield lift and drag for a complete geometry?"
+    purpose: "Integrate signed pressure and shear over oriented surface areas before computing load coefficients."
+    keywords: ["integrate surface forces", "physical load", "lift and drag", "surface area", "field to scalar", "force prediction"]
+    source_terms: ["force integration", "drag coefficient", "lift coefficient", "surface quadrature"]
+    operation: "For every included surface cell multiply pressure and signed wall traction by its area with the consistent outward normal and freestream pressure. Sum vector forces, project onto drag and lift directions, and normalize by dynamic pressure times reference area. Compare coefficients across cases."
+    condition: "Requires aligned cell IDs, physical units, signed vector shear, areas, normals and freestream quantities. Increasing surface evaluation cells changes quadrature as well as which field errors are sampled. The release trainers do not calculate these coefficients."
+    evidence: "Zhou Appendix A.2 Eqs. 7–12, Fig. 5 and Fig. 9(b); evaluate_case spells out the physical integral. DrivAerML uses about 8.8 million surface cells; reported R-squared is 0.972 for drag and 0.985 for lift. The report's evaluate_case reconstructs the signed load. Figure 9(b) varies the number of integration cells as a separate choice."
+    section: "measure-fields-and-forces-separately"
+  - id: field-vector-metrics
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can field evaluation retain errors in vector direction across a full case?"
+    purpose: "Aggregate squared component errors before taking a relative norm over the case."
+    keywords: ["direction of vector", "relative field error", "complete case", "vector magnitude", "field evaluation"]
+    source_terms: ["relative L2", "physical-unit fields", "batch ratios", "magnitude error"]
+    operation: "For a physical field group, sum squared prediction differences over active cells and components and divide by the sum of squared true components, then take the square root. Average case errors across cases."
+    condition: "The case norm needs a positive reference norm and physical target units. Direction reversals can disappear in a magnitude metric, and averaging batch ratios generally changes a whole-case relative error."
+    evidence: "Zhou Appendix A.2 Eqs. 7–12 and the paragraph below evaluate_case distinguish field, coefficient and released metric aggregations. Surface and volume trainers compute inverse-scaled pressure and vector magnitudes."
+    section: "measure-fields-and-forces-separately"
+  - id: branched-anchor-predictor
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can geometry, surface and volume exchange information while keeping their prediction branches distinct?"
+    purpose: "Use sampled anchors and separate branches for related geometric inputs and outputs."
+    keywords: ["surface and volume", "distinct branches", "sampled anchors", "geometry to field", "large geometry"]
+    source_terms: ["Anchored-Branched Universal Physics Transformers", "AB-UPT", "sampled anchors"]
+    operation: "The AB-UPT comparator uses sampled anchors in a branched architecture for geometry, surface and volume. Train that architecture to predict the corresponding fields. Its separation of inputs and outputs differs from Zhou's separate released surface and volume checkpoints."
+    condition: "The necessary geometry, surface and volume inputs and an appropriate training pipeline must be available. A named competing architecture does not establish drop-in checkpoint compatibility."
+    evidence: "AB-UPT Fig. 4 linked in Transfer to changing flow conditions. Zhou Tables 4 and 8 report comparison values; e.g., AhmedML volume pressure is 2.07% for AB-UPT versus 2.16% for Transolver-3."
+    section: "transfer-to-changing-flow-conditions"
+  - id: magnitude-by-query-batch
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I score predicted vector magnitudes when their orientation is outside my evaluation goal?"
+    purpose: "Compute an error in physical units for batches of queries from one case."
+    keywords: ["vector magnitude", "speed error", "query batches", "direction insensitive", "relative field error"]
+    source_terms: ["released surface and volume evaluators", "vector magnitude", "relative error"]
+    operation: "Undo label standardization. Take the Euclidean magnitude of each predicted and reference vector. Compute a relative error on the magnitudes within each query batch, then average the batch ratios as the released trainers do."
+    condition: "Opposite vectors with the same length receive the same magnitude. Batch boundaries and denominators affect the score. Use component errors to assess direction or signed forces."
+    evidence: "Surface and volume trainer metrics in the paragraph after evaluate_case. This is a release-specific evaluation choice. The paper reports whole-case field and force results."
+    section: "measure-fields-and-forces-separately"
+  - id: surface-quadrature-coverage
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How many output locations should enter an integral derived from a predicted field?"
+    purpose: "Assess how the coverage of the output surface affects an integrated load."
+    keywords: ["integration resolution", "surface load", "number of evaluation points", "quadrature density", "force error"]
+    source_terms: ["Figure 9(b)", "surface evaluation cells", "absolute coefficient error"]
+    operation: "Evaluate the predicted pressure and shear on selected surface cells, integrate with oriented areas in physical units, and compare the resulting coefficients to those of the reference case as the number of evaluation cells changes."
+    condition: "Cell coverage changes the integration and which local errors contribute. Varying the reference cells for the model changes its prediction and addresses a different question. The comparison does not isolate quadrature error or specify a universal count."
+    evidence: "Zhou et al. Figure 9(b) and the Resolution and force row. The reported absolute coefficient errors generally fall with more evaluation cells. Figure 9(a) separately changes the volume reference."
+    section: "evidence-costs-and-possible-explanations"
+report_notes:
+  - id: uniform-reference-estimate
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Can a strict reference budget still support predictions at all requested points?"
+    purpose: "Build reusable global summaries from a fixed random reference subset, then measure the cost of incomplete context."
+    keywords: ["sample reference", "full query output", "random subset", "budgeted inference", "global context"]
+    source_terms: ["Monte Carlo estimate", "subset mass", "inclusion probability"]
+    operation: "Select k active reference cells without replacement and use the same subset at every layer. Decode every requested query using the resulting cached states. For estimating totals at fixed layer inputs with a positive offset, scale both totals by N/k before applying the offset."
+    condition: "Rare regions may be absent. Unbiased sums do not give unbiased ratios, nonlinear states or fields. Compare with a complete disjoint reference and keep conditioning, weights and requested cells fixed."
+    evidence: "Report proposal in the smaller-reference paragraph and predict_field. Fig. 9(a) motivates a reference-budget test; the release's first-chunk cap is not uniform sampling."
+    section: "build-and-use-an-inference-cache"
+  - id: spill-hidden-to-host
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a multilevel cache build avoid repeatedly replaying earlier layers?"
+    purpose: "Store intermediate point states between layers outside device memory."
+    keywords: ["recompute versus store", "host memory", "global reference", "large mesh", "prefix replay"]
+    source_terms: ["host storage", "hidden states", "cache build"]
+    operation: "After completing one layer's global state, compute and spill each reference cell's updated hidden vector to host storage. Read these vectors as inputs when building the following layer's state."
+    condition: "Needs storage and transfers proportional to the number of cells times hidden width; maintain case, layer, parameters and row identity. Compare total reads, transfers and latency with prefix replay for the same reference."
+    evidence: "The opening paragraph presents this as an alternative to rebuilding each prefix. The released code and report pseudocode implement prefix replay; the alternative has no measured result here."
+    section: "build-and-use-an-inference-cache"
+  - id: add-condition-branch
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can an existing geometry-only field predictor distinguish operating conditions on the same geometry?"
+    purpose: "Add measured conditioning inputs while preserving the original field at the chosen reference condition."
+    keywords: ["condition existing model", "same geometry different loads", "preserve predictions", "frozen checkpoint", "changed operating conditions"]
+    source_terms: ["freestream condition", "zero-initialized J", "condition_trial"]
+    operation: "Center and scale conditions using training data. Add their broadcast linear projection to the original input preactivation, initialize that matrix to zero and train only it on matched field labels. Build and decode separate states for each geometry and condition. Test against frozen, constant-condition and shuffled-condition controls."
+    condition: "Requires measured conditions at prediction, variation informative beyond identity and matched field supervision. At zero centered condition the frozen base path remains intact after tuning. Verify original fields and loads and test new geometries with a locked choice."
+    evidence: "Report proposal in case_view and condition_trial, followed by confirm_locked_model and controls. No condition-branch training or independent test was run."
+    section: "transfer-to-changing-flow-conditions"
+  - id: separate-context-and-projection
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Which change accounts for better fields when several design and training choices differ?"
+    purpose: "Separate the effect of reference coverage from the effect of retaining a value projection."
+    keywords: ["controlled comparison", "global context", "value projection", "matched budget", "field and force errors"]
+    source_terms: ["Table 4 baselines", "reference coverage", "value projection"]
+    operation: "With fixed trained weights and queries, change only the reference coverage. In a separate matched training comparison remove or retain the value projection with the same subset, cases, loss and budget. Compare fields and force coefficients on the same held-out geometries."
+    condition: "Reported systems use different training depths, data exposure or chunk protocols. Table 10 lacks paired differences across systems. The two comparisons have not been run in this study."
+    evidence: "The report's paragraph following the evidence table proposes these discriminating controls. Tables 4 and 8 give complete-system results, not isolated causal effects."
+    section: "evidence-costs-and-possible-explanations"

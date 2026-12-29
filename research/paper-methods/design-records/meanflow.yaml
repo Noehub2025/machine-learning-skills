@@ -1,0 +1,443 @@
+report: ../meanflow-2025-one-step-generative-modeling.md
+choices:
+  - id: interval-average-field
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a generator move a state across a finite interval in one network call?"
+    purpose: "Train the field to supply displacement per unit time between two points on a marginal trajectory."
+    keywords: ["one-step generation", "one generator call", "learn a large step", "predict displacement", "one call to an earlier time", "single evaluation over a chosen interval"]
+    source_terms: ["average velocity", "MeanFlow identity", "two-time field"]
+    operation: "Take the current state and both endpoints of the interval. Regress an average velocity and multiply it by the interval length to move from the current time to the earlier time."
+    condition: "The model learns a field of intervals. Its diagonal gives an instantaneous velocity. The ImageNet instance also needs a frozen decoder after the move."
+    evidence: "Equations 3–12 and Appendix B.3 derive the target identity. Table 2 evaluates the complete one-call generator."
+    section: "from-a-tangent-to-a-displacement"
+  - id: instantaneous-pair-target
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "What can be learned from independent data and noise samples when training should avoid trajectory simulation?"
+    purpose: "Fit the local velocity at a point along an interpolant."
+    keywords: ["no solver during training", "predict instantaneous motion", "sample a training target"]
+    source_terms: ["Flow Matching", "conditional pair velocity"]
+    operation: "Draw a clean example and Gaussian noise independently, interpolate at time t and regress the noise minus the data in this paper's data-to-noise clock. Integrate the learned field backwards to generate."
+    condition: "A single tangent generally cannot give the full displacement of a curved marginal trajectory. The clock direction matters when reusing the target."
+    evidence: "The report's opening derivation cites Lipman et al. Sections 3–4. Table 1a includes MeanFlow's own diagonal-only control."
+    section: "from-a-tangent-to-a-displacement"
+  - id: two-time-map
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a generator learn the endpoint of a trajectory between two requested times?"
+    purpose: "Train a map that returns the transported state directly."
+    keywords: ["one-step generation", "learn an endpoint map", "direct transport", "one call to an earlier time", "single evaluation over a chosen interval"]
+    source_terms: ["Flow Map Matching", "Eulerian map equation"]
+    operation: "Condition a map on the source state and two times. Train with the Eulerian flow-map equation using the instantaneous field and the map's directional derivative. Query the resulting map at the requested endpoints."
+    condition: "Direct map and interval velocity have different output meanings. Their relation uses the time ordering and the factor multiplying the velocity."
+    evidence: "The report cites Boffi et al. Sections 3.2–3.4 and expresses the backward map as the starting state minus duration times average velocity."
+    section: "from-a-tangent-to-a-displacement"
+  - id: two-half-step-target
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can shorter moves supervise a generator to take a larger step?"
+    purpose: "Build a target by composing two shorter predictions."
+    keywords: ["one-step generation", "two short steps", "self-consistency", "learn a large step"]
+    source_terms: ["Shortcut Models", "self-consistency target"]
+    operation: "For a requested step, form two predictions at half its length, advancing the state after the first. Combine them into a target for a larger move. Retain the trained predictor at inference."
+    condition: "The second short prediction needs the intermediate state. Its target construction costs additional training evaluations."
+    evidence: "Frans et al. Section 3 and Algorithm 1, as contrasted with the current-state derivative in the report. Table 2's sampled quality compares complete systems."
+    section: "from-a-tangent-to-a-displacement"
+  - id: patchwise-conditional-field
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one condition modulate all local features of a field during generation?"
+    purpose: "Condition both the attention and feed-forward computations of each block on the requested interval and class."
+    keywords: ["shared conditioning across patches", "conditional feature modulation", "predict one velocity per coordinate"]
+    source_terms: ["DiT", "adaptive layer normalization", "adaLN-Zero"]
+    operation: "Project nonoverlapping patches to tokens with fixed two-dimensional sine/cosine positions. Add two time embeddings and a class embedding. Each block projects that sum to scales, offsets and residual gates. Unpack projected tokens to one output per input coordinate."
+    condition: "The release uses per-example normalization and matching patch geometry. Sampling in latent coordinates requires the matching codec and scale."
+    evidence: "Released models_dit.py and Appendix A. These inherited transformer choices accompany the ImageNet method. The ablation does not isolate each block component."
+    section: "1-two-time-field"
+  - id: zero-output-init
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a conditional residual field start with zero predicted motion?"
+    purpose: "Open the output and residual paths gradually during training."
+    keywords: ["zero output initialization", "residual gates", "initial gradient flow"]
+    source_terms: ["zero modulation", "adaLN-Zero", "zero final projection"]
+    operation: "Initialize the projections that produce modulation and the final output projection at zero. Optimize the velocity loss on the live network. A nonzero residual first updates the final projection and later reaches upstream components."
+    condition: "This describes the released generator initialization. Its effect on the first gradient depends on the input features and residual. The frozen codec receives no update."
+    evidence: "Official field initialization and the report's conditional gradient explanation. No isolated sample-quality comparison."
+    section: "1-two-time-field"
+  - id: stopped-directional-target
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can sampled pairs teach a finite-interval motion without simulating the trajectory?"
+    purpose: "Use a directional derivative at the current state to construct the regression target."
+    keywords: ["learn a large step", "simulation-free training", "no solver during training", "directional derivative", "no full Jacobian"]
+    source_terms: ["JVP", "stop-gradient", "MeanFlow identity"]
+    operation: "With inputs ordered as state, lower time, upper time, take a Jacobian–vector product in direction (g,0,1). Regress the predicted interval velocity against stopped g minus interval length times the derivative. In unguided training g is the pair velocity."
+    condition: "Hold the lower time fixed. Train through the live prediction. The released argument order swaps the time coordinates. An equal-time sample has target g."
+    evidence: "Equations 9–11, released meanflow.py and Table 1b. The single-input arithmetic check in the report is a derivation."
+    section: "2-sample-the-interval-and-build-a-stopped-target"
+  - id: posterior-training-latents
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should training sample latent inputs from a frozen probabilistic encoder?"
+    purpose: "Preserve the training distribution seen by a generator built in latent coordinates."
+    keywords: ["frozen codec", "cached posterior", "sample latent training inputs"]
+    source_terms: ["posterior mean and standard deviation", "latent scale 0.18215"]
+    operation: "Take cached posterior means and standard deviations, sample a latent with fresh Gaussian noise, multiply by the codec scale and form the time interpolation with another independent Gaussian draw. Optimize only the field. Undo the scale before decoding generated latents."
+    condition: "A deterministic posterior mean changes the distribution. The stored spread must use the release's standard-deviation convention."
+    evidence: "Release meanflow.py and codec utility, as traced in the loss and sampling sections. The ImageNet result includes this codec."
+    section: "2-sample-the-interval-and-build-a-stopped-target"
+  - id: guided-direction
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a conditional generator use fixed guidance without a second field evaluation at serving time?"
+    purpose: "Teach the guided interval field while constructing training targets."
+    keywords: ["one generator call", "guidance during training", "fixed guidance", "conditional generation"]
+    source_terms: ["classifier-free guidance", "guided target", "omega"]
+    operation: "With kappa=0, form g=omega times the pair velocity plus (1−omega) times the null-label diagonal prediction inside the active window. Put g in the direct target and in the state tangent. A dropped-label example uses the null label and raw pair velocity. At serving evaluate only the trained conditional interval field."
+    condition: "The fixed strength and active time range belong to the trained generator. Class-compatible data and extra target computation during training are required."
+    evidence: "Original §4.2, Appendix B.1 and released target. Table 1f reports B/4 80-epoch FID 20.15 at fixed scale 2, 15.53 at 3 and 20.75 at 5; the ablation has no variance intervals."
+    section: "2-sample-the-interval-and-build-a-stopped-target"
+  - id: mixed-guidance
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can the conditional field itself contribute to the training direction for guided generation?"
+    purpose: "Mix conditional and null diagonal predictions with the sampled pair velocity."
+    keywords: ["guidance during training", "conditional target blend", "adjust effective guidance"]
+    source_terms: ["kappa", "effective scale", "conditional diagonal field"]
+    operation: "Combine omega times the pair direction with kappa times the conditional diagonal prediction and (1−omega−kappa) times the null prediction. Use that direction consistently in both parts of the stopped interval target."
+    condition: "The effective scale is omega/(1−kappa) under the stated field identity and within the active interval. The conditional diagonal evaluation can add training cost."
+    evidence: "Original Appendix B.1 and Table 5 compare mixing at effective scale 2. The kappa=0.9 setting yields 18.63 FID vs 20.15 without conditional-diagonal mixing. Both fields use one serving call."
+    section: "2-sample-the-interval-and-build-a-stopped-target"
+  - id: label-drop-rows
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an unconditioned branch share parameters with a conditioned field during training?"
+    purpose: "Allocate null-label examples while keeping the released relationship to equal-time examples."
+    keywords: ["drop class labels", "unconditional target", "batch role overlap"]
+    source_terms: ["null index", "binomial count", "diagonal fraction"]
+    operation: "Shuffle examples. In the pinned release draw a binomial count and set the first such rows to the null condition and raw pair direction. The first fixed fraction of rows also has equal endpoints."
+    condition: "Changing to independent row masks changes how often null examples get finite intervals. Per-device batch size affects the overlap."
+    evidence: "Official meanflow.py lines 147–246. The overlap follows from row assignment. The paper describes randomly dropped conditioning."
+    section: "2-sample-the-interval-and-build-a-stopped-target"
+  - id: mixed-intervals
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training cover both local motion and full-interval moves?"
+    purpose: "Allocate probability to both equal and unequal times."
+    keywords: ["one-step generation", "train long jumps", "diagonal supervision"]
+    source_terms: ["Table 1a", "mixed diagonal and unequal times"]
+    operation: "Draw two times, sort them and collapse a specified fraction to equal endpoints. In the unguided comparison use pair velocity on the diagonal and the stopped derivative-corrected interval target off it. Generate in one full step."
+    condition: "For B/4 at 80 epochs, the comparison varies both the target and the times visited. The release assigns the roles to contiguous rows within a shuffled local batch."
+    evidence: "Table 1a. The 25% and 50% unequal-time settings gave 61.06 and 63.14 FID."
+    section: "evidence-and-operating-costs"
+  - id: equal-times-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What happens if a generator learns only instantaneous motion before taking one large step?"
+    purpose: "Use a tangent-only training control with the same network."
+    keywords: ["instantaneous motion", "diagonal only", "one Euler step"]
+    source_terms: ["0% unequal times", "Flow Matching control"]
+    operation: "Always set the two times equal during training and regress the sampled pair direction. In the one-call comparison query the network once for the full interval."
+    condition: "The full-interval conditioning lies outside this model's training examples. Its result measures both target and interval coverage."
+    evidence: "Table 1a, B/4 at 80 epochs. One-call FID was 328.91."
+    section: "evidence-and-operating-costs"
+  - id: off-diagonal-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a generator train using only nonzero-length intervals?"
+    purpose: "Compare training solely on unequal times with a mixture that includes the diagonal."
+    keywords: ["finite interval supervision", "no diagonal samples", "one-step generation"]
+    source_terms: ["100% unequal times"]
+    operation: "Keep both ordered sampled times distinct and use the stopped interval target for every training example. Evaluate one full move."
+    condition: "The published comparison is unguided. It does not establish that a guided diagonal prediction will be accurate without diagonal examples."
+    evidence: "Table 1a, B/4 at 80 epochs, 67.32 FID for this setting."
+    section: "evidence-and-operating-costs"
+  - id: time-and-duration
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the field distinguish both the current noise level and the length of the requested move?"
+    purpose: "Supply absolute time and duration as separate conditioning inputs."
+    keywords: ["interval length", "time conditioning", "noise level"]
+    source_terms: ["t and t−r", "positional embedding"]
+    operation: "Embed t and t−r separately and add the resulting vectors to the class embedding. The latter time feature changes when upper time moves with fixed lower time."
+    condition: "The embeddings are separate even though the variables determine the same interval as t and r. A time derivative must include the change in duration."
+    evidence: "Table 1c and released field. The B/4 result was 61.06."
+    section: "evidence-and-operating-costs"
+  - id: two-endpoint-times
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can the field infer interval length from the starting and ending times?"
+    purpose: "Expose the two endpoints directly."
+    keywords: ["two timestamps", "interval conditioning", "absolute times"]
+    source_terms: ["embedding t and r"]
+    operation: "Supply separate features of t and r to the field and train the interval target on the same comparison recipe."
+    condition: "This coordinate change preserves access to the full interval. The paper reports the comparison for one B/4 setup."
+    evidence: "Table 1c gives 61.75 FID."
+    section: "evidence-and-operating-costs"
+  - id: redundant-time-features
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should the interval length be explicit when both endpoints are already present?"
+    purpose: "Compare redundant time conditioning with complete two-input bases."
+    keywords: ["redundant features", "start end and duration", "time conditioning"]
+    source_terms: ["t,r,t−r"]
+    operation: "Supply features of t, r and t−r for the interval prediction in the Table 1c control."
+    condition: "The third quantity is determined by the first two. The comparison concerns how they enter the field, rather than adding observations."
+    evidence: "Paper Table 1c, cited by the evidence table. B/4 FID was 63.98."
+    section: "evidence-and-operating-costs"
+  - id: duration-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a field use just the interval length to choose its update?"
+    purpose: "Test dropping absolute time from conditioning."
+    keywords: ["duration only", "time translation", "missing absolute time"]
+    source_terms: ["t−r only"]
+    operation: "Embed t−r alone to condition the field on each requested move. Keep the interval target in training."
+    condition: "Intervals of equal length share this conditioning even if their noise levels differ. The state itself may still differ."
+    evidence: "Paper Table 1c, duration-only comparator, 63.13 FID."
+    section: "evidence-and-operating-costs"
+  - id: sorted-logit-normal
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should training distribute examples over the endpoints of a requested move?"
+    purpose: "Bias the time distribution while preserving ordered endpoints."
+    keywords: ["time sampling", "sample intervals", "training coverage"]
+    source_terms: ["logit-normal", "sigmoid Gaussian"]
+    operation: "Draw two independent normal values, transform them with a sigmoid and use their maximum as the upper time and minimum as the lower time. Apply the separate diagonal fraction afterward."
+    condition: "Changing mean and spread changes the intervals receiving supervision. Tables 1a and 1d study different changes."
+    evidence: "Release sampling and Table 1d. Four logit-normal settings are reported, with 61.06 for mean −0.4 and deviation 1."
+    section: "evidence-and-operating-costs"
+  - id: sorted-uniform
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I test time sampling without concentrating draws by a logit transform?"
+    purpose: "Use uniform endpoint draws as a timing control."
+    keywords: ["uniform times", "interval sampler", "time coverage"]
+    source_terms: ["uniform(0,1)", "Table 1d"]
+    operation: "Draw two independent uniform times, order them and apply the same equal-time rule before constructing the target."
+    condition: "A sorted pair has different upper/lower marginals from two unsorted uniform draws."
+    evidence: "Table 1d in the B/4 ablation gives 65.90 FID."
+    section: "evidence-and-operating-costs"
+  - id: adaptive-error-weight
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training limit the influence of examples with large interval-target residuals?"
+    purpose: "Reduce the gradient contribution of high-energy residuals."
+    keywords: ["weight examples", "robust loss", "large residuals"]
+    source_terms: ["adaptive weighting", "power p", "stop-gradient normalizer"]
+    operation: "For each example sum squared residuals over all coordinates. Divide this energy by stop((energy+offset)^p) using a positive offset; then average across examples. The denominator receives no derivative."
+    condition: "The axes and offset affect the weights. The release uses 0.01 and the paper gives 0.001 as an example; the exact XL/2 offset is unverified. The conditional-expectation argument for ordinary least squares need not carry over."
+    evidence: "Released objective and Table 1e, where p ranges from 0 to 2. p=1 scored 61.06 for B/4."
+    section: "evidence-and-operating-costs"
+  - id: ordinary-squared-loss
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I keep ordinary squared-error weighting when training an interval field?"
+    purpose: "Test the effect of adaptive residual weighting on an otherwise matched model."
+    keywords: ["unweighted regression", "equal weight per example", "ordinary squared error"]
+    source_terms: ["p=0", "Table 1e"]
+    operation: "Set the exponent of the stopped normalizer to zero and minimize the mean per-example sum of squared residuals."
+    condition: "Squared loss uses the same stopped target. The later diagnostic for the tangent also uses unweighted loss under separate conditions."
+    evidence: "Table 1e gives 79.75 FID. The later unweighted loss diagnostic is distinct."
+    section: "evidence-and-operating-costs"
+  - id: state-only-tangent
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What effect does ignoring the motion of both timestamps have on interval training?"
+    purpose: "Check the derivative used in the target against a state-only control."
+    keywords: ["omit time derivative", "directional derivative test"]
+    source_terms: ["JVP (v,0,0)"]
+    operation: "In the (state,r,t) order, differentiate along state velocity while holding both time inputs fixed. Use this slope in the target and train the same one-call predictor."
+    condition: "This omits the upper-time derivative required by the identity. Use it as the published ablation."
+    evidence: "Table 1b gives 268.06 versus 61.06 with the correct tangent."
+    section: "evidence-and-operating-costs"
+  - id: lower-time-tangent
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What if the derivative advances the wrong endpoint of the requested interval?"
+    purpose: "Test for swapped time coordinates in interval supervision."
+    keywords: ["wrong time direction", "derivative convention", "endpoint order"]
+    source_terms: ["JVP (v,1,0)"]
+    operation: "With inputs ordered as state, lower, upper, advance the state and lower time together while holding upper time fixed. Use that slope in the target."
+    condition: "This is an intentionally incorrect control for the identity with fixed lower time."
+    evidence: "Table 1b gives 329.22 under the common B/4 evaluation."
+    section: "evidence-and-operating-costs"
+  - id: both-times-tangent
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does a derivative taken at fixed interval length produce the required training target?"
+    purpose: "Test the effect of moving both endpoints together."
+    keywords: ["fixed interval length", "time derivative", "derivative convention"]
+    source_terms: ["JVP (v,1,1)"]
+    operation: "Advance the state and both absolute times when computing the directional derivative. The duration has zero tangent in this control."
+    condition: "The correct target differentiates at fixed lower time and changing duration. Use the argument order declared for the field."
+    evidence: "Table 1b gives 137.96 under the matched B/4 setting."
+    section: "evidence-and-operating-costs"
+  - id: time-window-guidance
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can fixed class guidance act over only part of a generation trajectory?"
+    purpose: "Localize the guided training direction in time."
+    keywords: ["guidance interval", "fixed strength", "class conditioning"]
+    source_terms: ["active interval", "omega and kappa"]
+    operation: "When the sampled upper time falls outside the chosen window, set omega=1 and kappa=0. Inside, construct the guided direction and train the average field with it."
+    condition: "The active range is set during training. Changing the effective field at deployment needs a different learned interface."
+    evidence: "Tables 2, 4 and release settings. Model-size comparisons also change guidance scale or window in some rows."
+    section: "evidence-and-operating-costs"
+  - id: unguided-field
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I train a conditional generator without amplifying the class signal?"
+    purpose: "Establish a matched no-guidance control."
+    keywords: ["no guidance", "conditional generation", "single field evaluation"]
+    source_terms: ["omega=1", "kappa=0"]
+    operation: "Use the raw pair velocity as the tangent and direct part of the stopped target. Supply the class condition without an extra null-field correction."
+    condition: "This removes the guided direction. The number of learned field calls at serving is already one for the guided one-step version."
+    evidence: "Table 1f uses omega=1 as the B/4 no-guidance control."
+    section: "evidence-and-operating-costs"
+  - id: pixel-field
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a one-call interval generator operate directly on observed values without a pretrained codec?"
+    purpose: "Choose pixel coordinates and an unconditioned model for direct generation."
+    keywords: ["pixel space generation", "no decoder", "generate in original coordinates"]
+    source_terms: ["CIFAR-10", "pixel U-Net", "one NFE"]
+    operation: "Train an unconditional U-Net in pixel coordinates on CIFAR-10 using the interval objective, with its dropout, 75% unequal times and 10,000-update warmup. Generate pixels in one network evaluation."
+    condition: "The latent ImageNet transformer checkpoint has a different input and output contract. Benefits of removing the codec cannot be isolated across the two tasks."
+    evidence: "Table 3 and appendix settings, 2.92 FID for the complete pixel-space construction."
+    section: "evidence-and-operating-costs"
+  - id: single-step
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one learned evaluation move a random draw all the way to a generated sample?"
+    purpose: "Use the learned full-interval average to update the current state."
+    keywords: ["one-step generation", "one generator call", "fixed inference budget", "generate images", "generate samples from fresh noise"]
+    source_terms: ["1-NFE", "[1,0]", "EMA sampling"]
+    operation: "Draw Gaussian noise at time one and subtract the field's predicted full-interval displacement. For ImageNet use averaged weights, invert the codec scale and decode the latent."
+    condition: "The generator was trained to represent finite intervals. Include the codec when measuring end-to-end serving time."
+    evidence: "Original Tables 2 and 4 and released sampling loop. The full ImageNet-256 XL/2 system with fixed trained guidance and pretrained codec gave FID 3.43 on 50,000 samples after 240 epochs. Sampling requires no training-time directional derivative."
+    section: "3-update-and-generate"
+  - id: multiple-intervals
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can I spend another generator call to refine samples from a trained interval model?"
+    purpose: "Reuse one checkpoint on successive subintervals."
+    keywords: ["few-step generation", "more sampling evaluations", "change inference budget"]
+    source_terms: ["2-NFE", "multi-step MeanFlow"]
+    operation: "Choose descending times from one to zero. At each interval evaluate the field at the updated state and subtract duration times its predicted average velocity. Decode the final latent once."
+    condition: "Approximate intervals need not compose exactly. A large one-step and two smaller steps can give different endpoints from the same noise."
+    evidence: "Table 2 reports 2.93 FID with two calls on XL/2. The XL/2+ comparison also changes training and guidance."
+    section: "3-update-and-generate"
+  - id: ema-sampling
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which weights should construct targets during training and deliver the generator at prediction?"
+    purpose: "Average weights for sampling while keeping the live field for training targets."
+    keywords: ["averaged weights for generation", "evaluation weights", "target parameter ownership"]
+    source_terms: ["EMA", "Adam", "live JVP"]
+    operation: "Update live parameters with Adam. Accumulate their exponential moving average after updates and sample with the average. Use the live generator for training-time diagonal and directional evaluations."
+    condition: "The historical constant-rate configuration used EMA decay 0.9999. Exact restart needs both parameter copies and optimizer state."
+    evidence: "Table 4 and official sampling and optimizer callers. The report's transaction on nonfinite values is a teaching policy."
+    section: "3-update-and-generate"
+  - id: predicted-tangent
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can interval training reduce the contribution of pair-to-pair variation to the state derivative?"
+    purpose: "Use the model's own diagonal prediction as the derivative direction."
+    keywords: ["noisy target", "stabilize interval learning", "predict instantaneous velocity"]
+    source_terms: ["Improved Mean Flows", "diagonal velocity", "v-loss"]
+    operation: "In the unguided comparison compute the live diagonal velocity at the current state and time. Use it in the state component of the derivative, retain the pair velocity for direct supervision and stop the derivative correction."
+    condition: "Adds a training evaluation and may introduce bias from an inaccurate diagonal field. Sampling still uses the interval field."
+    evidence: "Improved Mean Flows §4.1 and Table 1a: unguided B/2 after 240 epochs scored 29.42 versus 32.69 for original MeanFlow. Its Fig. 3 training-loss diagnostic used ordinary squared loss separately. The report reconstructs the unguided head replacement."
+    section: "a-specific-limit-and-later-remedy"
+  - id: auxiliary-tangent-head
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a dedicated output supply instantaneous motion for the derivative direction?"
+    purpose: "Compare a separate instantaneous-velocity head with reusing the interval head on the diagonal."
+    keywords: ["auxiliary velocity head", "shared feature encoder", "learn tangent"]
+    source_terms: ["Improved Mean Flows", "auxiliary v head"]
+    operation: "Share a backbone with the interval field and branch its last eight layers for a separate instantaneous-velocity estimate. Supervise the auxiliary head with squared error against noise minus data so its unshared weights learn. Use its prediction for the directional derivative at training; discard the auxiliary branch at serving."
+    condition: "Head training and compute differ from using the diagonal interval prediction. Check the later paper for its full training procedure."
+    evidence: "Improved Mean Flows §4.1, Table 1a and Appendix A, Auxiliary head for v. Unguided B/2 after 240 epochs scored 30.76 with the head, 29.42 with the diagonal estimate and 32.69 with original MeanFlow. The guided comparison ranks the two alternatives differently."
+    section: "a-specific-limit-and-later-remedy"
+  - id: guidance-scale-input
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can one trained generator support a user-adjustable guidance strength while keeping generation to one call?"
+    purpose: "Make the requested strength an explicit input to the learned interval field."
+    keywords: ["guidance strength", "conditional generation", "user-adjustable guidance", "one generator call", "change strength after training"]
+    source_terms: ["Improved Mean Flows", "CFG conditioning", "omega-condition"]
+    operation: "In Improved Mean Flows sample a guidance strength during training, embed that value as a condition on the field and fit its corresponding guided target. At generation supply the desired strength and class to one interval prediction."
+    condition: "This is a later model with a trained scale input. The original fixed-guidance MeanFlow checkpoint cannot perform the operation by accepting a new argument. Check the training range and included controls before transferring it."
+    evidence: "The linked final paragraph distinguishes supplying guidance scale from the tangent replacement. Improved Mean Flows §4.2 Eq. 15 and Table 1b specify this later choice (https://arxiv.org/html/2512.02012v2#S4.SS2)."
+    section: "a-specific-limit-and-later-remedy"
+  - id: scale-interval-backbone
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one choose the size of a one-call generator under a compute and quality budget?"
+    purpose: "Compare the published field capacities while retaining an interval-based prediction and a fixed patch size."
+    keywords: ["one generator call", "choose model size", "generator capacity", "latency budget", "depth and width"]
+    source_terms: ["B/2", "M/2", "L/2", "XL/2", "MeanFlow scalability"]
+    operation: "Choose depth, hidden width and attention head count for a class-conditioned interval transformer over 2 by 2 latent patches. Train the field and its averaged weights and decode the one-call result with the frozen codec. The 240-epoch B/2, M/2, L/2 and XL/2 runs return FID 6.17, 5.01, 3.84 and 3.43."
+    condition: "Compute and parameter count increase, and guidance settings differ across sizes. XL/2 has 28 blocks, width 1152 and 16 heads. Reported operations per call omit codec time and do not measure deployment latency."
+    evidence: "Paper Fig. 4, Tables 2 and 4, linked evidence row. The complete XL/2 system is specified in the following paragraph."
+    section: "evidence-and-operating-costs"
+  - id: stopped-pseudo-huber-weight
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can squared residuals be downweighted approximately in inverse proportion to their magnitude?"
+    purpose: "Test the pseudo-Huber-like weighting included in the interval model's reported loss sweep."
+    keywords: ["robust loss", "large residuals", "pseudo-Huber", "inverse residual magnitude"]
+    source_terms: ["p=0.5", "adaptive loss weighting", "Table 1e"]
+    operation: "Divide each example's summed squared residual by the stopped square root of that sum plus the positive offset, then average across examples. This corresponds to p=0.5 in the adaptive weighting family."
+    condition: "Stopping the denominator preserves its numerical weight while limiting the gradient path. The comparison is an unguided B/4 at 80 epochs. A change in the coordinate reduction or offset changes the weights."
+    evidence: "Paper §4.3, Table 1e, reported 63.98 FID at p=0.5, compared with 79.75 at p=0 and 61.06 at p=1. The report's evidence row cites this comparison."
+    section: "evidence-and-operating-costs"
+report_notes:
+  - id: sampled-target-expectation
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "When is a random pair direction a valid substitute for the unknown marginal velocity in the stopped target?"
+    purpose: "Check the estimating equation before generalizing the loss."
+    keywords: ["unbiased target", "conditional expectation", "target variance"]
+    source_terms: ["affine in q", "stopped ordinary squared loss"]
+    operation: "Condition on the sampled state and both times at fixed parameters. The stopped target is affine in the pair direction, so averaging over pairs reproduces the plug-in marginal-velocity target in the ordinary squared-loss gradient."
+    condition: "Residual-dependent weighting changes the comparison. The expected gradient before the optimizer does not determine the expected Adam update."
+    evidence: "Report derivation after the loss, applying Equations 9–11. The scalar calculation illustrates the gradient."
+    section: "2-sample-the-interval-and-build-a-stopped-target"
+  - id: interval-adapter
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I initialize an interval predictor from a trained instantaneous field without changing its initial outputs?"
+    purpose: "Add interval conditioning while preserving the reference field at conversion."
+    keywords: ["reuse velocity checkpoint", "preserve initial outputs", "add duration input"]
+    source_terms: ["centered sine/cosine features", "zero projection"]
+    operation: "Copy the compatible field including its trained output. Add centered duration features through a zero-initialized projection. Start fresh optimizer state, train the two-time objective and compare with a random host at matched exposure."
+    condition: "Requires matching latent units, codec, time direction, sign, class table and velocity-only outputs. A score or noise head needs verified conversion at both endpoints. The new branch vanishes on the diagonal for all weights; copied weights may subsequently change. The initial full-interval move equals one Euler step."
+    evidence: "The report's conversion, first-update analysis and fixed-host comparison are proposals. Pixel-space CIFAR-10 results did not test this conversion."
+    section: "adapt-an-existing-instantaneous-velocity-model"
+  - id: atomic-update
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I resume interval training after a nonfinite directional derivative or optimizer step?"
+    purpose: "Keep training, optimizer and averaging states synchronized when rejecting a batch."
+    keywords: ["nonfinite gradients", "resume interrupted training", "rollback update"]
+    source_terms: ["Adam candidate", "EMA candidate", "committed state"]
+    operation: "Validate the loss, gradients, candidate live parameters, moments and exponential weight average before committing them as a unit. Restore model, optimizer, averaging state, step and data/random positions from the committed record when resuming."
+    condition: "Requires a recoverable saved checkpoint. The published release does not specify this failure policy."
+    evidence: "Teaching train procedure in the report."
+    section: "3-update-and-generate"
+  - id: compare-direct-and-split-jump
+    origin: "report-analysis"
+    problem: "How can I test whether one call to an earlier time agrees with two shorter jumps?"
+    purpose: "Check the consistency of a learned interval displacement for a saved state."
+    keywords: ["earlier time", "one call", "endpoint consistency", "trajectory check", "two shorter jumps"]
+    source_terms: ["interval composition", "average velocity", "state update"]
+    operation: "Fix the starting state and the two endpoints. Compute the direct jump. Choose an intermediate time, take the first short jump, and use its resulting state for the second. Compare the two final states in model coordinates before decoding."
+    condition: "Exact flow displacements compose along the same trajectory. A learned interval field can violate this identity. Agreement alone is also possible for an inaccurate field, so accuracy needs a separate reference."
+    evidence: "The trajectory integral in the report derives composition. The worked example under Update and generate shows different endpoints for one long jump and two shorter ones. The paper reports sample quality, without an intermediate-state accuracy result for this check."
+    section: "3-update-and-generate"
+    pass: "full-report"

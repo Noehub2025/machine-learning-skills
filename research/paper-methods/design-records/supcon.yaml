@@ -1,0 +1,873 @@
+report: ../supcon-2020-supervised-contrastive-learning.md
+choices:
+- id: same-class-positives
+  pass: full-report
+  problem: Can class labels identify useful pairs beyond two views of the same item?
+  purpose: Use a supervised positive relation in representation training.
+  keywords:
+  - same class positives
+  - class equality
+  - multiple positives
+  - label supervision
+  source_terms:
+  - SupCon
+  - P(i)
+  - Figure 2
+  operation: With two independent views per source, treat every other candidate view from the same class as positive. Exclude
+    only identical view index and keep positives in the denominator.
+  condition: Two-view anchors always have a same-source partner. Coarse or noisy class labels can erase useful distinctions.
+  origin: paper-or-release
+  evidence: Figure 2 and Construction equations, Algorithm 1.
+  section: construction-and-development
+- id: instance-only-positives
+  pass: full-report
+  problem: Can I preserve within-class distinctions by using instance identity for positives?
+  purpose: Retain instance discrimination separately from capping same-class positives.
+  keywords:
+  - instance-only contrast
+  - same item positives
+  - other same-class negatives
+  source_terms:
+  - SimCLR inheritance
+  - instance discrimination
+  - hand trace
+  operation: Count only other views of the same source as positives and retain all other views as competitors, including
+    same-class sources.
+  condition: Matching SimCLR's objective also requires the same scale, pair set and reduction. Unlike zero cap, other class-mates
+    are not excluded.
+  origin: paper-or-release
+  evidence: Construction and Hand traces; Use and adapt comparisons.
+  section: use-and-adapt-the-method
+- id: outside-log-positive-average
+  pass: full-report
+  problem: How can each eligible positive get its own equal share of an anchor's target mass?
+  purpose: Give each positive its own log probability contribution.
+  keywords:
+  - outside-log
+  - average positive log probabilities
+  - uniform positive targets
+  - active SupCon
+  source_terms:
+  - L_out
+  - Table 1
+  - outside
+  operation: Take the mean of negative log probabilities of each positive for an anchor, then reduce anchors. Compute probabilities
+    over all eligible nonself views and retain gradients through both endpoint roles.
+  condition: At ResNet-50 batch 6144, paper reports 78.7 versus 67.4 inside-log. Greater finite image accuracy does not
+    follow from the mathematical bound alone.
+  origin: paper-or-release
+  evidence: Objective and derivative equations, Table 1.
+  section: construction-and-development
+- id: inside-log-positive-average
+  pass: full-report
+  problem: Can a contrastive objective reward pooled positive probability instead of each positive separately?
+  purpose: Retain the alternative multi-positive reduction.
+  keywords:
+  - inside-log
+  - pooled positive probability
+  - positive softmax target
+  source_terms:
+  - L_in
+  - Table 1
+  - inside
+  operation: Average positive probabilities first and take the negative logarithm. Within the positive group, gradients
+    assign probability-normalized weights rather than fixed equal target weight.
+  condition: Corrected lower value follows Jensen. In the reported ResNet-50 comparison this arm gives 67.4, without proving
+    general inferiority.
+  origin: paper-or-release
+  evidence: Construction equations and corrected inequality traces.
+  section: construction-and-development
+- id: all-views-as-anchors
+  pass: full-report
+  problem: Can every transformed view supply its own contrastive anchor?
+  purpose: Use the ordinary symmetric anchor policy.
+  keywords:
+  - all anchor views
+  - all views anchor
+  - symmetric contrastive
+  source_terms:
+  - all
+  - contrast_mode all
+  operation: For each source view, create an anchor row against every eligible nonself view. Average anchor losses with
+    declared scale.
+  condition: A candidate receives gradients from other anchors too. Anchor division is per anchor and not proportional to
+    positive count.
+  origin: paper-or-release
+  evidence: Algorithm 1 and main objective.
+  section: 1-pair-objective-and-cap
+- id: only-first-view-as-anchor
+  pass: full-report
+  problem: Can fewer views serve as anchors while all views still train as candidates?
+  purpose: Separate anchor selection from candidate selection.
+  keywords:
+  - first-view anchors with full candidate set
+  - first view anchors
+  - one anchor view
+  - both candidate views
+  - asymmetric anchors
+  source_terms:
+  - first_view
+  - ONE_VIEW anchor mode
+  - contrast_mode one
+  operation: Use first-view anchor indices while allowing all features as eligible candidates. Keep derivative paths through
+    candidates, including the second view.
+  condition: This still has two input views. It does not activate TensorFlow's single-input-view branch or make candidates
+    stopped targets.
+  origin: paper-or-release
+  evidence: Algorithm 1 and Hand traces.
+  section: 1-pair-objective-and-cap
+- id: cap-and-exclude-same-class-candidates
+  pass: full-report
+  problem: How can I limit extra class positives without turning them into negatives?
+  purpose: Keep positive count and denominator changes explicit.
+  keywords:
+  - positive cap
+  - exclude excess same-class candidates
+  - denominator masking
+  source_terms:
+  - positives_cap
+  - BUILD_CAP_EXCLUSIONS
+  - supplement
+  operation: Keep the other views of the anchor source and a bounded number of other same-class sources. Remove all unselected
+    same-class views from both numerator and denominator.
+  condition: The release cap counts additional views in multiples of the view count. The report selects sources in stable
+    order. A zero cap does not recover the instance-only denominator.
+  origin: paper-or-release
+  evidence: Supplement cap evidence, Algorithm 1 and cap-zero trace.
+  section: 1-pair-objective-and-cap
+- id: zero-positive-over-all-anchors
+  pass: full-report
+  problem: How should a loss average one-view anchors that have no positive candidate?
+  purpose: Match the patched release's zero-valued empty-anchor convention.
+  keywords:
+  - zero positive anchors
+  - zero over all
+  - one view sparse positives
+  source_terms:
+  - zero_over_all
+  - PyTorch zero-positive fix
+  operation: Give a row with no positives zero contribution without taking a log of an empty set. Divide by the full anchor
+    count.
+  condition: This differs from dividing by only valid rows. The report rejects all-empty batches.
+  origin: paper-or-release
+  evidence: Algorithm 1 and one-view trace, [S4].
+  section: 1-pair-objective-and-cap
+- id: tensorflow-temperature-multiplier
+  pass: full-report
+  problem: Can I scale contrastive gradients explicitly by the current temperature?
+  purpose: Keep the ImageNet multiplier separate from the similarity temperature.
+  keywords:
+  - scale loss by temperature
+  - TensorFlow SupCon
+  - separate multiplier
+  source_terms:
+  - c(tau)=tau
+  - S3
+  operation: Divide pair logits by temperature. Multiply the reduced outside-log loss by temperature before differentiation.
+  condition: This recipe uses 0.1 temperature and multiplier. Changing temperature itself also changes the probability distribution.
+  origin: paper-or-release
+  evidence: Construction multiplier paragraph and TF phase one.
+  section: construction-and-development
+- id: pytorch-base-temperature-multiplier
+  pass: full-report
+  problem: How can the total loss scale depend on a set base temperature as well as the current one?
+  purpose: Retain the separate PyTorch scaling policy.
+  keywords:
+  - temperature over base temperature
+  - loss scale
+  - PyTorch SupContrast
+  source_terms:
+  - tau/tau0
+  - default base 0.07
+  - S4
+  operation: Compute the contrastive softmax at the current temperature and multiply the loss by the ratio to base temperature.
+  condition: The documented CIFAR run uses temperature 0.1. The baseline base temperature remains 0.07 by default.
+  origin: paper-or-release
+  evidence: Construction multiplier paragraph and CIFAR recipe.
+  section: construction-and-development
+- id: unscaled-contrastive-control
+  pass: full-report
+  problem: What changes when temperature only affects logits and not the loss multiplier?
+  purpose: Expose the unscaled control independently of temperature choices.
+  keywords:
+  - unscaled loss
+  - no temperature multiplier
+  - scale one
+  source_terms:
+  - c=1
+  - source comparison
+  operation: Keep the chosen logit temperature and set the scalar loss multiplier to one.
+  condition: At fixed logits this changes update scale and balance with weight decay. It is not equivalent to changing the
+    temperature.
+  origin: paper-or-release
+  evidence: Construction multiplier paragraph and evidence sensitivity.
+  section: construction-and-development
+- id: one-input-view-release-extra-divisor
+  pass: full-report
+  problem: Which branch of the checked loss affects custom single-input-view training?
+  purpose: Preserve its atypical second positive-count division as source behavior.
+  keywords:
+  - one input view
+  - second positive count division
+  - atypical reduction
+  source_terms:
+  - standalone TensorFlow loss
+  - num_views==1
+  operation: With exactly one supplied input view the standalone source divides by positive count again.
+  condition: The ordinary trainer always forwards two views. First-view anchor selection with two supplied views does not
+    run this branch.
+  origin: paper-or-release
+  evidence: After TensorFlow caller and hand traces.
+  section: 3-imagenet-phase-behavior-is-a-separate-recipe
+- id: cifar-raw-feature-mlp
+  pass: full-report
+  problem: Can a projector consume raw backbone features and normalize only its output?
+  purpose: Use the CIFAR representation path as an independently specified variant.
+  keywords:
+  - raw feature input
+  - two-layer projection
+  - CIFAR recipe
+  source_terms:
+  - SupContrast
+  - 2048 to 2048 to 128
+  operation: Use raw pooled backbone features, two affine layers separated by ReLU and normalize only the resulting projection.
+  condition: CIFAR stem and weight initialization differ from ImageNet. The temporary projector is dropped for classification.
+  origin: paper-or-release
+  evidence: CIFAR architecture paragraph, [S4].
+  section: 2-concrete-cifar-training-transfer-and-export
+- id: imagenet-normalized-feature-linear-projection
+  pass: full-report
+  problem: Can a shared normalized backbone representation feed lightweight task heads?
+  purpose: Keep the TensorFlow representation path separate from CIFAR.
+  keywords:
+  - normalize encoder output
+  - linear projection
+  - no projector normalization layer
+  source_terms:
+  - TensorFlow SupCon
+  - 2048 to 128
+  - S3
+  operation: Normalize pooled features before either head, project using a bias-free linear layer and then normalize its
+    output for pair training.
+  condition: Adds no projector BatchNorm. The classifier needs normalized pooled inputs at prediction.
+  origin: paper-or-release
+  evidence: ImageNet opening and TF_PHASE_STEP.
+  section: 3-imagenet-phase-behavior-is-a-separate-recipe
+- id: imagenet-resnet50-complete-recipe
+  pass: full-report
+  problem: Which documented representation recipe uses the smaller model and shorter training horizon?
+  purpose: Expose the architecture and training comparison at full-recipe scope.
+  keywords:
+  - ResNet-50
+  - AutoAugment
+  - ImageNet representation
+  - source batch 6144
+  source_terms:
+  - TensorFlow ResNet-50 script
+  - 350 epochs
+  operation: Use ResNet-50 with AutoAugment magnitude one, source batch 6144, 350 LARS training epochs, cosine decay and
+    classifier phase as specified.
+  condition: Its base representation rate is 0.4 and decay penalty is 0.001, with separate 12-epoch warm-up in each phase.
+    Do not credit differences to depth alone.
+  origin: paper-or-release
+  evidence: ImageNet recipe table and schedule contract.
+  section: 3-imagenet-phase-behavior-is-a-separate-recipe
+- id: imagenet-resnet200-complete-recipe
+  pass: full-report
+  problem: Which documented representation recipe uses higher capacity and longer training?
+  purpose: Expose the separately trained larger recipe.
+  keywords:
+  - ResNet-200
+  - stacked RandAugment
+  - ImageNet representation
+  - source batch 4096
+  source_terms:
+  - TensorFlow ResNet-200 script
+  - 700 epochs
+  operation: Use ResNet-200 with stacked RandAugment, batch 4096, 700 LARS representation epochs, cosine decay and its documented
+    classifier phase.
+  condition: Base representation rate 0.2 and decay penalty 0.0001 differ from ResNet-50. The published 81.4 is relative
+    to authors' cross-entropy 80.9 or the distinct 80.6 external row.
+  origin: paper-or-release
+  evidence: ImageNet recipe table and Table 3 qualification.
+  section: 3-imagenet-phase-behavior-is-a-separate-recipe
+- id: end-to-end-cross-entropy-comparator
+  pass: full-report
+  problem: Can an ordinary labeled classifier supply a fair reference for a two-phase representation system?
+  purpose: Keep authors' cross-entropy baseline recoverable as a whole-system comparator.
+  keywords:
+  - cross entropy baseline
+  - end-to-end supervised classification
+  - no contrastive stage
+  source_terms:
+  - Table 3 authors' 80.9
+  - Table 4 transfer
+  operation: Train the compared supervised classification baseline with cross entropy and evaluate under the respective
+    task protocols.
+  condition: Authors' ResNet-200 comparator reports 80.9. The external 80.6 row and different transfer averages are separate
+    evidence. Exact external recipe is not recovered here.
+  origin: paper-or-release
+  evidence: Evidence table Tables 3–4 and report conclusion.
+  section: evidence-and-possible-causes
+- id: cifar-frozen-eval-probe
+  pass: full-report
+  problem: Can a classifier train using stable features after contrastive pretraining?
+  purpose: Fit only a new affine head using stored encoder normalization statistics.
+  keywords:
+  - frozen encoder
+  - new classifier
+  - frozen buffers
+  - linear probe
+  - stored statistics
+  source_terms:
+  - FIT_CIFAR classifier
+  - PyTorch SupContrast
+  operation: Use crop/flip and dataset normalization for labeled fitting. Encode in evaluation mode and update only the
+    freshly initialized affine classifier with momentum SGD and cross entropy.
+  condition: The documented classifier learning rate is 5, with batch 512, 100 epochs and staged decay. The release repeatedly
+    evaluates test; the reconstructed validation selection and classifier export are separate choices.
+  origin: paper-or-release
+  evidence: CIFAR probe and release behavior paragraphs.
+  section: 2-concrete-cifar-training-transfer-and-export
+- id: tensorflow-phase-two-live-batch-statistics
+  pass: full-report
+  problem: Can a classifier fit frozen weights while feature normalization still depends on current batches?
+  purpose: Retain the ordinary TensorFlow phase behavior independently of running-stat freeze.
+  keywords:
+  - frozen backbone weights
+  - batch-dependent frozen probe
+  - first view classifier
+  - freeze running updates
+  source_terms:
+  - TF_PHASE_STEP phase 2
+  - GLOBAL_BN
+  - contrastive_train
+  operation: Forward two views with current-batch normalization and buffer updates disabled. Stop the normalized first-view
+    feature before the classifier and update classifier parameters only.
+  condition: Both views influence feature statistics. Default served contrastive_eval uses stored statistics. This differs
+    from the PyTorch eval-mode probe.
+  origin: paper-or-release
+  evidence: Algorithm 3 and phase-two prose.
+  section: 3-imagenet-phase-behavior-is-a-separate-recipe
+- id: tensorflow-warm-start-eval-probe
+  pass: full-report
+  problem: Can a TensorFlow classifier train using stored encoder normalization during a warm start?
+  purpose: Expose the source's explicit alternative to batch-conditioned feature fitting.
+  keywords:
+  - warm start
+  - evaluation-mode batch normalization
+  - frozen features
+  - running averages
+  source_terms:
+  - TensorFlow warm-start flag
+  - contrastive_eval
+  operation: Select evaluation-mode BatchNorm for encoder forwards while training the classifier from an existing representation.
+  condition: This changes fitting feature distributions even though stored statistics and encoder weights remain fixed in
+    both variants.
+  origin: paper-or-release
+  evidence: Phase-two behavior paragraph after Algorithm 3.
+  section: 3-imagenet-phase-behavior-is-a-separate-recipe
+- id: tensorflow-rmsprop-classifier-state
+  pass: full-report
+  problem: Which optimizer state should start a separately fitted ImageNet classifier?
+  purpose: Preserve active launcher behavior instead of inheriting representation optimizer slots.
+  keywords:
+  - RMSProp
+  - classifier optimizer
+  - new optimizer state
+  - epsilon inside root
+  source_terms:
+  - stage_2_rmsprop_epsilon
+  - TensorFlow v1
+  - '0.001'
+  operation: Use uncentered RMSProp with fresh mean-square state one and velocity zero. Update the mean-square estimate
+    with decay 0.9. Divide the gradient by the square root of the sum of that updated estimate and 0.001, then apply momentum
+    0.9 and the phase schedule.
+  condition: The active launcher overrides generic default epsilon 1.0. Classification loss includes label smoothing 0.05
+    and configured head decay. First phase uses LARS, a separate method.
+  origin: paper-or-release
+  evidence: ImageNet optimizer table and TF_PHASE_STEP.
+  section: 3-imagenet-phase-behavior-is-a-separate-recipe
+- id: global-candidate-pool-with-live-gradients
+  pass: full-report
+  problem: How can distributed workers enlarge the set of contrastive candidates without stopping remote-feature gradients?
+  purpose: Gather live candidates and reduce parameter gradients once.
+  keywords:
+  - global candidates
+  - autograd all gather
+  - remote gradient
+  - local anchors
+  source_terms:
+  - TF_PHASE_STEP
+  - autograd_all_gather
+  - PyTorch DataParallel
+  operation: Form one globally ordered candidate array with labels, compute each worker's local anchor rows and propagate
+    derivatives through all their candidates. Average parameter gradients once.
+  condition: Candidate gathering is separate from global BatchNorm statistics. Workers need aligned batch counts and correct
+    view-major global self indices.
+  origin: paper-or-release
+  evidence: Algorithm 3 and distributed exactness explanation.
+  section: 3-imagenet-phase-behavior-is-a-separate-recipe
+- id: global-current-batch-normalization
+  pass: full-report
+  problem: Can both views and all replicas contribute to the same normalization statistics?
+  purpose: Preserve TensorFlow TPU normalization scope independently of gathering contrastive candidates.
+  keywords:
+  - synchronized batch norm
+  - both views
+  - global statistics
+  - differentiate moments
+  source_terms:
+  - GLOBAL_BN
+  - TensorFlow TPU
+  - equal replica counts
+  operation: Reduce channel means and variance corrections over both views, spatial positions and replicas, keep statistic
+    gradients and update stored buffers only in phase one.
+  condition: Local CPU/GPU or PyTorch statistics differ. Sharing contrastive candidates alone does not synchronize normalization.
+  origin: paper-or-release
+  evidence: TF GLOBAL_BN and backend contrast.
+  section: 3-imagenet-phase-behavior-is-a-separate-recipe
+- id: layerwise-adaptive-representation-optimizer
+  pass: full-report
+  problem: Can representation training scale updates by each parameter group's relative norm?
+  purpose: Keep ImageNet representation optimizer independent of classifier RMSProp.
+  keywords:
+  - LARS
+  - layer adaptive rate
+  - representation optimizer
+  - warmup
+  source_terms:
+  - TF_STAGE_LR
+  - trust 0.001
+  - stage 1
+  operation: Apply weight decay and a norm-dependent trust multiplier to eligible non-BatchNorm parameters, accumulate momentum
+    and step with the representation schedule.
+  condition: This active phase uses 12 warm-up epochs before cosine and does not update the classifier.
+  origin: paper-or-release
+  evidence: Algorithm 3 and ImageNet recipe table.
+  section: 3-imagenet-phase-behavior-is-a-separate-recipe
+- id: class-transition-predecessor
+  pass: full-report
+  problem: Can class labels define a target distribution for pair transitions in semi-supervised learning?
+  purpose: Connect the documented earlier class-target construction to its own learning context.
+  keywords:
+  - class transition
+  - label-derived target
+  - graph similarities
+  - compact clustering
+  source_terms:
+  - Kamnitsas et al. [S5]
+  - one-step
+  operation: Match a softmax of similarity transitions to a label-derived class distribution and combine the regularizer
+    with classification.
+  condition: Graph and self-transition conventions remain distinct from SupCon; labeled-only target is uniform in class.
+  origin: other-publication
+  evidence: Construction antecedent paragraph.
+  section: construction-and-development
+- id: bcl-class-averaging-only
+  pass: full-report
+  problem: Can a negative candidate objective reduce dominance of heavily represented classes?
+  purpose: Compare class averaging separately from adding prototypes.
+  keywords:
+  - balanced candidates
+  - class averaging
+  - class imbalance
+  - minority classes
+  source_terms:
+  - Balanced Contrastive Learning
+  - Zhu et al. [S6]
+  operation: Average candidate contributions by class in the later method's class-averaging arm.
+  condition: This does not mean reweighting the anchor average. The published long-tail CIFAR-100 ablation's averaging alone
+    did not improve the stated baseline.
+  origin: other-publication
+  evidence: Evidence and [S6] §§3.2–3.3, Table 2.
+  section: evidence-and-possible-causes
+- id: bcl-classifier-derived-prototypes-only
+  pass: full-report
+  problem: Can learned class prototypes fill competing classes absent from a source batch?
+  purpose: Retain the separate prototype intervention.
+  keywords:
+  - class prototypes
+  - class complement
+  - absent class
+  - classifier weights
+  source_terms:
+  - Balanced Contrastive Learning
+  - Zhu et al. [S6]
+  operation: Supply classifier-derived class prototypes as extra candidates in the later study's prototype arm.
+  condition: The reported long-tail ablation did not improve the stated baseline with this component alone. It does not
+    specify the entire later implementation here.
+  origin: other-publication
+  evidence: Evidence and [S6] Table 2.
+  section: evidence-and-possible-causes
+- id: bcl-joint-class-averaging-and-prototypes
+  pass: full-report
+  problem: Can balancing class contributions and adding class prototypes work together?
+  purpose: Retain the improvement evidence for the full later method combination.
+  keywords:
+  - class balanced contrastive learning
+  - class averaging and prototypes
+  - long-tail
+  source_terms:
+  - Balanced Contrastive Learning
+  - Zhu et al. [S6]
+  operation: Combine class-averaged candidate contributions with classifier-derived prototypes as tested in the later method.
+  condition: The combination improves the stated long-tailed CIFAR-100 baseline. The report does not credit either component
+    alone.
+  origin: other-publication
+  evidence: Evidence and [S6] Table 2.
+  section: evidence-and-possible-causes
+- id: export-stored-statistics-signature
+  pass: full-report
+  problem: Can exported predictions use stored normalization statistics independently of the current batch?
+  purpose: Keep the default TensorFlow evaluation signature available.
+  keywords:
+  - stored statistics inference
+  - default export
+  - batch-independent features
+  source_terms:
+  - contrastive_eval
+  - TensorFlow export
+  - running statistics
+  operation: With the trained encoder and classifier, use the stored running statistics, normalize the pooled features and
+    classify one evaluation view.
+  condition: Switching serving signature changes feature statistics independently of how phase two fitted the classifier.
+  origin: paper-or-release
+  evidence: Phase two and default exported signature paragraphs.
+  section: 3-imagenet-phase-behavior-is-a-separate-recipe
+- id: export-current-statistics-signature
+  pass: full-report
+  problem: Can the same trained model be exported with features normalized by the prediction batch?
+  purpose: Retain the available batch-dependent TensorFlow signature separately.
+  keywords:
+  - batch-dependent prediction
+  - test-time batch statistics
+  - current normalization
+  source_terms:
+  - contrastive_train
+  - TensorFlow export
+  operation: Select the batch-dependent signature using current batch moments with the trained encoder and classifier.
+  condition: This is an export behavior, not a classifier fitting protocol. The report does not assert this signature matches
+    stored-statistics outputs.
+  origin: paper-or-release
+  evidence: After Algorithm 3 and default exported signature comparison.
+  section: 3-imagenet-phase-behavior-is-a-separate-recipe
+- id: source-local-batch-normalization
+  pass: full-report
+  problem: Can training use local normalization moments even when the objective has global candidates?
+  purpose: Keep source backend behavior separate from choosing local negatives.
+  keywords:
+  - local batch norm
+  - per-worker moments
+  - CPU or GPU
+  - global candidates
+  source_terms:
+  - TensorFlow CPU/GPU
+  - PyTorch DataParallel
+  - global BatchNorm comparison
+  operation: Compute normalization moments on the local per-worker inputs when the backend uses local current-batch statistics.
+  condition: This is a source backend scope, not a claim of equal numerics to TPU global statistics. Aggregating contrastive
+    candidates does not imply synchronizing moments.
+  origin: paper-or-release
+  evidence: TensorFlow backend paragraph and CIFAR distributed aftertext.
+  section: 3-imagenet-phase-behavior-is-a-separate-recipe
+- id: cifar-automatic-representation-warmup
+  pass: full-report
+  problem: How does the source start representation training when global batch size increases?
+  purpose: Expose the representation-phase rate ramp separately from optional classifier warm-up.
+  keywords:
+  - automatic warmup
+  - large batch
+  - representation phase
+  - learning-rate ramp
+  source_terms:
+  - PT_LR
+  - batch above 256
+  - first ten epochs
+  operation: Enable the representation ramp automatically for reported larger batches, progressing from 0.01 toward the
+    schedule's epoch-ten target over ten epochs.
+  condition: Helper uses one-based epochs and zero-based batches. The last warm-up batch remains below target before normal
+    scheduling resumes.
+  origin: paper-or-release
+  evidence: CIFAR recipe settings and PT_LR.
+  section: 2-concrete-cifar-training-transfer-and-export
+- id: cifar-opt-in-classifier-warmup
+  pass: full-report
+  problem: Can a newly fitted classifier use a rate ramp without changing representation pretraining?
+  purpose: Keep the optional CIFAR classifier warm-up policy independently selectable.
+  keywords:
+  - optional classifier warmup
+  - frozen probe schedule
+  - learning-rate ramp
+  source_terms:
+  - PT_LR
+  - schedule.warm
+  - classifier phase
+  operation: Enable the existing warm-up helper on the classifier's schedule only when requested. Continue with the selected
+    classifier decay afterward.
+  condition: The classifier warm-up is opt-in. The representation schedule's automatic large-batch behavior does not establish
+    that classifier warm-up ran.
+  origin: paper-or-release
+  evidence: CIFAR recipe settings and PT_LR.
+  section: 2-concrete-cifar-training-transfer-and-export
+report_notes:
+- id: mean-valid-positive-anchor-alternative
+  pass: full-report
+  problem: How can I give valid anchors equal influence when some rows have no positives?
+  purpose: Expose averaging only over valid rows as an objective change.
+  keywords:
+  - mean valid anchors
+  - skip empty positive anchors
+  - change loss denominator
+  source_terms:
+  - mean_valid
+  - PAIR_LOSS
+  operation: Treat no-positive contributions as zero but divide the sum only by the number of anchors with positives.
+  condition: Reweighting affects gradient scale. A valid-positive check does not guarantee a nonzero gradient for all batches.
+  origin: report-analysis
+  evidence: Algorithm 1, patched-zero-positive discussion and hand trace.
+  section: 1-pair-objective-and-cap
+- id: local-negative-training-control
+  pass: full-report
+  problem: Can workers train with only their own contrastive candidates to avoid cross-device feature communication?
+  purpose: Test local candidate scope independently of normalization policy.
+  keywords:
+  - local negatives
+  - per-device candidate pool
+  - no remote gradients
+  - distributed contrast
+  source_terms:
+  - DataParallel contrast
+  - local-negative control
+  operation: Compute each local anchor's candidate set using only its worker's current views and average parameter gradients
+    under the declared reduction.
+  condition: This changes which positives and alternatives participate. Keeping normalization and update schedule fixed
+    is needed to isolate the change.
+  origin: report-proposal
+  evidence: Distributed CIFAR aftertext and TF phase explanation.
+  section: 2-concrete-cifar-training-transfer-and-export
+- id: class-balanced-sampler
+  pass: full-report
+  problem: Can training batches include minority classes more often?
+  purpose: Change anchor exposure as well as available positive and negative classes.
+  keywords:
+  - class-balanced sampling
+  - long tail
+  - change empirical prior
+  source_terms:
+  - batch composition
+  - minority transfer
+  operation: Sample source examples to rebalance class presence before constructing their contrastive views and pairs.
+  condition: Batch composition and candidate counts change. This is different from anchor reweighting or full balanced contrastive
+    learning.
+  origin: report-proposal
+  evidence: Batch composition limit and Use and adapt table.
+  section: specific-limits-and-candidate-improvements
+- id: per-class-anchor-mean
+  pass: full-report
+  problem: Can minority anchors receive equal class-level weight without changing candidate batches?
+  purpose: Change anchor reduction while holding candidate membership fixed.
+  keywords:
+  - per-class anchor weights
+  - class mean
+  - same candidates
+  - minority anchors
+  source_terms:
+  - class-balanced anchor means
+  - long-tailed labels
+  operation: Average anchor losses within classes and then combine class means at configured weights.
+  condition: This does not equalize negative candidate counts the way BCL's class averaging aims to. Test per-frequency
+    accuracy separately.
+  origin: report-proposal
+  evidence: Batch composition limit and Use and adapt table.
+  section: specific-limits-and-candidate-improvements
+- id: jaccard-positive-weights
+  pass: full-report
+  problem: Can partially shared labels express graded positives without treating every label overlap equally?
+  purpose: Use a nonnegative weighted relation in the existing positive average.
+  keywords:
+  - multilabel positives
+  - label-set overlap
+  - Jaccard
+  - weighted contrastive
+  source_terms:
+  - RELATION_FROM_LABEL_SETS
+  - W
+  - outside
+  operation: For known cross-source label sets compute intersection-over-union as a positive weight. Retain one for same-source
+    views and normalize positive weights within each anchor.
+  condition: Zero overlap is a negative only when eligible. Raw multi-hot dot product can violate binary mask assumptions.
+    Multilabel inference needs a different decoder.
+  origin: report-proposal
+  evidence: Relation caller and multilabel discussion.
+  section: use-and-adapt-the-method
+- id: exclude-unknown-label-candidates
+  pass: full-report
+  problem: How can uncertain labels avoid creating false negative training pairs?
+  purpose: Exclude unknown cross-source relationships from the denominator.
+  keywords:
+  - unknown labels
+  - candidate exclusions
+  - uncertain positives
+  - no false negatives
+  source_terms:
+  - RELATION_FROM_LABEL_SETS
+  - E predicate
+  operation: Remove cross-source candidates with unknown labels from an anchor's numerator and denominator, retaining the
+    same-source paired view.
+  condition: If every label is unknown, only paired views remain and loss gradients vanish, although momentum, decay and
+    normalization can still modify state.
+  origin: report-proposal
+  evidence: Relation caller and all-unknown trace.
+  section: use-and-adapt-the-method
+- id: detached-concurrent-classifier
+  pass: full-report
+  problem: Can a classifier learn at the same time as representations without changing encoder gradients?
+  purpose: Train a detached head using the same encoder forward and separate state.
+  keywords:
+  - detached classifier
+  - concurrent linear head
+  - separate gradients
+  - one encoder forward
+  source_terms:
+  - DETACHED_HEAD_STEP
+  - stop_gradient(H)
+  operation: Use one forward for view-pair features and classifier inputs. Send contrastive gradients only to encoder/projector
+    and label cross-entropy gradients only to the fresh head.
+  condition: Same-forward reuse avoids a second buffer update. Save distinct rate and optimizer choices. Training protocol
+    is a proposal.
+  origin: report-proposal
+  evidence: Detached-head pseudocode and aftertext.
+  section: use-and-adapt-the-method
+- id: joint-classification-representation-gradients
+  pass: full-report
+  problem: Can class prediction shape the encoder directly alongside its contrastive objective?
+  purpose: Compare removing classifier input detach as a separate learning mechanism.
+  keywords:
+  - joint supervised and contrastive loss
+  - live classifier gradient
+  - weighted gradients
+  source_terms:
+  - remove detach
+  - combined objective
+  operation: Use the same forward but retain the classifier gradient to the encoder. Choose an explicit classification weight
+    and combine both encoder gradients before its single update.
+  condition: This changes the representation learning signal. The detached-head implementation supplies the controlled comparator,
+    not evidence of gain.
+  origin: report-proposal
+  evidence: Joint classifier adaptation row and detached discussion.
+  section: use-and-adapt-the-method
+- id: exact-row-chunk-similarity-loss
+  pass: full-report
+  problem: Can I reduce similarity workspace without losing candidates or their gradient contributions?
+  purpose: Chunk anchor computations while preserving the full class pair objective.
+  keywords:
+  - chunked contrastive loss
+  - exact row reduction
+  - all live candidates
+  - lower score storage
+  source_terms:
+  - CHUNKED_CLASS_LOSS_UPDATE
+  - uneven final chunk
+  operation: Compute each anchor block against all feature vectors, weight its loss by its share of total anchors, accumulate
+    derivatives for both roles and backpropagate once through unchanged encoder activations.
+  condition: Report caller fixes all anchors, two views, outside-log and no cap. Score storage falls while quadratic computing
+    and encoder activation storage remain.
+  origin: report-proposal
+  evidence: Score chunk implementation and uneven-block explanation.
+  section: use-and-adapt-the-method
+- id: pretrained-encoder-independent-head-init
+  pass: full-report
+  problem: How can a labeled contrastive run start from an existing encoder without inheriting incompatible head weights?
+  purpose: Reuse compatible encoder state and initialize projection and classification arrays separately.
+  keywords:
+  - transfer initialization
+  - pretrained encoder
+  - reduced backbone rate
+  - nonzero projector
+  source_terms:
+  - pretrained encoder adaptation
+  - warm start
+  operation: Copy compatible encoder weights and buffers, initialize fresh nonzero heads and compare frozen, lower-rate
+    and full-rate encoder settings.
+  condition: Choose BatchNorm mode separately. A wholly zero projector breaks normalized contrast; matching widths alone
+    does not ensure output-equivalent substitution.
+  origin: report-proposal
+  evidence: Pretrained encoder adaptation row, primitive normalization contract.
+  section: use-and-adapt-the-method
+- id: replace-or-remove-projection-head
+  pass: full-report
+  problem: Can I replace the projection head while reusing the downstream encoder?
+  purpose: Specify a replace-head intervention distinct from discarding the head.
+  keywords:
+  - replace projector
+  - smaller projector
+  - feature gradient norms
+  - transfer before projection
+  source_terms:
+  - projector adaptation
+  - unit output
+  operation: Keep compatible encoder state. Initialize a nonzero replacement projection head and reset its optimizer slots.
+  condition: Changing the training embedding changes norms and gradients; assess raw and projected transfer rather than
+    claiming preserved function.
+  origin: report-proposal
+  evidence: Projection adaptation row and limitations.
+  section: use-and-adapt-the-method
+- id: temperature-versus-scalar-sweep
+  pass: full-report
+  problem: How can I tell sharper contrastive probabilities from merely larger updates?
+  purpose: Design a comparison holding one of temperature and multiplier fixed.
+  keywords:
+  - temperature sweep
+  - scalar multiplier
+  - gradient norms
+  - probability concentration
+  source_terms:
+  - tau
+  - c(tau)
+  - scale
+  operation: Vary similarity temperature at controlled scale, and separately vary loss multiplier at matching logits, monitoring
+    anchor and candidate gradient sizes.
+  condition: Rate changes cannot undo a probability change. This is a proposed design comparison.
+  origin: report-proposal
+  evidence: Temperature and initial scale limit and Construction.
+  section: specific-limits-and-candidate-improvements
+- id: validate-and-export-fitted-head
+  pass: full-report
+  problem: How can a trained classifier be selected and exported without choosing from test accuracy?
+  purpose: Use a separate validation set and retain the actual fitted inference head.
+  keywords:
+  - validation selection
+  - fitted head export
+  - avoid test selection
+  - final classifier
+  source_terms:
+  - FIT_CIFAR
+  - INFER
+  - best_state
+  operation: Evaluate candidate classifier epochs on validation images, copy the selected affine head and save its matching
+    encoder, normalization and label map.
+  condition: The released evaluation reports best repeated test accuracy and does not save deployment head. The report's
+    variant changes that evaluation and artifact contract.
+  origin: report-proposal
+  evidence: CIFAR execution and release difference paragraph.
+  section: 2-concrete-cifar-training-transfer-and-export
+- id: contrast-without-projection-head
+  pass: full-report
+  problem: Can contrastive training act directly on the encoder representation?
+  purpose: Expose removal as a distinct feature-space experiment.
+  keywords:
+  - remove projection head
+  - contrast before projection
+  - unit encoder outputs
+  - no projection slots
+  source_terms:
+  - Projector adaptation
+  - raw versus projected transfer
+  operation: Bypass the projector and apply the contrastive objective to unit-normalized encoder features. Omit projector
+    parameters and slots from updates.
+  condition: Losing the projection changes distances and training gradients. Compare against the reinitialized projector
+    using fixed data and matched tuning. The report provides no observed gain.
+  origin: report-proposal
+  evidence: Use and adapt table and structural limit on temperature and initial scale.
+  section: use-and-adapt-the-method

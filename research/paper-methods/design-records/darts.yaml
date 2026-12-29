@@ -1,0 +1,729 @@
+report: ../darts-2019-differentiable-architecture-search.md
+choices:
+  - id: soft-edge-mixture
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I learn which operation to use on each edge with gradients?"
+    purpose: "Make a discrete choice differentiable during search."
+    keywords: ["architecture search", "soft operation choice", "differentiable routing", "parallel branches"]
+    source_terms: ["continuous relaxation", "mixed operation", "architecture logits"]
+    operation: "Compute every compatible operation on a source state. Normalize logits over operations on that edge using softmax, form their weighted sum and add incoming mixed messages at the destination. Optimize operation weights and logits on their respective objectives."
+    condition: "Candidate outputs must agree in shape and coexist in memory. Training includes a zero candidate in the denominator. The final discrete model uses selected unweighted operations. A good mixed loss need not survive pruning."
+    evidence: "Paper §§2.1–2.2, Fig. 1 and report §4.1 equation. Recurrent gates define a distinct instance in §4.2."
+    section: 41-convolutional-cell
+  - id: cell-type-sharing
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which decisions can repeated blocks share while still learning their own filters?"
+    purpose: "Learn one reusable wiring pattern for each type of cell."
+    keywords: ["shared architecture", "repeated blocks", "local weights", "reusable cell"]
+    source_terms: ["normal and reduction cells", "14 × 8 logits", "DARTS"]
+    operation: "Give all normal cells one matrix of per-edge operation logits and all reduction cells another. Compute local kernels separately for every cell instance, edge and operation, and aggregate architecture gradients over uses."
+    condition: "The two types have different stride rules. Sharing logits reduces architecture parameters, while each local candidate still costs compute and memory. Only discrete connectivity and operation names are reused in target training."
+    evidence: "Paper §§2.1–3.1.1 and pinned cnn/model_search.py, report §4.1."
+    section: 41-convolutional-cell
+  - id: cell-sum-concat
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a learned block combine contributions to each node yet keep its intermediate features distinct at the output?"
+    purpose: "Sum incoming messages at fixed width and concatenate the learned node states for downstream cells."
+    keywords: ["sum branches", "concatenate intermediate features", "multibranch readout", "feature fusion"]
+    source_terms: ["four intermediate nodes", "cell output", "two previous cells"]
+    operation: "Align the previous two cells to width C and common spatial size; for each of four learned nodes sum all incoming mixed edge outputs during search. Concatenate the four intermediate outputs along channels to return 4C. The decoded graph keeps two summands per node."
+    condition: "All messages added at a node must match. Preprocessing reduces the older input if it predates a reduction. The recurrent model uses a different readout."
+    evidence: "Paper §§2.1, 3.1.1, Figs. 4–5, pinned cnn/model_search.py."
+    section: 41-convolutional-cell
+  - id: factorized-reduction
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a shortcut reduce spatial resolution while retaining information from offset samples?"
+    purpose: "Use two spatial sampling phases when aligning features for addition."
+    keywords: ["downsample", "projection shortcut", "shifted grids", "align resolution"]
+    source_terms: ["factorized reduction", "skip_connect", "FactorizedReduce"]
+    operation: "Rectify the input, apply two learned stride-two pointwise projections producing half the output width each, shift the second input down and right by one pixel, concatenate their channels and normalize."
+    condition: "The release needs even spatial sides and an even output width for compatible branches. Used on a reduction shortcut and when aligning the older cell input after a preceding reduction. It is eligible for path dropout when the training recipe enables it."
+    evidence: "Pinned cnn/operations.py and cnn/model_search.py, report §4.1 operation table and stride paragraph."
+    section: 41-convolutional-cell
+  - id: identity-edge
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a candidate send an input to another node unchanged?"
+    purpose: "Give the graph a direct, parameter-free information path."
+    keywords: ["skip connection", "identity path", "bypass", "copy features"]
+    source_terms: ["skip_connect", "identity"]
+    operation: "At matching resolution and width return the source tensor unchanged as a candidate on the edge. Its contribution is weighted during search and has coefficient one if selected."
+    condition: "Stride two uses a learned factorized reduction instead. During final CIFAR training pure identity edges are exempt from path dropout. A recurrent identity activation has different semantics."
+    evidence: "Pinned cnn/operations.py and cnn/model.py, report §4.1 operation table and §6.3 path-drop paragraph."
+    section: 41-convolutional-cell
+  - id: zero-edge
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a search represent the possibility that an edge contributes no signal?"
+    purpose: "Make absence of a message a competitor during continuous training."
+    keywords: ["no connection", "zero operation", "remove an edge", "null branch"]
+    source_terms: ["none", "zero", "mixed operation"]
+    operation: "Include a candidate returning an all-zero tensor shaped for the requested stride. Keep its logit in the per-edge softmax so it can reduce the edge's useful mass. Exclude it as a winning operation at discrete decoding."
+    condition: "A zero message is distinct from an identity transformation. Incoming edges compete at decoding by nonzero probability after normalizing with zero present."
+    evidence: "Paper §§2.2, 2.4 and report §§4.1, 6.1. Release supplies the strided tensor shape."
+    section: 41-convolutional-cell
+  - id: separable-spatial
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a branch learn spatial filtering and channel mixing separately?"
+    purpose: "Offer a learned local operation with separate spatial and pointwise kernels."
+    keywords: ["depthwise separable convolution", "local filters", "mix channels", "kernel size"]
+    source_terms: ["sep_conv_3x3", "sep_conv_5x5", "DARTS"]
+    operation: "Apply ReLU, depthwise three- or five-wide spatial convolution, pointwise channel mixing and normalization, then repeat once. Only the first depthwise step takes the edge stride."
+    condition: "Each instance, edge and kernel-size candidate owns its filters. During search candidate normalizations are non-affine. Fig. 4's discovered operations are part of a complete cell; no isolated kernel-size effect was measured."
+    evidence: "Paper §3.1.1 and pinned cnn/operations.py, report §4.1 operation table."
+    section: 41-convolutional-cell
+  - id: dilated-spatial
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a branch see a wider neighborhood without adding another spatial layer?"
+    purpose: "Expand the sampling grid of a separable convolution."
+    keywords: ["dilation", "receptive field", "spaced local filters", "depthwise separable convolution"]
+    source_terms: ["dil_conv_3x3", "dil_conv_5x5", "dilation two"]
+    operation: "Use one sequence of rectification, three- or five-wide depthwise convolution with dilation two and matching padding, pointwise convolution and normalization. Use the requested edge stride."
+    condition: "This alternative has one sequence. The ordinary separable branch uses two. Both emit the same tensor shape for edge mixing and have separately learned weights."
+    evidence: "Paper §3.1.1 and pinned cnn/operations.py, report §4.1 operation table."
+    section: 41-convolutional-cell
+  - id: average-pool-edge
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a candidate aggregate local features without learning a spatial filter?"
+    purpose: "Use the local mean as an alternative message."
+    keywords: ["average pooling", "local mean", "parameter-free branch"]
+    source_terms: ["avg_pool_3x3", "pooling"]
+    operation: "Average three-by-three neighborhoods with padding one and the edge's requested stride, excluding padded values from the divisor. During search the release follows pooling with non-affine batch normalization."
+    condition: "The final selected pooling operation omits this extra normalization. The paper compares whole cells, without estimating the standalone benefit of this candidate."
+    evidence: "Pinned cnn/operations.py and cnn/model_search.py, report §4.1 operation table and §6.3 final normalization."
+    section: 41-convolutional-cell
+  - id: max-pool-edge
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a candidate select the strongest nearby response without learning a spatial filter?"
+    purpose: "Use a local maximum as an alternative message."
+    keywords: ["max pooling", "strongest local response", "parameter-free branch"]
+    source_terms: ["max_pool_3x3", "pooling"]
+    operation: "Compute the maximum in a three-by-three neighborhood, with padding one and edge stride. Apply the search-only non-affine batch normalization in the release."
+    condition: "When retained in a discrete cell, the pooling operation has no added search normalization. The resulting branch outputs must match other candidate shapes."
+    evidence: "Pinned cnn/operations.py and cnn/model_search.py, report §4.1."
+    section: 41-convolutional-cell
+  - id: proxy-depth-width
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should architecture search use a deeper but narrower proxy when accelerator memory is fixed?"
+    purpose: "Test whether closer depth to the target compensates for a larger width discrepancy."
+    keywords: ["proxy network", "fixed memory", "depth versus width", "search cost"]
+    source_terms: ["Appendix B", "20 cells and 6 channels", "8 cells and 16 channels"]
+    operation: "Replace the CIFAR search proxy of eight cells at initial width 16 with 20 cells at width six, then select and retrain a discrete cell under the evaluation procedure."
+    condition: "The deeper proxy cost about twice as much to search and gave 2.88% versus 2.76% test error. Both depth and width changed under the one-device budget. This does not isolate a depth effect."
+    evidence: "Paper Appendix B and report §2 appendix row; §7.2 gives the transfer limit."
+    section: 2-what-the-figures-and-evidence-establish
+  - id: batch-stat-search
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I prevent trainable normalization scales from changing the relative amplitudes of competing operations?"
+    purpose: "Normalize candidate outputs during search without a learned affine adjustment."
+    keywords: ["batch normalization", "search-time normalization", "competing branches", "current batch statistics"]
+    source_terms: ["Appendix A.1", "non-affine batch normalization"]
+    operation: "In the paper's convolutional search use current batch statistics and disable affine parameters; the release disables affine scaling in candidate normalizations, adds normalization to pooling, but retains an affine stem, running buffers and evaluation-mode inference. The discrete model restores affine normalization where present."
+    condition: "The appendix policy and public implementation differ. Batch composition affects current-statistic comparisons. In final inference the learned discrete network uses its saved buffers and pooling loses the extra search normalization."
+    evidence: "Paper Appendix A.1.1, pinned cnn/model_search.py and train_search.py, report §4.1 final paragraph and §6.3."
+    section: 41-convolutional-cell
+  - id: equal-logits
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can every candidate begin with the same mixture probability?"
+    purpose: "Start a differentiable search with a uniform prior on each edge."
+    keywords: ["uniform initialization", "equal operation probabilities", "architecture prior"]
+    source_terms: ["zero architecture logits", "Appendix A"]
+    operation: "Initialize every operation logit in an edge to zero. Its softmax is uniform before the first update. Branch weights remain independently initialized where their implementation calls for separate tensors."
+    condition: "The paper specifies this for convolutional and recurrent search. Equal probabilities do not imply equal branch outputs, gradients or ultimate selection."
+    evidence: "Paper Appendix A.1.1–2 and report §4.2 initialization paragraph."
+    section: 42-recurrent-cell-and-language-model-output
+  - id: random-logits
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a search start with small random differences between competing operations?"
+    purpose: "Perturb the initial soft probability assigned to each candidate."
+    keywords: ["random architecture prior", "small logit noise", "break initial symmetry"]
+    source_terms: ["small Gaussian architecture logits", "release f276dd3"]
+    operation: "The release initializes architecture logits with independent Gaussian draws scaled by 0.001. Normalize per edge and train them on the architecture objective."
+    condition: "This is the released convolutional and recurrent choice. The appendix uses exact zeros instead; the paper's reported variability does not isolate initialization of logits from other random sources."
+    evidence: "Pinned cnn/model_search.py and rnn/model_search.py, report §4.2 last paragraph and inspected source."
+    section: 42-recurrent-cell-and-language-model-output
+  - id: recurrent-highway
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a learned recurrent cell decide how much of an earlier state to retain?"
+    purpose: "Gate each proposed state change while keeping a direct path for information."
+    keywords: ["recurrent state", "gated update", "retain history", "highway connection", "hidden state"]
+    source_terms: ["highway cell", "sigmoid gate", "one predecessor"]
+    operation: "From current embedding and previous state compute an initial sigmoid gate and tanh proposal. At a learned node transform each predecessor into gate and candidate halves, then interpolate between the unmasked predecessor and the selected activated proposal; mix candidate messages during search."
+    condition: "Candidate activations are tanh, ReLU, sigmoid and identity; zero suppresses the whole message. Identity acts on the transformed candidate inside the gate. The final cell uses one predecessor per learned node with fresh weights."
+    evidence: "Paper §3.1.2 and Fig. 6; pinned rnn/model.py and rnn/model_search.py supply the gate and bypass details in report §4.2."
+    section: 42-recurrent-cell-and-language-model-output
+  - id: recurrent-shared-matrix
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which transformations can share weights when a recurrent search compares predecessors and nonlinearities?"
+    purpose: "Reduce memory and parameter duplication in a recurrent search network."
+    keywords: ["share weights", "tied transforms", "memory budget", "alternate predecessors"]
+    source_terms: ["destination matrix", "recurrent cell", "weight sharing"]
+    operation: "Allocate one learned matrix per destination, reuse it for every source and activation feeding that node, and accumulate their gradients into that one tensor. Each transformed state supplies a gate and candidate for the different activations."
+    condition: "This shares recurrent numerical weights. Convolutional candidate kernels are local. Removing one activation does not remove a matrix still needed at the same node."
+    evidence: "Paper Appendix A.1.2 and pinned rnn/model_search.py. The release's gated map has shape H by 2H, as recorded in report §4.2."
+    section: 42-recurrent-cell-and-language-model-output
+  - id: recurrent-state-mean
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a recurrent cell return a fixed-width summary of its learned intermediate states?"
+    purpose: "Pass an average of multiple learned features to the next time step and prediction head."
+    keywords: ["mean pooling", "average hidden states", "sequence readout", "aggregate intermediate states"]
+    source_terms: ["recurrent output", "states 1–8", "concat field"]
+    operation: "At each time step take the arithmetic mean of the eight learned node states, excluding initial state zero. Pass this fixed-width state forward and use it for the vocabulary readout."
+    condition: "The selected recurrent cell preserves this rule after removing search normalization. The release resolves which states count. Averaging differs from concatenation used in the convolutional cells."
+    evidence: "Paper §3.1.2 and Fig. 6, pinned recurrent genotypes and model in report §4.2."
+    section: 42-recurrent-cell-and-language-model-output
+  - id: tied-token-weights
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a model share parameters between representing input symbols and scoring output symbols?"
+    purpose: "Use one vocabulary representation at both ends of a next-token predictor."
+    keywords: ["tie input and output embeddings", "weight tying", "shared output classifier", "vocabulary"]
+    source_terms: ["embedding and decoder", "tied weights"]
+    operation: "Look up input tokens in a vocabulary-by-hidden matrix. Multiply the output state by the same matrix transposed, add a separate bias, and apply log-softmax. Token loss updates that one matrix through both roles."
+    condition: "Input and output use the same vocabulary and dimension. Row dropout masks only the lookup; the decoder sees the undropped tied matrix. The released final PTB model uses this with its gated cell and recurrent regularization."
+    evidence: "Pinned rnn/model.py and report §4.2 first, dropout and decoder paragraphs. It is an inherited language-model component, without an isolated comparison."
+    section: 42-recurrent-cell-and-language-model-output
+  - id: locked-recurrent-dropout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I regularize a sequence model without redrawing its noise at every time step?"
+    purpose: "Apply a consistent mask along one segment while preserving recurrent carry paths."
+    keywords: ["locked dropout", "variational dropout", "same mask across time", "recurrent regularization"]
+    source_terms: ["cell-input dropout", "hidden-transform dropout", "locked embedding and output dropout"]
+    operation: "During training draw separate inverted masks for input and hidden transform inputs and hold them fixed across a segment and its nodes. Mask embedding activations and output activations with their own time-locked masks. Leave the highway bypass and persistent output state unmasked."
+    condition: "The final PTB release uses 0.2 embedding, 0.75 cell input, 0.25 hidden transform and 0.75 output dropout. Disable masks for evaluation; WikiText-2 changes hidden dropout to 0.15. These settings were evaluated together."
+    evidence: "Paper Appendix A, Gal and Ghahramani lineage and pinned rnn/model.py. Report §§4.2 and 6.3 distinguish each mask and the prediction state."
+    section: 42-recurrent-cell-and-language-model-output
+  - id: embedding-row-dropout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can training drop a token's lookup vector without hiding the same token from the prediction vocabulary?"
+    purpose: "Regularize input embeddings while keeping tied output scores available."
+    keywords: ["word dropout", "embedding dropout", "vocabulary row mask", "tied decoder"]
+    source_terms: ["token-wise dropout", "embedded dropout"]
+    operation: "Randomly mask vocabulary rows when forming the lookup used by the recurrent model. Apply the tied decoder to the unmasked parameter matrix. Final PTB training uses probability 0.1."
+    condition: "This mask is distinct from dropout on embedding coordinates and the recurrent output. Evaluation restores ordinary lookup. No standalone perplexity gain is established."
+    evidence: "Paper Appendix A.2.2 and pinned rnn/model.py, report §4.2 and §6.3 final recurrent paragraph."
+    section: 42-recurrent-cell-and-language-model-output
+  - id: separate-streams
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I train and evaluate a recurrent search on contiguous sequences without carrying the wrong history across data roles?"
+    purpose: "Retain state over adjacent segments while limiting gradient length and keeping roles separate."
+    keywords: ["truncated backpropagation", "streaming state", "contiguous batches", "separate training and validation streams"]
+    source_terms: ["PTB", "batchify", "BPTT", "hidden streams"]
+    operation: "Split the token sequence into parallel contiguous streams, predict the next token within each, carry hidden states and detach them between segments. Maintain independent search-weight and architecture hidden streams. Reset at stream starts and wraps."
+    condition: "The release appends end-of-sequence tokens, drops a batchification remainder and expands its dictionary across splits. The report's training-only vocabulary and explicit probe-state policy change that implementation."
+    evidence: "Pinned rnn/data.py, utils.py and train_search.py and report §§3 and 5.2."
+    section: 3-define-data-variables-and-phases
+  - id: bilevel-two-data-roles
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I select model structure using different examples from those used to fit its weights?"
+    purpose: "Optimize the architecture against held-out loss while fitting weights on the training loss."
+    keywords: ["bilevel optimization", "held-out architecture objective", "separate training and validation data", "architecture search"]
+    source_terms: ["DARTS", "Algorithm 1", "disjoint weights and logits"]
+    operation: "Put weights and architecture logits in separate optimizers. Use architecture data for an Adam step on logits, then recompute the training objective under the new logits and step the real weights using stochastic gradient descent."
+    condition: "CIFAR search split the original training data in halves, applying training transforms to both in the release. The selection validation can be reused. Keep final test data out of search and selection. The full training set was subsequently used for final CIFAR weights."
+    evidence: "Paper §2.3, Algorithm 1 and Appendix A.1.1; pinned train_search.py and report §§3, 5.2, 6.2."
+    section: 3-define-data-variables-and-phases
+  - id: first-order-update
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I update architecture choices without differentiating through weight training?"
+    purpose: "Reduce search cost by treating current candidate weights as fixed."
+    keywords: ["first order", "cheaper architecture search", "direct validation gradient", "fixed inner weights"]
+    source_terms: ["DARTS first order", "xi = 0"]
+    operation: "Differentiate the architecture-validation loss with respect to logits at the current real weights, update only the logits with Adam, then update weights separately on training loss using those new logits."
+    condition: "Ignores how a change of architecture would alter the fitted weights. CIFAR final error was 3.00±0.14% and PTB test perplexity 57.6 for the selected and freshly trained cells. The search cost excludes final selection and training."
+    evidence: "Paper Algorithm 1, §2.3 and Tables 1–2. Report §5.1 gives the direct derivative."
+    section: 51-the-approximate-objective
+  - id: one-step-unroll
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a structure update account for the next weight-training step?"
+    purpose: "Approximate the outer objective through a temporary inner update."
+    keywords: ["bilevel optimization", "unrolled gradient", "virtual training step", "architecture hypergradient"]
+    source_terms: ["DARTS second order", "one-step approximation", "mixed Hessian-vector product"]
+    operation: "Form temporary weights after one training step, obtain the direct validation derivative and the validation gradient in those temporary weights, then subtract the mixed-derivative correction scaled by the virtual rate. Update logits before the live weight update."
+    condition: "The virtual state does not become the real model. This approximates one step, not converged inner training. The selected cells gave 2.76±0.09% CIFAR error and 55.7 PTB perplexity with the final recipes. Costs include additional search passes."
+    evidence: "Paper Eqs. 5–8, Algorithm 1 and Tables 1–2, report §5.1. Release handles momentum or recurrent clipping differently."
+    section: 51-the-approximate-objective
+  - id: finite-difference-hypergradient
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I obtain the effect of a weight-training gradient on architecture choices without storing a full derivative matrix?"
+    purpose: "Estimate a mixed derivative along the outer validation direction."
+    keywords: ["Hessian-vector product", "finite differences", "memory-efficient hypergradient", "second-order search"]
+    source_terms: ["Eq. 8", "central difference", "perturbation radius"]
+    operation: "Evaluate architecture gradients of the training loss at real weights plus and minus epsilon times the virtual-weight validation gradient. Subtract and divide by twice epsilon. The paper uses epsilon equal to 0.01 divided by the direction norm."
+    condition: "Hold the direction fixed. The release perturbs/restores live weights and lacks a zero-norm guard. The report adds immutable copies, a zero-direction branch and replayed randomness. It does not attribute those safeguards to the paper."
+    evidence: "Paper Eq. 8 and both release architect.py files; report §5.2."
+    section: 52-finite-differences-and-two-real-optimizers
+  - id: clipped-recurrent-unroll
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does clipping alter a one-step architecture estimate for a recurrent search?"
+    purpose: "Implement the released approximation when gradients can be large."
+    keywords: ["gradient clipping", "virtual weight update", "recurrent architecture search", "clipping factor"]
+    source_terms: ["rnn/architect.py", "frozen clipping coefficient"]
+    operation: "In the released recurrent search clip the virtual training gradient and the validation direction, retain the clipping coefficient as fixed when scaling the finite-difference correction, then update real weights with their separately regularized loss."
+    condition: "The release's architect uses token likelihood while the real weight step also includes temporal regularization. Its stochastic probe forwards may draw fresh masks. This approximates the update and differs from differentiating the complete clipped optimizer."
+    evidence: "Release rnn/architect.py and train_search.py; report §5.2 contrasts the unclipped teaching variant."
+    section: 52-finite-differences-and-two-real-optimizers
+  - id: union-coordinate-descent
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can alternating updates of structure and weights use the same combined data?"
+    purpose: "Test a single-level alternative to held-out architecture training."
+    keywords: ["single-level search", "joint training", "alternating coordinate descent", "same examples for both updates"]
+    source_terms: ["alternative optimization strategies", "coordinate descent"]
+    operation: "Combine CIFAR training and validation subsets and alternate coordinate-descent updates of architecture and network weights on that common objective. Evaluate the final discrete cell selected from four runs."
+    condition: "The best cell produced 4.16±0.16% test error with 3.1M parameters. Both data use and update rule differ from the bilevel procedure. The authors' overfitting explanation remains a hypothesis."
+    evidence: "Paper §3.3 first alternative in the paragraph summarized under report §2."
+    section: 2-what-the-figures-and-evidence-establish
+  - id: union-simultaneous-sgd
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I update model structure and weights together on the same training examples?"
+    purpose: "Use one simultaneous optimization in place of alternating objectives."
+    keywords: ["single-level search", "joint training", "simultaneous update", "same examples for both updates"]
+    source_terms: ["alternative optimization strategies", "SGD without alternation"]
+    operation: "Combine the training and validation subsets and apply stochastic gradient descent to logits and weights simultaneously, with no alternation. Evaluate the selected discrete CIFAR cell."
+    condition: "This second single-level control gave 3.56±0.10% test error with 3.0M parameters. Distinguish the alternating coordinate control and the held-out two-objective method."
+    evidence: "Paper §3.3 second alternative in the paragraph summarized under report §2."
+    section: 2-what-the-figures-and-evidence-establish
+  - id: finite-inner-optimization
+    origin: other-publication
+    pass: full-report
+    problem: "How can I account for several optimizer steps when learning a setting that influences training?"
+    purpose: "Differentiate an outer validation loss through a finite trajectory of inner learning."
+    keywords: ["hyperparameter optimization", "unroll training", "optimizer state", "finite inner steps"]
+    source_terms: ["Franceschi et al.", "bilevel programming"]
+    operation: "Specify a finite sequence of inner updates, include auxiliary optimizer variables in the evolving state when needed, and differentiate final validation loss with respect to the outer hyperparameters through that sequence."
+    condition: "This predecessor supplies the finite-dynamics framework. DARTS approximates weight learning with one step and uses architecture logits as outer variables. General convergence to the exact neural-network bilevel optimum is unestablished."
+    evidence: "Franceschi et al. §2.3, cited in report §1."
+    section: 1-construction-inherited-ideas-and-coverage
+  - id: controller-shared-weights
+    origin: other-publication
+    pass: full-report
+    problem: "Can a search sample discrete networks and reuse their weights across trials?"
+    purpose: "Use validation reward to train a controller that chooses paths through a common model."
+    keywords: ["sample one path", "parameter sharing", "reward-based architecture search", "shared weights"]
+    source_terms: ["Efficient Neural Architecture Search via Parameter Sharing", "ENAS"]
+    operation: "Pham et al. alternate sampling architectures and updating the shared network weights on training data with updating a sampling controller using validation reward. Select an architecture and train its final model anew."
+    condition: "Uses a controller over discrete candidates. DARTS inherits sharing and validation-based selection but computes all candidate operations as mixtures. DARTS Table 1 also repeats the released ENAS search eight times and uses its own selection protocol."
+    evidence: "ENAS §§2.1–2.4 cited in report §1; DARTS Table 1 starred row reports this comparison's 2.91% CIFAR test error."
+    section: 1-construction-inherited-ideas-and-coverage
+  - id: random-cell-search
+    origin: paper-or-release
+    pass: full-report
+    problem: "How well can I choose an architecture without learning how to search?"
+    purpose: "Use random sampling plus actual training and validation as a baseline."
+    keywords: ["random search", "sample architectures", "independently train candidates", "validation ranking", "rank candidate networks"]
+    source_terms: ["random search baseline", "Tables 1–2"]
+    operation: "Draw discrete cell candidates at random, train each independently for the screening budget, and rank by validation error on CIFAR or perplexity on PTB. Select the best candidate and evaluate its freshly trained final model."
+    condition: "CIFAR selected among 24 trained for 100 epochs and gave 3.29±0.15% test error with cutout. PTB selected among eight trained for 300 epochs and gave 59.4 test perplexity. A single random draw is a different baseline."
+    evidence: "Paper Tables 1–2, random rows and footnotes, report §2."
+    section: 2-what-the-figures-and-evidence-establish
+  - id: decode-nonzero-top-k
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I turn a soft mixture of operations into a sparse fixed graph?"
+    purpose: "Choose an active operation per retained edge and a fixed number of predecessors per node."
+    keywords: ["discretize supernetwork", "prune branches", "choose incoming edges", "architecture selection"]
+    source_terms: ["genotype", "strongest non-zero operations", "top-k"]
+    operation: "Normalize logits over all operations on each edge, including zero. Identify the strongest nonzero operation per source and rank sources by that probability. Keep two distinct incoming sources per convolutional node or one per recurrent node. Use coefficient one on retained operations."
+    condition: "Do not compare raw logits across edges or remove zero before normalization. Preserve the convolutional concatenation or recurrent mean in the discrete cell. The report supplies explicit stable tie handling."
+    evidence: "Paper §2.4, Figs. 4–6 and pinned genotype methods. Report §6.1 gives the decoder and a counterexample to raw-logit ranking."
+    section: 61-decode-the-graph-not-the-largest-raw-logits
+  - id: candidate-fresh-ranking
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I rank candidate architectures without assuming their shared search weights predict standalone performance?"
+    purpose: "Compare discrete models after independent training on a common budget."
+    keywords: ["candidate ranking", "train from scratch", "shared weights ranking", "validation selection", "multiple search restarts", "rank candidate networks", "rank designs"]
+    source_terms: ["architecture selection", "four restarts", "decoded snapshots"]
+    operation: "Decode a cell from each of four search restarts, train the discrete candidates from fresh weights for 100 epochs on CIFAR or 300 on PTB, and choose the best validation result. Fig. 3 similarly compares decoded snapshots after short retraining."
+    condition: "These short-budget rankings favor what learns under that budget. The original CIFAR setup reused validation information. Tables 1–2 exclude selection and final training from stated DARTS search cost."
+    evidence: "Paper §3.2, Fig. 3, Tables 1–2 and report §6.2."
+    section: 62-candidate-selection-is-another-training-phase
+  - id: target-retrain
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which parameters should survive when I train the chosen architecture at target scale?"
+    purpose: "Retain the discrete design and fit a new target-size model from scratch."
+    keywords: ["discard search weights", "train final model", "architecture transfer", "resize network", "reuse structure", "weights for the selected network"]
+    source_terms: ["architecture evaluation", "CIFAR-10", "PTB"]
+    operation: "Freeze the genotype after selection, instantiate the target network and initialize new weights, optimization and recurrent state. For CIFAR use 20 cells and width 36 in place of eight and 16. For PTB use width 850 in place of 300."
+    condition: "CIFAR uses the complete original training set and 600 epochs for final fitting. Convolutional and recurrent search normalizations also change at this stage. The test data do not select the candidate."
+    evidence: "Paper §3.2 and Appendix A.2.1–2, report §§6.2–6.3."
+    section: 62-candidate-selection-is-another-training-phase
+  - id: retrain-nasnet-cell
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I compare a previously discovered convolutional cell under the same training procedure as a newly selected one?"
+    purpose: "Refit the published reinforcement-learning baseline to control for changes in training."
+    keywords: ["published cell", "matched training recipe", "retrain architecture baseline"]
+    source_terms: ["NASNet-A + cutout", "Table 1 dagger"]
+    operation: "Use the NASNet-A normal/reduction operation-and-source lists and their declared output concatenations from the pinned genotype. Train these discrete cells in the DARTS CIFAR framework with the matched evaluation settings and cutout."
+    condition: "The reported reproduction has 3.1M parameters and 2.83% error. The originally cited 2.65% used its own setting. This comparison imports an existing cell and does not rerun its original architecture search."
+    evidence: "Paper Table 1 dagger and Appendix A.2.1, linked from report §2, and pinned cnn/genotypes.py NASNet."
+    section: 2-what-the-figures-and-evidence-establish
+  - id: retrain-amoeba-cell
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I compare a cell found by evolution against my candidate under matched training conditions?"
+    purpose: "Evaluate a previously discovered architecture in the same final training framework."
+    keywords: ["evolution baseline", "matched training recipe", "retrain architecture baseline"]
+    source_terms: ["AmoebaNet-A + cutout", "Table 1 dagger"]
+    operation: "Instantiate the released fixed AmoebaNet-A cell pair with its own operation lists and concatenations, and train it in the DARTS CIFAR framework including cutout."
+    condition: "This matched-training A-cell row reports 3.12% error and 3.1M parameters. Other cited AmoebaNet rows use other cells or recipes. The original search was not repeated for this control."
+    evidence: "Paper Table 1 dagger and Appendix A.2.1, linked from report §2, and pinned cnn/genotypes.py AmoebaNet."
+    section: 2-what-the-figures-and-evidence-establish
+  - id: retrain-enas-recurrence
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I compare a recurrent cell from another search under the same language-model training recipe?"
+    purpose: "Separate the choice of recurrent cell from the framework and target training settings."
+    keywords: ["recurrent architecture baseline", "same training recipe", "transfer recurrent cell", "matched training"]
+    source_terms: ["ENAS cell", "PTB", "WikiText-2", "Table 2 dagger", "Table 4 dagger"]
+    operation: "Reuse the fixed ENAS recurrent genotype, including its own predecessor/activation choices and mean over its listed outputs, in the DARTS recurrent framework. Train it on PTB or train fresh target weights for WikiText-2."
+    condition: "On PTB its published-code row gave 63.1 test perplexity and the matched-retraining row 58.6. On WikiText-2 the matched ENAS cell gave 70.4 versus 69.6 for transferred DARTS. Keep both target contexts and cell-specific readouts."
+    evidence: "Paper Tables 2, 4, Appendix A.2.2 and pinned rnn/genotypes.py ENAS, with results and transfer distinction in report §2."
+    section: 2-what-the-figures-and-evidence-establish
+  - id: transfer-image-genotype
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I reuse the structure learned on a smaller input grid at a higher resolution without transferring its weights?"
+    purpose: "Reuse cell topology with a new target stem, head, scale and supervised fit."
+    keywords: ["architecture transfer", "transfer to larger images", "fresh target weights", "reuse structure"]
+    source_terms: ["CIFAR-10 to ImageNet", "mobile setting", "stride-eight stem"]
+    operation: "Instantiate the CIFAR genotype with 14 cells and initial width 48. Feed 224-pixel target images through a three-convolution stride-eight stem and align its two histories at the first cell. Train fresh ImageNet weights for 250 epochs with target labels."
+    condition: "The measured model has 4.7M parameters, 574M multiply-adds and 26.7% top-one error. The recipe uses auxiliary and main smoothed losses, momentum, rate decay and zero path dropout. No source weights or architecture optimizer transfer."
+    evidence: "Paper Table 3 and Appendix A.2.3, release cnn/train_imagenet.py and report §6.3 ImageNet paragraphs."
+    section: 63-historical-settings-and-an-explicit-final-training-contract
+  - id: transfer-language-genotype
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a recurrent architecture discovered on one text corpus be reused with a different vocabulary?"
+    purpose: "Keep the recurrent graph while fitting new token representations and weights."
+    keywords: ["architecture transfer", "target vocabulary", "reuse recurrent structure", "fresh target weights"]
+    source_terms: ["PTB to WikiText-2", "width 700", "architecture evaluation"]
+    operation: "Reuse the PTB recurrent genotype on WikiText-2, instantiate target vocabulary embeddings and tied decoder and new recurrent weights at width 700, then train on the target corpus. Use the recurrent final protocol with hidden dropout 0.15 and weight decay 0.0000005."
+    condition: "Only the structure crosses corpora. Its 69.6 target test perplexity was better than the retrained ENAS cell's 70.4 but worse than several manual baselines. A PTB score does not determine this ordering."
+    evidence: "Paper Table 4 and Appendix A.2.4, report §§2 and 6.3 WikiText-2 row."
+    section: 63-historical-settings-and-an-explicit-final-training-contract
+  - id: auxiliary-classifier-cifar
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an intermediate feature map receive direct task supervision during training?"
+    purpose: "Add a training-only prediction head while keeping inference on the final head."
+    keywords: ["auxiliary loss", "deep supervision", "intermediate classifier", "multiple heads", "training-only head"]
+    source_terms: ["auxiliary tower", "CIFAR", "weight 0.4"]
+    operation: "Rectify the second reduction's 8×8 map, average-pool with kernel five and stride three, project to 128 channels, normalize and rectify, then use a two-wide convolution to 768, normalization, rectification and a class layer. Add 0.4 times its cross-entropy to the main loss."
+    condition: "Both the shared backbone and auxiliary head receive gradients. The auxiliary head is omitted at prediction. Final CIFAR training also used cutout and scheduled path dropout; the full-cell score does not isolate the auxiliary head."
+    evidence: "Paper Appendix A.2.1 and pinned cnn/model.py, report §6.3 CIFAR auxiliary paragraph."
+    section: 63-historical-settings-and-an-explicit-final-training-contract
+  - id: auxiliary-classifier-imagenet
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I supervise an intermediate prediction when the target resolution changes the head's input geometry?"
+    purpose: "Adapt a training-only auxiliary classifier to a smaller intermediate map and target labels."
+    keywords: ["auxiliary loss", "intermediate classifier", "deep supervision", "training-only head", "geometry"]
+    source_terms: ["ImageNet auxiliary head", "7×7", "label smoothing"]
+    operation: "Rectify the transferred network's second-reduction 7×7 map, average-pool with kernel five and stride two, project to 128 with normalization and rectification, apply a two-wide convolution to 768 with rectification, then classify. Add 0.4 times the smoothed auxiliary cross-entropy."
+    condition: "This release omits the second normalization present in the CIFAR head, smooths main and auxiliary labels, and uses zero path dropout. The final head alone produces predictions. The transferred model as a whole achieved 26.7% top-one error."
+    evidence: "Pinned cnn/model.py and train_imagenet.py, report §6.3 ImageNet paragraphs; Table 3 reports the system result."
+    section: 63-historical-settings-and-an-explicit-final-training-contract
+  - id: path-dropout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I make a network less dependent on particular learned paths without removing its identity shortcuts?"
+    purpose: "Randomly suppress selected branch outputs during training while preserving their expected magnitude."
+    keywords: ["stochastic depth", "drop path", "path dropout", "residual branches", "preserve identity"]
+    source_terms: ["scheduled path dropout", "CIFAR", "Identity"]
+    operation: "After each selected eligible operation, draw one scalar mask per example and broadcast across its output feature map. Zero dropped paths and divide surviving ones by keep probability, then sum the incoming edges. Increase CIFAR drop probability to 0.2."
+    condition: "Pure identity paths are exempt in the release, but stride-two factorized reductions participate. The discrete CIFAR model uses this with cutout and an auxiliary loss. Disable at evaluation, and use probability zero in the released ImageNet recipe."
+    evidence: "Paper Appendix A.2.1 and pinned cnn/model.py, report §6.3."
+    section: 63-historical-settings-and-an-explicit-final-training-contract
+  - id: cutout-training
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can input masking encourage a classifier to recognize an example from its remaining visible features?"
+    purpose: "Obscure a local input region as a training-only augmentation."
+    keywords: ["input masking", "occlusion augmentation", "erase a patch", "random square"]
+    source_terms: ["Cutout", "CIFAR-10", "side 16"]
+    operation: "Sample a square with side 16 in a normalized training image, clip it to the image boundary and zero that region. Use the ordinary unmasked input for evaluation."
+    condition: "DARTS inherits Cutout for final CIFAR training, along with path dropout and auxiliary supervision. Published full-model errors do not isolate the augmentation, which changes inputs rather than path activations."
+    evidence: "Paper Appendix A.2.1 cites DeVries and Taylor; pinned cnn/utils.py and report §6.3."
+    section: 63-historical-settings-and-an-explicit-final-training-contract
+  - id: label-smoothing
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I soften hard class targets for the main and intermediate predictions?"
+    purpose: "Distribute some target probability across all classes during supervised training."
+    keywords: ["soft labels", "label smoothing", "soften targets", "auxiliary classifier"]
+    source_terms: ["ImageNet", "smoothing 0.1", "250 epochs"]
+    operation: "For K classes mix the one-hot target with the uniform distribution using 0.1 smoothing. Train the ImageNet main and auxiliary heads with the smoothed cross-entropies and weight the auxiliary term by 0.4."
+    condition: "Uses target labels for the freshly trained CIFAR-to-ImageNet genotype. Remove the auxiliary head at inference. The complete transferred configuration returned 26.7% top-one error without a smoothing-only ablation."
+    evidence: "Pinned cnn/train_imagenet.py and report §6.3 ImageNet head paragraph. Paper Table 3 is the whole-system result."
+    section: 63-historical-settings-and-an-explicit-final-training-contract
+  - id: temporal-state-penalty
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I discourage abrupt changes in a recurrent representation between successive positions?"
+    purpose: "Add a training penalty for changes between adjacent hidden states."
+    keywords: ["temporal regularization", "hidden state smoothness", "adjacent time steps", "activation regularization"]
+    source_terms: ["temporal activation regularization", "PTB", "beta"]
+    operation: "Add a scaled mean squared difference of adjacent recurrent outputs within a segment to the real weight-training token objective. Fit weights using the resulting gradient and score validation perplexity from token likelihood alone."
+    condition: "In the recurrent release the architect uses likelihood alone for its virtual objective, so the penalties in real and virtual steps differ. The report separately proposes making lower-objective calls consistent. No standalone performance estimate."
+    evidence: "Pinned rnn/train_search.py, rnn/architect.py and rnn/train.py, report §§5.2 and 6.3."
+    section: 52-finite-differences-and-two-real-optimizers
+  - id: variable-truncation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I vary the gradient horizon of a sequence model without always using the nominal update size?"
+    purpose: "Couple recurrent segment length to step size for truncated training."
+    keywords: ["variable sequence length", "truncated backpropagation", "segment-dependent learning rate"]
+    source_terms: ["sampled BPTT length", "PTB"]
+    operation: "Sample a truncation length, carry detached hidden state across neighboring segments, and multiply the base learning rate by that sampled length divided by 35. The release applies the scaling before fetching a possibly shorter final segment. Draw fresh training masks per segment."
+    condition: "The final release samples lengths; the report's explicit fixed-35-token schedule with a shortened final segment is a separate teaching procedure. The combined recurrent recipe is the unit of the reported perplexity."
+    evidence: "Pinned rnn/train.py, as identified in report §6.3 and source inspection final recurrent optimizer row."
+    section: 63-historical-settings-and-an-explicit-final-training-contract
+  - id: validation-triggered-averaging
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I switch to averaged model weights once validation improvement stalls?"
+    purpose: "Use a validation history to begin averaging iterates for evaluation and deployment."
+    keywords: ["weight averaging", "averaged SGD", "validation plateau", "average model weights", "final prediction weights"]
+    source_terms: ["nonmonotonic ASGD", "NT-ASGD", "PTB"]
+    operation: "Start final recurrent fitting with stochastic gradient descent. Switch to averaged stochastic gradient descent when current validation loss is worse than the best earlier loss excluding the five recent epochs, once enough history exists. The release temporarily installs averaged weights for evaluation and checkpointing."
+    condition: "Requires validation data and ongoing raw iterates. This average delivers a predictor; it supplies no teacher targets. The report specifies its own arithmetic average and raw-state ownership convention. PTB and WikiText-2 results use the full recurrent procedure."
+    evidence: "Paper Appendix A.2.2–4 and pinned rnn/train.py inherit the nonmonotone trigger from prior language modeling. Report §6.3 last paragraph."
+    section: 63-historical-settings-and-an-explicit-final-training-contract
+  - id: temperature-annealing
+    origin: paper-or-release
+    pass: full-report
+    problem: "Could a differentiable search make its branch probabilities more decisive before decoding?"
+    purpose: "Reduce the mismatch between mixture training and discrete choices."
+    keywords: ["softmax temperature", "anneal mixture", "sharpen routing", "discrete selection"]
+    source_terms: ["temperature annealing", "one-hot selection"]
+    operation: "The authors suggest annealing the softmax temperature during search to concentrate probability on one operation. Retain the genotype decoder to select the final topology."
+    condition: "Paper conclusion supplies the idea, without a schedule or an experiment demonstrating it. Lower temperature alone does not guarantee the required number of distinct incoming edges. The report's rescaling of existing logits and moment reset is its own adaptation."
+    evidence: "Paper conclusion and report §7.2 temperature equation and limitations."
+    section: 72-change-depth-width-or-mixture-temperature
+  - id: prune-by-operation-removal
+    origin: other-publication
+    pass: full-report
+    problem: "How can I choose a branch by its effect on validation performance instead of its learned mixture weight?"
+    purpose: "Measure the contribution of candidate operations before discretizing a trained mixed network."
+    keywords: ["ablate an operation", "remove a branch", "validation performance drop", "contribution to output", "architecture selection"]
+    source_terms: ["Wang et al.", "perturbation-based architecture selection", "DARTS+PT"]
+    operation: "Wang et al. visit edges in random order, temporarily remove each candidate operation in turn, retain the operation whose absence lowers validation accuracy the most, discretize that edge and train the remaining supernetwork to recover before continuing."
+    condition: "Requires validation examples, a trained search network and recovery compute. Their CIFAR convolutional study used five recovery epochs between selections. The report's loss-based extension to recurrent gates is separate."
+    evidence: "Wang et al. §§4–5 Algorithm 1, linked from report §§2 and 8; reported experiments address selection independently of the original architecture-gradient choice."
+    section: 2-what-the-figures-and-evidence-establish
+  - id: prune-by-input-removal
+    origin: other-publication
+    pass: full-report
+    problem: "How can I choose which incoming connections a node should keep by measuring their effect?"
+    purpose: "Assess graph topology after choosing each edge's operation."
+    keywords: ["remove incoming edge", "important predecessor", "perturbation", "prune topology"]
+    source_terms: ["Wang et al.", "topology selection", "Algorithm 2"]
+    operation: "After operation selection, Wang et al. visit nodes and remove each incoming edge temporarily. Retain the two whose removal lowers validation accuracy most, prune the others, recover the remaining network and continue."
+    condition: "The cited convolutional procedure retains two predecessors. Operation selection is already complete. The report's extension to one recurrent predecessor and its fixed-loss measurement policy are proposals."
+    evidence: "Wang et al. Appendix A.3 Algorithm 2 cited by report §8 removal section and §9 R4."
+    section: 8-concrete-limits-and-possible-improvements
+  - id: curvature-stopping
+    origin: other-publication
+    pass: full-report
+    problem: "When should I stop a differentiable search if mixed validation loss keeps improving but decoded candidates worsen?"
+    purpose: "Use a rise in curvature of the architecture objective as a diagnostic stopping signal."
+    keywords: ["early stopping", "discretization damage", "search overfitting", "architecture curvature"]
+    source_terms: ["Zela et al.", "DARTS-ES", "dominant Hessian eigenvalue"]
+    operation: "Track a moving estimate of the largest validation-loss Hessian eigenvalue with respect to architecture variables and return an earlier architecture when it rises sharply by the paper's criterion."
+    condition: "Association and improvements were demonstrated in Zela et al.'s tested spaces. The threshold and its predictive value may change in other search spaces. It does not identify a universal cause of pruning damage."
+    evidence: "Zela et al. §§4.1–4.3 cited in report §2, later-evidence paragraph."
+    section: 2-what-the-figures-and-evidence-establish
+  - id: search-regularization
+    origin: other-publication
+    pass: full-report
+    problem: "Can regularizing the shared network during architecture search yield better discrete candidates?"
+    purpose: "Change the lower training objective while keeping evaluation training fixed."
+    keywords: ["inner objective regularization", "architecture search", "stronger weight decay", "search overfitting"]
+    source_terms: ["Zela et al.", "L2 regularization", "search phase"]
+    operation: "In the later robustness study increase L2 regularization on weights during search and then decode and evaluate candidate architectures under the unchanged final training protocol. They also tested search-time input and branch masking."
+    condition: "The intervention applies to search weights. The authors observed improvements in their tested spaces; it supplies no fixed regularization level for new data or a guarantee for original DARTS."
+    evidence: "Zela et al. §§5.1–5.2 cited in report §2 and §9, R3."
+    section: 2-what-the-figures-and-evidence-establish
+  - id: shared-search-model
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can shared weights train candidate architectures jointly when search will deliver a newly trained discrete model?"
+    purpose: "Use one set of weights per candidate operation across the many possible graphs that select it during search."
+    keywords: ["share weights", "shared weights", "weight sharing", "train many candidates once", "rank candidate architectures", "search model", "train from scratch"]
+    source_terms: ["DARTS", "mixed operation", "shared candidate weights", "continuous relaxation"]
+    operation: "Place alternatives on edges in a common network. During search evaluate all mixed branches, update their kernel weights from training examples and the edge preferences from validation. Decoded graphs use subsets of those alternatives. For selection and final training fit new discrete weights."
+    condition: "Sharing is across candidate graphs that include a given edge operation at a given instance. Repeated normal cells share logits while owning distinct filters. A mixture's validation score is not independent validation of a discrete candidate's inherited weights."
+    evidence: "Report Section 1 preceding ENAS and relaxation paragraphs; Section 4.1 identifies parameter owners, and Section 6.2 specifies fresh selection and final training."
+    section: 1-construction-inherited-ideas-and-coverage
+  - id: global-spatial-readout
+    pass: full-report
+    origin: paper-or-release
+    problem: "How does a searched convolutional model convert its spatial feature map to one class prediction?"
+    purpose: "Let all positions contribute to a fixed-width classifier input after the network of selected cells."
+    keywords: ["global average pooling", "spatial mean", "pool spatial features", "global representation", "classification readout"]
+    source_terms: ["CIFAR classifier", "global pooling", "ImageNet 7-by-7 average pooling"]
+    operation: "For CIFAR spatially average the final map per channel and apply a linear class head. For the transferred 224-pixel ImageNet model use a 7-by-7 average over the final 7-by-7 map and a new target classifier."
+    condition: "Earlier convolutional cells concatenate their intermediate nodes. This readout applies after the final cell; an auxiliary training head is removed at inference. The paper measures complete classifiers."
+    evidence: "Report Section 4.1 CIFAR network paragraph and Section 6.3 ImageNet stem and final pooling paragraph; pinned cnn/model.py."
+    section: 41-convolutional-cell
+  - id: next-token-stream-output
+    pass: full-report
+    origin: paper-or-release
+    problem: "What should a trained recurrent predictor return so the next observation can continue the same sequence?"
+    purpose: "Return an updated undropped hidden state alongside the next-token distribution."
+    keywords: ["streaming prediction", "carry hidden state", "next token", "sequence readout", "predict next observation", "predict the next step", "sequence prediction", "carry a hidden vector"]
+    source_terms: ["recurrent language model", "tied decoder", "log-softmax", "perplexity"]
+    operation: "Consume the current token embedding and previous state, average the eight selected learned node outputs, and use the tied vocabulary matrix plus bias to obtain next-token log probabilities. Carry the new hidden state to the next position. Score observed next tokens by total negative log likelihood divided by their count."
+    condition: "Inference disables recurrent masks and uses the saved vocabulary and freshly trained discrete weights. Continuous values, a new regression head and masked squared error are a report proposal for forecasting."
+    evidence: "Report Section 4.2 decoder and streaming prediction paragraphs, Section 6.4 deployment; pinned rnn/model.py and Appendix A.2."
+    section: 42-recurrent-cell-and-language-model-output
+report_notes:
+  - id: transactional-paired-update
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a failed or stochastic derivative probe avoid corrupting the two optimizers or recurrent histories?"
+    purpose: "Make repeated evaluations comparable and commit the real paired update consistently."
+    keywords: ["finite-difference noise", "replay dropout masks", "numerical stability", "restore optimizer state", "paired updates"]
+    source_terms: ["immutable probes", "zero direction", "paired atomic commit"]
+    operation: "Snapshot both parameter sets, moment buffers and streams. Replay the same materialized batch, masks and starting histories in the two probes using independent weight copies. Guard a zero direction, compute both real proposals, and commit only when finite."
+    condition: "The release modifies weights in place and its recurrent probes use fresh stochastic forwards. The tutorial's extra architecture-stream forward and consistent lower loss cost work; impact on candidate rankings is unmeasured."
+    evidence: "Report §5.2 numerical and recurrent state procedures, contrasting both architect.py implementations."
+    section: 52-finite-differences-and-two-real-optimizers
+  - id: heldout-final-selection
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I refit a selected architecture without calling data used for fitting a held-out validation set?"
+    purpose: "Give the final model an explicit validation role even when search reused data."
+    keywords: ["validation leakage", "data roles", "independent assessment", "candidate selection"]
+    source_terms: ["D_f", "D_s", "validation-triggered optimizer"]
+    operation: "For a same-dataset final fit, use the union of weight and architecture data minus the candidate selection set. Use the excluded set for checkpoint selection and a separate final test set for evaluation."
+    condition: "If selection reused the architecture set, only the original weight subset remains for fitting. The historical CIFAR full-data terminal-checkpoint recipe differs. Target-dataset transfer requires new target roles."
+    evidence: "Report §6.2 set definitions and historical CIFAR comparison. This proposed rule affects available training data."
+    section: 62-candidate-selection-is-another-training-phase
+  - id: resume-search
+    origin: report-proposal
+    pass: full-report
+    problem: "What state do I need to resume a multi-stage architecture search or recurrent training exactly?"
+    purpose: "Preserve the current search, selection and optimizer state separately from deployable predictions."
+    keywords: ["checkpoint architecture search", "resume training", "recurrent streams", "restore averaged weights"]
+    source_terms: ["durable state", "architecture logits", "raw and averaged iterates"]
+    operation: "Save both optimizers, logits, local weights, normalization, schedules, random state, data cursors, split identities, phase and candidate selection record atomically. For recurrence save both stream states, and separate raw weights, averages and switch history."
+    condition: "A deployment package contains the genotype, preprocessing and chosen target weights. The historical released checkpoint helpers do not establish faithful resumption of this whole process."
+    evidence: "Report §6.4, checked against source inspection checkpoint row."
+    section: 64-durable-state-and-final-outputs
+  - id: expand-operation-set
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I add a competing operation to a trained mixture at a chosen starting probability?"
+    purpose: "Control its initial share while preserving relative preference among old operations."
+    keywords: ["new branch", "expand candidate set", "initialize architecture logits", "competition"]
+    source_terms: ["new operation probability", "log-sum-exp"]
+    operation: "Set the new logit to the old log-sum-exp plus log(delta/(1−delta)), initialize its branch weights and affected optimizer state, and recheck shape, stride and normalization. Existing probabilities scale by 1−delta."
+    condition: "Requires delta strictly between zero and one. The mixture output generally changes. Reset the changed row's architecture moments or restart the architecture optimizer when ages cannot be separated. Little initial probability can starve branch weights."
+    evidence: "Report adaptation §7.1. No gain or function preservation is established."
+    section: 71-add-or-remove-candidate-operations
+  - id: temperature-transition
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I change softmax temperature partway through training without immediately changing mixture probabilities?"
+    purpose: "Preserve the current per-edge distribution while testing new learning dynamics."
+    keywords: ["preserve probabilities", "change temperature", "architecture optimizer restart"]
+    source_terms: ["logit rescaling", "softmax temperature"]
+    operation: "Multiply logits by the new temperature divided by the old one, then restart architecture moments and retune the logit penalty and architecture step size. Keep compatible branch weights."
+    condition: "Preserves initial probabilities at positive temperatures. It does not preserve gradients, Adam state, future trajectory, or the final topology. The paper's general annealing suggestion lacks this transition protocol."
+    evidence: "Report adaptation §7.2."
+    section: 72-change-depth-width-or-mixture-temperature
+  - id: replace-normalization
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I compare candidate branches when small batches make batch normalization unreliable?"
+    purpose: "Use per-example grouped normalization consistently across the altered candidate family."
+    keywords: ["small batches", "group normalization", "remove batch dependence", "branch comparison"]
+    source_terms: ["group normalization", "change normalization"]
+    operation: "Select a group count dividing the channel width and normalize each example over group channels and spatial positions. Apply the declared change to branch, stem and preprocessing normalization sites consistently, then start a new search."
+    condition: "Preserve identity edges as identities. Group normalization has no running statistics. Restart affected optimizer state and compare fresh against reused weights when using any compatible old filters. Ranking gains remain untested."
+    evidence: "Report adaptation §7.3."
+    section: 73-change-normalization-or-batch-size
+  - id: continuous-stream-forecast
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a learned recurrent graph predict continuous observations with missing targets?"
+    purpose: "Adapt next-token recurrence to a stateful, one-step sensor forecast."
+    keywords: ["continuous forecasting", "missing targets", "carry state", "streaming prediction", "masked regression", "next frame regression", "next time step", "predict the next vector", "forecast from the previous state"]
+    source_terms: ["sensor observations", "next-value prediction"]
+    operation: "Replace lookup with a learned projection of standardized observations and missingness indicators, replace tied vocabulary scores with an independent linear target head, and train on next-step squared errors summed over actual observed target coordinates. Carry detached state over nonoverlapping segments."
+    condition: "Fit preprocessing on past training data. Reset at series/role boundaries and prevent overlap; finite-budget empty-target batches skip both updates. Output a prediction in physical units and the next stream state. PTB perplexity gives no forecast evidence."
+    evidence: "Report adaptation §7.4 and §7 skipped-batch policy. This is an untested cross-domain construction."
+    section: 74-transfer-recurrent-cells-to-continuous-forecasting
+  - id: loss-based-removal
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I test the contribution of a shared logical branch when the output is a token loss or regression loss?"
+    purpose: "Extend removal-based selection to matching losses and parameter-sharing rules."
+    keywords: ["ablate a branch", "removal test", "loss increase", "recurrent cell selection", "shared destinations"]
+    source_terms: ["removal_candidate", "recovery budget", "do not renormalize"]
+    operation: "Mask the candidate at every occurrence of its logical edge without renormalizing, compute the change in target-weighted loss on fixed evaluation batches, and select the most damaging removal. Recover surviving weights between discrete choices. Repeat for incoming edges, then freshly train the decoded candidate."
+    condition: "Needs shared-location handling and fixed states. Keep recurrent destination matrices while referenced. One predecessor survives in a recurrent cell. Compare with ordinary decoding at equal tuning effort. Its implementation and outcome are distinct from Wang et al.'s accuracy-based convolutional study."
+    evidence: "Report §8 removal_candidate pseudocode and ownership rules, informed by Wang et al."
+    section: 8-concrete-limits-and-possible-improvements
+  - id: staged-target-ranking
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I screen architecture candidates when a cheap proxy may reverse their target ranking?"
+    purpose: "Spend a limited target-training budget in two stages."
+    keywords: ["multi-fidelity screening", "proxy ranking", "train from scratch", "staged evaluation"]
+    source_terms: ["staged candidate evaluation", "rank reversals"]
+    operation: "Train every candidate from new weights under a first target-relevant budget, retain a prespecified number by validation score, then train survivors afresh at a second target size. Compare with single-stage selection at equal total work."
+    condition: "Short training can discard slow learners. Each size resets training and normalization state. The paper did not evaluate this prescribed two-stage procedure."
+    evidence: "Report §8, A small proxy can rank cells differently from the target network."
+    section: 8-concrete-limits-and-possible-improvements
+  - id: decoded-budget-filter
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I guarantee a selected architecture meets a hard deployment resource limit?"
+    purpose: "Check the model that would actually run before choosing a winner."
+    keywords: ["hard resource budget", "feasibility", "memory limit", "parameter limit", "decoded architecture"]
+    source_terms: ["fully instantiated decoded target", "stem and head"]
+    operation: "Instantiate each decoded model at target size including stem and head, compute the declared resource measure, reject infeasible candidates, then choose among feasible models by selection score. Return no feasible model if all fail."
+    condition: "The constrained metric must match the deployment requirement. Operation count alone is not a measured device latency. Mixed-operation probabilities cannot certify discrete target cost."
+    evidence: "Report §8, hard representational and cost limits paragraph. Original ImageNet mobile experiment reported its resulting operation count."
+    section: 8-concrete-limits-and-possible-improvements
+  - id: weight-only-warmup
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I give slow-learning branches a chance before architecture logits begin to compete?"
+    purpose: "Train candidate weights first when early rankings might favor simple operations."
+    keywords: ["freeze architecture", "branch warmup", "equal chance to learn", "premature selection"]
+    source_terms: ["weight-only warm-up", "shared training"]
+    operation: "From fresh search weights hold architecture logits fixed for a declared duration. Train shared weights, initialize architecture moments when their updates begin, and compare periodic decoded candidates under a fixed fresh-training budget."
+    condition: "Charge warm-up updates and compare with equivalent tuning effort. This changes initial conditions and search cost. Evidence for later regularization or stopping does not establish this warm-up improves selection."
+    evidence: "Report §8, Shared training may favor fast-learning branches."
+    section: 8-concrete-limits-and-possible-improvements

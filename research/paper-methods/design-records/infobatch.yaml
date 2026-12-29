@@ -1,0 +1,1246 @@
+report: ../infobatch-2024-dynamic-data-pruning.md
+choices:
+  - id: dynamic-uniform-subset
+    pass: full-report
+    problem: How can a training loop revisit omitted examples without ranking their losses?
+    purpose: Refresh a fixed-size random subset periodically.
+    keywords: [dynamic random sampling, uniform subset, no difficulty scores, fixed sample count, dynamic subset, uniform control]
+    source_terms: [Raju, dynamic random selection]
+    operation: Draw a fresh uniform subset of the prescribed size from the training population at each reselection. Train on that subset until the next draw.
+    condition: Raju, Daruwalla and Lipasti allow omitted examples to return. This earlier comparison does not prescribe the later InfoBatch correction or final full passes.
+    origin: other-publication
+    evidence: Opening history paragraph and Raju et al., Algorithm 1 and sections 3.2 and 4.2 in the linked source record.
+    section: how-the-selection-rule-developed
+  - id: smoothed-loss-exploration
+    pass: full-report
+    problem: How can a fixed training budget cover high-loss cases and still explore the rest?
+    purpose: Reserve part of each subset for random exploration.
+    keywords: [hard example mining, exploration quota, fixed subset size, smoothed loss, high-loss examples, training example selection]
+    source_terms: [Raju, smoothed cross-entropy, exploration]
+    operation: Rank examples by smoothed cross-entropy, retain a high-scoring portion and draw the remaining slots uniformly from outside that portion. Repeat selection periodically.
+    condition: Raju, Daruwalla and Lipasti require score history and a fixed number of slots. The report leaves open whether refreshing the scores requires extra data reads and how much that costs.
+    origin: other-publication
+    evidence: First history paragraph, Raju et al., Algorithm 1 and section 3.2.
+    section: how-the-selection-rule-developed
+  - id: variance-bonus
+    pass: full-report
+    problem: How can fluctuating losses affect which examples return for training?
+    purpose: Increase priority for uncertain scores.
+    keywords: [uncertainty bonus, running variance, volatile examples, fixed training subset, upper confidence bound heuristic, training example selection]
+    source_terms: [Raju, upper confidence, smoothed cross-entropy]
+    operation: Add a multiple of each example's running variance to its smoothed loss and use the resulting scores for periodic selection of a fixed count.
+    condition: Raju, Daruwalla and Lipasti need repeated scores per key. The report leaves the cost of refreshing these statistics and the need for extra data reads open. It gives no common multiplier or exact mapping to the later ImageNet run.
+    origin: other-publication
+    evidence: Opening history paragraph, Raju et al., section 3.2. The ImageNet row reports a separate comparison.
+    section: how-the-selection-rule-developed
+  - id: one-draw-importance
+    pass: full-report
+    problem: How can one nonuniform training draw estimate the population mean gradient?
+    purpose: Correct the frequency of a sampled row before updating parameters.
+    keywords: [importance sampling, inverse probability weighting, nonuniform draw, unbiased gradient, corrected sampling]
+    source_terms: [Zhao and Zhang, sampled gradient, draw probability]
+    operation: For a population of $N$ examples draw index $i$ with probability $p_i$ and use its gradient multiplied by $1/(Np_i)$.
+    condition: Every contributing row needs positive draw probability. A per-draw probability can differ from the chance of at least one visit in a pass.
+    origin: other-publication
+    evidence: Importance sampling paragraph and Zhao and Zhang, page 5, sampled gradient.
+    section: how-the-selection-rule-developed
+  - id: dynamic-training-pruning
+    pass: full-report
+    problem: How can repeated training use fewer examples without adding work at prediction time?
+    purpose: Skip some easy examples before loading them and return to the whole dataset late in training.
+    keywords: [reduce training time, training data selection, sample selection, reduce training cost, skip examples before loading, dynamic data pruning, no inference overhead, repeated epochs, training example selection, skipping examples, skipping whole examples, before fetching, input loading]
+    source_terms: [InfoBatch, soft pruning, rescaling, annealing]
+    operation: Keep the latest loss for each key. Each active epoch randomly omit part of the below-average group, increase the weight of its survivors and update the same model on all retained rows. Finish with full training and deploy only the host model.
+    condition: Requires revisiting a stable population and a loader that can act on indices before fetching data. A stream of unseen keys offers no loss history. Prediction quality and elapsed savings depend on the full recipe.
+    origin: paper-or-release
+    evidence: Opening paragraph and cautions. Qin et al., Figures 1–2 and Equations 3–8, specify selection, feedback and the full tail.
+    section: when-to-try-it
+  - id: unweighted-score-feedback
+    pass: full-report
+    problem: How can training estimate example difficulty without a second scoring pass?
+    purpose: Refresh only visited scores from the same forward pass used for learning.
+    keywords: [last loss, stale scores, per-example loss, no scoring network, training signal reuse]
+    source_terms: [Figure 2, score table, InfoBatch]
+    operation: Initialize all scores to one. Run both retained groups through one host. Store each visited key's latest unweighted loss before applying backward weights. Leave omitted scores unchanged.
+    condition: Needs a stable key and one score per training example. Replacing scores with weighted losses would change later selection. The September package initializes at three.
+    origin: paper-or-release
+    evidence: Last history paragraph, Figure 2 feedback branch and Equations 3–4. Public sampler, Identities, gives the different initialization.
+    section: how-the-selection-rule-developed
+  - id: below-mean-pruning
+    pass: full-report
+    problem: How can a sampler skip easy examples without sorting the dataset?
+    purpose: Let the number of retained examples follow the loss distribution.
+    keywords: [low loss pruning, skip easy examples, dynamic threshold, variable sample count, avoid sorting, dynamic subset, data pruning, training example selection]
+    source_terms: [InfoBatch, soft pruning, below mean, D1, D3]
+    operation: Compute the population mean of saved scores each active epoch. Randomly omit a nominal fraction $r$ only from scores strictly below it. Keep all ties and higher scores. Both retained groups train the same model.
+    condition: With equal starting scores the first pass is full. Omitted keys remain eligible in later passes. The overall fraction saved depends on group size.
+    origin: paper-or-release
+    evidence: Final history paragraph, Figures 1–2 and Equations 3–4. Figures 6–7 in the comparisons section illustrate a changing group.
+    section: how-the-selection-rule-developed
+  - id: survivor-rescaling
+    pass: full-report
+    problem: How can the surviving easy examples represent peers omitted from training?
+    purpose: Increase only their backward contributions.
+    keywords: [loss weighting, per-example weighting, inverse retention weighting, gradient rescaling, correct skipped examples, retained batch mean, corrected sampling]
+    source_terms: [InfoBatch, Equations 6–7, rescaling]
+    operation: After saving raw losses multiply surviving low-score losses by $1/(1-r)$ at nominal omission rate $r$. Keep untouched examples at unit weight. Average over the actual rows to update the host.
+    condition: For frozen gradients and fixed count $M$, even exact inclusion weights scale the retained mean by $N/M$ in expectation. The nominal weight can also miss rounding. The rule assumes positive retention.
+    origin: paper-or-release
+    evidence: Final history paragraph, Figure 2 and Equations 6–7. Which gradient is unbiased and the public Counts paragraph qualify the scale.
+    section: how-the-selection-rule-developed
+  - id: full-data-tail
+    pass: full-report
+    problem: How can training revisit all examples after using smaller subsets?
+    purpose: Stop pruning during the last fraction of training.
+    keywords: [restore full training, final full passes, pruning cutoff, late training, annealing]
+    source_terms: [Equation 8, InfoBatch, delta]
+    operation: Permit pruning only while progress is strictly below the fraction $\delta$ of the horizon. Then train on the full population without compensating for omissions.
+    condition: The paper compares against an unrounded cutoff. The package counter and weight reset can disagree with it. Reinstating all keys cannot undo earlier updates.
+    origin: paper-or-release
+    evidence: History paragraph on Equation 8, clock example after run and public Epoch boundary paragraph.
+    section: how-the-selection-rule-developed
+  - id: bottom-fifth
+    pass: full-report
+    problem: How can training prune the easiest tail more aggressively?
+    purpose: Apply a higher omission rate to the lowest fifth of scores.
+    keywords: [lowest loss quantile, bottom fifth, aggressive pruning, easy examples]
+    source_terms: [75% drop, lowest 20%, CIFAR-100, ImageNet-1K, ADE20K]
+    operation: Target the bottom 20% of scores for 75% omission. Section 3.1 names the 100-class Canadian Institute for Advanced Research image dataset (CIFAR-100), ImageNet-1K and ADE20K.
+    condition: Section 3.1 leaves boundaries and ties incomplete. This partial rule cannot identify the exact runs, the ImageNet launcher or the separate two-threshold code.
+    origin: paper-or-release
+    evidence: Paragraph before plan, Section 3.1 on page 5 and the two linked ImageNet alternatives.
+    section: choose-examples-before-loading-them
+  - id: imagenet-mean-launcher
+    pass: full-report
+    problem: Which selection rule can reproduce the published launch command for 90 epochs?
+    purpose: Choose one moving mean as the group boundary.
+    keywords: [single threshold, mean sampler, training launcher, ImageNet example, data pruning]
+    source_terms: [r50_unsup_90.sh, prune_experiment_unsup.py, infobatch_dataloader]
+    operation: Use the 90-epoch ImageNet script's single-mean sampler. Draw low-score rows with replacement and include the untouched group in training.
+    condition: Rows can repeat. The inspected command does not establish which variant produced a reported table.
+    origin: paper-or-release
+    evidence: Paragraph before plan, r50_unsup_90.sh line 2 and prune_experiment_unsup.py line 22. Public Repeated rows links infobatch_dataloader.py lines 37–53.
+    section: choose-examples-before-loading-them
+  - id: imagenet-quantile-sampler
+    pass: full-report
+    problem: How can training assign different retention rates to two difficulty groups?
+    purpose: Reduce visits to low and middle scores by different amounts.
+    keywords: [percentile threshold, multiple retention rates, quantile pruning, easy and medium examples, data pruning, sampling ratio]
+    source_terms: [infobatch_quantile.py, 20th percentile, 85th percentile, ImageNet]
+    operation: Split scores at the 20th and 85th percentiles. Target retention of 25% in the lowest band and 50% in the next. Keep the upper band.
+    condition: Separate author implementation. The portable plan supplies its own tie rule. The 90-epoch launcher selects the single mean instead.
+    origin: paper-or-release
+    evidence: Paragraph before plan and linked ImageNet infobatch_quantile.py lines 16–105.
+    section: choose-examples-before-loading-them
+  - id: mixed-pair-score
+    pass: full-report
+    problem: How can a sampler score an original class when two training views mix its label?
+    purpose: Collect confidence across reversed partners.
+    keywords: [mixed labels, mixed examples, original class confidence, paired views, augmentation]
+    source_terms: [Appendix A.4, reversed pairs, MixUp, CutMix]
+    operation: For each original key sum the probabilities assigned to its original class by the two reversed mixed views.
+    condition: Requires both views and their original labels. The paper leaves conversion to a low-is-easy score unresolved. The subtraction from two is the report's proposal.
+    origin: paper-or-release
+    evidence: First paragraph after rows and Appendix A.4 on page 16.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: segmentation-map-score
+    pass: full-report
+    problem: How can two dense losses supply one sampling score per training image?
+    purpose: Combine main and auxiliary maps while retaining separate weighted training losses.
+    keywords: [segmentation, image difficulty, pixel loss, auxiliary head, ignored pixels]
+    source_terms: [BaseSegmentor.train_step, mmsegmentation, returned maps]
+    operation: Average each returned loss map over its entire grid per image. Add those means to score the key. Apply the image weight to the means separately for training.
+    condition: Check coefficients already applied by the loss modules. Ignored zeros remain in the divisor. The report cannot verify full runner wiring.
+    origin: paper-or-release
+    evidence: Paragraph on the released segmentor after rows and base.py lines 139–180, also detailed in the source record.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: segmentation-quantile-sampler
+    pass: full-report
+    problem: How does the released segmentation sampler schedule quantile pruning?
+    purpose: Identify the pass counter and resolve conflicting cutoff defaults.
+    keywords: [segmentation sampler, percentile pruning, training passes, conflicting cutoff defaults]
+    source_terms: [mmsegmentation, tools/infobatch_quantile.py, train.py]
+    operation: Pass the segmentation training configuration to its quantile sampler. The initializer multiplies the epoch count by the cutoff and the reset counts passes. The command line defaults to 0.875 and the class to 0.85.
+    condition: The epoch count can be missing and the complete runner configuration remains unverified. Neither the ImageNet quantile bands nor the reported ADE20K update budget can be assigned to this code path.
+    origin: paper-or-release
+    evidence: Scope and independent review links the source record. Its Release inspection, Segmentation, identifies tools/train.py lines 96–98 and 237 and tools/infobatch_quantile.py lines 6–115. The main report describes the released segmentor after rows.
+    section: scope-and-independent-review
+  - id: instruction-positive-score
+    pass: full-report
+    problem: How can a padded instruction supply one history value for future sampling?
+    purpose: Use only positive token losses to score each row.
+    keywords: [instruction tuning, sequence difficulty, token loss, zero padding, example mining]
+    source_terms: [Alpaca, base_model_forward, positive losses]
+    operation: In the training override, compute each instruction's sampling score using only its positive token losses. The backward path separately averages a padded rectangle.
+    condition: An empty positive set can invalidate a score. Zero loss is not a general supervision mask. The custom forward expects labels.
+    origin: paper-or-release
+    evidence: Instruction paragraph after rows, overload.py lines 167–191 and the source record's instruction call sites.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: instruction-padded-mean
+    pass: full-report
+    problem: Which denominator did the instruction sampler use for its gradient?
+    purpose: Preserve the public training objective on a padded batch.
+    keywords: [padded token loss, batch reduction, sequence length, rectangular mean]
+    source_terms: [Alpaca, overload.py, padded rectangle]
+    operation: Apply row weights to token losses and average across the padded rectangle to update the trainable adapters. Score each sequence separately from positive losses.
+    condition: The divisor includes padded positions. Changing padding can change the update even with identical valid tokens. Remove the training override for label-free inference.
+    origin: paper-or-release
+    evidence: Instruction paragraph after rows and overload.py lines 167–191. Its two-row example separates three denominators.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: instruction-prompt-labels
+    pass: full-report
+    problem: How can instruction training include prompt tokens in sampling feedback?
+    purpose: Keep supervision on the prompt as well as the answer.
+    keywords: [prompt supervision, train on inputs, left padding, causal language model]
+    source_terms: [Alpaca, copied labels, finetune_infobatch.py]
+    operation: Left-pad the instruction and use the tokenizer's default copied prompt labels. Include their predicted losses in the training and scoring paths under each path's reduction.
+    condition: The released override needs labels. For a shifted prediction check that the preceding position is real. Left padding can otherwise supply context for a real target.
+    origin: paper-or-release
+    evidence: Instruction paragraph after rows, finetune_infobatch.py lines 121–157 and linked source record, Additional implementation checks.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: instruction-mask-prompts
+    pass: full-report
+    problem: How can instruction tuning exclude prompt tokens from the supervised targets?
+    purpose: Keep prompt context while masking prompt labels.
+    keywords: [answer only supervision, omit prompt loss, mask prompt tokens, instruction tuning]
+    source_terms: [Alpaca, finetune_infobatch.py, optional prompt masking]
+    operation: Switch from the public tokenizer's default copied labels to its prompt-masking option. Keep the input prompt but exclude its labels when computing the instruction loss.
+    condition: The released score still depends on positive token losses and the training mean still includes padding. Masking the prompt alone does not check both endpoints of a shifted prediction.
+    origin: paper-or-release
+    evidence: Instruction paragraph after rows and the linked tokenizer. The source record's Additional implementation checks identifies the optional flag at finetune_infobatch.py lines 51–52 and 121–157.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: diffusion-loss-vector
+    pass: full-report
+    problem: How can a denoiser feed back image difficulty before reducing its batch loss?
+    purpose: Preserve one training loss per latent example.
+    keywords: [latent diffusion, per-image loss, denoising, training subset]
+    source_terms: [LatentDiffusion.p_losses, training_step, ddpm_infobatch.py]
+    operation: Carry the vector of image losses from the diffusion loss routine to the training step. Use it for example feedback and weighting before the batch reduction updates the denoiser.
+    condition: Timestep and noise affect each observation. The fixed-variance noise-prediction formula in rows is a tutorial specialization. The source review could not verify the single-device path.
+    origin: paper-or-release
+    evidence: Latent diffusion paragraph after rows and ddpm_infobatch.py lines 346–379 and 1036–1077 in the release inspection.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: package-active-indices
+    pass: full-report
+    problem: How can a loader associate each training loss with its dataset key?
+    purpose: Pass one active index vector through the iterator hook.
+    keywords: [sample identity, loader hook, loss history, row alignment, distributed gather]
+    source_terms: [info_hack_indices, InfoBatch.update, detached losses]
+    operation: Start scores at three. Fetch indices and rows, then immediately call update. Copy detached losses to the matching scores before multiplying losses in place by sampling weights and averaging over actual rows.
+    condition: Another fetch can replace the vector and a skipped step can leave new scores. Distributed gathering can lose distinct integer keys above $2^{24}$ when packed with 32-bit floating losses.
+    origin: paper-or-release
+    evidence: Public Identities paragraph, September package infobatch.py, info_hack_indices and InfoBatch.update.
+    section: what-the-public-sampler-actually-does
+  - id: package-floor-sampling
+    pass: full-report
+    problem: What happens when the desired number of easy examples is fractional?
+    purpose: Reproduce the package's fixed count without replacement and nominal correction.
+    keywords: [without replacement, round down, inclusion probability, small groups, zero visits, sampling ratio]
+    source_terms: [InfoBatch.prune, drop ratio, clamp, nominal retention]
+    operation: Convert omission rate $r$ to $q=\min(1,\max(0.1,1-r))$. Draw $k=\lfloor qm\rfloor$ distinct rows from the $m$ low scores. Give each survivor weight $1/q$.
+    condition: Uniform inclusion before sharding is $k/m$. A singleton can vanish and the nominal weight need not invert actual inclusion. The argument is an omission rate in this package.
+    origin: paper-or-release
+    evidence: Public Counts paragraph, package prune and the three-row and singleton examples.
+    section: what-the-public-sampler-actually-does
+  - id: research-retention
+    pass: full-report
+    problem: Which public variant accepts the fraction to keep directly?
+    purpose: Preserve explicit keys and weights with a retention argument.
+    keywords: [retention ratio, keep fraction, explicit sample weights, sampler reset, sampling ratio]
+    source_terms: [research/infobatch.py, ratio, reset on exhaustion]
+    operation: Supply the research sampler with the desired retention as ratio. Take the identities and weights it returns with the sampled rows. The iterator resets at exhaustion.
+    condition: The standard package interprets its argument as omission. Half retention masks the difference. Check any other ratio when moving configurations.
+    origin: paper-or-release
+    evidence: Public Counts paragraph and linked research/infobatch.py lines 27–44. Release inspection lines 5–104 describe the returned fields and reset.
+    section: what-the-public-sampler-actually-does
+  - id: imagenet-replacement
+    pass: full-report
+    problem: How can an example appear more than once in a pruned pass?
+    purpose: Reproduce the ImageNet loader's random draws with replacement.
+    keywords: [sampling with replacement, duplicate examples, repeated visits, draw count]
+    source_terms: [ImageNet loader, numpy.random.choice, infobatch_dataloader.py]
+    operation: Draw $k$ times from a low-score pool of $m$ rows with replacement. The list can repeat a key even when fewer draws than rows are requested.
+    condition: For uniform draws the expected count is $k/m$ and the chance of a visit is $1-(1-1/m)^k$. Repeated score writes need a policy. The core package draws distinct rows.
+    origin: paper-or-release
+    evidence: Public Repeated rows paragraph, ImageNet infobatch_dataloader.py lines 37–53 and the linked replacement default.
+    section: what-the-public-sampler-actually-does
+  - id: package-iterator-cutoff
+    pass: full-report
+    problem: When does the public sampler switch back to full training?
+    purpose: Track pruning by iterator requests.
+    keywords: [epoch boundary, stale weights, fractional cutoff, reproducible subset, iterator creation]
+    source_terms: [IBSampler.reset, counter, reseeding]
+    operation: Reset at construction and on each iterator request, reseeding from the counter. With one request per epoch the first consumed counter is one. Return full plans above $\delta T$ and reset weights only at $\delta T+1$.
+    condition: Additional requests advance the policy without training. A fractional threshold can leave old weights in the full tail because no integer counter satisfies the equality.
+    origin: paper-or-release
+    evidence: Public Epoch boundary example with ten epochs, final seed paragraph and IBSampler.reset.
+    section: what-the-public-sampler-actually-does
+  - id: distributed-trim
+    pass: full-report
+    problem: How can a shared training subset divide evenly across workers without repeating rows?
+    purpose: Trim a shuffled plan to a multiple of the worker count.
+    keywords: [distributed sampler, drop remainder, worker balance, inclusion after sharding]
+    source_terms: [DistributedIBSampler, trim, itemgetter]
+    operation: Shuffle the shared list, truncate to the largest multiple of the worker count and distribute positions from it.
+    condition: Default trimming can omit examples even in the full tail. With five positions and two workers, uniform order adds a survival factor of $4/5$. A worker with one index can receive a scalar.
+    origin: paper-or-release
+    evidence: Public Sharding paragraph, DistributedIBSampler.__iter__ in the September package.
+    section: what-the-public-sampler-actually-does
+  - id: distributed-pad
+    pass: full-report
+    problem: How can workers keep a nondivisible plan without dropping the remaining rows?
+    purpose: Pad the common plan with repeated positions.
+    keywords: [distributed padding, uneven workers, duplicate examples, retain remainder]
+    source_terms: [DistributedIBSampler, padding]
+    operation: Repeat positions in the shared plan to reach a multiple of the worker count and partition that expanded list across workers.
+    condition: Some keys can contribute more than once. A distinct-row inclusion calculation does not account for those extra occurrences. Tiny partitions still need a scalar-index check.
+    origin: paper-or-release
+    evidence: Public Sharding paragraph, padding alternative in DistributedIBSampler.
+    section: what-the-public-sampler-actually-does
+  - id: imagenet-materialized-plan
+    pass: full-report
+    problem: How does the distributed ImageNet wrapper serve sampler indices by position?
+    purpose: Materialize the underlying iterator on first lookup.
+    keywords: [distributed loader, indexed access, sampler cache, stale sample weights]
+    source_terms: [DatasetFromSampler, InfoBatchSampler.__next__, reset]
+    operation: On first access collect the iterator into a list and serve the current positions from it. Exhaustion can reset the underlying sampler and mutate its weights.
+    condition: A fetched row can get the next plan's weight depending on worker copies. This static risk cannot be assigned to any published score.
+    origin: paper-or-release
+    evidence: Public ImageNet distributed wrapper paragraph and infobatch_dataloader.py lines 80–201.
+    section: what-the-public-sampler-actually-does
+  - id: loader-length-schedule
+    pass: full-report
+    problem: How does the classification example adjust its learning schedule to fewer batches?
+    purpose: Rebuild the schedule from the loader length.
+    keywords: [variable epoch length, learning rate schedule, shorter epoch, scheduler timing]
+    source_terms: [cifar_example.py, IBSampler, loader length]
+    operation: Query the loader length and rebuild the classification schedule before requesting the training iterator.
+    condition: The request can redraw the plan, leaving the previous length in the schedule.
+    origin: paper-or-release
+    evidence: Public Epoch boundary paragraph, cifar_example.py lines 259–275.
+    section: what-the-public-sampler-actually-does
+  - id: cifar-best-test-accuracy
+    pass: full-report
+    problem: Which accuracy does the public classification example track across evaluations?
+    purpose: Report the highest observed test accuracy during training.
+    keywords: [best test accuracy, repeated test evaluation, metric reporting, test set reuse]
+    source_terms: [CIFAR, cifar_example.py, test]
+    operation: Evaluate the classifier on the test set during training and track the best test accuracy seen so far.
+    condition: Tracking this statistic does not establish that the code saves the corresponding model. For a new comparison the report recommends selecting on validation data and reserving test data for final evaluation.
+    origin: paper-or-release
+    evidence: Public Epoch boundary paragraph, line 283, and the linked cifar_example.py lines 259–275. The source record covers the test call under Release inspection, Classification example. Keep or reject gives the separate validation advice.
+    section: what-the-public-sampler-actually-does
+  - id: cifar-training-timer
+    pass: full-report
+    problem: Which part of a classification run does the public example time?
+    purpose: Measure training time excluding testing.
+    keywords: [training time, timer excludes testing, exclude evaluation time, timing boundaries]
+    source_terms: [CIFAR, cifar_example.py, training timer]
+    operation: Time the training portion of the classification example and leave the test evaluation outside that timer.
+    condition: This timing omits test work. It does not establish the end-to-end time to a target accuracy or the timing boundaries of the paper's other experiments.
+    origin: paper-or-release
+    evidence: Public Epoch boundary paragraph, line 283, and cifar_example.py lines 259–275. The source record identifies the training timer and test call under Release inspection, Classification example.
+    section: what-the-public-sampler-actually-does
+  - id: cifar-full-resnet50
+    pass: full-report
+    problem: What is the full-data reference for omitting easy training examples?
+    purpose: Train on all examples throughout the residual network comparison.
+    keywords: [full training baseline, no pruning, all examples, unit weights, classification accuracy]
+    source_terms: [CIFAR-100, ResNet-50, Table 4]
+    operation: Train the 50-layer residual network (ResNet-50) on all CIFAR-100 examples without dynamic omission or survivor compensation.
+    condition: The full reference reports $80.6\pm0.1$ percent accuracy. The paper supplies no general equivalence margin for this spread.
+    origin: paper-or-release
+    evidence: CIFAR-100 ResNet-50 row, Table 4 full training comparison and opening caution about spreads.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: soft-only
+    pass: full-report
+    problem: What if training skips easy examples without weighting survivors or restoring the full set?
+    purpose: Test soft pruning alone.
+    keywords: [unweighted pruning, no rescaling, no full tail, remove easy examples, both controls off]
+    source_terms: [CIFAR-100, ResNet-50, Table 4, soft pruning only]
+    operation: On CIFAR-100 train ResNet-50 with randomized omission of low-score examples. Give every retained example unit weight and leave pruning active without a final full-data phase.
+    condition: This complete Table 4 arm reports 79.9% accuracy. Omitted examples can still return as the population changes.
+    origin: paper-or-release
+    evidence: ResNet-50 on CIFAR-100 row and Table 4, soft pruning without either check mark.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: soft-rescale-only
+    pass: full-report
+    problem: What if training compensates surviving easy examples but never restores all examples?
+    purpose: Test rescaling without a full tail.
+    keywords: [weighted pruning, no annealing, no full tail, rescaling only]
+    source_terms: [CIFAR-100, ResNet-50, Table 4, Figure 8]
+    operation: Train ResNet-50 on CIFAR-100 with soft pruning. Save raw losses, upweight survivors of the low-score group and omit the final return to the whole dataset.
+    condition: The Table 4 arm reports 80.3% accuracy. Figure 8 shows wider variation for rescaling alone. The point estimate belongs to the whole arm.
+    origin: paper-or-release
+    evidence: ResNet-50 comparison row, Table 4 rescaling check mark and Figure 8 paragraph.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: soft-tail-only
+    pass: full-report
+    problem: What if training restores all examples but leaves retained examples equally weighted?
+    purpose: Test a full tail without rescaling.
+    keywords: [unweighted pruning, no rescaling, annealing only, final full passes]
+    source_terms: [CIFAR-100, ResNet-50, Table 4]
+    operation: Train ResNet-50 on CIFAR-100 with randomized low-score pruning and unit weights. Finish by training on the whole set.
+    condition: The Table 4 arm reports 80.0% accuracy with this combination. Its difference from the unweighted arm without a tail is conditional on that pruning recipe.
+    origin: paper-or-release
+    evidence: ResNet-50 comparison row, Table 4 annealing check mark alone.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: soft-rescale-tail
+    pass: full-report
+    problem: What happens when loss-guided pruning uses both survivor compensation and full final passes?
+    purpose: Evaluate weighted easy-example pruning with a full tail.
+    keywords: [skip easy examples, weighted pruning with annealing, joint correction, low loss selection]
+    source_terms: [CIFAR-100, ResNet-50, Tables 4–5, InfoBatch]
+    operation: Train ResNet-50 on CIFAR-100 with random omission from low scores, rescale surviving members of that group and turn pruning off for the final phase.
+    condition: The combined arm reports $80.6\pm0.2$ percent accuracy versus $80.6\pm0.1$ for full training. The controlled random alternative is close. No component alone earns the combined result.
+    origin: paper-or-release
+    evidence: CIFAR-100 ResNet-50 row, Table 4 with both check marks and Table 5 selection controls.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: random-baseline
+    pass: full-report
+    problem: What is the simpler random pruning comparison without the later controls?
+    purpose: Choose omitted examples without ranking losses.
+    keywords: [random pruning baseline, random removal, no loss ranking, uncontrolled comparison]
+    source_terms: [CIFAR-100, ResNet-50, Table 4, random]
+    operation: Use random selection to reduce the examples used to train ResNet-50 on CIFAR-100. Keep this baseline separate from the Table 5 comparison with matched compensation and annealing.
+    condition: Table 4 reports 79.7% accuracy. Its controls are insufficient to isolate the contribution of targeting easy examples.
+    origin: paper-or-release
+    evidence: CIFAR-100 ResNet-50 row, warning about the Table 4 random baseline.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: random-rescale-tail
+    pass: full-report
+    problem: Does loss targeting add value when random omission also compensates survivors and ends on full data?
+    purpose: Compare random pruning with rescaling and a full tail.
+    keywords: [uniform random pruning, no loss ranking, weighted random control, random selection with annealing, uniform control, random pruning control, corrected sampling]
+    source_terms: [CIFAR-100, ResNet-50, Table 5, 33% pruned]
+    operation: Choose examples to omit randomly while training ResNet-50 on CIFAR-100. Apply rescaling and restore all examples late in training.
+    condition: With 33% removed this arm reports $80.5\pm0.2$ percent accuracy. The table does not establish identical per-pass lengths or identical individual weights across selectors.
+    origin: paper-or-release
+    evidence: CIFAR-100 ResNet-50 row, Table 5 random selection and the final Figure 8 discussion.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: above-mean-control
+    pass: full-report
+    problem: What if the sampler skips hard examples instead of easy ones?
+    purpose: Test pruning above the mean loss.
+    keywords: [remove high loss examples, skip hard examples, upper loss pruning, reverse selection, high-loss examples, pruning control]
+    source_terms: [CIFAR-100, ResNet-50, Table 5, above mean]
+    operation: Target scores above the mean for randomized omission in the CIFAR-100 ResNet-50 comparison with rescaling and annealing.
+    condition: This arm reports 80.5% accuracy with only 16% removed. The random arm removed 33%, so the ranking change also changes the budget.
+    origin: paper-or-release
+    evidence: CIFAR-100 ResNet-50 row, Table 5 upper-loss condition and the plan introduction's count example.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: percentile-pruning-control
+    pass: full-report
+    problem: Does a data pruning rule need to use the mean loss as its cutoff?
+    purpose: Compare a percentile threshold with the mean when deciding which examples can be skipped.
+    keywords: [percentile control, pruning control, quantile threshold, replace the mean, training example selection]
+    source_terms: [Figure 8, percentile, InfoBatch]
+    operation: Use a percentile of the example scores in place of their mean to define the group eligible for pruning.
+    condition: The report gives no exact percentile, tie rule or numerical result for this control. It does not identify the control with the separate ImageNet implementation that uses two thresholds.
+    origin: paper-or-release
+    evidence: Final comparison paragraph, line 304, and the source record's page 21 reading of Figure 8. The paragraph before plan describes the separate ImageNet implementation.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: cifar18-full
+    pass: full-report
+    problem: How well does the ordinary small-image training recipe perform before pruning?
+    purpose: Retain the full-data accuracy reference.
+    keywords: [full dataset, unpruned classifier, original duration, small images]
+    source_terms: [CIFAR-10, CIFAR-100, ResNet-18, Table 1]
+    operation: Train the 18-layer residual network (ResNet-18) with the whole training population on the 10-class and 100-class CIFAR tasks.
+    condition: Table 1 reports a tie with the 30% InfoBatch column at 95.6% and 78.2% accuracy respectively. Appendix A changes the peak learning rate for CIFAR-100 across arms.
+    origin: paper-or-release
+    evidence: First comparison row, Table 1 and the later small-image paragraph on Appendix A.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: cifar18-thirty
+    pass: full-report
+    problem: How does moderate pruning perform for small-image training?
+    purpose: Test the 30% pruning column against full training.
+    keywords: [moderate data pruning, 30% pruning, small image accuracy, reduced training work]
+    source_terms: [CIFAR-10, CIFAR-100, ResNet-18, InfoBatch, Table 1]
+    operation: Train ResNet-18 on CIFAR-10 and CIFAR-100 under Table 1's 30% pruning column with InfoBatch omission, compensation and a full-data tail.
+    condition: Accuracy ties the full reference at 95.6% and 78.2% respectively. The 30% label describes pruning. The report flags duration changes to match forward counts only for the 50% and 70% columns. Appendix A varies the CIFAR-100 peak rate between recipes.
+    origin: paper-or-release
+    evidence: First comparison row, Table 1, 30% column. The history paragraph explains the within-group rate.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: cifar18-half
+    pass: full-report
+    problem: How does intermediate pruning perform when the comparison matches forward counts?
+    purpose: Test the 50% pruning column with duration adjusted for forward counts.
+    keywords: [50% pruning, matched forward passes, adjusted duration, pruning budget]
+    source_terms: [CIFAR-10, CIFAR-100, ResNet-18, InfoBatch, Table 1, 50%]
+    operation: In Table 1's 50% pruning column, adjust training duration to match forward counts. Train ResNet-18 on CIFAR-10 and CIFAR-100 using dynamic omission, survivor rescaling and annealing.
+    condition: The table gives 95.1% and 78.1% accuracy respectively. Figure 1 gives 78.2% on CIFAR-100. Prefer the table for this budget. Duration changes and Appendix A's unequal CIFAR-100 peak rates limit attribution.
+    origin: paper-or-release
+    evidence: Table 1 row, 50% column and Figure 1 discrepancy. The linked source record flags the changed epoch count.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: cifar18-seventy
+    pass: full-report
+    problem: How much accuracy remains in the most aggressive small-image pruning comparison?
+    purpose: Test the 70% pruning column with matched forward counts.
+    keywords: [aggressive pruning, 70% pruning, matched forward passes, adjusted duration]
+    source_terms: [CIFAR-10, CIFAR-100, ResNet-18, InfoBatch, Table 1]
+    operation: In Table 1's 70% pruning column, adjust training duration to match forward counts. Train ResNet-18 on CIFAR-10 and CIFAR-100 with dynamic omission, survivor rescaling and a full tail.
+    condition: The 70% label refers to pruning. Accuracy is 94.7% and 76.5% respectively. Shortened full-data training reaches 76.3% on CIFAR-100. The contrast covers complete recipes and Appendix A reports unequal CIFAR-100 peak rates.
+    origin: paper-or-release
+    evidence: First comparison row, Table 1, 70% column with duration changes.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: cifar18-short-full
+    pass: full-report
+    problem: Can a smaller forward budget be met by stopping full-data training sooner?
+    purpose: Keep every example in each pass and reduce the number of passes.
+    keywords: [shortened full training, fewer epochs, no sampling, matched forward count, short schedule]
+    source_terms: [CIFAR-100, ResNet-18, Table 1, 70%]
+    operation: Shorten training on CIFAR-100 with ResNet-18 while keeping every example in each pass. Match the forward count in Table 1's 70% pruning column.
+    condition: This arm reaches 76.3% accuracy compared with 76.5% for the corresponding InfoBatch arm. Matching forward counts alone cannot establish a wall-clock comparison.
+    origin: paper-or-release
+    evidence: First comparison row, Table 1 shortened full-data result at 70%.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: fewer-full-passes
+    pass: full-report
+    problem: Can fewer complete passes compete with dynamic data pruning?
+    purpose: Use a shorter full-data schedule as a training budget control.
+    keywords: [fewer full passes, shorten training, compressed training budget, no selection overhead]
+    source_terms: [Table 12, CIFAR, shortened baseline]
+    operation: Shorten the baseline by training on both CIFAR datasets for fewer full passes. Retain ordinary full-data updates.
+    condition: Table 12 compares this control with the combined InfoBatch run. The report does not establish identical timing or the precise schedule compression used in the table.
+    origin: paper-or-release
+    evidence: Keep or reject paragraph, Table 12 on page 20.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: pruning-versus-fewer-passes
+    pass: full-report
+    problem: What evidence favors sampling over using fewer complete passes?
+    purpose: Compare the full loss-guided recipe to a shortened baseline.
+    keywords: [pruning versus fewer epochs, reduced training duration, full pass control, quality at reduced cost]
+    source_terms: [Table 12, CIFAR, InfoBatch]
+    operation: Train with loss-guided omission, survivor rescaling and a final full-data interval. Compare accuracy with fewer full passes on the two CIFAR tasks.
+    condition: Table 12 favors the combined recipe by 0.4 and 1.2 percentage points across the tasks. The report gives no isolated threshold effect or equal-time retuning result.
+    origin: paper-or-release
+    evidence: Keep or reject paragraph, Table 12. The adjacent equal-time trial is a recommendation.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: imagenet-full
+    pass: full-report
+    problem: How long does the full large-image training reference take?
+    purpose: Measure full-data training on the same hardware.
+    keywords: [full data timing, elapsed training hours, large image classifier, no pruning]
+    source_terms: [ImageNet-1K, ResNet-50, Table 2, eight A100 accelerators]
+    operation: Train ResNet-50 on all ImageNet-1K data for 90 epochs using eight A100 accelerators.
+    condition: The paper reports $76.4\pm0.2$ percent accuracy in 17.5 hours. The printed 140 corresponds to device-hours, despite the node-hour label.
+    origin: paper-or-release
+    evidence: ImageNet-1K comparison row, Table 2 full training and the totals caution.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: imagenet-upper-confidence
+    pass: full-report
+    problem: How does an uncertainty-aware selector compare on a large image workload?
+    purpose: Select training examples by upper confidence.
+    keywords: [upper confidence selection, uncertainty sampling, example ranking, selection overhead, confidence bound, training example selection]
+    source_terms: [ImageNet-1K, ResNet-50, Table 2, A100]
+    operation: Train ImageNet-1K ResNet-50 for 90 epochs on eight A100 accelerators with the paper's upper-confidence subset selector.
+    condition: The complete arm reports $75.8\pm0.3$ percent accuracy in 10.5 hours plus 0.03 hours overhead. The report does not identify every selector setting.
+    origin: paper-or-release
+    evidence: Table 2 upper-confidence row in the ImageNet-1K comparison. History describes a related running-variance rule.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: imagenet-infobatch
+    pass: full-report
+    problem: Does skipping low-loss examples reduce elapsed time for a large image classifier?
+    purpose: Compare training hours separately from selection overhead.
+    keywords: [training speedup, wall clock time, dynamic pruning, selection overhead, time savings]
+    source_terms: [ImageNet-1K, ResNet-50, InfoBatch, Table 2, 40%]
+    operation: Train ResNet-50 on ImageNet-1K for 90 epochs on eight A100 accelerators with InfoBatch pruning, rescaling and a full tail.
+    condition: At the table's 40% setting, accuracy is $76.5\pm0.2$ percent in 10.5 hours plus 0.0028 hours overhead. Roughly seven hours separate the full and pruned recipes. About 98 seconds separate the two selectors' overheads. Table 3 lists 40.5% pruned and Table 6 lists 40.9% saved for plain ResNet-50. No exact sampler command is verified.
+    origin: paper-or-release
+    evidence: Table 2 ImageNet-1K row and next row's warning about the distinct percentages in Tables 2, 3 and 6.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: enhanced-resnet-full
+    pass: full-report
+    problem: What is the full-data reference for a stronger residual image recipe?
+    purpose: Preserve the enhanced training recipe without pruning.
+    keywords: [enhanced classifier baseline, full training, residual network, large images]
+    source_terms: [ImageNet, enhanced ResNet-50, Table 3]
+    operation: Train the enhanced ResNet-50 ImageNet recipe with all examples as the reference for its pruned counterpart.
+    condition: This recipe gives 78.4% accuracy. The report does not identify every enhancement or a separate elapsed duration.
+    origin: paper-or-release
+    evidence: Other ImageNet recipes row, Table 3 enhanced ResNet-50 pair.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: enhanced-resnet-pruned
+    pass: full-report
+    problem: Can an enhanced image training recipe tolerate fewer examples?
+    purpose: Add dynamic pruning to the stronger residual classifier.
+    keywords: [enhanced classifier pruning, image training savings, residual network]
+    source_terms: [ImageNet, enhanced ResNet-50, Table 3, InfoBatch]
+    operation: Use the enhanced ImageNet ResNet-50 recipe with InfoBatch and 20.3% reported pruning.
+    condition: Accuracy is 78.3% versus 78.4% for this recipe without pruning. The plain classifier's elapsed time cannot be transferred to this arm.
+    origin: paper-or-release
+    evidence: Other ImageNet recipes row, Table 3 enhanced ResNet-50 pair.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: swin-full
+    pass: full-report
+    problem: Which full-data reference matches the small windowed image transformer?
+    purpose: Train the comparison transformer without dynamic omission.
+    keywords: [full data transformer, unpruned image classifier, transformer baseline]
+    source_terms: [ImageNet, Swin-Tiny, Table 3]
+    operation: Train Swin-Tiny on the full ImageNet population as the comparator for the 19% pruning run.
+    condition: This arm reports 81.5% accuracy. The report does not establish exact paired training commands.
+    origin: paper-or-release
+    evidence: Other ImageNet recipes row, Table 3 Swin-Tiny reference.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: swin-pruned
+    pass: full-report
+    problem: How can training defer pruning until a transformer has initial scores?
+    purpose: Combine an initial scoring interval with dynamic transformer pruning.
+    keywords: [transformer pruning, delay selection, initial full passes, learning rate warmup]
+    source_terms: [ImageNet, Swin-Tiny, Table 3, Appendix A.4, InfoBatch]
+    operation: Apply InfoBatch to ImageNet Swin-Tiny. Appendix A.4 uses five full scoring passes and a distinct ten-epoch learning-rate warmup in a 350-epoch schedule.
+    condition: At 19% reported pruning the complete recipe gives 81.4% accuracy versus 81.5% for full training. The paper does not isolate either warmup or verify every mixed-view detail.
+    origin: paper-or-release
+    evidence: Other ImageNet recipes row, Table 3 and the adaptation paragraph Choose the schedule with the sampler, Appendix A.4.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: masked-pretraining-full
+    pass: full-report
+    problem: How should a two-stage masked pretraining comparison keep its training horizon?
+    purpose: Use the full-data pretraining and fine-tuning reference.
+    keywords: [masked image pretraining, full data baseline, two stage training, downstream fine-tuning]
+    source_terms: [ImageNet, masked autoencoder, base vision transformer, Table 3]
+    operation: Pretrain the base vision transformer as a masked autoencoder for 300 epochs, then fine-tune for 100 epochs on the ImageNet task without the InfoBatch intervention.
+    condition: The report gives a pair of downstream accuracies, 82.9% and 82.8%, after both stages. It leaves the assignment to individual arms implicit and supplies no per-stage timing.
+    origin: paper-or-release
+    evidence: Other ImageNet recipes row, Table 3 masked autoencoder comparison.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: masked-pretraining-pruned
+    pass: full-report
+    problem: How does dynamic pruning transfer to masked image pretraining followed by fine-tuning?
+    purpose: Assess the two-stage pipeline after reducing training work.
+    keywords: [masked autoencoder pruning, downstream accuracy, two stage training, pretraining savings]
+    source_terms: [ImageNet, base vision transformer, Table 3, InfoBatch]
+    operation: Use the InfoBatch comparison for a base vision transformer with 300 epochs of masked autoencoder pretraining and 100 epochs of fine-tuning.
+    condition: The report pairs 82.9% and 82.8% downstream accuracy with 24.8% reported pruning. It gives no basis for applying that fraction to both stages or their combined time.
+    origin: paper-or-release
+    evidence: Other ImageNet recipes row, Table 3 masked autoencoder result and timing caveat.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: tiny-imagenet-full
+    pass: full-report
+    problem: What full-data comparison accompanies the smaller image benchmark?
+    purpose: Keep the full training set as a local reference.
+    keywords: [full data baseline, small image classification, no sampling]
+    source_terms: [Tiny-ImageNet, Table 10]
+    operation: Train on the full Tiny-ImageNet dataset in the Table 10 reference configuration.
+    condition: This reference reports 63.5% accuracy. The report does not give a wall-clock duration.
+    origin: paper-or-release
+    evidence: Other optimizers and images row, Table 10 reference.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: tiny-imagenet-pruned
+    pass: full-report
+    problem: What quality accompanies reduced training work on a smaller image benchmark?
+    purpose: Apply the full InfoBatch recipe to Tiny-ImageNet.
+    keywords: [small image pruning, classification accuracy, reduce training work]
+    source_terms: [Tiny-ImageNet, Table 10, InfoBatch]
+    operation: Use dynamic omission, compensation and a full tail in the Tiny-ImageNet comparison.
+    condition: The combined run gives 63.4% accuracy versus 63.5% for full training with 41.3% reported savings. The percentage does not establish elapsed time on a new host.
+    origin: paper-or-release
+    evidence: Other optimizers and images row, Table 10 pair.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: optimizer-full-reference
+    pass: full-report
+    problem: How can a sampler comparison preserve the optimizer used by the reference run?
+    purpose: Establish a full-data control for each optimizer.
+    keywords: [same optimizer baseline, full training, optimizer matched control, no omission]
+    source_terms: [CIFAR-10, ResNet-50, Table 7, AdamW, Adam]
+    operation: For each optimizer in Table 7 train CIFAR-10 ResNet-50 with all data. Compare the corresponding pruned run against that optimizer's own reference.
+    condition: The report gives four pairs in aggregate. The Adam and AdamW naming discrepancy prevents identifying that implementation unambiguously.
+    origin: paper-or-release
+    evidence: Other optimizers and images row, Table 7 paired results and Appendix A.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: optimizer-pairs
+    pass: full-report
+    problem: How can the training recipe be checked under different optimizers?
+    purpose: Add dynamic pruning within each optimizer comparison.
+    keywords: [optimizer sensitivity, paired training comparison, optimizer choice, adaptive learning rates, same optimizer with pruning]
+    source_terms: [CIFAR-10, ResNet-50, Table 7, Adam, AdamW]
+    operation: Within each of four optimizer settings train ResNet-50 on CIFAR-10 with full training and with InfoBatch. Compare accuracy within each pair.
+    condition: Across the pairs accuracy changes by at most 0.1 percentage point with 41.2–41.3% reported savings. Appendix A names Adam where Table 7 names AdamW. No unique per-optimizer interpretation or common update mechanism follows.
+    origin: paper-or-release
+    evidence: Other optimizers and images row, Table 7 and Appendix A naming conflict.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: segmentation-full
+    pass: full-report
+    problem: How many updates did the full scene segmentation reference use?
+    purpose: Retain the original full-data update budget.
+    keywords: [segmentation baseline, full data, fixed update budget, scene parsing]
+    source_terms: [ADE20K, UPerNet, ResNet-50, Figure 3c, 80000 updates]
+    operation: Train the Unified Perceptual Parsing network (UPerNet) with ResNet-50 on ADE20K using full sampling for 80,000 updates.
+    condition: The reference gives 40.7% mean intersection over union. This is an update count comparison, with no timing equivalence established.
+    origin: paper-or-release
+    evidence: Scene segmentation and face generation row, Figure 3c and Appendix A.2.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: segmentation-reduced-updates
+    pass: full-report
+    problem: Can scene segmentation reach comparable overlap with fewer optimizer updates?
+    purpose: Combine example pruning with a shorter update budget.
+    keywords: [segmentation pruning, fewer optimizer steps, fixed update budget, scene parsing]
+    source_terms: [ADE20K, UPerNet, ResNet-50, Figure 3c, 48000 updates]
+    operation: Train ADE20K UPerNet with ResNet-50 for 48,000 updates using InfoBatch. Appendix A.2 specifies $\delta=0.85$.
+    condition: The run gives 41.12% mean intersection over union versus 40.7% after 80,000 full-data updates. The comparison changes sampling and duration. Applying the tutorial's exact cutoff to this horizon is a separate calculation.
+    origin: paper-or-release
+    evidence: Scene segmentation and face generation row, Figure 3c and Appendix A.2.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: diffusion-full
+    pass: full-report
+    problem: What full-data generative baseline accompanies image pruning?
+    purpose: Preserve the face generation reference distribution.
+    keywords: [face generation baseline, full training, unpruned generator, image distribution]
+    source_terms: [Flickr-Faces-HQ, latent diffusion, Table 8, Fréchet Inception Distance]
+    operation: Train the latent diffusion comparator on Flickr-Faces-HQ without dynamic omission and evaluate the generated distribution.
+    condition: The baseline Fréchet Inception Distance is 7.83. The report distinguishes the generative experiment's batch and rate changes from the earlier referenced setup.
+    origin: paper-or-release
+    evidence: Scene segmentation and face generation row, Table 8 baseline and setup note.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: diffusion-pruned
+    pass: full-report
+    problem: What evidence supports pruning when training a face generator?
+    purpose: Test the full latent diffusion training recipe with sample omission.
+    keywords: [generative model training, diffusion pruning, face generation, image quality, reduced batch size]
+    source_terms: [Flickr-Faces-HQ, latent diffusion, Table 8, Fréchet Inception Distance]
+    operation: Use InfoBatch for latent diffusion on Flickr-Faces-HQ with $\delta=0.825$. The experiment halves batch size and learning rate relative to the referenced setup.
+    condition: Fréchet Inception Distance is 7.70 versus 7.83 with about 27% reported savings. These results apply jointly. Figure 9's nine images do not establish parity.
+    origin: paper-or-release
+    evidence: Scene segmentation and face generation row, Table 8 and Figure 9 caveat.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: instruction-subset
+    pass: full-report
+    problem: How does instruction tuning on a small fixed subset perform without dynamic omission?
+    purpose: Keep static data reduction alone as the timing baseline.
+    keywords: [static subset, compressed instruction data, no dynamic pruning, instruction tuning baseline]
+    source_terms: [dataset quantization, Alpaca, LLaMA, Table 9, HumanEval]
+    operation: Use the roughly 1,000 instructions retained by dataset quantization from about 52,000 Alpaca examples. Tune the seven-billion-parameter LLaMA model on that subset without InfoBatch.
+    condition: The reference takes 18.0 minutes with printed average 26.3 and HumanEval 8.5. Its displayed entries average 26.4. The report describes the subset size but does not reconstruct quantization or time the full corpus.
+    origin: paper-or-release
+    evidence: Language model row, Table 9 and the source record's instruction launcher with a 1,000-example file.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: instruction-subset-pruned
+    pass: full-report
+    problem: How much additional time can dynamic pruning save after static data reduction?
+    purpose: Measure incremental instruction tuning speed on an already reduced dataset.
+    keywords: [instruction tuning speedup, dynamic pruning after static selection, small training subset, incremental savings]
+    source_terms: [dataset quantization, Alpaca, LLaMA, Table 9, HumanEval, InfoBatch]
+    operation: Add InfoBatch while tuning the seven-billion-parameter LLaMA model on the same roughly 1,000 of 52,000 Alpaca instructions retained by dataset quantization.
+    condition: Time falls from 18.0 to 14.4 minutes, a 20% reduction or $1.25\times$ speed. Both printed averages are 26.3, though the combined entries average 26.35. HumanEval rises from 8.5 to 11.6 while the other three scores fall. No timed full-corpus baseline supports a tenfold claim here.
+    origin: paper-or-release
+    evidence: Language model row, Table 9, displayed scores and abstract comparison.
+    section: read-the-comparisons-before-choosing-a-policy
+  - id: conditional-drop-rate
+    pass: full-report
+    problem: How aggressively should the sampler omit members of the low-loss group?
+    purpose: Vary the within-group drop probability.
+    keywords: [pruning rate sweep, drop fraction, easy examples, aggressive omission, sampling ratio]
+    source_terms: [CIFAR, Figure 3a, Section 3.1, r]
+    operation: Begin with nominal omission $r=0.5$ inside the eligible group and compare rates as in the CIFAR sweep.
+    condition: Figure 3a deteriorates toward $r\geq0.6$. A changing group makes the aggregate saved fraction differ from the nominal rate. The sweep gives no universal limit.
+    origin: paper-or-release
+    evidence: Choose the schedule with the sampler, Section 3.1 and Figure 3a.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: cutoff-sweep
+    pass: full-report
+    problem: How long should training continue to omit examples before full passes resume?
+    purpose: Vary the fraction of training eligible for pruning.
+    keywords: [pruning duration, annealing start, late cutoff, final full training]
+    source_terms: [CIFAR, Section 3.1, Figure 3b, delta]
+    operation: Start from $\delta=0.875$ and vary the point at which pruning stops, leaving the remainder for full-data updates.
+    condition: Later cutoffs deteriorate in the CIFAR sweep. This timing changes final exposure and overall work. Other tasks report different cutoffs.
+    origin: paper-or-release
+    evidence: Choose the schedule with the sampler, Section 3.1 and Figure 3b.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: five-scoring-passes
+    pass: full-report
+    problem: How can training postpone sample omission while losses stabilize?
+    purpose: Collect scores during five full passes before pruning.
+    keywords: [scoring warmup, unstable early loss, delay pruning, full initial epochs]
+    source_terms: [Swin-Tiny, Appendix A.4, five passes]
+    operation: Train on all examples and update per-key losses for the first five Swin-Tiny passes. Allow omission only afterward while pruning remains active.
+    condition: The same recipe warms up its learning rate for ten epochs. No standalone accuracy improvement is isolated for the scoring interval.
+    origin: paper-or-release
+    evidence: Choose the schedule with the sampler, Swin-Tiny Appendix A.4 settings.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: swin-rate-warmup
+    pass: full-report
+    problem: How can learning-rate warmup continue after scoring warmup ends?
+    purpose: Use a ten-epoch rate rise and a subsequent cosine decline.
+    keywords: [learning rate warmup, cosine decay, transformer training, separate warmups]
+    source_terms: [Swin-Tiny, Appendix A.4, 350 epochs]
+    operation: Raise the Swin-Tiny learning rate from $10^{-6}$ to 0.002 over ten epochs and use cosine decline for the remaining part of 350 epochs.
+    condition: The first five full training passes collect scores before pruning starts. The rate schedule belongs to this recipe and differs from Figure 4.
+    origin: paper-or-release
+    evidence: Choose the schedule with the sampler, Appendix A.4 and the Figure 4 distinction.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: cifar18-full-rate
+    pass: full-report
+    problem: Which peak learning rate accompanies full-data training in the small classifier comparison?
+    purpose: Preserve the original full-data rate.
+    keywords: [baseline learning rate, ordinary momentum, full data training, small image classifier]
+    source_terms: [CIFAR-100, ResNet-18, Appendix A, peak 0.03]
+    operation: Use peak 0.03 for the CIFAR-100 ResNet-18 baseline without InfoBatch in Appendix A.
+    condition: The paired InfoBatch run uses a different peak. Matching rates across both arms is a proposed test.
+    origin: paper-or-release
+    evidence: Small-image comparison paragraph, Appendix A baseline peak.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: cifar18-pruned-rate
+    pass: full-report
+    problem: Which peak learning rate changed when the small classifier used pruning?
+    purpose: Reproduce the higher peak used with sample omission.
+    keywords: [pruned learning rate, higher peak, small image classifier, unequal tuning]
+    source_terms: [CIFAR-100, ResNet-18, Appendix A, peak 0.05]
+    operation: Set peak 0.05 for the InfoBatch CIFAR-100 ResNet-18 recipe in Appendix A.
+    condition: The full-data control uses 0.03. Reported recipe differences cannot isolate pruning or the rate change.
+    origin: paper-or-release
+    evidence: Small-image comparison paragraph, Appendix A InfoBatch peak.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: layerwise-rate-scaling
+    pass: full-report
+    problem: How can training adjust each tensor's step when sample weights amplify gradients?
+    purpose: Combine layer-wise adaptive rate scaling with clipping.
+    keywords: [gradient norm, trust ratio, gradient clipping, weight decay, adaptive step size]
+    source_terms: [ImageNet, Lars.step, LARS, momentum]
+    operation: The ImageNet optimizer decreases a tensor's rate with a denominator that includes its gradient norm. Cap the trust ratio at 50, add decay, clip each gradient element to $[-10,10]$ and apply momentum before the update.
+    condition: The script starts with zero momentum and decay $10^{-5}$. The scheduler may change momentum. Amplification need not produce a proportionally larger parameter step.
+    origin: paper-or-release
+    evidence: ImageNet script paragraph, prune_experiment_unsup.py lines 47–53 and lars.py lines 80–117. Additional implementation checks in the source record give the caps.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: cifar-adaptive-rate
+    pass: full-report
+    problem: Which learning rate accompanies a small-image run with layer-wise adaptive scaling?
+    purpose: Preserve the rate and batch size for the adaptive residual classifier.
+    keywords: [layer-wise adaptive rate scaling, small images, optimizer specific peak, batch size]
+    source_terms: [Appendix A, CIFAR-100, ResNet-50, LARS, batch 256]
+    operation: Use peak 5.2 with layer-wise adaptive rate scaling for CIFAR-100 ResNet-50 at batch size 256.
+    condition: Appendix A ties this peak to the optimizer and batch. It supplies no matching peak for ordinary momentum descent.
+    origin: paper-or-release
+    evidence: Small-image comparison paragraph, Appendix A adaptive scaling settings.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: imagenet-adaptive-rate
+    pass: full-report
+    problem: Which learning rate accompanies layer-wise adaptive scaling for a large image batch?
+    purpose: Retain the ImageNet batch and peak as a pair.
+    keywords: [large batch learning rate, layer-wise adaptive rate scaling, optimizer specific peak]
+    source_terms: [Appendix A, ImageNet, LARS, batch 1024]
+    operation: Use peak 6.4 with layer-wise adaptive rate scaling at batch size 1,024 in the ImageNet setup.
+    condition: The peak depends on the optimizer. The public script can also change momentum, so ordinary fixed-momentum descent would change the recipe.
+    origin: paper-or-release
+    evidence: Small-image comparison paragraph, Appendix A ImageNet setting and adjoining ImageNet script paragraph.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: later-pruning-timing
+    pass: full-report
+    problem: How can a timing comparison account for augmentation during recovery?
+    purpose: Vary when pruning occurs and restore augmentation.
+    keywords: [critical training periods, pruning timing, restore augmentation, annealing]
+    source_terms: [Fukase, critical training periods]
+    operation: Vary the period of training with pruning and restore data augmentation in the timing experiment described by Fukase and colleagues.
+    condition: Timing and augmentation are combined. The report does not supply a per-example age limit for this study or isolate either change.
+    origin: other-publication
+    evidence: Limit how long scores can go stale, linked Fukase et al. study on page 8 and source record, Comparisons and gaps.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: score-mean-cost
+    pass: full-report
+    problem: How expensive is computing one global score threshold?
+    purpose: Time a mean separately from the rest of training.
+    keywords: [mean threshold cost, selection latency, scoring overhead, avoid sorting]
+    source_terms: [Table 11, mean, 1.28 million entries]
+    operation: Compute the arithmetic mean of 1.28 million scores and time this operation.
+    condition: Table 11 reports 1.2 milliseconds. This excludes drawing, loading and model updates.
+    origin: paper-or-release
+    evidence: Measure actual work paragraph, Table 11 mean timing.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: score-percentile-cost
+    pass: full-report
+    problem: What does a percentile cutoff cost compared with a mean?
+    purpose: Benchmark percentile selection alone.
+    keywords: [percentile threshold cost, quantile computation, selection latency]
+    source_terms: [Table 11, percentile, 1.28 million entries]
+    operation: Compute a percentile of 1.28 million scores and measure this operation independently of the rest of sampling.
+    condition: Table 11 gives 13.0 milliseconds. This measurement cannot identify the exact percentile sampler or its end-to-end training time.
+    origin: paper-or-release
+    evidence: Measure actual work paragraph, Table 11 percentile timing.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: score-sort
+    pass: full-report
+    problem: How costly is ordering every training score when selecting examples?
+    purpose: Benchmark a full sort as a selection primitive.
+    keywords: [sort scores, ranking overhead, selection latency, full ordering]
+    source_terms: [Table 11, sort, 1.28 million entries]
+    operation: Sort the full array of 1.28 million scores and time that operation separately.
+    condition: Table 11 reports 123.4 milliseconds for sorting. No sampler, training or prediction time follows from this isolated operation.
+    origin: paper-or-release
+    evidence: Measure actual work paragraph, Table 11 sort timing.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+report_notes:
+  - id: frozen-population-mean
+    pass: full-report
+    problem: Which normalization targets a full-dataset mean after selection?
+    purpose: Recover a mean gradient at one fixed model state.
+    keywords: [inclusion probability, unbiased population mean, inverse weighting, fixed context]
+    source_terms: [Equation 9, conditional inclusion, population size]
+    operation: At frozen parameters, scores and state, weight each selected gradient by the reciprocal of its positive conditional inclusion probability and divide the sum by population size $N$.
+    condition: Each row must have the same gradient whether selected or omitted. The inclusion indicators may depend on each other. Changing batch neighbors or taking optimizer steps can violate the argument.
+    origin: report-analysis
+    evidence: First displayed expectation and discussion of Appendix B.1 in Which gradient is unbiased.
+    section: which-gradient-is-unbiased
+  - id: retained-mean-scale
+    pass: full-report
+    problem: Why does weighting a shorter minibatch amplify the expected update?
+    purpose: Separate retained-count scaling from population normalization.
+    keywords: [retained mean, gradient amplification, random denominator, update count]
+    source_terms: [Equations 6–7, Appendix B.1, Appendix B.4]
+    operation: For a fixed retained count $M$ and fixed row gradients, divide the inverse-inclusion sum by $M$. Its expected value is $N/M$ times the full mean. Check that denominator before relating fewer steps to larger updates.
+    condition: Random counts break this simple relation. The two-row example gives 1.25. Compensation by fewer updates assumes near-constant gradients, small constant steps, plain descent, equal batches and exact divisibility.
+    origin: report-analysis
+    evidence: Second displayed expectation, random denominator example and paragraph on Appendix B.4.
+    section: which-gradient-is-unbiased
+  - id: rescaled-variance
+    pass: full-report
+    problem: Does low training loss guarantee lower gradient variance after pruning?
+    purpose: Check the second-moment condition and the unit of comparison.
+    keywords: [gradient variance, second moment, unequal retention, without replacement]
+    source_terms: [Appendix B, Equations 12–18, uniform pruning]
+    operation: For each coordinate compare the targeted group's average $g_i^2/\pi_i$ with the full average of $g_i^2$. Under the paper's small-moment assumption and a common drop rate, compare the rescaled draw variance to the uniform pruning bound $(N/M)^2$ times the original variance.
+    condition: Low loss does not establish the condition. Unequal rates need a separate derivation. A whole sample without replacement also requires cross-row covariances.
+    origin: report-analysis
+    evidence: Final gradient paragraph, Equation 12 expansion and Equation 18 reference variance.
+    section: which-gradient-is-unbiased
+  - id: exact-fixed-count
+    pass: full-report
+    problem: How can a small candidate group retain a positive chance of return after rounding?
+    purpose: Use the actual inclusion probability for distinct draws.
+    keywords: [minimum one draw, exact retention, rounding correction, without replacement, small groups]
+    source_terms: [plan, pool, rescale]
+    operation: For each nonempty eligible group of size $m$ draw $k=\max(1,\lfloor qm\rfloor)$ uniformly without replacement at target retention $q$. Weight each retained member by $m/k$, keep other rows at one and shuffle the combined plan before fetching.
+    condition: The correction assumes the whole distinct plan is consumed without further filtering. It changes the package's rounding and nominal weight. Total weight equals population size for the completed corrected plan.
+    origin: report-proposal
+    evidence: Portable plan lines 69–78, four-key example and public Counts discrepancy.
+    section: choose-examples-before-loading-them
+  - id: portable-quantile-ties
+    pass: full-report
+    problem: How can tied scores be assigned consistently to retention bands?
+    purpose: Make the percentile boundaries explicit.
+    keywords: [quantile ties, interpolated percentile, banded sample weights]
+    source_terms: [plan, quantiles, 20th and 85th percentiles]
+    operation: Interpolate thresholds at sorted indices $0.20(N-1)$ and $0.85(N-1)$ over all scores. Put eligible ties in the lower adjacent band. Retain 25% and 50% nominally in the first two bands using distinct draws, a minimum of one per nonempty band and exact inverse inclusion.
+    condition: Keep all remaining keys. This specifies the tutorial's boundary and rounding choices without asserting that the public variant shares them.
+    origin: report-proposal
+    evidence: Portable plan percentile definition and quantiles branch, lines 50 and 65–78.
+    section: choose-examples-before-loading-them
+  - id: equal-count-replay
+    pass: full-report
+    problem: How can a random control match the number of examples in every guided pass?
+    purpose: Replay the recorded subset sizes with uniform sampling.
+    keywords: [matched sample count, same planned lengths, random replay, equal forward budget]
+    source_terms: [guided_lengths, replay, uniform shuffle]
+    operation: Record each completed guided plan's length $M$. Use a fresh stream to sample $M$ distinct keys uniformly from the $N$ training rows each corresponding pass and assign weight $N/M$ to each.
+    condition: Use complete passes, matching warmup, horizon and cutoff, no age cap and rescaling enabled. The guided arm's weights vary by group, so this still compares selection and weighting together.
+    origin: report-proposal
+    evidence: Paragraph before plan, replay assumptions and branch at lines 46–48 and 57–59. Keep or reject covers pilot cost.
+    section: choose-examples-before-loading-them
+  - id: unmixed-classifier
+    pass: full-report
+    problem: How can the first pruning comparison avoid partner-dependent difficulty?
+    purpose: Disable mixing for both arms and use each example's own loss.
+    keywords: [no mixing, individual classification loss, label smoothing, unweighted score]
+    source_terms: [rows, class, mixing none, cross-entropy]
+    operation: Apply the same ordinary transforms to the compared arms. With $C$ classes and smoothing $s$ train against $(1-s)\operatorname{onehot}(y)+s/C$. Detach each cross-entropy for scoring and keep its differentiable version for weighting.
+    condition: Each key has one original label. Disable both mixing methods in both arms. This does not fix dependence on batch normalization.
+    origin: report-proposal
+    evidence: Class branch of rows and the final sentence of the mixed-view paragraph.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: mixed-view-difficulty
+    pass: full-report
+    problem: How can two mixed predictions become a low-is-easy difficulty score?
+    purpose: Reverse the direction of summed original-class confidence.
+    keywords: [mixed label scoring, paired views, low confidence, partner dependence]
+    source_terms: [Appendix A.4, Hnew, MixUp, CutMix]
+    operation: For key $j$ and its reversed partner $p(j)$ store $2-P_{j,y_j}-P_{p(j),y_j}$ detached. Use the original key's weight on the anchored view's mixed-target cross-entropy.
+    condition: Same-class pairs tie and an odd middle row pairs with itself. The direction is a proposed completion. Different partners can alter the gradient.
+    origin: report-proposal
+    evidence: Class branch lines 115–120 and numerical example after rows. Appendix A.4 supplies the sum only.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: segmentation-valid-mean
+    pass: full-report
+    problem: How can a segmentation score exclude ignored pixels?
+    purpose: Give every image one loss over annotated sites.
+    keywords: [masked pixel mean, ignore padding, auxiliary coefficient, image weighting]
+    source_terms: [rows, segmentation, valid pixels]
+    operation: Align the two heads to the transformed label grid. Average main cross-entropy plus a fixed nonnegative multiple of auxiliary cross-entropy over annotated pixels only. Save that value detached and apply the image weight to the differentiable mean.
+    condition: Reject empty masks and avoid counting coefficients twice. The released segmentor averages entire returned maps.
+    origin: report-proposal
+    evidence: Segmentation branch lines 121–129 and two-pixel example after rows.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: instruction-sequence-mean
+    pass: full-report
+    problem: How can instructions of different lengths count equally before sampling weights?
+    purpose: Average valid next-token losses within each sequence.
+    keywords: [equal sequence weight, supervision mask, left padding, shifted labels, token normalization]
+    source_terms: [rows, instruction, causal forward, real tokens]
+    operation: Count a supervised target only if it and its preceding input are real. Use causal attention over real positions with positions counted from real tokens. Average shifted cross-entropy per key, detach the score and apply the sampling weight to the row mean.
+    condition: Use one contiguous sequence per key and reject empty rows. The supervision mask may omit prompt labels. This differs from positive-loss scoring and a padded training denominator.
+    origin: report-proposal
+    evidence: Instruction branch lines 130–145, left-padding and two-row examples after rows.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: fixed-noise-loss
+    pass: full-report
+    problem: How can a latent denoiser produce a sampling score for each image?
+    purpose: Specialize the vector objective to noise prediction with fixed variance.
+    keywords: [diffusion timestep, fixed log variance, noise prediction, per image error]
+    source_terms: [rows, diffusion, simple coefficient, bound coefficient]
+    operation: Draw a uniform diffusion time and independent standard normal noise per image. Mix clean latent and noise using the square roots of cumulative retention and its complement. For mean squared noise error $E$ and fixed log variance $v_t$, score $c(E\exp(-v_t)+v_t)+d_t E$ before weighting it for learning.
+    condition: Requires nonnegative host coefficients and a conditioned noise predictor. Check repeated observations because timestep and noise can dominate identity.
+    origin: report-proposal
+    evidence: Diffusion branch lines 146–157 and latent diffusion example after rows.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: fresh-run
+    pass: full-report
+    problem: How should a new host start training with example selection?
+    purpose: Preserve host initialization and obtain an initial score for every key.
+    keywords: [fresh training, initialize scores, full first pass, zero momentum]
+    source_terms: [fit, new, p0]
+    operation: Copy the host weights and buffers. Initialize velocity to zero for the trainable group, set prior progress to zero, scores to one, last visits to minus one and counters to zero. Save a starting boundary and train the first pass on all keys.
+    condition: Verify the ordered key mapping, parameter groups and finite state. Later sampling needs enough budget to finish the initial plan.
+    origin: report-proposal
+    evidence: New branch of fit, lines 204–217, with the first-pass rule in plan.
+    section: make-the-reductions-and-the-clock-agree
+  - id: convert-training
+    pass: full-report
+    problem: How can an existing training run start pruning partway through?
+    purpose: Preserve optimizer history and schedule phase while starting new scores.
+    keywords: [mid-run conversion, existing host, preserve momentum, remaining horizon, frozen layers]
+    source_terms: [convert, p0, full scoring pass]
+    operation: Carry over parameters, heads, buffers, trainable groups and momentum. Start a new score table with a full scoring pass. For completed phase $p_0$ on the same curve map remaining progress $x$ to $p_0+(1-p_0)x$.
+    condition: Count only the remaining horizon. Keep the original schedule if it differs. Turning off sampling later cannot restore the unused optimizer trajectory.
+    origin: report-proposal
+    evidence: Start with the existing successful host and the convert branch of fit.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: boundary-recovery
+    pass: full-report
+    problem: How can a failed optimizer step avoid leaving newer sampling scores behind?
+    purpose: Resume from the last valid pass boundary.
+    keywords: [checkpoint recovery, deterministic replay, overflow, skipped step, rollback]
+    source_terms: [resume, fit, atomic pass boundary]
+    operation: Save parameters, buffers, velocity, scores, visits, counters, plan lengths and configuration atomically at pass boundaries. On any failed or skipped step halt and discard subsequent work. Validate the prior boundary before writing, restore it and replay from the same random streams once the cause is fixed.
+    condition: Verify the seed, ordered keys, data version, layout and counters. Keep the prior copy until the replacement passes checks. A changed configuration starts a new trial.
+    origin: report-proposal
+    evidence: Boundary definition, resume branch and failure comments in fit, plus the pass 2 rollback example.
+    section: make-the-reductions-and-the-clock-agree
+  - id: complete-pass-clock
+    pass: full-report
+    problem: How can pruning follow a full-pass horizon when subset sizes vary?
+    purpose: Follow the actual number of batches in each frozen plan.
+    keywords: [pass budget, fractional epoch, complete coverage, learning rate progress]
+    source_terms: [clock passes, fit, cutoff]
+    operation: For horizon $T$ allow pruning in zero-based passes $e<\lfloor\delta T\rfloor$ subject to warmup. Consume the whole plan including a short final batch. At batch $j$ of $n$ use progress $(e+(j+1)/n)/T$.
+    condition: The host must handle the short batch. Refresh unit weights in full passes. Rounding down differs from the strict unrounded paper comparison.
+    origin: report-proposal
+    evidence: Clock introduction, fit lines 218–228 and eight-pass example.
+    section: make-the-reductions-and-the-clock-agree
+  - id: fixed-update-clock
+    pass: full-report
+    problem: How can a sampler stop pruning exactly at an update budget inside a pass?
+    purpose: Switch immediately to a fresh full pool.
+    keywords: [fixed optimizer steps, update budget, truncate pass, full eligibility, segmentation]
+    source_terms: [clock updates, fit, ADE20K, cutoff]
+    operation: For budget $T$ and completed updates $u$, use progress $(u+1)/T$. Break the active plan at $u=\lfloor\delta T\rfloor$, draw from the full set with unit weights and stop at the budget.
+    condition: Full eligibility cannot ensure complete coverage. The segmentation example allows 40,800 of 48,000 updates under this clock. The public runner's exact behavior remains uncertain.
+    origin: report-proposal
+    evidence: Clock introduction, fit lines 218–228 and eight-update example. The segmentation comparison supplies the inputs.
+    section: make-the-reductions-and-the-clock-agree
+  - id: global-batch-reduction
+    pass: full-report
+    problem: How can unequal worker batches give each sampled row its intended weight?
+    purpose: Normalize a single global gradient by the actual row count.
+    keywords: [uneven workers, global loss, short last batch, distributed training, rank averaging]
+    source_terms: [fit, SUM, global batch, gathered scores]
+    operation: Freeze one plan, mix globally, share normalization and its derivatives, then sum local weighted losses and divide once by global batch size $b$. If the runtime averages gradients over $R$ workers, scale each local sum by $R/b$ first.
+    condition: Empty workers contribute zero. Preserve integer keys and require exactly one finite score per key. Commit parameters, velocity, buffers, visits and scores together on success. Fall back to one worker if these semantics cannot hold.
+    origin: report-proposal
+    evidence: Global host assumptions, fit lines 227–245 and the unequal two-worker calculation after run.
+    section: make-the-reductions-and-the-clock-agree
+  - id: portable-momentum
+    pass: full-report
+    problem: How can the training update stay explicit when comparing samplers?
+    purpose: Use one fixed-momentum schedule across trial arms.
+    keywords: [cosine learning rate, fixed momentum, weight decay, schedule endpoints]
+    source_terms: [fit, rate, peak, velocity]
+    operation: Start at one twenty-fifth of the peak. Rise by cosine to the peak at 30% progress and decay by cosine to one ten-thousandth of the starting rate. Add the global gradient and coupled decay to the momentum carry and subtract the scheduled multiple from trainable parameters only.
+    condition: Evaluate progress at step end. This illustrative optimizer differs from task-specific adaptive optimizers and from cycling momentum.
+    origin: report-proposal
+    evidence: Rate function lines 198–202, fit lines 238–240 and host explanation after run.
+    section: make-the-reductions-and-the-clock-agree
+  - id: export-host
+    pass: full-report
+    problem: How can a trained host serve queries without example labels or sampling state?
+    purpose: Remove the training override and evaluate the frozen host.
+    keywords: [label-free inference, export adapters, prediction without sampler, evaluation buffers]
+    source_terms: [run, frozen_evaluation_copy, next-token distribution, predicted noise]
+    operation: Restore the original evaluation forward with fitted parameters, adapters and buffers. Discard score state. Return ordered class or main-map predictions, next-token probabilities at the last real position or one conditional noise prediction as appropriate.
+    condition: Do not update buffers or require labels. Full text and image generation still belong to the host pipeline.
+    origin: report-proposal
+    evidence: End of fit and run lines 248–270. The instruction example identifies the label-dependent training override.
+    section: make-the-reductions-and-the-clock-agree
+  - id: repeated-occurrences
+    pass: full-report
+    problem: How should a weighted sum treat every draw of a repeated example?
+    purpose: Correct expected multiplicity when keeping duplicates.
+    keywords: [with replacement, count duplicates, repeated visits, unbiased sum]
+    source_terms: [Repeated rows, expected count, ImageNet loader]
+    operation: For $k>0$ independent uniform draws from $m$ rows, retain every occurrence and multiply each occurrence's gradient by $m/k$.
+    condition: Targets a sum at fixed gradients. Define a score reduction for repeated writes. Counting each drawn key only once requires a different weight.
+    origin: report-analysis
+    evidence: Public Repeated rows paragraph, two draws from four examples.
+    section: what-the-public-sampler-actually-does
+  - id: unique-visits
+    pass: full-report
+    problem: How should a weighted sum treat a repeated draw counted only once?
+    purpose: Correct by the probability of any visit after deduplication.
+    keywords: [deduplicate samples, inverse visit probability, unique keys, repeated draws]
+    source_terms: [Repeated rows, ImageNet loader]
+    operation: Deduplicate $k>0$ independent uniform draws over $m$ rows. Multiply each distinct retained row's fixed gradient by $1/(1-(1-1/m)^k)$ for a population sum.
+    condition: Requires positive visit probabilities. The occurrence multiplier applies only when duplicates survive.
+    origin: report-analysis
+    evidence: Public Repeated rows paragraph and its probability of any visit.
+    section: what-the-public-sampler-actually-does
+  - id: age-cap
+    pass: full-report
+    problem: How can a sampler limit consecutive omissions when easy scores become stale?
+    purpose: Force overdue examples back at unit weight.
+    keywords: [stale example loss, maximum skipped passes, refresh scores, rare errors]
+    source_terms: [last visit, age limit, A]
+    operation: Track the last completed visit per key. As an unmeasured trial use $A=2$, so a key last seen in pass one can skip passes two and three but must return in pass four with weight one. Refresh its score from the raw loss.
+    condition: Requires completed plans and an extra integer per key. Compare at equal time with a lower drop rate and random sampling. Reject if revisits consume savings without reducing stale errors or improving vulnerable groups.
+    origin: report-proposal
+    evidence: Limit how long scores can go stale and the eligibility filter in plan.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: matched-peak-trial
+    pass: full-report
+    problem: How can a comparison separate changed learning rates from dynamic sampling?
+    purpose: Test matched rates and equal tuning effort.
+    keywords: [matched learning rate, retuning budget, controlled experiment, update norm spikes]
+    source_terms: [CIFAR-100, ResNet-18, '0.03', '0.05']
+    operation: Try 200 passes, global batch 128, momentum 0.9 and decay 0.0005 with stochastic gradient descent. Start both full and pruned arms at peak 0.03. Test both 0.03 and 0.05 in both arms with equal selection effort.
+    condition: Proposed CIFAR-100 ResNet-18 trial. Appendix A used different peaks for the two arms. Lower the peak or drop rate if update norms spike as the retained count falls.
+    origin: report-proposal
+    evidence: Small-image trial paragraph, Appendix A settings and linked public example arguments.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: compressed-schedule
+    pass: full-report
+    problem: How can a no-pruning control spend the same reduced training budget?
+    purpose: Compress the learning-rate decay into fewer full passes.
+    keywords: [shorter full schedule, compressed decay, time matched control, no sampling]
+    source_terms: [Keep or reject, full-data schedule, Table 12]
+    operation: Choose fewer complete data passes under the budget and compress the learning-rate decay to finish there. Compare against full training, uniform replay and loss-guided pruning.
+    condition: Keep validation timing consistent. Distinguish this proposed schedule from the reported shorter baseline whose exact decay is unresolved.
+    origin: report-proposal
+    evidence: Keep or reject paragraph, proposed control sequence and Table 12 contrast.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: replay-without-gather
+    pass: full-report
+    problem: Is gathering loss history worth its cost when selection can be random?
+    purpose: Time a uniform replay without score communication.
+    keywords: [no score gathering, remove communication, uniform control, same row counts]
+    source_terms: [Keep or reject, guided plan lengths, replay]
+    operation: Reuse completed guided plan lengths. Draw uniform subsets of each recorded size with fresh randomness and weight $N/M$ per retained key. Omit gathering scores and compare elapsed time with the instrumented replay.
+    condition: This control never consults scores. Charge the pilot to development and keep evaluation timing the same across arms.
+    origin: report-proposal
+    evidence: Keep or reject paragraph, timing variant. The replay branch of plan defines the matched counts.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: elapsed-quality
+    pass: full-report
+    problem: Does skipping training rows reduce time to acceptable quality?
+    purpose: Measure the actual workload and quality before keeping a sampler.
+    keywords: [wall clock budget, validation quality, time to target, per group errors, scoring overhead]
+    source_terms: [Measure actual work, Keep or reject, fetched rows]
+    operation: Track fetched rows, updates, padding, idle time, communication, checkpointing, evaluation and elapsed time. Compare matched seeds at a time limit and time to a preset quality target. Check group errors and spread, then test the selected recipe on untouched data.
+    condition: Separate unchanged recipes from equal-budget retuning. Long sequences and costly views can decouple row count from time. Prefer a cheaper uniform control when quality matches.
+    origin: report-proposal
+    evidence: Measure actual work and Keep or reject, including validation timing and the uniform alternative.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: anchored-mixup
+    pass: full-report
+    problem: How can a sampler attach whole-image mixtures to the original keys?
+    purpose: Pair reversed rows and interpolate images and targets consistently.
+    keywords: [mix images, convex combination, mixed labels, example identity]
+    source_terms: [MixUp, rows, reversed partners]
+    operation: Draw one interpolation coefficient for the batch and blend each image and its smoothed target with its reversed partner using the same coefficient. Weight the mixed cross-entropy by the anchor's weight and score the original class across both views.
+    condition: The report proposes converting the summed confidence to difficulty by subtracting it from two. The partner can change the gradient. The report cannot verify the exact transformation used in the published runs.
+    origin: report-proposal
+    evidence: Class branch lines 103–120 and the Appendix A.4 discussion below rows.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: anchored-cutmix
+    pass: full-report
+    problem: How can a sampler handle examples mixed by replacing an image region?
+    purpose: Use realized patch area for the target and keep the original key for sampling.
+    keywords: [patch replacement, mixed image labels, area weighted targets, example identity]
+    source_terms: [CutMix, rows, clipped rectangle]
+    operation: Replace a common rectangle with pixels from reversed partners. Use clipped rectangle area divided by image area as the partner share of the mixed target. Weight each mixed loss by its anchor's weight and score the original class across both views.
+    condition: Requires aligned images and a nonempty patch. The report supplies the conversion from summed confidence to difficulty, with the same partner dependence as whole-image mixing.
+    origin: report-proposal
+    evidence: Class branch lines 103–120 and the mixed-view discussion below rows.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: all-valid-token-mean
+    pass: full-report
+    problem: What changes if each valid token has equal influence across instructions?
+    purpose: Compare a valid-token denominator with sequence and padded means.
+    keywords: [token weighted loss, valid token mean, ignore padding, varying sequence length]
+    source_terms: [instruction example, two rows, valid-token mean]
+    operation: For unit row weights sum losses over all valid tokens and divide by their total count. Losses of two in the first row and one at each of two sites in the second yield $4/3$.
+    condition: Longer sequences supply more terms. The example illustrates a different target objective from the public rectangular mean or the tutorial sequence mean. It gives no weighted sampling trial.
+    origin: report-analysis
+    evidence: Two-row instruction example below rows.
+    section: produce-one-score-and-one-training-contribution-per-key
+  - id: weighted-batch-divisor
+    pass: full-report
+    problem: How would dividing by the sum of weights change a sample correction?
+    purpose: Check when self-normalization cancels an intended multiplier.
+    keywords: [sum of weights, normalize weighted loss, single row, batch denominator]
+    source_terms: [plan, actual batch size, weight two]
+    operation: Compare the weighted loss sum divided by the actual retained batch size with the same numerator divided by the batch weight sum. With a single row of weight two, the latter division cancels its multiplier.
+    condition: Total weight equal to the full population over an entire completed plan does not imply identical batch updates.
+    origin: report-analysis
+    evidence: Four-key worked example and final single-row warning after plan.
+    section: choose-examples-before-loading-them
+  - id: same-rate-different-counts
+    pass: full-report
+    problem: Does the same omission probability give different selectors equal work?
+    purpose: Check actual counts before comparing selection policies.
+    keywords: [unmatched budgets, upper loss pruning, random sampling, different row counts]
+    source_terms: [plan, mean, upper, random]
+    operation: Apply the same nominal drop rate of one half to the lower group, upper group or entire eligible population. With scores $(1,2,3,4,5,15)$ the corrected plan keeps four, six or three keys respectively.
+    condition: The illustration uses no age cap and at least one draw per nonempty group. Replay counts to match work, while retaining the difference in weights.
+    origin: report-analysis
+    evidence: Six-score example before plan and the group rules in lines 60–76.
+    section: choose-examples-before-loading-them
+  - id: default-guided-trial
+    pass: full-report
+    problem: What is an initial trial for loss-guided sampling without a stale-score limit?
+    purpose: Combine a single scoring pass with exact weighting and a full tail.
+    keywords: [one full warmup pass, no age cap, loss guided sampling, initial trial]
+    source_terms: [W, A, rescale, mean rule]
+    operation: Begin with one full scoring pass and no age cap. Use the strict mean rule with $r=0.5$, corrected fixed counts and rescaling enabled. Stop pruning after the eligible interval given by $\delta=0.875$ under the chosen tutorial clock.
+    condition: Section 3.1 supplies the nominal rates. The corrected plan and one-pass starting recommendation come from the tutorial. With unstable scores consider the longer scoring warmup.
+    origin: report-proposal
+    evidence: Choose the schedule with the sampler and the corrected plan lines 53–78.
+    section: adapt-the-recipe-and-decide-whether-it-pays
+  - id: freeze-key-weight
+    pass: full-report
+    problem: How can a loader avoid using next epoch's weight for a current example?
+    purpose: Freeze the key and its weight together for each plan.
+    keywords: [prefetch, immutable weights, race condition, asynchronous loader, sample identity]
+    source_terms: [DatasetFromSampler, materialization, reset]
+    operation: Bind each integer key to its assigned weight before data loading. Preserve the pair through fetching and score collection even if another iterator prepares the next list.
+    condition: This protects against a conditional wrapper risk. The source does not establish that published runs saw the mismatch.
+    origin: report-proposal
+    evidence: Public ImageNet distributed wrapper paragraph after Sharding, especially the row 2 example.
+    section: what-the-public-sampler-actually-does
+  - id: scaled-loss-versus-copies
+    pass: full-report
+    problem: Can repeating an example reproduce the effect of a training loss multiplier?
+    purpose: Identify when duplication leaves a summed term unchanged.
+    keywords: [oversampling, repeated examples, loss scaling, fresh augmentation, batch statistics]
+    source_terms: [Figure 5, hypothetical extra copies]
+    operation: At one fixed state compare an integer multiple of one loss with the sum of that many identical terms. Check whether a proposed repeated forward changes the view, neighbors, statistics or weights.
+    condition: The identity applies to a sum at fixed conditions. New views or intervening parameter updates invalidate that substitution.
+    origin: report-analysis
+    evidence: Paragraph following the comparison table, Figure 5 distinction between scaled values and additional copies.
+    section: read-the-comparisons-before-choosing-a-policy

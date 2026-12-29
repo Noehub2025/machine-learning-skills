@@ -1,0 +1,614 @@
+report: ../lp-ft-2022-finetuning-feature-distortion.md
+choices:
+- id: frozen-linear-probe
+  pass: full-report
+  problem: Can the pretrained representation solve the new label task while remaining fixed?
+  purpose: Fit and deploy only a supervised affine readout.
+  keywords:
+  - freeze encoder
+  - linear classifier
+  - preserve features
+  - distribution shift
+  source_terms:
+  - linear probing
+  - LP
+  - penultimate features
+  operation: Hold encoder weights and buffers fixed, fit a task classifier to source labels, and deploy the fixed encoder
+    and fitted head.
+  condition: Requires a suitable pooled representation and label map. In this paper the frozen-image baseline is selected
+    from source validation.
+  origin: paper-or-release
+  evidence: Methods overview and Tables 1–2 distinguish the fixed encoder baseline from joint training.
+  section: what-changes-and-where-the-idea-came-from
+- id: random-head-full-tuning
+  pass: full-report
+  problem: How can source labels immediately adapt both the readout and the pretrained features?
+  purpose: Train the entire model from the first supervised update.
+  keywords:
+  - joint fine-tuning
+  - randomly initialized head
+  - feature adaptation
+  source_terms:
+  - full fine-tuning
+  - FT
+  - new head
+  operation: Replace the old readout with a new affine classifier and backpropagate source classification loss into it and
+    the pretrained encoder from the first batch; serve the resulting single model.
+  condition: Uses the source split for selection. Training-mode buffers and the augmentation policy can differ from the
+    two-stage recipe in the supplied implementation.
+  origin: paper-or-release
+  evidence: Methods overview, release configuration and Tables 1–2 document the full fine-tuning baseline.
+  section: what-changes-and-where-the-idea-came-from
+- id: probe-then-tune
+  pass: full-report
+  problem: Can the new prediction head learn before its errors reshape useful pretrained features?
+  purpose: Turn on encoder updates only after fitting a source readout.
+  keywords:
+  - fit head before unfreezing
+  - two-stage fine-tuning
+  - feature preservation
+  - distribution shift
+  source_terms:
+  - linear probing followed by fine-tuning
+  - LP-FT
+  - feature distortion
+  operation: Fit a supervised affine classifier on fixed pretrained features; carry its weights, bias, class order and encoder
+    state into joint source training; deploy one tuned encoder with one classifier.
+  condition: Use the same readout at handoff and choose using source validation. Held-out gains are benchmark-dependent
+    and exact stationarity assumes perfect features in the linear analysis.
+  origin: paper-or-release
+  evidence: Method overview, Figure 1, Proposition 3.7 and Tables 1–2 document the ordering, restricted guarantee and comparison.
+  section: what-changes-and-where-the-idea-came-from
+- id: validation-stop-head-then-unfreeze
+  pass: full-report
+  problem: Can a validation signal determine when to switch from head fitting to joint training?
+  purpose: Use a validation plateau to trigger unfreezing while keeping normalization statistics fixed.
+  keywords:
+  - validation plateau
+  - staged unfreezing
+  - fixed batch statistics
+  source_terms:
+  - Kanavati and Tsuneki
+  - fully connected classifier
+  - batch normalization
+  operation: Fit the new dense classifier until validation loss stops improving, and then train all weights while holding
+    batch-normalization statistics fixed.
+  condition: Earlier medical image classification procedure with a validation set. The later benchmark uses different selection
+    rules.
+  origin: other-publication
+  evidence: The first comparison paragraph cites Kanavati and Tsuneki §3 as the earlier two-stage heuristic.
+  section: what-changes-and-where-the-idea-came-from
+- id: higher-head-rate
+  pass: full-report
+  problem: Can the readout move faster while encoder updates start immediately?
+  purpose: Separate the two learning rates during joint training.
+  keywords:
+  - differential learning rates
+  - faster head
+  - joint fine-tuning
+  source_terms:
+  - 10x head learning rate
+  - Table 9
+  operation: Start joint training as in full fine-tuning and use a learning rate ten times larger in the classifier than
+    in the encoder.
+  condition: This is the Living-17 control, with a new head and both parameter sets trainable; the ratio is a tested setting
+    for that run.
+  origin: paper-or-release
+  evidence: Appendix B.4 and Table 9 comparison reached 80.4% out-of-distribution accuracy on Living-17 versus 77.7% for
+    conventional full fine-tuning.
+  section: reading-the-figures-and-results
+- id: penalize-checkpoint-displacement
+  pass: full-report
+  problem: Can a joint-training objective discourage departures from pretrained encoder weights?
+  purpose: Constrain encoder drift throughout adaptation.
+  keywords:
+  - weight anchoring
+  - checkpoint proximity
+  - encoder regularization
+  source_terms:
+  - L2-SP
+  - penalty toward pretrained weights
+  - Table 9
+  operation: Add a squared displacement penalty from the pretrained encoder parameters to the source training objective
+    while jointly adapting the classifier and encoder.
+  condition: Requires a reference checkpoint. The experiment crossed six rates with five penalty strengths, so the search
+    budget differs across recipes.
+  origin: paper-or-release
+  evidence: Appendix B.4 and Table 9 report 80.0% out-of-distribution accuracy on Living-17 under this control.
+  section: reading-the-figures-and-results
+- id: parallel-side-tune-control
+  pass: full-report
+  problem: Can the model learn new features while retaining the original feature path?
+  purpose: Train a second feature network and use it with the frozen backbone.
+  keywords:
+  - parallel branch
+  - separate feature path
+  - preserve pretrained encoder
+  source_terms:
+  - side-tuning
+  - second ResNet-50
+  - Table 9
+  operation: Freeze the pretrained ResNet-50 representation. Randomly initialize a second ResNet-50, train it on source
+    labels, and fit a classifier on the unweighted sum of the two feature vectors.
+  condition: The tested control adds another full backbone; compare its extra training and prediction cost and keep the
+    released feature combination when reproducing the setting.
+  origin: paper-or-release
+  evidence: Kumar et al. Appendix B.4 defines the plain feature sum before the learned classifier and Table 9 reports the
+    Living-17 comparison.
+  section: reading-the-figures-and-results
+- id: cached-logistic-probe
+  pass: full-report
+  problem: Can labels fit a linear classifier without repeatedly running the encoder?
+  purpose: Cache features and tune the regularized classifier on the source validation split.
+  keywords:
+  - feature cache
+  - logistic regression
+  - head regularization
+  source_terms:
+  - logistic-regression probe
+  - penultimate features
+  - inverse regularization C
+  operation: Extract detached features in evaluation mode, standardize them with one training-wide scalar mean and scale,
+    sweep L2-regularized logistic fits with an unpenalized intercept, and export the source-validated fit.
+  condition: The April code tries 50 logarithmically spaced inverse penalty values from 10^-7 to 10^2 with warm starts.
+    Changing the encoder, readout or transforms invalidates reuse of the cache.
+  origin: paper-or-release
+  evidence: The probe section distinguishes shared scalar standardization from per-coordinate scaling and cites the exporter;
+    the training section records the April sweep.
+  section: implement-the-probe-and-preserve-its-predictions
+- id: streamed-affine-probe
+  pass: full-report
+  problem: Can head-only fitting avoid storing every training feature?
+  purpose: Train the affine readout by minibatch while the encoder stays fixed.
+  keywords:
+  - streaming probe
+  - avoid feature cache
+  - stochastic head fitting
+  source_terms:
+  - ImageNet probe
+  - five-epoch first stage
+  - batch size 128
+  operation: Use raw examples with the fixed image encoder and center-crop pipeline, minimize supervised cross-entropy on
+    the affine head, and pass the selected head to the next stage if applicable.
+  condition: ImageNet used batch 128 and no regularization sweep. Standalone probing used ten epochs; the two-stage run
+    used five for probing and five for joint fitting.
+  origin: paper-or-release
+  evidence: ImageNet schedule paragraph and the noncached route in the implementation section document this separately from
+    cached logistic probing.
+  section: reading-the-figures-and-results
+- id: fold-feature-standardization-into-head
+  pass: full-report
+  problem: How can a classifier fitted on standardized features operate on the pretrained encoder's raw outputs?
+  purpose: Preserve its logits at the start of joint training or inference.
+  keywords:
+  - affine folding
+  - probe export
+  - raw feature coordinates
+  source_terms:
+  - standardized-probe weights
+  - April exporter
+  - logistic regression
+  operation: Divide each learned coefficient by the scalar feature scale and subtract the training mean times each rescaled
+    row sum from its intercept; install the resulting affine head on the raw encoder output.
+  condition: Requires finite nonzero scale and exactly the same feature coordinates and row ordering. Binary and missing-class
+    handling are separate layout decisions.
+  origin: paper-or-release
+  evidence: The April release exports this affine conversion; the report reproduces it as W0 and b0.
+  section: implement-the-probe-and-preserve-its-predictions
+- id: binary-probe-head-expansion
+  pass: full-report
+  problem: How can a one-score binary probe initialize a two-logit classifier without changing probabilities?
+  purpose: Represent one binary score by two scores with the same difference.
+  keywords:
+  - one-to-two logits
+  - probability-preserving head import
+  - binary classifier
+  source_terms:
+  - December head loader
+  - binary expansion
+  - sigmoid
+  operation: Apply negative and positive halves of the raw binary score as the two class logits, in fitted class order.
+  condition: The December loader supports the binary path; its exporter padding needs to be disabled before loading a one-row
+    solver. A portable combined importer is discussed separately.
+  origin: paper-or-release
+  evidence: The December baseline_train.py lines 219–230 concatenate negative and positive half coefficients and use negative
+    and positive half intercepts. The portable implementation adds explicit fitted-class layout and serving checks.
+  section: implement-the-probe-and-preserve-its-predictions
+- id: observed-class-padding
+  pass: full-report
+  problem: Can a probe trained with gaps in integer labels be loaded into a classifier with indexed rows?
+  purpose: Retain the observed classifier rows at their integer positions.
+  keywords:
+  - sparse class IDs
+  - missing-class padding
+  - probe export
+  source_terms:
+  - December exporter
+  - fitted rows
+  - integer labels
+  operation: Write zero rows for gaps up to the largest observed integer class ID and copy the observed affine rows to their
+    class indices.
+  condition: The inspected exporter can miss absent classes above that largest index and may assert on a one-row binary
+    fit. A zero logit is active if eligible at inference.
+  origin: paper-or-release
+  evidence: The pinned December log_reg_sk.py pad_head implementation and the exporter paragraph document zero-filled gaps
+    up to the largest observed integer label; the April release did not pad.
+  section: implement-the-probe-and-preserve-its-predictions
+- id: declared-target-class-map
+  pass: full-report
+  problem: How should a benchmark with different label IDs or an allowed subset score a shared classifier?
+  purpose: Apply the protocol's vocabulary before comparing predictions and labels.
+  keywords:
+  - evaluation label mapping
+  - restricted logits
+  - shared classes
+  source_terms:
+  - ImageNet-A
+  - ImageNet-R
+  - ImageNetV2
+  - STL
+  operation: For ImageNet-A and ImageNet-R select ordered eligible logits and translate the winner to its original label;
+    for ImageNetV2 remap folder labels, and for STL remap labels while retaining ten score rows.
+  condition: Follow the benchmark's declared vocabulary rather than inferring it from target-file label occurrences. Mapping
+    logits and mapping labels are different operations.
+  origin: paper-or-release
+  evidence: The inspected dataset and evaluator record documents the benchmark-specific restrictions and remappings.
+  section: implement-the-probe-and-preserve-its-predictions
+- id: source-validation-shared-rate
+  pass: full-report
+  problem: How can checkpoints and a learning rate be selected across seeds without using deployment labels?
+  purpose: Use the source validation split for both per-seed stopping and shared rate selection.
+  keywords:
+  - source-only model selection
+  - early stopping
+  - repeated seeds
+  - no target labels
+  source_terms:
+  - April release summarizers
+  - best epoch
+  - shared peak rate
+  operation: Keep the best source validation epoch per rate and seed, average source validation accuracy across seeds per
+    rate, and score the selected rate's retained snapshots on the shifts.
+  condition: Use the same ordered candidates and source metrics when comparing routes. The release computes the 90% half-width
+    using 1.645 times the seed standard error.
+  origin: paper-or-release
+  evidence: The April summarizer reconstruction describes the shared rate, per-seed epoch and reporting rule.
+  section: train-select-and-serve
+- id: target-selected-diagnostic
+  pass: full-report
+  problem: Can labeled shift data diagnose how checkpoint selection affects an apparent transfer gap?
+  purpose: Measure what choosing from existing runs with target labels can recover.
+  keywords:
+  - selection oracle
+  - target labels
+  - post hoc diagnostic
+  source_terms:
+  - target-selected diagnostic
+  - Table 4
+  operation: Reselect among observed checkpoints using target labels and compare the resulting scores against ordinary source-selected
+    evaluations.
+  condition: This diagnoses that checkpoint set only and requires target labels. A target-selected score cannot represent
+    the deployment-label-free protocol.
+  origin: paper-or-release
+  evidence: Appendix B.4 and Table 4 report average target-selected out-of-distribution scores of 61.3% for full fine-tuning
+    and 67.1% for probing.
+  section: reading-the-figures-and-results
+- id: paired-feature-displacement
+  pass: full-report
+  problem: How can a comparison measure whether adaptation moved features more on one domain?
+  purpose: Compare representations before and after training on identical examples.
+  keywords:
+  - measure feature drift
+  - paired activations
+  - in-domain versus shifted
+  source_terms:
+  - feature distortion
+  - feature displacement
+  - Tables 5–6
+  operation: For each held-out domain, evaluate identical examples with the initial and final encoder and average Euclidean
+    distances between each pair of feature vectors.
+  condition: Coordinate scale and rotations affect the distance. Use compatible readout coordinates and treat the result
+    as a descriptive diagnostic.
+  origin: paper-or-release
+  evidence: Sections 4.3 and B.3 identify the dataset-specific means and the table's factor of 100.
+  section: reading-the-figures-and-results
+- id: match-source-accuracy-control
+  pass: full-report
+  problem: Is a shifted-domain gap still visible with the same source accuracy?
+  purpose: Compare methods at a matched in-distribution score.
+  keywords:
+  - matched source accuracy
+  - control for in-domain fit
+  - shift comparison
+  source_terms:
+  - matched-ID CIFAR-to-STL
+  - 97.2% ID
+  operation: Compare selected full-tuning and probe-initialized checkpoints at the same 97.2% source accuracy, and then
+    score the corresponding shifted predictions.
+  condition: The cited pair is for CIFAR-to-STL. Matching accuracy does not independently equalize mode, augmentation or
+    rate.
+  origin: paper-or-release
+  evidence: Appendix B.4–B.5 comparison reports 90.2% versus 81.8% shifted accuracy at the common source score.
+  section: reading-the-figures-and-results
+- id: full-tuning-augmentation-control
+  pass: full-report
+  problem: Can image augmentation account for some of the outcome of joint fine-tuning?
+  purpose: Compare deterministic input transforms with randomized crops and flips for the full tuning recipe.
+  keywords:
+  - augmentation ablation
+  - deterministic crop
+  - same image size
+  source_terms:
+  - random resized crop
+  - horizontal flip
+  - ImageNet B.2
+  operation: Train the jointly adapted ImageNet model with random resized crops and flips, and compare against the ablation
+    with full-tuning augmentation removed.
+  condition: The probe and both stages of the probe-first recipe instead used bicubic resize and center crop. The ablation
+    is specific to this image setup.
+  origin: paper-or-release
+  evidence: Appendix B.2 documents the ordinary transforms and deterioration on both source and shifted data when full-tuning
+    augmentation is removed.
+  section: reading-the-figures-and-results
+- id: tune-parameters-in-eval-mode
+  pass: full-report
+  problem: Can a model learn new weights while keeping running statistics and stochastic-layer behavior fixed?
+  purpose: Decouple the trainable parameter mask from model forward mode.
+  keywords:
+  - fine-tune in evaluation mode
+  - fixed normalization buffers
+  - disable dropout
+  source_terms:
+  - LP-FT README recipe
+  - eval mode
+  - batch-normalization statistics
+  operation: Use evaluation-mode forwards while retaining gradients on the enabled encoder and classifier parameters during
+    source training.
+  condition: This is the inspected probe-first release example. The ordinary full-tuning release configuration uses training
+    mode; a mode-matched study can isolate the handoff.
+  origin: paper-or-release
+  evidence: The launcher paragraph distinguishes gradients through parameters from running batch-statistics updates and
+    dropout.
+  section: train-select-and-serve
+- id: backbone-quality-comparison
+  pass: full-report
+  problem: How can a study assess whether the preferred adaptation recipe depends on feature quality?
+  purpose: Repeat the same target task with different pretrained encoders.
+  keywords:
+  - checkpoint sensitivity
+  - feature quality
+  - adaptation method comparison
+  source_terms:
+  - MoCo-v1
+  - MoCo-v2
+  - CLIP
+  - Living-17
+  operation: Fit and compare linear probing, full tuning and the two-stage recipe on Living-17 across pretrained checkpoints
+    and architectures, keeping the target task definition.
+  condition: Changing pretrained models can also change the architecture. The weaker MoCo-v1 reverses the two baselines'
+    shifted-domain ordering.
+  origin: paper-or-release
+  evidence: Figure 3 and Appendix B.5 give checkpoint-specific comparisons, including the ordering reversal.
+  section: reading-the-figures-and-results
+- id: freeze-patch-input-after-probe
+  pass: full-report
+  problem: Can joint tuning avoid large updates in the input projection while adapting downstream representations?
+  purpose: Hold the input projection and first normalization parameters fixed after head fitting.
+  keywords:
+  - freeze input embeddings
+  - retain downstream gradients
+  - vision transformer
+  source_terms:
+  - Kumar et al. 2024
+  - patch convolution
+  - first layer normalization
+  - frozen embedding
+  operation: Carry the linear probe into joint training, freeze the patch convolution and first normalization affine parameters,
+    and train the remaining visual parameters and classifier.
+  condition: The tested CLIP mask leaves class and position embeddings trainable and retains derivatives through normalization.
+    Living-17 favored ordinary stochastic gradient descent after probing.
+  origin: other-publication
+  evidence: Kumar et al. 2024 Appendices A–B, Tables 7–8 and the exact release parameter grouping document the comparison.
+  section: where-to-transfer-it-and-what-to-change-first
+- id: adamw-after-probe
+  pass: full-report
+  problem: Can the second-stage optimizer change performance after a trained head is carried into joint tuning?
+  purpose: Compare adaptive updates with ordinary momentum updates after probing.
+  keywords:
+  - optimizer comparison
+  - adaptive fine-tuning
+  - two-stage adaptation
+  source_terms:
+  - Kumar et al. 2024
+  - AdamW
+  - SGD
+  operation: Start from the linear probe and compare full joint tuning using AdamW against ordinary momentum stochastic
+    gradient descent.
+  condition: Five CLIP ViT-B/16 shifts with validation-based peak rate search. The comparison does not identify the cause
+    of the earlier experiments.
+  origin: other-publication
+  evidence: Kumar et al. 2024 Appendices A–B, Tables 7–8 report mean shifted accuracies of 75.7% versus 75.0%.
+  section: where-to-transfer-it-and-what-to-change-first
+- id: language-head-norm-control
+  pass: full-report
+  problem: Can two equally predictive starting heads move a pretrained encoder by different amounts?
+  purpose: Account for classifier scale when comparing initial accuracy with representation changes.
+  keywords:
+  - head norm
+  - classifier scale
+  - language transfer
+  - feature drift
+  source_terms:
+  - Tomihari and Sato
+  - RoBERTa-base
+  - cross-entropy
+  operation: Inspect the initialized classifier norm along with its predictive accuracy and subsequent feature movement
+    in language-classification adaptation.
+  condition: The published language experiments use supervised cross-entropy on RoBERTa-base; a stable pooled representation
+    is needed to carry the head.
+  origin: other-publication
+  evidence: The report cites Tomihari and Sato §§4–5 for the relevance of both norm and initial accuracy; scale-only intervention
+    is a separate report proposal.
+  section: where-to-transfer-it-and-what-to-change-first
+- id: normalize-imported-probe-head
+  pass: full-report
+  problem: Can a fitted linear probe keep its class ordering while matching the random head's initial coefficient scale?
+  purpose: Set the carried head's magnitude before joint fine-tuning.
+  keywords:
+  - normalize imported probe
+  - match random head scale
+  - preserve class ordering
+  source_terms:
+  - normalize_lp
+  - probe checkpoint
+  - baseline_train.py
+  operation: After binary two-logit expansion when needed, divide the imported coefficients and intercept by the standard
+    deviation of the imported coefficients, then multiply both by the standard deviation of the separately initialized head's
+    weights. Install the scaled head before joint fine-tuning.
+  condition: A finite positive factor preserves class ordering while changing softmax confidence and encoder gradients.
+    The release contains no guard for a zero coefficient standard deviation. A subsequently loaded whole-model checkpoint
+    can replace this initialization.
+  origin: paper-or-release
+  evidence: The released baseline_train.py at 13c3e2b, lines 231–247, implements normalize_lp. Train, select and serve describes
+    the optional handoff. The separate explanatory scale-only control leaves its multiplier to the experimenter.
+  section: train-select-and-serve
+- id: scratch-resnet50-living17-control
+  pass: full-report
+  problem: Can training from random initialization match a transferred classifier under the reported shift?
+  purpose: Compare transfer with an independently trained same-architecture reference.
+  keywords:
+  - from scratch ResNet-50
+  - Living-17
+  - source-only classification
+  source_terms:
+  - LP-FT Table 9
+  - Scratch
+  - Appendix B.4
+  operation: Randomly initialize the ResNet-50 architecture and train its features and classifier from scratch on source
+    labels. Evaluate the same in-distribution and shifted Living-17 splits.
+  condition: The paper's scratch baseline uses 450 epochs versus 20 in the transfer setting; this does not isolate initialization
+    at equal compute.
+  origin: other-publication
+  evidence: Kumar et al. Appendix B.4 identifies the Scratch comparator as imported from Santurkar et al., BREEDS (2020).
+    Table 9 reports 92.4% in-distribution and 58.2% out-of-distribution for that row.
+  section: reading-the-figures-and-results
+report_notes:
+- id: explicit-vocabulary-probe-import
+  pass: full-report
+  problem: Can a sparse or binary fit move into a declared serving vocabulary without a silent probability change on known
+    rows?
+  purpose: Validate the handoff on the observed class support before unfreezing.
+  keywords:
+  - explicit vocabulary
+  - fitted class support
+  - verify serving logits
+  source_terms:
+  - probe export
+  - portable binary expansion
+  - missing classes
+  operation: Expand a one-score binary fit first, export in raw feature coordinates, place fitted rows by their declared
+    labels, and verify cached and raw-input predictions on exactly the fitted support.
+  condition: Zero placeholders only preserve probabilities with the unsupported rows excluded. Supporting an unseen class
+    requires additional evidence or data.
+  origin: report-proposal
+  evidence: The portable pseudocode includes support-preserving checks and explicitly differs from the release's padding
+    and order of operations.
+  section: implement-the-probe-and-preserve-its-predictions
+- id: matched-handoff-factorial
+  pass: full-report
+  problem: Can a study separate the effect of carrying a trained head from input-layer freezing?
+  purpose: Compare both choices under a matched second-stage recipe.
+  keywords:
+  - factorial comparison
+  - match recipe
+  - first-step gradients
+  source_terms:
+  - random versus carried head
+  - input freezing
+  - paired feature displacement
+  operation: Cross fresh versus carried head with frozen versus trainable input layers at a fixed transform, batch order,
+    optimizer mode, decay, peak rate and duration; compare actual steps, gradients and paired displacement.
+  condition: Use equal source accuracy for displacement comparisons where possible and equal selection budgets in a second
+    comparison.
+  origin: report-proposal
+  evidence: The report proposes two steps after describing the later paper's published optimizer and freezing comparison.
+  section: where-to-transfer-it-and-what-to-change-first
+- id: scale-only-head-control
+  pass: full-report
+  problem: Can the confidence of the initial readout affect joint training while its initial class decisions stay fixed?
+  purpose: Separate head magnitude from the direction learned during probing.
+  keywords:
+  - scale control
+  - preserve initial argmax
+  - change confidence
+  source_terms:
+  - head norm
+  - scale-only control
+  - unchanged handoff
+  operation: Multiply both fitted affine coefficients and intercepts by a positive constant before joint training and compare
+    against the original probe with the same seed.
+  condition: Preserves ranking on the same eligible labels while changing confidence and potentially encoder gradients.
+    Control transform, optimizer mode and subsequent schedule.
+  origin: report-proposal
+  evidence: The final transfer experiment paragraph proposes this control; the preceding joint-gradient expression explains
+    why scale can change the update.
+  section: where-to-transfer-it-and-what-to-change-first
+- id: unseen-direction-feature-analysis
+  pass: full-report
+  problem: Why can a prediction change outside the observed training span when its encoded features have not moved?
+  purpose: Distinguish changing readout weights from changes in observed representations.
+  keywords:
+  - unseen directions
+  - invariant features
+  - readout drift
+  source_terms:
+  - X u equals zero
+  - gradient flow
+  - v transpose B x
+  operation: Under the report's linear squared-error example, take a simultaneous step on the head and extractor, evaluate
+    an unobserved orthogonal direction, and compare it with exact probing at perfect features.
+  condition: The invariance for the extractor comes from the training span restriction. Continuous-time conservation and
+    probe stationarity carry the paper's geometry assumptions.
+  origin: report-analysis
+  evidence: The report's four-coordinate numerical check illustrates the published derivative mechanism.
+  section: why-feature-distortion-can-matter
+- id: domain-weighting-when-reduction-unknown
+  pass: full-report
+  problem: How can scores from several shifted domains be reported when the historical aggregation is unclear?
+  purpose: Preserve the individual results and make any new reduction explicit.
+  keywords:
+  - macro-average
+  - domain weighting
+  - subgroup scores
+  source_terms:
+  - DomainNet
+  - Functional Map of the World
+  - equal-domain average
+  operation: Score each domain through its declared labels, then aggregate by specified domain weights, preserving the separate
+    regional scores when historical weighting cannot be reconstructed.
+  condition: The report supports equal grouping for DomainNet. Equal satellite-region weights are a labeled portable trial,
+    since the original final reduction was not recovered.
+  origin: report-proposal
+  evidence: The training pseudocode and discussion distinguish the published grouping from the report's fallback and illustrate
+    macro versus pooled accuracy.
+  section: train-select-and-serve
+- id: document-classifier-two-stage-transfer
+  pass: full-report
+  problem: Can a text checkpoint learn a new document classifier before its internal features change?
+  purpose: Transfer the two-stage handoff to a matching pooled document representation.
+  keywords:
+  - document classification
+  - same tokenizer and pooling
+  - preserve classifier handoff
+  source_terms:
+  - RoBERTa-base
+  - pooled text
+  - document-level supervision
+  operation: Freeze the text encoder, fit an affine head from exclusive document labels on its exact pooled representation,
+    and carry those classifier rows into joint adaptation without changing tokenizer, mask or readout.
+  condition: Exclude padding from any mean pool and require the same sentence or pair representation across stages. Document
+    labels supply no next-token targets for text generation.
+  origin: report-proposal
+  evidence: The report proposes the document transfer and distinguishes it from Tomihari and Sato's published language-classification
+    analysis.
+  section: where-to-transfer-it-and-what-to-change-first

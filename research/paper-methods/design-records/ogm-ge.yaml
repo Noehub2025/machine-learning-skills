@@ -1,0 +1,478 @@
+report: ../ogm-ge-2022-multimodal-gradient-modulation.md
+choices:
+  - id: ordinary-joint-training
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I train a multi-input classifier without intervening on branch gradients?"
+    purpose: "Keep the ordinary joint-loss baseline independently selectable."
+    keywords: ["ordinary training", "no gradient controller", "joint loss baseline", "no modulation or noise"]
+    source_terms: ["Normal", "vanilla concatenation", "baseline"]
+    operation: "Encode both aligned inputs, compute joint logits and mean cross-entropy, and send the unedited joint-loss gradients to the optimizer. Deploy the same joint classifier without training labels."
+    condition: "Neither attenuation nor added noise is active. Setting attenuation strength to zero in the combined method still leaves noise, so that is not this control. The report preserves differing CREMA-D baseline numbers across tables rather than merging them."
+    evidence: "Evidence table baseline rows, COEFFICIENTS Normal branch and EDIT_GRADIENTS Normal behavior; the score example explicitly distinguishes zero strength from ordinary training."
+    section: evidence-and-possible-causes
+  - id: modulation-without-noise
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I slow the currently stronger branch without adding gradient noise?"
+    purpose: "Isolate score-driven attenuation from the combined method's regularization."
+    keywords: ["modulation only", "no added noise", "attenuate stronger branch", "branch gradient balance"]
+    source_terms: ["OGM", "Table 2"]
+    operation: >-
+      From the current labeled batch, compute each branch's summed true-class
+      probability and its ratio to the other branch's sum. For a stronger branch
+      use $k_u=1-\tanh(\alpha\rho_u)$ when $\rho_u>1$; otherwise use $k_u=1$
+      under the paper tie rule. Multiply eligible encoder data gradients by this
+      coefficient, leave the joint classifier gradient ordinary, and add no noise.
+    condition: "Inputs must have an additive branch-logit decomposition and the same class vocabulary. OGM scores 59.0 on CREMA-D and 61.1 on Kinetics-Sounds in Table 2. The report exposes paper and release tie policies separately; release-style eligibility covers convolution weights."
+    evidence: "Table 2 OGM row; COEFFICIENTS and EDIT_GRADIENTS mode switches."
+    section: evidence-and-possible-causes
+  - id: noise-without-modulation
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can gradient noise explain a gain without balancing branch confidence?"
+    purpose: "Keep the noise-only experimental control distinct from attenuation."
+    keywords: ["noise only", "no attenuation", "gradient regularization control", "generalization enhancement alone"]
+    source_terms: ["GE without OGM", "Table 7", "GE"]
+    operation: "Leave both encoder attenuation coefficients at one and add gradient noise to the eligible tensors before the optimizer update. Retain the same joint classification objective and deployed model."
+    condition: "Table 7 evaluates GE alone, with CREMA-D 51.8 to 60.2 and VGGSound 49.1 to 50.3. The explicit GE driver mode is added by the report; its helper uses release coordinate-spread noise, which is not a recovered full sample-gradient covariance estimator."
+    evidence: "Table 7 row, Source contract mode definition and GE branches of the controller/editor."
+    section: evidence-and-possible-causes
+  - id: combined-modulation-noise
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I combine batch-driven branch attenuation with added gradient noise?"
+    purpose: "Use the complete OGM-GE training intervention while preserving its component controls."
+    keywords: ["balance branch learning", "modulation plus noise", "no held-out probes", "multimodal gradient controller"]
+    source_terms: ["OGM-GE", "Table 1", "Table 2"]
+    operation: "Differentiate only the joint classification loss, attenuate eligible encoder gradients according to current branch scores, then add noise before momentum and weight decay are consumed by the optimizer. Keep the joint classifier gradient ordinary. At inference use the trained joint model with no controller or labels."
+    condition: "This reconstruction requires two aligned inputs, one class vocabulary, an additive branch-logit decomposition and both inputs at inference. Paper covariance noise and release scalar coordinate noise are separate specifications. Table 2 gives 61.9 on CREMA-D and 62.3 on Kinetics-Sounds; the latter differs from Table 6's 63.1 and is only 0.1 above the stated Gradient-Blending result. No universal gain or significance follows."
+    evidence: "Conclusion, Figure 2 interpretation and Tables 1–2/6 inconsistency discussion."
+    section: evidence-and-possible-causes
+  - id: true-label-score-ratio
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I estimate which branch currently predicts the training labels more confidently?"
+    purpose: "Define the batch statistic that drives attenuation."
+    keywords: ["branch confidence", "true label probability sums", "modality discrepancy", "batch score ratio"]
+    source_terms: ["discrepancy ratio", "Eq. 8–11", "COEFFICIENTS"]
+    operation: >-
+      Form separate branch proxy logits, take each row's probability of its true
+      label, sum those probabilities within each branch, and divide the two sums.
+      For a branch with ratio $\rho_u>1$, set $k_u=1-\tanh(\alpha\rho_u)$;
+      otherwise leave its coefficient one under the paper rule.
+    condition: "This is neither accuracy nor mean loss nor the average of per-row ratios. Proxy confidence is not causal contribution: feature scale, classifier norm and irreducible uncertainty also affect it. Labels are required only during training. Numerical log-space computation is a report completion."
+    evidence: "Ratio definitions in Method coverage and development and the two-row score example after COEFFICIENTS."
+    section: method-coverage-and-development
+  - id: affine-concat-proxies
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can one joint affine classifier supply branch scores without separately trained auxiliary heads?"
+    purpose: "Split the classifier into additive contributions with a declared bias allocation."
+    keywords: ["split affine classifier", "concatenated features", "half shared bias", "no auxiliary classifiers", "branch proxy logits"]
+    source_terms: ["concat", "half-bias allocation", "Figure 2"]
+    operation: "Partition the joint affine weight by modality feature width, multiply each part by its branch feature, and add half the common bias to each branch proxy. Sum the proxies to obtain the actual joint logits. Differentiate only the joint loss."
+    condition: "The two proxy logits sum to the joint logits, but their separate softmax probabilities do not sum to the joint softmax. The half-bias convention is a scoring choice, not a causal attribution. Correct widths are essential; the release's validation code hardcodes 512 per branch."
+    evidence: "Displayed additive equations and Figure 2 reading; Source contract discrepancy table and FORWARD concat branch."
+    section: method-coverage-and-development
+  - id: affine-summation-fusion
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can each branch contribute its own affine class scores instead of using one concatenation classifier?"
+    purpose: "Use the published additive summation extension with consistent proxy biases."
+    keywords: ["sum branch logits", "summation fusion", "separate branch biases", "additive classifier"]
+    source_terms: ["sum fusion", "summation training proxies"]
+    operation: "Compute a class-logit vector from each branch's own affine map and bias, add those vectors for the joint prediction, and use each full branch vector as its training score proxy. Train with the joint cross-entropy."
+    condition: "The report follows the release's training bias allocation consistently. Release validation halves each branch bias and therefore changes the proxy, although joint predictions stay unchanged. Equal class vocabularies and an additive decomposition remain required."
+    evidence: "Method coverage published extension row, discrepancy table's summation row and FORWARD sum branch."
+    section: source-contract-and-deliberate-reconstruction-choices
+  - id: paper-symmetric-tie
+    origin: paper-or-release
+    pass: full-report
+    problem: "What should attenuation do when both branch score sums are exactly equal?"
+    purpose: "Retain the paper's symmetric boundary rule."
+    keywords: ["equal branch confidence", "exact tie", "symmetric attenuation rule", "leave both branches unchanged"]
+    source_terms: ["paper tie policy", "ratio equals one"]
+    operation: "Set both attenuation coefficients to one when the summed true-label probabilities tie; otherwise attenuate only the branch whose ratio is greater than one."
+    condition: "This controls attenuation only; GE can still perturb both eligible branches. The coefficient has a discontinuity immediately above one for positive strength, so a symmetric exact tie does not make the surrounding controller continuous."
+    evidence: "Paper coefficient formula, COEFFICIENTS paper branch and near-tie limitation section."
+    section: inputs-state-forward-pass-and-scores
+  - id: release-asymmetric-tie
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does the pinned public implementation handle exactly equal branch confidence?"
+    purpose: "Make the release's asymmetric attenuation of audio independently reproducible."
+    keywords: ["release tie behavior", "asymmetric exact tie", "audio attenuation at equality", "boundary control"]
+    source_terms: ["ratio_v > 1 else", "release tie policy"]
+    operation: "Follow the release's else branch at equality and attenuate audio using ratio one, while leaving visual attenuation at one."
+    condition: "This differs from the paper. At strength 0.1 the audio coefficient is about 0.9003 rather than one. It is a source behavior, not a justified preference for one modality. A comparison with the symmetric rule must retain the same other settings."
+    evidence: "First discrepancy row and the exact-tie score example after COEFFICIENTS."
+    section: inputs-state-forward-pass-and-scores
+  - id: attenuation-strength-selection
+    origin: paper-or-release
+    pass: full-report
+    problem: "How strongly should a confidence advantage reduce a branch's current gradient?"
+    purpose: "Treat modulation strength as a validation-selected controller setting."
+    keywords: ["attenuation strength", "modulation hyperparameter", "validation tuning", "suppress dominant branch"]
+    source_terms: ["alpha", "range zero to one", "VGGSound 0.1", "CREMA-D 0.8"]
+    operation: "Select the coefficient-rule strength from zero to one using validation; the release README suggests 0.1 for VGGSound and 0.8 for CREMA-D. Larger positive values can produce stronger attenuation at the same ratio."
+    condition: "These are historical choices, not transferable defaults. Zero strength removes attenuation while retaining GE in combined mode. A lower confidence ratio alone is not successful prediction, and an excessive strength can nearly stop a useful branch."
+    evidence: "Historical recipe paragraph and COEFFICIENTS; the later continuous-controller discussion identifies useful-branch suppression."
+    section: evidence-and-possible-causes
+  - id: modulation-epoch-interval
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should the gradient intervention run for all epochs or only part of training?"
+    purpose: "Select a training interval without changing the inference model."
+    keywords: ["modulation start epoch", "modulation end epoch", "limited controller interval", "training phase intervention"]
+    source_terms: ["epochs 0 through 50 inclusive", "start_epoch", "end_epoch"]
+    operation: "Enable modulation and its selected noise mode only when the current epoch is inside the configured inclusive interval; outside that interval use ordinary training. The release default covers zero-based epochs zero through fifty."
+    condition: "The interval is a release engineering choice, not proof that the first half of every run is optimal. The continuation schedule and selected mode must retain the same epoch interpretation after resume."
+    evidence: "Method coverage interval row, historical release settings and UPDATE active comparison."
+    section: source-contract-and-deliberate-reconstruction-choices
+  - id: convolution-weight-mask
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which parameters does the released controller actually modify?"
+    purpose: "Preserve the narrow intervention scope instead of scaling all trainable tensors."
+    keywords: ["convolution weights only", "parameter mask", "exclude normalization", "unmodified fusion classifier", "gradient ownership"]
+    source_terms: ["rank four", "DataParallel name check", "main.train_epoch"]
+    operation: "Edit four-dimensional gradient tensors belonging to audio or visual encoder convolution weights. Leave normalization scales/biases and the fusion classifier's gradient ordinary."
+    condition: "The pinned release finds ownership through parameter-name position and relies on a wrapper. The report replaces that fragile lookup with an explicit semantic registry while preserving the convolution-weight scope. Reusing rank four on transformer linear weights would select none."
+    evidence: "Paragraph after Source contract and the transformer-port warning under Existing additive models."
+    section: source-contract-and-deliberate-reconstruction-choices
+  - id: release-coordinate-noise
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I implement the public release's inexpensive gradient noise precisely?"
+    purpose: "Keep coordinate-spread noise distinct from sample-gradient covariance."
+    keywords: ["coordinate gradient spread", "isotropic tensor noise", "raw gradient standard deviation", "noise floor", "both branches"]
+    source_terms: ["GE", "std plus 1e-8", "EDIT_GRADIENTS"]
+    operation: "Before replacing a raw eligible gradient, compute its sample standard deviation across tensor coordinates, add the small release floor, and multiply independent standard normal coordinates by that scalar. Add this noise after attenuation to every eligible branch, including a branch with coefficient one."
+    condition: "The covariance is isotropic within a tensor and is not the covariance of gradients across examples. The raw gradient supplies the scale before attenuation or weight decay. The tutorial defines a singleton fallback missing from the release; zero gradients still receive the floor."
+    evidence: "Raw gradients section's standard-deviation definition, EDIT_GRADIENTS and the two-coordinate trace."
+    section: raw-gradients-noise-and-optimizer-updates
+  - id: paper-sample-covariance-noise
+    origin: paper-or-release
+    pass: full-report
+    problem: "What noise specification is described by the paper rather than the scalar public implementation?"
+    purpose: "Preserve the covariance-based mathematical alternative."
+    keywords: ["sample gradient covariance", "structured gradient noise", "paper noise model", "noise covariance"]
+    source_terms: ["Sigma", "Theorem 1", "sample-gradient covariance"]
+    operation: "The paper describes adding noise with the covariance of stochastic encoder gradients after attenuation. The report separately derives that, under an independent fixed coefficient, the combined covariance adds the original noise covariance to the attenuated-gradient covariance."
+    condition: "The report does not supply a recovered cheap full-covariance estimator. Actual coefficients depend on the same batch as gradients, so the fixed-coefficient argument does not establish the adaptive distribution or guarantee generalization. Per-example derivatives and normalization semantics require further implementation."
+    evidence: "Conclusion's paper/release distinction, covariance derivation in Method coverage and development, and full-covariance implementation gap under Bound coordinate noise."
+    section: method-coverage-and-development
+  - id: sgd-after-gradient-edit
+    origin: paper-or-release
+    pass: full-report
+    problem: "Where should attenuation and noise act relative to momentum and weight decay?"
+    purpose: "Reproduce the release's optimizer ordering."
+    keywords: ["gradient edit before optimizer", "retain momentum", "decay after modulation", "SGD update order"]
+    source_terms: ["momentum 0.9", "zero dampening", "no Nesterov", "optimizer.step"]
+    operation: "Edit the joint-loss data gradient first, then let ordinary momentum stochastic gradient descent add weight decay and combine the current edited gradient with retained momentum before updating parameters."
+    condition: "The coefficient does not scale old momentum or decay. A zero current coefficient therefore does not freeze a parameter. The release uses zero dampening and no Nesterov term; full recipe values remain tied to the historical experiment."
+    evidence: "Source train_epoch ordering and UPDATE optimizer loop; retained-momentum analytical trace."
+    section: raw-gradients-noise-and-optimizer-updates
+  - id: adam-controller-comparison
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the gradient controller be paired with an adaptive optimizer instead of momentum SGD?"
+    purpose: "Keep the paper's optimizer alternative visible without claiming the release flag implements it."
+    keywords: ["Adam optimizer", "adaptive optimizer comparison", "optimizer controller interaction", "SGD alternative"]
+    source_terms: ["Table 6", "Adam", "ignored optimizer argument"]
+    operation: "Use Adam with the OGM-GE intervention as the paper's Table 6 optimizer comparison, then compare the resulting trained system with the stated SGD configurations."
+    condition: "Both optimizers improve in the reported settings and SGD is better there, but this is not a tuned universal ranking or equivalent update dynamics. The inspected main driver always constructs SGD despite accepting an optimizer argument, so exact Adam reconstruction requires more than changing that flag."
+    evidence: "Table 6 row and Source contract discrepancy table."
+    section: evidence-and-possible-causes
+  - id: separate-unimodal-training
+    origin: paper-or-release
+    pass: full-report
+    problem: "Would a branch learn more useful features if it were trained alone?"
+    purpose: "Retain independent modality training as the representation-quality reference."
+    keywords: ["unimodal baseline", "train each branch separately", "independent feature learning", "strong single modality"]
+    source_terms: ["Figure 1", "audio-only", "visual-only", "red curves"]
+    operation: "Train audio-only and visual-only models on their own classification tasks and compare their classification curves with probes of encoders learned jointly."
+    condition: "Figure 1's probe and joint panels cover different epoch ranges. OGM-GE's joint-trained probes improve but do not reach the separate unimodal curves in the depicted comparison. This does not claim every joint model underlearns each branch."
+    evidence: "Full Figure 1 interpretation in What the diagrams establish."
+    section: what-the-diagrams-establish
+  - id: frozen-encoder-probes
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I distinguish a branch's learned representation from its contribution through the existing joint head?"
+    purpose: "Evaluate frozen joint-trained encoders with fitted classifiers."
+    keywords: ["frozen encoder probe", "representation evaluation", "refit classifier", "new classifier", "branch feature quality"]
+    source_terms: ["Figure 1", "frozen-encoder classifier probes"]
+    operation: "Freeze encoders learned during joint training, fit probe classifiers on their features, and compare the probes with separately trained unimodal models and joint outcomes."
+    condition: "A probe has its own fitted classifier and training protocol; it is not the online proxy made by splitting the joint head. The plotted epoch axes differ across panels and selected curves do not establish a synchronized causal trajectory."
+    evidence: "Figure 1 discussion and the causal-comparison paragraph that distinguishes probes from split-head proxies."
+    section: what-the-diagrams-establish
+  - id: pooled-frame-features
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a frame encoder produce one video feature while retaining which frames belong to each object?"
+    purpose: "Pool visual frames into the row aligned with the audio representation."
+    keywords: ["frame ownership", "video feature pooling", "average real frames", "flatten and restore axes"]
+    source_terms: ["AVClassifier.forward", "ResNet-18", "spatial and temporal pooling"]
+    operation: "Flatten the object and frame axes for the visual encoder, restore object ownership after encoding, pool spatial maps and average each object's frame features. Spatially pool the audio map and pair the resulting row features for fusion."
+    condition: "Every row has at least one real frame and a common frame count within its pack. The base procedure has no padding mask, so silent averaging of padded frames changes the input. Explicit frame-row bookkeeping is a portable implementation of the release's axis restoration."
+    evidence: "FORWARD frame_rows construction and the following release AVClassifier.forward explanation."
+    section: inputs-state-forward-pass-and-scores
+  - id: release-initialization
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which fresh initialization does the inspected training driver actually apply?"
+    purpose: "Preserve the effective initializer rather than an overridden constructor default."
+    keywords: ["fresh encoder initialization", "Kaiming fan-out", "Xavier linear weights", "normalization initialization"]
+    source_terms: ["weight_init", "ResNet constructor override"]
+    operation: "Initialize convolution weights with Kaiming normal fan-out/ReLU, linear weights with Xavier normal, linear biases and normalization offsets to zero, and normalization scales to one. Use independent draws and zero initial momentum."
+    condition: "The outer initializer overrides the backbone constructor's earlier normalization scales. No pretrained checkpoint is loaded by the inspected driver; transferring into a pretrained model is a separate proposal."
+    evidence: "First paragraph of Initialization, fitting, selection, prediction and recovery, citing utils.py weight_init and main."
+    section: initialization-fitting-selection-prediction-and-recovery
+  - id: held-out-loss-blending
+    origin: other-publication
+    pass: full-report
+    problem: "Can I balance branches by separately measuring how their supervision generalizes?"
+    purpose: "Use loss weighting as a distinct predecessor to post-backward modulation."
+    keywords: ["held-out probes", "auxiliary supervision", "loss weights", "generalization versus overfitting"]
+    source_terms: ["Gradient Blending", "Table 2"]
+    operation: "Gradient-Blending estimates held-out gain relative to excess fitting from isolated modality and joint training probes, then weights unimodal and joint losses when updating the shared model. The joint predictor serves inference."
+    condition: "Require aligned modality inputs and one shared classification target, with all expected inputs available to the deployed joint classifier. Auxiliary paths and separate probes differ from OGM's single joint loss. This report's Table 2 gives 56.8 on CREMA-D and 62.2 on Kinetics-Sounds, the latter 0.1 below OGM-GE without stated uncertainty. These local results do not import the predecessor's Kinetics result or make the statistics interchangeable."
+    evidence: "Predecessor paragraph links the accepted Gradient-Blending report and cites the OGM paper §2.2/Table 2."
+    section: method-coverage-and-development
+  - id: cosine-classification-geometry
+    origin: other-publication
+    pass: full-report
+    problem: "Could branch confidence imbalance come from feature and classifier scale rather than useful information?"
+    purpose: "Compare normalized classification geometry with gradient suppression."
+    keywords: ["normalize modality features", "normalize class weights", "remove classifier bias", "radial scale", "cosine classifier"]
+    source_terms: ["MMCosine", "SSW60", "Table 3"]
+    operation: "MMCosine normalizes each modality's features and class weights and removes classifier bias to address radial scale in the classification geometry. Train and evaluate that classifier under its stated pretrained protocol."
+    condition: "The later SSW60 bird protocol reports 75.95 versus 73.32 vanilla and 72.50 OGM-GE. These different conditions are a counterexample to universal controller benefit, not a reproduction of the 2022 result or proof of the sole cause."
+    evidence: "Final paragraph of Evidence and possible causes, MMCosine §§2.2–3.3/Table 3."
+    section: evidence-and-possible-causes
+  - id: cosine-plus-modulation-control
+    origin: other-publication
+    pass: full-report
+    problem: "Does gradient modulation add value after feature and classifier scales are normalized?"
+    purpose: "Retain the evaluated combination separately from either component."
+    keywords: ["normalized head plus controller", "combine cosine classifier and modulation", "component interaction", "balanced multimodal controls"]
+    source_terms: ["MMCosine with OGM-GE", "SSW60 74.30"]
+    operation: "Apply OGM-GE alongside the normalized-feature, normalized-class-weight and bias-free MMCosine classifier and compare against the geometry-only and controller-only candidates."
+    condition: "The later pretrained SSW60 combination reaches 74.30, below MMCosine alone at 75.95. The report records this combination's result, not a complete new implementation recipe or universal incompatibility between methods."
+    evidence: "MMCosine counterexample paragraph and its Table 3 attribution."
+    section: evidence-and-possible-causes
+  - id: pre-propagation-localization-mask
+    origin: paper-or-release
+    pass: full-report
+    problem: "Where can modulation act when features later exchange information through positive-sample propagation?"
+    purpose: "Preserve the published localization extension's restricted parameter scope."
+    keywords: ["event localization", "before feature interaction", "positive sample propagation", "restricted encoder mask"]
+    source_terms: ["PSP", "supplement", "Tables 3–5"]
+    operation: "In the supplement's positive sample propagation localization extension, restrict modulation to parameters before that propagation step rather than applying a generic encoder-wide mask."
+    condition: "The report preserves this narrow placement rule. Its aggregate localization gain pairs, 72.0 to 72.8 and 76.2 to 76.9, belong to full systems and are not both attributed here to this mask. Segment-label rows, background handling and the score interface remain incomplete; they are required before a deployable reconstruction."
+    evidence: "Contrasting valid and invalid mappings paragraph, supplemented by Tables 3–5 in the evidence table."
+    section: contrasting-valid-and-invalid-mappings
+  - id: structured-sampling-noise
+    origin: other-publication
+    pass: full-report
+    problem: "How can gradient noise preserve information about variation across examples?"
+    purpose: "Consider a structured alternative to one scalar spread per tensor."
+    keywords: ["per-example gradient matrix", "sampling noise", "gradient covariance structure", "structured stochastic noise"]
+    source_terms: ["Wu et al. 2020", "On the Noisy Gradient Descent that Generalizes as SGD"]
+    operation: "Wu et al. express stochastic gradient noise as a per-example gradient matrix multiplied by sampling noise, retaining example-level variation in its covariance rather than using coordinates of one mean gradient as the sample axis."
+    condition: "This report identifies the mathematical alternative and the distinct roles of magnitude, covariance and distribution. It does not supply a full OGM integration or establish that covariance structure guarantees benefit in a new task; per-example derivatives add cost and normalization dependencies."
+    evidence: "Last paragraph of Method coverage and development, citing Wu et al. §2/Eq. 1, and the bounded-noise discussion."
+    section: method-coverage-and-development
+report_notes:
+  - id: matched-four-way-control
+    origin: report-proposal
+    pass: full-report
+    problem: "Which intervention caused a combined controller's apparent gain?"
+    purpose: "Compare ordinary, attenuation-only, noise-only and combined training without changing other ingredients."
+    keywords: ["four-way ablation", "separate component controls", "matched initialization", "matched tuning budgets"]
+    source_terms: ["Normal OGM GE OGM_GE", "causal comparison"]
+    operation: "Hold data, initialization, architecture, effective batch size, mask, optimizer, update count and checkpoint selection fixed across the four modes, and match extra tuning effort. Examine joint metrics, frozen probes, score ratios, raw/edited gradients, actual updates and calibration."
+    condition: "The published component comparisons motivate this report procedure, but this precise matched trial is not a newly measured result. Confidence balance alone is insufficient; longer training or retuned rates may explain relief from undertraining."
+    evidence: "Causal-comparison paragraph following the historical recipe."
+    section: evidence-and-possible-causes
+  - id: global-effective-update
+    origin: report-proposal
+    pass: full-report
+    problem: "How should the controller behave when one optimizer update accumulates several unequal packs?"
+    purpose: "Define one common score and gradient for the complete effective update."
+    keywords: ["gradient accumulation", "unequal microbatches", "sample-count weighting", "noise once per update"]
+    source_terms: ["B_total", "log-sum-exp", "UPDATE"]
+    operation: "Sum pack losses divided by total rows, accumulate their raw gradients, combine true-label score sums over the same rows in log space, then compute one pair of coefficients and sample noise once before the single optimizer update."
+    condition: "This is a portable binding; normalization or augmentation that couples rows can prevent equivalence to one large training-mode batch. A parameter disconnected from every pack stays unused and does not receive decay, momentum or noise."
+    evidence: "Opening Raw gradients paragraph, UPDATE accumulation and subsequent NONE-gradient explanation."
+    section: raw-gradients-noise-and-optimizer-updates
+  - id: distributed-common-noise
+    origin: report-proposal
+    pass: full-report
+    problem: "How can replicated models apply the same stochastic gradient intervention?"
+    purpose: "Avoid replica drift and unintended variance changes."
+    keywords: ["distributed gradient modulation", "shared noise realization", "global branch score", "replica consistency"]
+    source_terms: ["global raw mean gradient", "distributed log-sum-exp"]
+    operation: "Reduce sample-weighted loss gradients and branch score sums globally, compute common coefficients, sample one noise realization for each shared parameter tensor, and distribute that realization to every replica before its optimizer step."
+    condition: "Independent noise after reduction makes replicas diverge; averaging independently sampled noise before reduction changes its variance. The report does not implement communication, normalization-buffer synchronization or random-stream ownership, so those remain concrete port dependencies."
+    evidence: "Distributed-use paragraph after the two-coordinate trace."
+    section: raw-gradients-noise-and-optimizer-updates
+  - id: unscale-before-modulation
+    origin: report-proposal
+    pass: full-report
+    problem: "Where should this controller run during mixed-precision training?"
+    purpose: "Keep noise magnitude and finite checks independent of the loss scaler."
+    keywords: ["mixed precision", "unscale gradients", "skipped update state", "noise after unscaling"]
+    source_terms: ["Automatic Mixed Precision", "complete effective batch"]
+    operation: "Accumulate a complete effective batch, unscale its gradients once, reject nonfinite values, then compute modulation and noise before the optimizer consumes them. Under the report's transactional policy, a skipped update commits no buffers, generators or counters."
+    condition: "The framework's usual skipped-step handling alone does not provide the stated rollback. The base pseudocode uses unscaled full-precision gradients; this is a port instruction, not an executed mixed-precision implementation."
+    evidence: "Final paragraph of Raw gradients, noise and optimizer updates."
+    section: raw-gradients-noise-and-optimizer-updates
+  - id: epoch-bundle-selection
+    origin: report-proposal
+    pass: full-report
+    problem: "How can training resume while keeping development selection separate from the last optimizer state?"
+    purpose: "Save both continuation and selected-model state with reproducible recipe identity."
+    keywords: ["epoch-boundary recovery", "best versus latest checkpoint", "separate development set", "restore random streams"]
+    source_terms: ["FIT", "TRAIN_AND_PREDICT", "validate_bundle"]
+    operation: "Retain latest state and best development state in one validated epoch-boundary bundle, including model/buffers, optimizer, generators, counters and immutable recipe/data identities. Select by fixed-view development error with earlier-state ties, include initialization as a candidate, and use test data only after selection."
+    condition: "This corrects the release's test-loader selection and missing random-state fields. A failed epoch returns the previous durable bundle and repeats that epoch on recovery; exact mid-epoch replay is not promised."
+    evidence: "Initialization and FIT/driver pseudocode plus recovery examples; earlier source discrepancy table identifies the release gaps."
+    section: initialization-fitting-selection-prediction-and-recovery
+  - id: keyed-view-averaging
+    origin: report-proposal
+    pass: full-report
+    problem: "How can several views return one prediction per requested object without duplicate weighting?"
+    purpose: "Extend single-sample release inference with an explicit aggregation contract."
+    keywords: ["average probabilities by object", "duplicate view rejection", "variable view counts", "label-free inference"]
+    source_terms: ["PREDICT", "requested_object_order", "object_id view_id"]
+    operation: "Compute joint probabilities without labels, reject repeated object/view keys, accumulate sums and actual counts per object, verify complete requested coverage, and return averaged probabilities and a deterministic class tie choice."
+    condition: "The release predicts per loaded sample; multi-view averaging is a portable extension. Average after per-view softmax, not logits. An empty request is legal but a requested object without a view is not."
+    evidence: "PREDICT and its object A/B trace, including the explicit distinction from release inference."
+    section: initialization-fitting-selection-prediction-and-recovery
+  - id: continue-additive-model
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I add modulation to an existing additive model without changing its initial predictions?"
+    purpose: "Preserve current model and optimizer state while starting a separately recorded recipe."
+    keywords: ["continue pretrained model", "preserve evaluation output", "retain momentum", "new modulation recipe"]
+    source_terms: ["CONTINUE_ADDITIVE", "new checkpoint path"]
+    operation: "Validate the existing epoch-boundary bundle, retain parameters/buffers/momentum and schedule position, declare ownership and mask, then persist the new recipe boundary. Reset selection to this boundary under its development definition and begin modulation at the specified epoch."
+    condition: "Task labels, architecture and input/view meanings must agree. Initial predictions are preserved, subsequent updates change; retaining momentum matters immediately. A new recipe gets a new checkpoint path, and calling the continuation wrapper is not ordinary resume."
+    evidence: "Existing additive models section and CONTINUE_ADDITIVE, including zero-extra-epoch persistence."
+    section: existing-additive-models-unequal-widths-and-parameter-masks
+  - id: all-encoder-mask
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I apply the controller to a non-convolutional encoder?"
+    purpose: "Test an explicit all-encoder parameter scope instead of relying on tensor rank."
+    keywords: ["transformer gradient modulation", "all encoder weights", "explicit parameter ownership", "mask adaptation"]
+    source_terms: ["all-encoder mask", "semantic registry"]
+    operation: "Build an explicit list of each encoder's parameter identities and apply its coefficient to the declared trainable encoder tensors, retaining stated exclusions for fusion and normalization."
+    condition: "This is an adaptation beyond the release's rank-four scope. Parameters must have one owner; a shared stem needs a separate shared-gradient rule. Frozen tensors are excluded from gradient editing, noise, decay and buffer updates."
+    evidence: "Existing additive models paragraph compares all-encoder and selected-projection masks and rejects two-owner shared tensors."
+    section: existing-additive-models-unequal-widths-and-parameter-masks
+  - id: selected-projection-mask
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I limit a non-convolutional controller to chosen encoder projections?"
+    purpose: "Compare a narrower intervention with all-encoder modulation."
+    keywords: ["selected projection weights", "partial encoder mask", "restricted gradient intervention", "transformer projections"]
+    source_terms: ["selected projection weights", "fusion normalization exclusions"]
+    operation: "Declare a subset of encoder projection parameter identities, group them by branch ownership, and edit only that subset while ordinary gradients update other trainable parameters. Compare with the all-encoder scope under the same recipe."
+    condition: "This independently selectable proposal is not the release's convolution filter or a tested transformer result. Keep fusion/normalization exclusions and freeze semantics explicit, and inspect actual updates rather than assume the mask behaves like global loss scaling."
+    evidence: "Transformer-port comparison in Existing additive models and the three-gradient example below CONTINUE_ADDITIVE."
+    section: existing-additive-models-unequal-widths-and-parameter-masks
+  - id: add-zero-block-modality
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I add another input while initially preserving a trained affine classifier's output?"
+    purpose: "Provide a concrete additive conversion and account for its delayed encoder signal."
+    keywords: ["add new modality", "zero classifier block", "preserve initial prediction", "new encoder gradients"]
+    source_terms: ["ADD_AUDIO", "affine visual classifier"]
+    operation: "Copy the visual encoder, buffers, classifier and stored momentum; independently initialize audio, append a zero audio classifier block, and copy the original bias. Start a new adaptation clock with separate new-encoder/head groups and the declared warmup."
+    condition: "The visual head must be affine with unchanged class semantics. Initial logits match the old classifier, but the first audio-encoder task gradient is zero; nonzero audio features can update the zero classifier block so later task gradients reach the encoder. This is not preservation of the old optimization trajectory or later quality."
+    evidence: "ADD_AUDIO and the scalar audio-feature first-update trace."
+    section: add-a-new-modality-to-an-existing-visual-classifier
+  - id: noise-free-new-branch-warmup
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a newly added zero-output branch begin learning without noise perturbing its initially zero task gradient?"
+    purpose: "Separate a controlled opening phase from joint gradient modulation."
+    keywords: ["new branch warmup", "disable noise initially", "freeze old path", "zero encoder decay", "first useful gradient"]
+    source_terms: ["warmup_epochs", "new_audio group"]
+    operation: "For a declared initial phase, freeze the visual path and its classifier/bias, disable modulation and GE, and train the new audio encoder and classifier block with zero decay on the new encoder. Then unfreeze and activate the declared controller interval."
+    condition: "Audio normalization buffers can change during warmup. New encoder and head have distinct optimizer groups, so zero encoder decay need not change head decay. One epoch is only a proposed diagnostic; retaining versus clearing visual momentum is another intervention."
+    evidence: "Warmup paragraph, ADD_AUDIO group assignments and post-adapter diagnostics."
+    section: add-a-new-modality-to-an-existing-visual-classifier
+  - id: adaptation-rate-comparisons
+    origin: report-proposal
+    pass: full-report
+    problem: "How should retained and newly introduced parameters share the adaptation learning rate?"
+    purpose: "Test rate groups while making warmup and retained momentum visible."
+    keywords: ["retained versus new rates", "pretrained fine-tuning", "new head peak rate", "fixed tuning budget"]
+    source_terms: ["one order lower", "base and higher head rate"]
+    operation: "Compare the retained visual path's inherited rate with a rate one order lower, and the new classifier's base rate with a higher candidate, under a fixed tuning budget. Record warmup, decay, duration and controller interval and judge joint development loss plus frozen probes."
+    condition: "These are report proposals, not published defaults. The new audio encoder is fresh in this adapter, and restarting the schedule with retained momentum changes the first step. Failed retuning alone does not show the new modality has no information."
+    evidence: "Final paragraph of Add a new modality to an existing visual classifier."
+    section: add-a-new-modality-to-an-existing-visual-classifier
+  - id: continuous-attenuation
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a tiny confidence advantage avoid a large discontinuous attenuation?"
+    purpose: "Replace the near-tie jump without changing the classifier."
+    keywords: ["continuous controller", "near-tie discontinuity", "smooth attenuation", "avoid branch switching"]
+    source_terms: ["CONTINUOUS_COEFFICIENTS", "ratio minus one"]
+    operation: "Attenuate according to the excess ratio above one rather than the full ratio, leaving exact ties unchanged; implement the product in stable log space and persist a controller tag consumed by every update and resume. Begin with zero deadband to isolate continuity."
+    condition: "This has no learned state or inference change and is unvalidated. Compare separately with paper tie, release tie and ordinary training under equal budgets; low ratio variance is insufficient. Large ratios can still suppress a useful strong branch."
+    evidence: "Complete CONTINUOUS_COEFFICIENTS and FIT_CONTINUOUS plus ratio 1.001 numerical comparison."
+    section: remove-the-near-tie-discontinuity-without-changing-inference
+  - id: confidence-deadband
+    origin: report-proposal
+    pass: full-report
+    problem: "Should small branch-score differences be treated as ties?"
+    purpose: "Add a separately tunable insensitivity interval after evaluating continuity alone."
+    keywords: ["confidence deadband", "ignore tiny imbalance", "multiplicative tolerance", "controller sensitivity"]
+    source_terms: ["deadband", "ratio within one plus delta"]
+    operation: "Treat ratios within the declared multiplicative band as ties and rescale excess outside the band before applying continuous attenuation. Serialize the band with the controller recipe."
+    condition: "This is independently selectable from continuity, with zero as the proposed first comparison. A large band can ignore meaningful imbalance. Neither its existence nor smoother coefficients proves improved task performance."
+    evidence: "Continuous-controller opening paragraph, helper deadband branches and final recommendation to isolate continuity before another hyperparameter."
+    section: remove-the-near-tie-discontinuity-without-changing-inference
+  - id: gradient-relative-noise-cap
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I bound added noise relative to the current task gradient?"
+    purpose: "Prevent a scalar coordinate-spread rule from making arbitrarily large relative perturbations."
+    keywords: ["cap gradient noise", "noise norm limit", "zero gradient protection", "relative perturbation"]
+    source_terms: ["CAPPED_EDIT", "noise_cap", "stable_l2_norm"]
+    operation: "Draw the release-style tensor noise, cap its norm at a declared fraction of the raw gradient norm, then add it after attenuation. A zero raw gradient receives zero noise. Persist the editor tag and cap in the recipe and use the same update dispatch after resume."
+    condition: "The cap changes the noise distribution and does not recover sample covariance. Compare no noise, original noise and candidate caps such as 0.1 and 1 separately from continuous-control changes. Norm stability without joint or weak-branch benefit is insufficient; each tensor adds two norm calculations and possible rescaling."
+    evidence: "CAPPED_EDIT, FIT_CAPPED, numerical examples and final component-comparison paragraph."
+    section: bound-coordinate-noise-and-test-whether-its-scale-is-useful
+  - id: noise-width-diagnostic
+    origin: report-analysis
+    pass: full-report
+    problem: "Why might the same scalar noise setting behave differently after widening an encoder tensor?"
+    purpose: "Expose the dependence of total perturbation energy on tensor size."
+    keywords: ["noise grows with width", "tensor dimension", "noise energy", "coordinate spread versus sample variation"]
+    source_terms: ["expected squared noise norm", "eligible coordinates"]
+    operation: >-
+      Track raw and added gradient norms as tensor size changes. For $n$
+      coordinates and raw-coordinate standard deviation $s$, the release's
+      expected squared noise norm is $n(s+10^{-8})^2$. Compare this with actual
+      parameter changes after momentum and decay.
+    condition: "Coordinate spread can be large for deterministic gradients or small despite variation across examples. This mechanism analysis does not establish that wider tensors necessarily generalize worse or that a cap improves them."
+    evidence: "Final paragraph of Cost and operational checks and the bounded-noise motivation."
+    section: cost-and-operational-checks
+  - id: additive-transfer-eligibility
+    origin: report-analysis
+    pass: full-report
+    problem: "Which new multi-input tasks preserve the controller's meaning?"
+    purpose: "Check the target relationship and branch decomposition before transferring a score rule."
+    keywords: ["same class vocabulary", "independently useful inputs", "cross-domain controller", "nonlinear fusion limits", "missing modalities"]
+    source_terms: ["image text product classification", "relation target", "invalid mappings"]
+    operation: "Require aligned complete inputs, the same prediction vocabulary, usable separate branch scores and an additive logit decomposition for this implementation. For new encoders specify pooling, ownership and pretrained scale; test predictions rather than confidence equality."
+    condition: "A pure relation target may not be represented by additive independent logits. Missing inputs need an explicit separate model rule; nonlinear fusion needs a justified branch-quality measure, not arbitrary output-weight slicing. Self-supervised and localization directions retain their documented interface gaps."
+    evidence: "Contrasting valid and invalid mappings and the FiLM/gated static shape/interface exclusions in Source contract."
+    section: contrasting-valid-and-invalid-mappings

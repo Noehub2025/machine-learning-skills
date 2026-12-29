@@ -1,0 +1,1173 @@
+report: ../lora-2022-low-rank-adaptation.md
+choices:
+- id: frozen-additive-linear-update
+  pass: full-report
+  problem: Can a frozen projection learn a task-specific linear update with a small number of parameters?
+  purpose: Learn a low-rank residual without changing the frozen optimizer state.
+  keywords:
+  - frozen base additive adapter
+  - low rank update
+  - linear fine tuning
+  source_terms:
+  - LoRA
+  - Figure 1
+  - alpha over rank
+  operation: Train two factors, multiply their product by the configured scale and add its response to the frozen linear
+    output. Propagate input gradients through both paths.
+  condition: Each factor pair bounds update rank for its slice. Dense merging gives one task-specific inference weight.
+  origin: paper-or-release
+  evidence: Figure 1, projection pseudocode and derivative paragraph.
+  section: implement-one-dense-or-fused-projection
+- id: paper-gaussian-down-init
+  pass: full-report
+  problem: Can a new linear adapter start at the pretrained output using the paper's initialization?
+  purpose: Preserve the base with a nonzero input factor.
+  keywords:
+  - Gaussian initialization
+  - zero up factor
+  - first step gradient
+  source_terms:
+  - v1 Section 3
+  - low-rank random Gaussian
+  operation: Draw the down factor from a Gaussian and set the up factor to zero, leaving the base projection unchanged at
+    attachment.
+  condition: Only the up factor has a potentially nonzero first task gradient. Weight decay can still update the down factor.
+  origin: paper-or-release
+  evidence: Initialization and derivative paragraphs.
+  section: implement-one-dense-or-fused-projection
+- id: release-kaiming-down-init
+  pass: full-report
+  problem: Which initialization matches the public dense adapter implementation?
+  purpose: Use the released factor initialization with a zero starting product.
+  keywords:
+  - Kaiming uniform
+  - dense release init
+  - preserve base
+  source_terms:
+  - loralib layers
+  - author dense layer
+  operation: Initialize the input factor with Kaiming uniform and zero the output factor, then apply the saved scaling.
+  condition: The original paper describes a Gaussian draw instead. Comparing training trajectories requires controlling
+    initialization.
+  origin: paper-or-release
+  evidence: Attach block and released layer citation.
+  section: implement-one-dense-or-fused-projection
+- id: release-embedding-zero-side
+  pass: full-report
+  problem: How does the released lookup-table adapter choose which factor starts at zero?
+  purpose: Use the embedding-specific initialization convention.
+  keywords:
+  - embedding adapter
+  - reversed zero factor
+  - lookup initialization
+  source_terms:
+  - loralib embedding
+  - embedding variant
+  operation: Look up the token's row in the down-side factor, initialized at zero, and project through the other factor
+    to the output embedding width. Add the scaled update to the frozen lookup.
+  condition: This varies the zero side and changes which factor can learn first. Embeddings were outside the original attention
+    experiments.
+  origin: paper-or-release
+  evidence: Introduction to projection block and author layers.
+  section: implement-one-dense-or-fused-projection
+- id: fused-query-value-slices
+  pass: full-report
+  problem: How can a merged attention input projection adapt queries and values while leaving keys untouched?
+  purpose: Preserve each factor pair's semantic placement in the fused output.
+  keywords:
+  - fused QKV
+  - query and value only
+  - preserve key rows
+  source_terms:
+  - GPT-2 wiring
+  - MergedLinear
+  - enable_lora
+  operation: Map low-rank products to disjoint query and value row slices of the logical weight, keep key rows frozen and
+    restore host transposed layout.
+  condition: The author GPT-2 release has three equal contiguous sections. Separate pairs can have independent input directions.
+  origin: paper-or-release
+  evidence: GPT-2 wiring, projection block and three-slice hand trace.
+  section: implement-one-dense-or-fused-projection
+- id: adapter-input-dropout
+  pass: full-report
+  problem: Can dropout regularize a low-rank branch without changing the base projection's input?
+  purpose: Keep the frozen path deterministic while training the adapter on masked activations.
+  keywords:
+  - adapter dropout
+  - frozen base intact
+  - inverted dropout
+  source_terms:
+  - author dense layer
+  - fused branch
+  operation: Draw one sample of inverted input dropout for the fused factor path and evaluate the frozen branch with the
+    original activations.
+  condition: Disable dropout for split-versus-merged equivalence. This is separate from dropout in other host layers.
+  origin: paper-or-release
+  evidence: Project block and gradient paragraph.
+  section: implement-one-dense-or-fused-projection
+- id: projection-target-comparison
+  pass: full-report
+  problem: Which existing projection roles should use a limited trainable parameter budget?
+  purpose: Compare target choices at similar total trainable size.
+  keywords:
+  - target projection sweep
+  - equal trainable budget
+  - where to adapt
+  source_terms:
+  - Table 3
+  - 18M
+  - GPT-3
+  operation: Compare query, key, value, output, query plus key and query plus value. Single-role arms use rank eight, and
+    dual-role arms use rank four, in all 96 GPT-3 layers.
+  condition: Per-site rank changes with coverage in this budget-matched study. Its preferred configuration is task specific.
+  origin: paper-or-release
+  evidence: Table 3 discussion.
+  section: evidence-and-attribution
+- id: rank-sweep
+  pass: full-report
+  problem: How can rank change while an adapter's selected projection roles remain fixed?
+  purpose: Measure capacity sensitivity within a target layout.
+  keywords:
+  - rank sweep
+  - rank one to wider
+  - compare factor widths
+  source_terms:
+  - Table 4
+  - Appendix G
+  - Table 14
+  operation: Vary factor widths and evaluate with the reported tasks and metrics. Keep parameter and target differences
+    visible.
+  condition: Validation loss and test BLEU favored different GPT-2 ranks in the reported sweep.
+  origin: paper-or-release
+  evidence: Tables 4 and 14 discussion.
+  section: evidence-and-attribution
+- id: full-finetuning-control
+  pass: full-report
+  problem: What accuracy does a model reach when all task parameters can move?
+  purpose: Compare fixed-base adaptation with updating the pretrained weight directly.
+  keywords:
+  - full fine tuning
+  - dense baseline
+  - task gain control
+  source_terms:
+  - Table 1
+  - GPT-3
+  operation: Train the base directly on the target task and compare to the paper's low-rank recipe.
+  condition: Table 1 gives separate WikiSQL logical-form accuracy and matched MultiNLI accuracy. Carry the reported task
+    metric and conditions.
+  origin: paper-or-release
+  evidence: Table 1 numerical comparisons.
+  section: evidence-and-attribution
+- id: low-dimensional-parameter-subspace
+  pass: full-report
+  problem: Can fine-tuning constrain updates to a low-dimensional global subspace?
+  purpose: Provide a precursor with a different choice of update geometry.
+  keywords:
+  - intrinsic dimension
+  - parameter subspace
+  - projected optimization
+  source_terms:
+  - intrinsic dimension
+  - '2012.13255'
+  operation: Optimize coordinates in a low-dimensional parameter subspace and map them to the larger model parameters.
+  condition: The predecessor measures low-dimensional adaptation. The additive layer-specific factors are a different parameterization.
+  origin: other-publication
+  evidence: Earlier intrinsic-dimension citation.
+  section: the-decision-and-the-edition
+- id: serial-bottleneck-adapters
+  pass: full-report
+  problem: Can a small nonlinear residual stage change existing hidden states without updating the backbone?
+  purpose: Provide a transfer mechanism with a different inference path.
+  keywords:
+  - bottleneck adapter
+  - nonlinear transfer block
+  - hidden state route
+  source_terms:
+  - earlier adapter report
+  - Houlsby
+  operation: Insert a trainable small bottleneck transformation along the hidden-state path of a frozen model.
+  condition: A nonlinear adapter generally remains a distinct stage at inference. Refer to the cited adapter report for
+    module positions and parameters.
+  origin: other-publication
+  evidence: Houlsby et al., Parameter-Efficient Transfer Learning for NLP, linked in the predecessor paragraph. The LoRA
+    paper's GPT-2 adapter baseline has a separate placement entry from Table 2.
+  section: the-decision-and-the-edition
+- id: prefix-embedding-plus-lora
+  pass: full-report
+  problem: Can a trainable virtual token provide task context in addition to linear adaptation?
+  purpose: Use the input-only virtual-position control.
+  keywords:
+  - prefix embedding
+  - virtual input vectors
+  - infix
+  source_terms:
+  - v1 Appendix D
+  - Table 9
+  operation: Jointly train the query and value factors and the input embeddings of eight prefix and four infix slots. Let
+    those virtual states evolve through every block and backpropagate the shifted real completion loss to both trainable
+    parts.
+  condition: Keep the learned input vectors and slot map when serving with merged additive weights. Table 9 evaluates matched
+    query and value ranks of 8, 32 and 64 with fixed slot counts. Each measured row includes both adaptations.
+  origin: paper-or-release
+  evidence: Supplied v1 Appendix D and Appendix E.1 Table 9 LoRA+PE. At rank eight the 37.8M row reports 75.0 WikiSQL and
+    91.4 matched MultiNLI validation accuracy (%). It is a combination result.
+  section: add-prefix-information-while-keeping-the-linear-adapter
+- id: prefix-layer-plus-lora
+  pass: full-report
+  problem: Can each block receive a separately learned virtual-position state alongside linear adaptation?
+  purpose: Use the per-layer companion control.
+  keywords:
+  - prefix layer tuning
+  - virtual output overwrite
+  - per block prefix
+  source_terms:
+  - v1 Appendix D
+  - Table 9
+  operation: Jointly train rank-eight factors on the query and value projections, input embeddings for eight prefix and
+    four infix slots, and separate learned outputs that overwrite those virtual rows after each block in the literal Appendix
+    D reconstruction. Backpropagate the shifted real completion loss to the factors and virtual parameters.
+  condition: The final infix row can predict the first completion token. Deploy the learned input and per-layer tensors
+    with the same slot map after merging the additive projection weights. Section 5.1 counts vectors differently and the
+    historical GPT-3 hooks remain unverified.
+  origin: paper-or-release
+  evidence: Supplied v1 Appendix D and Appendix E.1 Table 9 LoRA+PL reports 52.8M trainable parameters, 72.9 WikiSQL and
+    90.2 matched MultiNLI validation accuracy (%) for this joint recipe only. The report traces the first completion target
+    and the overwrite convention.
+  section: add-prefix-information-while-keeping-the-linear-adapter
+- id: completion-only-shifted-loss
+  pass: full-report
+  problem: How can a causal model read a conditioning prompt without taking its tokens as training targets?
+  purpose: Use aligned output-only next-token supervision.
+  keywords:
+  - completion label mask
+  - shifted targets
+  - masked causal loss
+  source_terms:
+  - author dataset
+  - NLG loss
+  - Appendix C
+  operation: The released dataset constructs next-token targets and its matching mask before the model runs. Apply the mask
+    to the loss without shifting the saved target IDs again.
+  condition: A context token immediately before the completion can predict a supervised token. The report's global token
+    mean changes the release reduction.
+  origin: paper-or-release
+  evidence: Training block and tokens three through six example.
+  section: train-save-and-serve
+- id: optional-task-biases
+  pass: full-report
+  problem: Can a task adapt selected biases in addition to low-rank weight factors?
+  purpose: Expose an independently trainable part of task state.
+  keywords:
+  - bias adaptation
+  - trainable bias
+  - task state
+  source_terms:
+  - author bias and save selector
+  operation: Use the helper's optional trainable bias selection and save the altered biases alongside adapter factors.
+  condition: Restoring just factors omits those task-specific changes. Report the choice and count its trainable parameters.
+  origin: paper-or-release
+  evidence: Bias and save selector paragraph.
+  section: train-save-and-serve
+- id: local-label-smoothed-reduction
+  pass: full-report
+  problem: What denominator sets the scale of a released GPT-2 generation batch?
+  purpose: Reproduce the local valid-token reduction shared by both loss variants.
+  keywords:
+  - local token normalization
+  - valid token mask mean
+  - local denominator
+  - accumulation weighting
+  source_terms:
+  - NLG model.py
+  - epsilon
+  - local mask sum
+  operation: Multiply the per-position losses by the completion mask, sum the resulting losses within the local batch, and
+    divide by the local mask sum plus 0.0001.
+  condition: This reduction is applied after either released loss branch. A portable logical-batch token mean can produce
+    different worker and microbatch weights when valid counts differ.
+  origin: paper-or-release
+  evidence: Pinned Microsoft GPT-2 model.py lines 386–401, especially the loss mask and denominator. The report also reconstructs
+    a separate portable global token mean.
+  section: train-save-and-serve
+- id: layer-evaluation-merge-toggle
+  pass: full-report
+  problem: Can a layer fold its adapter into its base on a mode change?
+  purpose: Serve an additive layer as one matrix under the released toggle.
+  keywords:
+  - merge at evaluation
+  - training unmerge
+  - dense deployment
+  source_terms:
+  - loralib linear wrapper
+  - merge weights
+  operation: When the wrapper's merge option is on, add the scaled product on entry to evaluation and subtract it when switching
+    back to training.
+  condition: The fused GPT-2 example disables this option. Storing merged weights and loading factors again can double the
+    update.
+  origin: paper-or-release
+  evidence: Paragraph following export block.
+  section: train-save-and-serve
+- id: split-fused-inference
+  pass: full-report
+  problem: Can the adapted output stay split from the base even in evaluation mode?
+  purpose: Retain the fused model's separately stored branches.
+  keywords:
+  - unmerged evaluation
+  - preserve shared base
+  - disable merge
+  source_terms:
+  - GPT-2 fused constructor
+  - merge_weights false
+  operation: Use the original base and per-task factors as two computations in evaluation and add only in selected slices.
+  condition: Use dropout-off evaluation. One merged weight cannot serve a mixed-adapter batch.
+  origin: paper-or-release
+  evidence: Fused constructor and restore mode discussion.
+  section: train-save-and-serve
+- id: beam-search-and-eos
+  pass: full-report
+  problem: How can conditional generation compare multiple candidate suffixes within a finite context?
+  purpose: Maintain viable histories and select scored finished outputs.
+  keywords:
+  - beam search
+  - EOS cutoff
+  - generated suffix
+  source_terms:
+  - gpt2_beam.py
+  - best_sequence
+  operation: Expand live histories, retain high cumulative-score candidates, separate completions and return the best continuation
+    within the budget.
+  condition: The report recomputes histories for clarity. A cached port must gather the parent cache with the same reordering
+    as tokens.
+  origin: paper-or-release
+  evidence: Beam search code and cache paragraph.
+  section: train-save-and-serve
+- id: generated-ngram-mask
+  pass: full-report
+  problem: Can decoding suppress repeated patterns without changing the trained adapter?
+  purpose: Mask next tokens that repeat the selected pattern length.
+  keywords:
+  - no repeat ngram
+  - generated history
+  - forbid repeated continuation
+  source_terms:
+  - no_repeat_ngram_size
+  - gpt2_beam.py
+  operation: Find generated-history ngrams whose prefixes match the current suffix and ban their final token at the next
+    expansion.
+  condition: Uses generated history in the release. The minimum length and EOS rule can independently ban candidates.
+  origin: paper-or-release
+  evidence: Beam code and release discussion.
+  section: train-save-and-serve
+- id: minimum-generation-length
+  pass: full-report
+  problem: Can decoding require at least a chosen continuation length before EOS is legal?
+  purpose: Control early stopping separately from repetition.
+  keywords:
+  - minimum generation length
+  - EOS mask
+  - first token
+  source_terms:
+  - gpt2_beam.py
+  - minimum history length
+  operation: Ban EOS while generated history is shorter than the configured minimum. Treat all-banned parents as having
+    no candidate in the portable port.
+  condition: The constraint is bounded by remaining model context. An empty suffix occurs if EOS is selected as the first
+    generated token when allowed; a later EOS ends an already nonempty sequence.
+  origin: paper-or-release
+  evidence: Beam code and trace.
+  section: train-save-and-serve
+- id: length-penalty-selection
+  pass: full-report
+  problem: Can a decoder change how it ranks finished sequences of different lengths?
+  purpose: Make length preference separable from beam width or repetition rules.
+  keywords:
+  - length penalty
+  - completed beam score
+  - sequence ranking
+  source_terms:
+  - Table 8
+  - public command
+  - gpt2_beam.py
+  operation: Divide completed sequence score by generation length raised to the configured exponent and retain the best
+    finished sequence.
+  condition: The reported E2E setting is 0.9; the public command gives 0.8. Use the same settings when comparing ranks.
+  origin: paper-or-release
+  evidence: Table 8 note and beam code.
+  section: train-save-and-serve
+- id: heterogeneous-batched-adapter-kernels
+  pass: full-report
+  problem: Can requests for different adapters share the same backbone execution batch?
+  purpose: Keep per-request factor selection without loading dense copies for every task.
+  keywords:
+  - heterogeneous adapter batching
+  - multi tenant LoRA
+  - shared frozen base
+  source_terms:
+  - Punica
+  - '2310.18547'
+  operation: Apply pooled adapter operations with different factor IDs on a shared backbone batch via a specialized GPU
+    implementation.
+  condition: Throughput depends on hardware and request mix. A single merged dense weight cannot express all adapter IDs.
+  origin: other-publication
+  evidence: Cited Punica paper, https://arxiv.org/abs/2310.18547, and serving discussion after grouped request pseudocode.
+  section: train-save-and-serve
+- id: subspace-overlap-diagnostic
+  pass: full-report
+  problem: How can trained adapters with different widths or seeds be compared in the same input space?
+  purpose: Measure overlap of leading input directions.
+  keywords:
+  - singular vector overlap
+  - input-space direction
+  - seed comparison
+  source_terms:
+  - Figures 3–6
+  - Appendix F
+  operation: Compute thin decompositions of down factors, take their leading right vectors in input space and divide squared
+    overlap norm by the smaller compared dimension.
+  condition: The statistic is invariant to sign and does not identify minimum task rank. Ties and factor coordinates affect
+    interpretation.
+  origin: paper-or-release
+  evidence: Subspace equations and hand example.
+  section: rebuild-the-papers-rank-analysis
+- id: effective-direction-amplification
+  pass: full-report
+  problem: How much effective update norm lies along directions already strong in the frozen weight?
+  purpose: Compare update magnitude with frozen weight projected into matched directions.
+  keywords:
+  - update amplification
+  - project base into update subspace
+  - effective weight
+  source_terms:
+  - Table 5
+  - Appendix G
+  operation: Decompose the scaled effective update, project the frozen matrix into the chosen input and output directions
+    and divide update norm by projected base norm.
+  condition: Zero denominator is undefined. Retain rank cutoff and compare against frozen leading and random bases at matched
+    dimensions.
+  origin: paper-or-release
+  evidence: Second diagnostic block and Table 5.
+  section: rebuild-the-papers-rank-analysis
+- id: fixed-budget-query-placement
+  pass: full-report
+  problem: Can the same attention adapter budget be spent on query only?
+  purpose: Keep query placement independently selectable at fixed nominal budget.
+  keywords:
+  - query only
+  - projection target
+  - fixed parameter budget
+  source_terms:
+  - Table 3
+  - GPT-3
+  - 18M
+  operation: Apply rank 8 factors to query across all 96 layers and freeze other projection roles.
+  condition: The reported WikiSQL and matched MultiNLI validation values are 70.4 and 91.0. This is a placement contrast
+    at a common nominal parameter budget.
+  origin: paper-or-release
+  evidence: Evidence paragraph and supplied v1 Table 3.
+  section: evidence-and-attribution
+- id: fixed-budget-key-placement
+  pass: full-report
+  problem: Can the same attention adapter budget be spent on key only?
+  purpose: Keep key placement independently selectable at fixed nominal budget.
+  keywords:
+  - key only
+  - projection target
+  - fixed parameter budget
+  source_terms:
+  - Table 3
+  - GPT-3
+  - 18M
+  operation: Apply rank 8 factors to key across all 96 layers and freeze other projection roles.
+  condition: The reported WikiSQL and matched MultiNLI validation values are 70.0 and 90.8. This is a placement contrast
+    at a common nominal parameter budget.
+  origin: paper-or-release
+  evidence: Evidence paragraph and supplied v1 Table 3.
+  section: evidence-and-attribution
+- id: fixed-budget-value-placement
+  pass: full-report
+  problem: Can the same attention adapter budget be spent on value only?
+  purpose: Keep value placement independently selectable at fixed nominal budget.
+  keywords:
+  - value only
+  - projection target
+  - fixed parameter budget
+  source_terms:
+  - Table 3
+  - GPT-3
+  - 18M
+  operation: Apply rank 8 factors to value across all 96 layers and freeze other projection roles.
+  condition: The reported WikiSQL and matched MultiNLI validation values are 73.0 and 91.0. This is a placement contrast
+    at a common nominal parameter budget.
+  origin: paper-or-release
+  evidence: Evidence paragraph and supplied v1 Table 3.
+  section: evidence-and-attribution
+- id: fixed-budget-output-placement
+  pass: full-report
+  problem: Can the same attention adapter budget be spent on attention output only?
+  purpose: Keep attention output placement independently selectable at fixed nominal budget.
+  keywords:
+  - attention output only
+  - projection target
+  - fixed parameter budget
+  source_terms:
+  - Table 3
+  - GPT-3
+  - 18M
+  operation: Apply rank 8 factors to attention output across all 96 layers and freeze other projection roles.
+  condition: The reported WikiSQL and matched MultiNLI validation values are 73.2 and 91.3. This is a placement contrast
+    at a common nominal parameter budget.
+  origin: paper-or-release
+  evidence: Evidence paragraph and supplied v1 Table 3.
+  section: evidence-and-attribution
+- id: fixed-budget-query-key-placement
+  pass: full-report
+  problem: Can the same attention adapter budget be spent on query and key only?
+  purpose: Keep query and key placement independently selectable at fixed nominal budget.
+  keywords:
+  - query and key only
+  - projection target
+  - fixed parameter budget
+  source_terms:
+  - Table 3
+  - GPT-3
+  - 18M
+  operation: Apply rank 4 factors to query and key across all 96 layers and freeze other projection roles.
+  condition: The reported WikiSQL and matched MultiNLI validation values are 71.4 and 91.3. This is a placement contrast
+    at a common nominal parameter budget.
+  origin: paper-or-release
+  evidence: Evidence paragraph and supplied v1 Table 3.
+  section: evidence-and-attribution
+- id: fixed-budget-query-value-placement
+  pass: full-report
+  problem: Can the same attention adapter budget be spent on query and value only?
+  purpose: Keep query and value placement independently selectable at fixed nominal budget.
+  keywords:
+  - query and value only
+  - projection target
+  - fixed parameter budget
+  source_terms:
+  - Table 3
+  - GPT-3
+  - 18M
+  operation: Apply rank 4 factors to query and value across all 96 layers and freeze other projection roles.
+  condition: The reported WikiSQL and matched MultiNLI validation values are 73.7 and 91.3. This is a placement contrast
+    at a common nominal parameter budget.
+  origin: paper-or-release
+  evidence: Evidence paragraph and supplied v1 Table 3.
+  section: evidence-and-attribution
+- id: prefix-embedding-only-control
+  pass: full-report
+  problem: Can virtual input positions alone adapt a frozen transformer?
+  purpose: Keep an input-only prefix baseline without trained linear changes.
+  keywords:
+  - prefix embeddings only
+  - virtual input adaptation
+  - no linear adapter
+  source_terms:
+  - v1 Tables 1 and 9
+  - PE
+  operation: Insert learned embeddings in the prompt layout, optimize those vectors and keep the backbone projections frozen.
+  condition: Virtual positions consume context. Use the published placement and task metric when comparing to joint tuning.
+  origin: paper-or-release
+  evidence: Appendix D construction discussed in the report and v1 Table 9.
+  section: add-prefix-information-while-keeping-the-linear-adapter
+- id: prefix-layer-only-control
+  pass: full-report
+  problem: Can layer-specific virtual states provide all the task adaptation?
+  purpose: Keep the per-layer prefix baseline independently testable.
+  keywords:
+  - prefix-layer only
+  - learned hidden states
+  - no factor updates
+  source_terms:
+  - v1 Tables 1 and 9
+  - PL
+  operation: Optimize virtual representations at the selected layers of a frozen host while keeping its ordinary projections
+    fixed.
+  condition: The literal Appendix D reconstruction and parameter count can differ from the unavailable exact GPT-3 hook.
+    Preserve the documented task and placement scope.
+  origin: paper-or-release
+  evidence: Supplied v1 §5.1, Appendix D and Table 9.
+  section: add-prefix-information-while-keeping-the-linear-adapter
+- id: virtual-position-layout-and-length
+  pass: full-report
+  problem: Which location and how many learned attention positions can a frozen language model use?
+  purpose: Expose independently adjustable prefix and infix lengths and their deployment cost.
+  keywords:
+  - prefix and infix lengths
+  - allocate virtual attention positions
+  - prepend and append context
+  source_terms:
+  - v1 Appendix E.1
+  - Table 9
+  - PrefixLayer
+  - prefix 8
+  - infix 0
+  operation: Choose the number of virtual slots before the context and separately choose the number after it. Train the
+    states for those slots using the selected embedding-only or per-layer protocol.
+  condition: Both counts contribute to context and trainable-state budget. If there is an infix, its last row supplies the
+    first completion logit. The two eight-prefix comparison arms have separate records.
+  origin: paper-or-release
+  evidence: Supplied v1 Sections 5.1–5.2, Appendix D and Table 9 document placement and length variants.
+  section: add-prefix-information-while-keeping-the-linear-adapter
+- id: bias-only-published-control
+  pass: full-report
+  problem: Can task adaptation tune only existing bias vectors?
+  purpose: Compare a tiny parameter set that needs no learned weight product.
+  keywords:
+  - bias-only fine tuning
+  - BitFit-like control
+  - no adapter factors
+  source_terms:
+  - v1 Table 1
+  - Bias
+  operation: Freeze nonbias weights and tune bias parameters in the published comparison.
+  condition: This is the GPT-3 comparison arm. Enabling task biases in addition to low-rank factors is a separate choice.
+  origin: paper-or-release
+  evidence: LoRA comparison section and supplied v1 Table 1.
+  section: evidence-and-attribution
+- id: last-two-layer-finetuning-control
+  pass: full-report
+  problem: Can a compact transfer baseline leave most layers frozen and adapt only the top of the network?
+  purpose: Compare depth-restricted fine-tuning with low-rank adaptation.
+  keywords:
+  - last two layers
+  - top layer tuning
+  - FT-Top2
+  source_terms:
+  - v1 §5.1
+  - Table 2
+  operation: Fine-tune just the last two layers in the GPT-2 medium comparison and keep the others fixed.
+  condition: The studied NLG results are for the evaluated GPT-2 recipe. This control does not apply a rank constraint to
+    the two trained layers.
+  origin: paper-or-release
+  evidence: Cited supplied v1 §5.1 and Table 2.
+  section: evidence-and-attribution
+- id: gpt2-bottleneck-adapter-control
+  pass: full-report
+  problem: How did the original adapter comparison place nonlinear modules for conditional generation?
+  purpose: Preserve the studied GPT-2 bottleneck arm.
+  keywords:
+  - GPT-2 adapter baseline
+  - intervening bottleneck
+  - serial transfer
+  source_terms:
+  - v1 §5.1
+  - Table 2
+  - Adapter
+  operation: Adapt the frozen GPT-2 medium host with the comparison's small nonlinear bottlenecks on the hidden-state route
+    of each attention or feed-forward sublayer, as specified for the cited adapter baseline.
+  condition: Unlike the additive projection, the nonlinear mapping remains an inference operation. Keep its trainable budget
+    and NLG evaluation scoped to Table 2.
+  origin: paper-or-release
+  evidence: Predecessor paragraph and supplied v1 §5.1 and Table 2.
+  section: evidence-and-attribution
+- id: release-convolution-wrapper
+  pass: full-report
+  problem: Can additive factors adapt a convolution's stored filters?
+  purpose: Apply the author's convolution extension while preserving filter geometry.
+  keywords:
+  - convolution LoRA
+  - kernel reshape
+  - filter weight update
+  source_terms:
+  - loralib ConvLoRA
+  - layers.py
+  operation: Compute the scaled factor product, reshape it to the convolution's filter tensor and add it to the base before
+    calling the convolution.
+  condition: Check supported geometry. This forward has no separate dense activation-dropout operation and was outside the
+    original attention experiments.
+  origin: paper-or-release
+  evidence: Author layers citation in projection section.
+  section: implement-one-dense-or-fused-projection
+- id: adapter-without-bias-updates
+  pass: full-report
+  problem: Can a task artifact contain factors while every pretrained bias remains fixed?
+  purpose: Minimize task-specific state and reuse base biases.
+  keywords:
+  - bias none
+  - factors only
+  - freeze bias
+  source_terms:
+  - loralib utils.py
+  - bias none
+  operation: Mark only adapter parameters as trainable and save only the factor parameters selected by the helper.
+  condition: Base biases are inherited on restoration. This is distinct from the optional all-bias and targeted-bias modes.
+  origin: paper-or-release
+  evidence: Pinned bias and save selector.
+  section: train-save-and-serve
+- id: adapter-with-all-bias-updates
+  pass: full-report
+  problem: Can regular task tuning add every bias vector to the trainable factor set?
+  purpose: Train and retain bias changes at adapted and nonadapted sites.
+  keywords:
+  - all task biases
+  - LoRA bias all
+  - all bias save
+  source_terms:
+  - loralib utils.py
+  - bias all
+  operation: Mark all bias parameters as trainable alongside the factors and include those biases in the task artifact.
+  condition: This requires restoring more than factors, even at sites without a low-rank branch.
+  origin: paper-or-release
+  evidence: Pinned bias and save selector.
+  section: train-save-and-serve
+- id: adapter-with-targeted-bias-updates
+  pass: full-report
+  problem: Can bias updates be limited to sites already carrying low-rank factors?
+  purpose: Keep extra trainable biases aligned with adapter placement.
+  keywords:
+  - adapter layer bias only
+  - lora_only
+  - target scope
+  source_terms:
+  - loralib utils.py
+  - bias lora_only
+  operation: Train and save biases of adapted modules alongside their factors, leaving other biases frozen.
+  condition: Absent biases add no task parameters. Saving only factors loses this optional state.
+  origin: paper-or-release
+  evidence: Pinned bias and save selector.
+  section: train-save-and-serve
+- id: soft-repetition-penalty
+  pass: full-report
+  problem: Can decoding discourage already generated tokens without banning their next use outright?
+  purpose: Choose a soft penalty independently of hard n-gram constraints.
+  keywords:
+  - soft repetition penalty
+  - generated tokens
+  - pre softmax penalty
+  source_terms:
+  - gpt2_beam.py
+  - repetition_penalty
+  operation: Scale logits for previously generated tokens before normalization, multiplying negative values and dividing
+    nonnegative values by the penalty factor.
+  condition: Identity at one. This is distinct from hard n-gram banning, which removes a candidate.
+  origin: paper-or-release
+  evidence: Cited beam release repetition postprocessing.
+  section: train-save-and-serve
+- id: reindex-beam-cache-by-parent
+  pass: full-report
+  problem: Can beam search avoid recomputing a prefix while allowing hypotheses to change parents?
+  purpose: Reuse per-layer cached keys and values on selected beam branches.
+  keywords:
+  - beam cache reindex
+  - cached decoding
+  - parent gather
+  source_terms:
+  - gpt2_beam.py
+  - cache selection
+  operation: After choosing each surviving expansion, gather its parent's cached attention state using the same parent order
+    as the selected histories.
+  condition: Cache layout and batch dimensions must align with the released model. The portable report instead recomputes
+    states.
+  origin: paper-or-release
+  evidence: Released beam search and cache discussion.
+  section: train-save-and-serve
+- id: learning-retention-two-axis-control
+  pass: full-report
+  problem: Can transfer evaluation distinguish acquisition from retention?
+  purpose: Compare adapters and conventional fine-tuning across both outcomes.
+  keywords:
+  - acquisition versus retention
+  - learning and forgetting
+  - shared prompts
+  source_terms:
+  - Biderman et al.
+  - LoRA Learns Less and Forgets Less
+  operation: Track performance on downstream material and retention of existing capabilities under controlled evaluation
+    when comparing low-rank with full tuning.
+  condition: Comparable retention need not imply comparable acquisition. Keep model, task and setting of the later study
+    explicit.
+  origin: other-publication
+  evidence: Linked later learning-and-forgetting study in Evidence and Attribution.
+  section: evidence-and-attribution
+- id: released-smoothed-vocabulary-target
+  pass: full-report
+  problem: Can the next-token objective assign some target mass across the vocabulary?
+  purpose: Reproduce the public smoothed objective as an independently selected target transform.
+  keywords:
+  - label smoothing
+  - uniform vocabulary mixture
+  - smoothed cross entropy
+  - GPT-2 generation
+  source_terms:
+  - v1 Table 8
+  - label_smooth
+  - NLG model.py
+  operation: Mix the target token negative log likelihood with the mean negative log probability over the whole vocabulary
+    using the configured smoothing fraction. Apply the completion mask and local normalization after the mixture.
+  condition: The released branch activates above 0.0001. V1 Table 8 sets 0.1 for E2E and WebNLG with different task recipes.
+    No isolated smoothing effect is measured.
+  origin: paper-or-release
+  evidence: Supplied v1 Appendix C Table 8 and pinned Microsoft GPT-2 model.py lines 386–401.
+  section: train-save-and-serve
+- id: released-hard-vocabulary-target
+  pass: full-report
+  problem: Can next-token adaptation train against the observed word piece alone?
+  purpose: Run the published unsmoothed target choice independently of the batch reduction.
+  keywords:
+  - unsmoothed cross entropy
+  - one-hot next token
+  - hard language labels
+  - label smoothing off
+  source_terms:
+  - v1 Table 8
+  - DART
+  - label_smooth
+  - ignore_index=-1
+  operation: Set label smoothing to zero and compute one-hot cross-entropy for each next-token target. The released branch
+    ignores target ID minus one and applies the completion mask and local reduction afterward.
+  condition: V1 Table 8 sets zero for DART as part of a different dataset recipe. Its result does not measure the effect
+    of disabling smoothing on E2E or WebNLG.
+  origin: paper-or-release
+  evidence: Supplied v1 Appendix C Table 8 and pinned Microsoft GPT-2 model.py lines 386–401.
+  section: train-save-and-serve
+- id: prefix-layer-prefix-with-infix
+  pass: full-report
+  problem: Can GPT-3 add per-layer virtual conditioning immediately before completion while keeping an eight-slot prefix?
+  purpose: Retrieve the tested per-layer prefix plus infix layout without projection updates.
+  keywords:
+  - prefix and infix
+  - eight infix slots
+  - PrefixLayer
+  - before completion
+  - per-layer virtual states
+  source_terms:
+  - v1 Appendix E.1
+  - Table 9
+  - PrefixLayer
+  - prefix 8
+  - infix 8
+  operation: Insert eight virtual slots before the context and another eight between context and completion. Train the corresponding
+    input and per-layer virtual tensors with ordinary GPT-3 weights fixed.
+  condition: The last infix row can supply the first completion logit. Adding infix also raises total virtual capacity relative
+    to the prefix-only row. The exact GPT-3 hook is unavailable.
+  origin: paper-or-release
+  evidence: Supplied v1 Appendix D and Appendix E.1 Table 9 PrefixLayer with eight prefix and eight infix slots, 20.2M trainable
+    parameters, 70.1 WikiSQL and 89.5 matched MultiNLI validation accuracy (%).
+  section: add-prefix-information-while-keeping-the-linear-adapter
+- id: value-rank-two-at-4-7m
+  pass: full-report
+  problem: Can a 4.7M budget go entirely to value updates?
+  purpose: Retrieve a value-only comparison at the smallest reported matched factor budget.
+  keywords:
+  - value only
+  - value rank two
+  - 4.7M parameters
+  - small budget projection placement
+  source_terms:
+  - v1 Appendix E.1
+  - Table 9
+  - Wv
+  - rank 2
+  operation: Train rank-two low-rank updates in GPT-3's value projections only, with no virtual positions.
+  condition: The query-plus-value rank-one row has the same trainable count. This changes both target map and per-site rank,
+    so the measured difference does not isolate either one.
+  origin: paper-or-release
+  evidence: Supplied v1 Appendix E.1 Table 9, 4.7M trainable parameters, 73.4 WikiSQL and 91.7 matched MultiNLI validation
+    accuracy (%) in this row.
+  section: evidence-and-attribution
+- id: query-value-rank-one-at-4-7m
+  pass: full-report
+  problem: Can a 4.7M budget cover both query and value projections?
+  purpose: Retrieve the low-rank pair at the smallest reported matched factor budget.
+  keywords:
+  - query and value
+  - rank one each
+  - 4.7M parameters
+  - small budget projection placement
+  source_terms:
+  - v1 Appendix E.1
+  - Table 9
+  - Wq and Wv
+  - rank 1
+  operation: Train rank-one low-rank updates on both query and value in GPT-3, with no virtual positions.
+  condition: The rank-two value-only row has the same trainable count. Comparing the two does not isolate per-site rank
+    or projection placement.
+  origin: paper-or-release
+  evidence: Supplied v1 Appendix E.1 Table 9, 4.7M trainable parameters, 73.4 WikiSQL and 91.3 matched MultiNLI validation
+    accuracy (%) in this row.
+  section: evidence-and-attribution
+- id: prefix-layer-prefix-without-infix
+  pass: full-report
+  problem: Can GPT-3 use a per-layer prefix without adding virtual slots immediately before the answer?
+  purpose: Test an eight-slot prefix with no infix and no linear adapters.
+  keywords:
+  - prefix only layout
+  - no infix
+  - eight prefix slots
+  source_terms:
+  - v1 Table 9
+  - PrefixLayer
+  - infix 0
+  operation: Train one bank of eight virtual prefix positions and their layer states with a frozen GPT-3 host. Use zero
+    infix slots.
+  condition: The last real context token supplies the first completion logit. Exact historical hook is unavailable. Trainable
+    count differs from the eight-prefix and eight-infix arm.
+  origin: paper-or-release
+  evidence: Supplied v1 Table 9 gives 10.1M parameters, 69.8% WikiSQL and 88.2% matched MultiNLI validation accuracy.
+  section: add-prefix-information-while-keeping-the-linear-adapter
+- id: prefix-embedding-length-at-fixed-infix
+  pass: full-report
+  problem: Can embedding-only prefix capacity vary independently of the number of infix tokens?
+  purpose: Compare learned embedding prefix length while holding the infix count fixed.
+  keywords:
+  - fixed infix
+  - prefix length sweep
+  - virtual embedding capacity
+  source_terms:
+  - PrefixEmbed
+  - Figure 2
+  - v1 Table 9
+  operation: Fit separate embedding-only models with 32, 64, 128, 256 or 512 prefix slots and eight infix slots. Keep the
+    decoder and linear weights frozen.
+  condition: Use the Table 9 GPT-3 validation protocol. Training uses the paper's task-specific settings and selecting a
+    length changes parameter count.
+  origin: paper-or-release
+  evidence: Supplied v1 Table 9 reports WikiSQL validation scores of 55.9, 58.7, 60.6, 63.1 and 55.9% in the order of increasing
+    prefix length.
+  section: add-prefix-information-while-keeping-the-linear-adapter
+report_notes:
+- id: portable-global-token-reduction
+  pass: full-report
+  problem: How can an accumulated causal batch weight every eligible token equally?
+  purpose: Normalize over workers and microbatches once.
+  keywords:
+  - global token mean
+  - uneven token counts
+  - label masking
+  source_terms:
+  - portable loss
+  - sum gradients
+  operation: Accumulate each local valid-token loss numerator divided by the global valid count and sum gradients across
+    workers before an accepted update.
+  condition: The historical loss uses a local mask denominator. Exact continuation also needs optimizer and data state.
+  origin: report-proposal
+  evidence: Training caller and reduction paragraph.
+  section: train-save-and-serve
+- id: immutable-merged-serving-copy
+  pass: full-report
+  problem: Can a serving export fold only adapted projection uses without mutating a shared training model?
+  purpose: Keep separate artifacts for resumption and dense inference.
+  keywords:
+  - copy before merge
+  - tied weight uses
+  - deployment cast
+  source_terms:
+  - restore_and_export
+  - original row map
+  operation: Verify the base and target metadata, take an independent copy, write merged selected rows in the correct orientation
+    and keep untouched tied uses separate.
+  condition: Cloning one use may add storage. Compare logits in serving precision and retain the original unmerged adapter
+    artifact.
+  origin: report-proposal
+  evidence: Export block and tied-use discussion.
+  section: train-save-and-serve
+- id: request-grouping-and-scatter
+  pass: full-report
+  problem: How can a server group heterogeneous task requests while preserving batch order?
+  purpose: Route each adapter group to one compatible model view and reconstruct the original outputs.
+  keywords:
+  - group by adapter
+  - scatter by position
+  - repeated request IDs
+  source_terms:
+  - original batch position
+  - A B A trace
+  operation: Group by base, adapter, head, tokenizer and format identity, decode under the verified model and scatter by
+    original positions.
+  condition: Repeated external identifiers are legal; writing by identifier can overwrite a result. Include memory and request
+    fragmentation in evaluation.
+  origin: report-proposal
+  evidence: Grouping code and repeated-ID trace.
+  section: train-save-and-serve
+- id: output-preserving-rank-growth
+  pass: full-report
+  problem: Can a trained adapter add rank slots while retaining its initial effect?
+  purpose: Resume from the same forward function with additional trainable capacity.
+  keywords:
+  - increase rank after training
+  - widen rank
+  - preserve initial output
+  - factor padding
+  source_terms:
+  - convert_rank
+  - scalar widening
+  operation: Keep existing outer products, compensate a changed scale, and initialize new input vectors with zero output
+    columns. Reset optimizer slots for converted tensors.
+  condition: Starting equality is measured dropout-off at the deployed precision. Scale changes and moment reset change
+    later optimization.
+  origin: report-proposal
+  evidence: Rank conversion code and rank-one example.
+  section: change-rank-or-target-coverage-without-losing-track-of-the-starting-function
+- id: truncated-scaled-update-compression
+  pass: full-report
+  problem: Can a trained adapter be compressed to a smaller rank with bounded matrix error?
+  purpose: Truncate the scaled update before reinstalling factors.
+  keywords:
+  - shrink rank
+  - truncate SVD
+  - scaled update
+  source_terms:
+  - convert_rank
+  - discarded singular tail
+  operation: Decompose the scaled learned matrix, retain its leading singular triplets and install two factors under the
+    new scale. Seed one random side of a zero slot and reset converted moments.
+  condition: The matrix bound need not preserve task predictions. Shrinking requires a supported thin width and finite cast.
+  origin: report-proposal
+  evidence: Conversion block and compression paragraph.
+  section: change-rank-or-target-coverage-without-losing-track-of-the-starting-function
+- id: add-target-with-zero-function
+  pass: full-report
+  problem: Can a trained model open a new projection for adaptation without immediately changing its prediction?
+  purpose: Expand target coverage using a zero starting update.
+  keywords:
+  - new target projection
+  - output preserving attachment
+  - cross attention
+  source_terms:
+  - cross-attention transfer
+  - zero B
+  operation: Attach new randomly initialized down and zero up factors on the actual stream feeding the projection. Preserve
+    the old factors, masks and routing.
+  condition: Two streams may have unequal input widths. Removing a learned branch cannot generally preserve outputs unless
+    its effect is incorporated into another weight.
+  origin: report-proposal
+  evidence: Last paragraph of rank and target section.
+  section: change-rank-or-target-coverage-without-losing-track-of-the-starting-function
+- id: prefix-recipe-matched-controls
+  pass: full-report
+  problem: How can the effect of virtual positions be isolated from linear adaptation and extra context changes?
+  purpose: Run component controls with equal tuning effort.
+  keywords:
+  - prefix only control
+  - low rank only control
+  - joint parameter groups
+  source_terms:
+  - Table 9
+  - shifted-prompt baseline
+  operation: Compare shifted-prompt baseline, prefix-only, adapter-only and joint adaptation. Use separate rate groups when
+    testing joint tuning and record context and parameter differences.
+  condition: Zero virtual vectors can still alter attention and positions. This matched design is proposed; Table 9 reports
+    a narrower comparison.
+  origin: report-proposal
+  evidence: Paragraph after prefix code.
+  section: add-prefix-information-while-keeping-the-linear-adapter
+- id: fused-slice-rank-versus-joint-rank
+  pass: full-report
+  problem: Can separately rank-one slices give a jointly higher-rank update?
+  purpose: Identify reachable changes of independent versus shared input directions.
+  keywords:
+  - joint rank
+  - independent Q and V directions
+  - rank per slice
+  source_terms:
+  - fused rank trace
+  - shared factor pair
+  operation: Consider two independent rank-one slice updates with different input vectors; their stacked matrix can have
+    rank two. A common down factor restricts them to one input direction at rank one.
+  condition: The result concerns geometry, without assuming a performance advantage.
+  origin: report-analysis
+  evidence: Three-slice explanation and following rank comparison.
+  section: implement-one-dense-or-fused-projection
+- id: gauge-and-subspace-interpretation
+  pass: full-report
+  problem: What does down-factor overlap measure if the product can be reparameterized?
+  purpose: Bound interpretation of learned directions.
+  keywords:
+  - factor gauge
+  - basis ambiguity
+  - singular subspace ties
+  source_terms:
+  - Appendix F and G
+  - invertible change
+  operation: Compare factors under equivalent factorizations of the same effective product and inspect singular-value gaps
+    before interpreting leading-vector overlap.
+  condition: Changing factor coordinates can change its spectrum; values do not establish a task's intrinsic rank.
+  origin: report-analysis
+  evidence: Analysis caveats paragraph.
+  section: rebuild-the-papers-rank-analysis
+- id: rebase-before-removing-trained-target
+  pass: full-report
+  problem: Can a trained projection lose its independent adapter branch while preserving the current task function?
+  purpose: Fold its existing effect into a task-specific base at the removed site.
+  keywords:
+  - remove trained target
+  - merge into new base
+  - preserve task output
+  source_terms:
+  - last transfer paragraph
+  - learned branch removal
+  operation: Fold the old learned weight change into a new dense copy at that projection, keep the task bias and validate
+    outputs without dropout before removing factor state.
+  condition: A task-specific base loses weight sharing. This changes resumption state and cannot be done to inaccessible
+    weights.
+  origin: report-proposal
+  evidence: Final paragraph of rank and target section.
+  section: change-rank-or-target-coverage-without-losing-track-of-the-starting-function
+- id: matched-frozen-feature-control
+  pass: full-report
+  problem: How can a baseline test whether updating the backbone's projection path is useful at all?
+  purpose: Compare to a fixed representation using the same evaluation prompts.
+  keywords:
+  - frozen features baseline
+  - train readout
+  - matched adaptation
+  source_terms:
+  - proposed evidence controls
+  operation: Hold the encoder fixed, fit the applicable task readout and evaluate under the same acquisition and retention
+    protocol as the adapter and full-tuning baselines.
+  condition: Use comparable optimization budgets and compatible heads to interpret the effect of the added projection branch.
+  origin: report-proposal
+  evidence: Evidence and Attribution final paragraph.
+  section: evidence-and-attribution
+- id: guard-adapter-update-before-commit
+  pass: full-report
+  problem: Can a failed numeric update preserve the last valid optimizer and schedule state?
+  purpose: Reject invalid proposed parameter changes before their effects persist.
+  keywords:
+  - finite optimizer update
+  - rollback
+  - keep training clock
+  source_terms:
+  - portable acceptance check
+  - optimizer state
+  operation: Stage new tensors and slots, check gradients and proposed state, and advance the schedule only after committing
+    an accepted update.
+  condition: Checkpoint recovery is needed for partial accelerator failure. Preserve data and random state for exact continuation.
+  origin: report-proposal
+  evidence: Training pseudocode and following recovery paragraph.
+  section: train-save-and-serve
+- id: separate-cross-attention-streams
+  pass: full-report
+  problem: Can adapter targets follow different feature widths at the query and value sites?
+  purpose: Attach factors to each actual cross-attention input stream.
+  keywords:
+  - vision-language cross attention
+  - unequal widths
+  - separate query and value
+  source_terms:
+  - cross-attention transfer paragraph
+  operation: Attach width-correct factors to the query stream and the source stream independently. Preserve each stream's
+    mask and fusion convention.
+  condition: Do not assume a fused equal-width self-attention layout in a cross-modal host.
+  origin: report-proposal
+  evidence: Final transfer paragraph.
+  section: change-rank-or-target-coverage-without-losing-track-of-the-starting-function
+- id: virtual-vector-initialization
+  pass: full-report
+  problem: How can a new set of virtual positions start with valid trainable vectors?
+  purpose: Make virtual parameter initialization an explicit tuning choice.
+  keywords:
+  - prefix initialization
+  - copied token embeddings
+  - small random draw
+  source_terms:
+  - portable Appendix D reconstruction
+  operation: Initialize from recorded token embeddings or a small recorded random distribution and compare the resulting
+    shifted-prompt function before training.
+  condition: Even zero virtual vectors may change attention and positions. Exact historical GPT-3 initialization remains
+    open.
+  origin: report-proposal
+  evidence: Paragraph following prefix pseudocode.
+  section: add-prefix-information-while-keeping-the-linear-adapter

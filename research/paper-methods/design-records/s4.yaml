@@ -1,0 +1,542 @@
+report: ../s4-2022-structured-state-spaces.md
+choices:
+  - id: lssl-dual-form
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I train on a whole sequence in parallel and keep a bounded state when predicting one step at a time?"
+    purpose: "Use the convolution and recurrence of one linear time-invariant state-space system."
+    keywords: ["streaming inference", "parallel training", "bounded state", "causal convolution", "same operator", "use the same sequence model online and offline", "fixed memory for online predictions"]
+    source_terms: ["Linear State-Space Layers", "LSSL", "discretized state"]
+    operation: "Discretize continuous dynamics, unroll the zero-state recurrence to form a causal impulse response, and convolve on complete sequences. Apply the same discrete state update and readout step by step in generation."
+    condition: "The filter must remain input independent. If dynamics are trainable, recompute derived coefficients after changes. S4's Table 2 layer comparison used different state sizes to match parameters."
+    evidence: "LSSL §3.1, first paragraph and discrete equations; S4's Evidence section, Table 2."
+    section: "construction-and-development"
+  - id: hippo-projection
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I keep a running finite-dimensional summary of the observed past in polynomial coordinates?"
+    purpose: "Maintain the scaled-Legendre projection state of a continuous history."
+    keywords: ["polynomial memory", "history compression", "time dependent state", "continuous signal"]
+    source_terms: ["HiPPO", "LegS", "scaled Legendre"]
+    operation: "Update coefficients of a polynomial projection of the past under a scaled Legendre measure using its time-dependent dynamics."
+    condition: "This predecessor gives an analytic projection. The learned time-invariant S4 initialization derived from its matrix has a different contract."
+    evidence: "HiPPO §3, second paragraph. The report distinguishes the time-dependent construction from S4's learned constant system."
+    section: "construction-and-development"
+  - id: legs-start
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I initialize a trainable long-memory filter with a structured temporal bias?"
+    purpose: "Start the learned dynamics from a scaled-Legendre memory matrix in a stable basis."
+    keywords: ["structured initialization", "long memory", "temporal inductive bias", "polynomial memory", "long-range dependencies"]
+    source_terms: ["HiPPO-LegS", "normal plus low rank", "NPLR", "unitary basis"]
+    operation: "Construct LegS A0 and input b0. Add the specified rank-one outer product to obtain a normal matrix, diagonalize its skew part in a unitary basis, and transform input, low-rank factors and readout together. Learn a time-invariant layer from that starting point."
+    condition: "A direct eigenbasis of the original nonnormal matrix can be ill-conditioned. This initialization is compatible with several parameterizations; its learned parameters need not preserve the precursor's exact projection."
+    evidence: "LegS entries and basis equations following the discretization; §4.4 Figures 3–4 in Evidence."
+    section: "construction-and-development"
+  - id: independent-low-rank
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model learn long filters while retaining efficient structured calculations?"
+    purpose: "Use an independently learned low-rank correction to a diagonal transition."
+    keywords: ["trainable long filter", "structured dynamics", "low rank correction", "independent factors", "linear time recurrence"]
+    source_terms: ["DPLR", "S4", "Lambda minus p q star", "original untied factors"]
+    operation: "Represent the continuous transition by a diagonal matrix minus the outer product of two independently learned factors in the transformed basis. Learn them, the input vector, readout and discretization from task loss; use structured convolution or recurrence."
+    condition: "The original untied factors can move eigenvalues into the right half-plane. The tied-factor repair and diagonal-only alternatives are separate choices. The temporal filter stays input independent."
+    evidence: "Paragraph immediately after the unitary-basis equations; original S4 §3.4 and Algorithm 1, contrasted with the later stability repair."
+    section: "construction-and-development"
+  - id: bilinear-step
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a continuous linear filter run at a specified positive sample interval?"
+    purpose: "Map its dynamics to a discrete recurrence and the corresponding convolution."
+    keywords: ["sampling interval", "time discretization", "bilinear transform", "fixed-rate stream", "learn step size"]
+    source_terms: ["bilinear discretization", "delta", "Abar", "Tustin"]
+    operation: "Use the positive interval to compute Abar by solving (I−ΔA/2) against (I+ΔA/2), and bbar by solving the same system against Δb. Update state before readout, then add the direct feedthrough. A positive learned interval can be stored in log coordinates."
+    condition: "Use the same sampling convention in both execution paths. One fixed convolution requires a constant interval and time-invariant coefficients. The first zero-state impulse coefficient is c bbar."
+    evidence: "Continuous/discrete equations and first impulse paragraph; S4 §2 and Appendix C."
+    section: "construction-and-development"
+  - id: tied-stability
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I keep a learned low-rank continuous state transition from growing under repeated updates?"
+    purpose: "Tie the correction factors and constrain the real parts of the diagonal."
+    keywords: ["stable recurrent state", "stable eigenvalues", "negative real diagonal", "tied factors", "streaming stability"]
+    source_terms: ["SaShiMi", "tied rank-one correction", "Lambda minus p p star"]
+    operation: "Use the same complex factor for both sides of the subtracted outer product. A strictly negative real diagonal makes the real quadratic form negative; bilinear discretization maps these stable eigenvalues inside the unit disk."
+    condition: "SaShiMi attributes stability to tying and gives the sufficient diagonal condition; its reported experimental solutions did not explicitly constrain that diagonal. The historical S4 code supports an exponential constraint, which the tutorial enforces."
+    evidence: "Construction, SaShiMi §4.1, S4 revision §3.4 and adjacent inequality; the bound is exact arithmetic."
+    section: "construction-and-development"
+  - id: diagonal-only
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can I learn a long temporal filter without training a low-rank correction?"
+    purpose: "Use a structured diagonal state-space model initialized in complex conjugate pairs."
+    keywords: ["diagonal state space", "omit low rank", "simpler long filter", "complex modes", "stable paired dynamics"]
+    source_terms: ["S4D", "normal-part frequencies", "diagonal state-space models"]
+    operation: "Choose a diagonal transition and a suitable complex initialization rather than adding learned off-diagonal low-rank factors. Train the diagonal state model for the task and derive its recurrent response or kernel."
+    condition: "This later design is a fresh model. Its infinite-state relation to S4 does not justify deleting a low-rank correction from a trained finite checkpoint. The report's explicit bilinear implementation is a proposed instance."
+    evidence: "Final paragraph, later diagonal state-space work §§3–5, particularly §4; the report distinguishes its own implementation under Specific limits."
+    section: "construction-and-development"
+  - id: channelwise-dynamics
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a multifeature sequence use long temporal filters without learning a separate matrix for every feature pair at every lag?"
+    purpose: "Separate within-channel memory from between-channel feature mixing."
+    keywords: ["depthwise temporal filtering", "independent channel states", "pointwise mixing", "long convolution"]
+    source_terms: ["H independent copies", "feature mixing", "deep S4 layer"]
+    operation: "Run a scalar-input scalar-output S4 on each feature, keep one state per channel, then mix features through a positionwise map and use nonlinearities between layers. Train the full task network."
+    condition: "A core alone is linear and input independent. Cross-channel mixing occurs outside it; feature width and state size control different capacities."
+    evidence: "Opening of §1 and full paper §3.4; Conclusion and scope and the proposed wrapper distinguish core from full network."
+    section: "1-fix-shapes-real-valued-semantics-and-initialization"
+  - id: finite-readout
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a trainable frequency-domain kernel represent exactly a finite sequence of impulse coefficients?"
+    purpose: "Learn the length-adjusted readout used in the finite transform."
+    keywords: ["finite length correction", "reference length", "truncated generating function", "kernel training", "readout coordinates"]
+    source_terms: ["transformed readout", "C tilde", "Appendix C.3"]
+    operation: "At reference length L form ctilde = c(I−Abar^L) and store it as the trainable row. Use it in the frequency computation and store L with the checkpoint. Recover physical c when switching to recurrence or a different reference system."
+    condition: "The learned row is bound to the current length and dynamics. Reusing it as the recurrent readout changes predictions; shorter valid inputs can use a kernel prefix."
+    evidence: "Last paragraph of §1, Appendix C.3; §2 finite-kernel identity and §4 scalar trace."
+    section: "1-fix-shapes-real-valued-semantics-and-initialization"
+  - id: frequency-kernel
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a trainable state-space model generate a long impulse response without unrolling dense powers for every lag?"
+    purpose: "Evaluate the finite generating function via four structured sums and an inverse Fourier transform."
+    keywords: ["long convolution kernel", "avoid dense matrix powers", "frequency domain", "low rank correction", "Cauchy reduction"]
+    source_terms: ["Algorithm 1", "DPLR", "Woodbury identity", "Cauchy kernel"]
+    operation: "From the finite-length readout, evaluate diagonal resolvents on roots of unity. Form four Cauchy-type sums, combine them with the low-rank correction and invert the discrete Fourier transform to obtain the real causal kernel; differentiate through the computation."
+    condition: "Pair Fourier conventions and conjugate coordinates. Untied factors use q on the adjoint side. The reported backend used direct O(NL) arithmetic; its timings do not establish a near-linear arithmetic implementation."
+    evidence: "Equation for F and four reductions; Algorithm 1, Appendix A/C and Table 2 in Evidence. The z=−1 rescaling and checks are the report's algebraic implementation."
+    section: "2-derive-the-finite-kernel-without-a-sequence-of-dense-matrix-powers"
+  - id: causal-convolution
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can all positions in a training sequence be evaluated in parallel without allowing future input to enter?"
+    purpose: "Apply the causal impulse response as a padded linear convolution."
+    keywords: ["parallel training", "long sequence", "causal filtering", "past only", "FFT convolution"]
+    source_terms: ["linear convolution", "zero-state S4", "direct path D"]
+    operation: "Generate the causal kernel at the current parameters, crop to the input length, zero-pad both factors to avoid wraparound and multiply their Fourier transforms. Take the first L outputs and add the direct input path at each site. Train through the kernel and inputs."
+    condition: "Needs fixed input-independent dynamics and the matching zero-state convention; a nonzero initial state requires its homogeneous response as well. Do not circularly wrap the end onto the beginning."
+    evidence: "ssm_sequence, kernel and gradient paragraphs; discrete unrolling in Construction and §4 initial-state boundary."
+    section: "3-apply-a-linear-convolution-and-differentiate-the-actual-algorithm"
+  - id: structured-stream
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a trained full-sequence filter produce the same output on successive chunks using bounded state and linear per-step core work?"
+    purpose: "Export a structured recurrence with the physical readout of the same learned operator."
+    keywords: ["streaming inference", "bounded state", "parallel training", "chunk continuation", "linear-time recurrent update", "use the same sequence model online and offline", "finalize the current step with fixed memory", "stream one observation at a time"]
+    source_terms: ["structured linear step", "physical readout", "Woodbury update", "Appendix C.2"]
+    operation: "At frozen parameters solve c(I−Abar^L)=ctilde, cache the factors, then apply diagonal and rank-one vector operations per step. Read after the update and add D times the input. Carry one state per layer, stream and channel across chunks."
+    condition: "Requires unchanged interval, parameters, ordering, causal wrapper and compatible head; reset only on independent sequences. The release defaults to dense mode; the linear mode must be selected. No per-device latency guarantee follows."
+    evidence: "Export equation, stream_step and following paragraphs; paper Appendix C.2/C.3 and pinned setup/step modes."
+    section: "4-export-the-recurrent-form-without-changing-the-learned-operator"
+  - id: dense-stream
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I use a simple baseline to evaluate a structured sequence filter one token at a time?"
+    purpose: "Materialize its discrete transition and apply a dense recurrence."
+    keywords: ["dense recurrence", "streaming inference", "bounded state", "reference implementation", "dense matrix-vector step"]
+    source_terms: ["dense recurrent mode", "Abar", "historical default"]
+    operation: "Recover the frozen physical readout, materialize Abar and bbar and compute Abar x + bbar u at each step. Read the updated state and add direct feedthrough; keep state across chunks."
+    condition: "Same predictions as the corresponding convolution/structured step in exact arithmetic under matching state, readout and wrapper conventions. Dense work scales quadratically in state size per channel/step."
+    evidence: "Paragraph identifying the historical dense default, Construction's discrete recurrence, and Specific limits, dense cost."
+    section: "4-export-the-recurrent-form-without-changing-the-learned-operator"
+  - id: frozen-transition
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does a chosen memory initialization help when its transition is held fixed?"
+    purpose: "Freeze just the state transition as a control for learning the dynamics."
+    keywords: ["fixed state matrix", "freeze dynamics", "fixed versus trainable memory", "initialization ablation"]
+    source_terms: ["unconstrained SSM", "frozen A", "Figure 3"]
+    operation: "Select an initialization for transition A, keep it fixed while training the rest of the sequence classifier, and compare with allowing that same A to update on the same examples."
+    condition: "S4 §4.4's small sequential CIFAR-10 experiment compares both trainability choices for HiPPO, random dense Gaussian and random real diagonal initializations. Initializations and dropout comparisons must retain their own rows."
+    evidence: "Initialization paragraph, Figures 3–4, and §4.4 Unconstrained SSMs; Method coverage identifies trainability."
+    section: "evidence-and-possible-causes"
+  - id: train-transition
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does updating the state transition improve on fixed dynamics at the same initialization?"
+    purpose: "Train A jointly with the rest of the classifier in the initialization control."
+    keywords: ["trainable state matrix", "learn dynamics", "fixed versus trainable memory", "generalization gap"]
+    source_terms: ["unconstrained SSM", "learned A", "Figure 3"]
+    operation: "Allow the chosen unconstrained transition A to receive task gradients alongside the rest of the sequential-image classifier; compare with its fixed-A counterpart."
+    condition: "Several trainable starts reached perfect training accuracy but held-out accuracy differed by over fifteen points. The result concerns these starts, the limited-size model and its recipe."
+    evidence: "Initialization paragraph and §4.4 Figure 3, both train and validation curves."
+    section: "evidence-and-possible-causes"
+  - id: random-dense-start
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a generic dense transition match a polynomial-memory start?"
+    purpose: "Use an unstructured Gaussian matrix as an initialization control."
+    keywords: ["random dense initialization", "unstructured dynamics", "memory initialization control"]
+    source_terms: ["Gaussian initialization", "unconstrained SSM", "Figure 3"]
+    operation: "Initialize the real dense transition with random Gaussian entries, reducing variance sufficiently to avoid the reported numerical failures. Evaluate with A frozen or trainable in the same small sequential-image task."
+    condition: "Separate from a random factor initialization inside the structured parameterization. The validation gap is evidence only for this task and recipe."
+    evidence: "Evidence, initialization paragraph; S4 §4.4 Unconstrained SSMs and Figure 3."
+    section: "evidence-and-possible-causes"
+  - id: random-real-diagonal
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a simple random real diagonal start replace the polynomial-memory initialization?"
+    purpose: "Use a randomly initialized real diagonal transition as a control."
+    keywords: ["diagonal baseline", "random diagonal initialization", "state independence", "real modes"]
+    source_terms: ["random diagonal Gaussian", "Figure 3"]
+    operation: "Initialize the real state matrix with a Gaussian diagonal. Train the sequence classifier under the published frozen-A or trained-A comparison and evaluate validation accuracy."
+    condition: "This initialization control does not cover carefully initialized complex diagonal models, nor prove their inadequacy. The generic trained-A comparison is not a function-preserving checkpoint conversion."
+    evidence: "Initialization paragraph expressly distinguishes the random real diagonal baseline; §4.4/Figure 3 gives its setup."
+    section: "evidence-and-possible-causes"
+  - id: random-structured-start
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does having a diagonal-plus-low-rank representation suffice without a polynomial-memory start?"
+    purpose: "Keep the structured parameterization and initialize its transition randomly."
+    keywords: ["random structured initialization", "ablate memory bias", "random low rank", "controlled initialization"]
+    source_terms: ["random NPLR", "Figure 4a"]
+    operation: "Use random normal-plus-low-rank dynamics and train the sequence classifier. Compare to HiPPO initialization within the same structured family."
+    condition: "The random structured model did not recover the tested HiPPO result. This is separate from an unconstrained random dense transition. Figure 4b adds dropout as a different intervention."
+    evidence: "Initialization paragraph, S4 §4.4 Figures 4a/b."
+    section: "evidence-and-possible-causes"
+  - id: dropout-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can mild dropout improve a learned long-filter classifier without changing its memory parameterization?"
+    purpose: "Test regularization after the transition-initialization comparison."
+    keywords: ["dropout regularization", "small sequential image classifier", "trainable transitions", "matched control"]
+    source_terms: ["Figure 4b", "0.1 Dropout", "sequential CIFAR-10"]
+    operation: "Train the small sequential-image models with trainable transitions and dropout 0.1, comparing the principal starts from the preceding tests. Disable dropout at evaluation."
+    condition: "The unregularized test and the regularized result have different recipes. Figure 4b does not assign all gains to initialization or infer behavior on another modality."
+    evidence: "Initialization paragraph, S4 §4.4 and Figure 4b."
+    section: "evidence-and-possible-causes"
+  - id: longer-training-context
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can I expose a sequence model to longer histories while keeping the per-device token count fixed?"
+    purpose: "Change sequence length and the number of sequences per device jointly."
+    keywords: ["longer context", "constant token budget", "sequence packing", "history length", "language modeling"]
+    source_terms: ["WikiText-103", "Appendix D.5", "batch/context"]
+    operation: "Change per-device batch/context from 8 sequences of 1,024 tokens to one sequence of 8,192 tokens. Train the language model on the longer continuous histories and score test perplexity."
+    condition: "Tokens per device stay fixed; the distribution of contexts and number of independent sequences change. The reported 21.28 to 20.95 perplexity change cannot isolate the operator against a different model's recipe."
+    evidence: "Changed training horizon paragraph and paper Appendix D.5."
+    section: "evidence-and-possible-causes"
+  - id: original-pathx
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What reference should I use before attributing long-sequence accuracy to a revised backbone or recipe?"
+    purpose: "Retain the original Path-X training system as a comparison arm."
+    keywords: ["original long context baseline", "Path-X", "old training recipe", "training horizon comparison"]
+    source_terms: ["Table 10", "original LRA average", "old Path-X configuration"]
+    operation: "Train the original S4 Path-X classifier with its original training configuration. Use its corresponding original Long Range Arena table for comparisons rather than transferring a later model's scores to this system."
+    condition: "The original Path-X score is 88.10%; LRA average 80.48%. The visible old config and Table 11 disagree on plateau patience, and inherited defaults were not fully reconstructed."
+    evidence: "Updated scores paragraph, Appendix D.2/Table 10; Remaining gaps notes the old configuration discrepancy."
+    section: "evidence-and-possible-causes"
+  - id: updated-pathx
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a full-sequence classifier use future context and gating in a revised long-range recipe?"
+    purpose: "Use the later Path-X model and its own training settings as a complete option."
+    keywords: ["offline classification", "bidirectional context", "gated readout", "long sequence recipe", "revised Path-X"]
+    source_terms: ["updated Path-X", "Table 4", "bidirectionality", "gated postactivation"]
+    operation: "Use the revised S4 configuration with bidirectional access, gated postactivation, changed interval initialization and regularization, schedule and duration for Path-X classification."
+    condition: "The 96.35% Path-X score and 86.09% revised LRA average belong to the later results. The comparison varies multiple factors and does not identify a single cause; exact inherited launch settings are incomplete."
+    evidence: "Updated scores paragraph, supplied Table 4 and linked historical config; Remaining gaps identifies the reconstruction limit."
+    section: "evidence-and-possible-causes"
+  - id: raw-speech
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can I classify speech from the waveform while retaining fine temporal detail?"
+    purpose: "Feed regularly sampled amplitudes directly to a long sequence classifier."
+    keywords: ["raw waveform", "speech classification", "unprocessed sequence", "time-domain input"]
+    source_terms: ["SC10", "Speech Commands", "Table 5 Raw"]
+    operation: "Use the raw 16,000-sample utterance as ordered input and train the S4 network on ten-class speech labels. Table 5 also evaluates reduced-rate inference."
+    condition: "Results apply to SC10; at original rate the raw row reports 98.32%. This input is much longer than the feature-based comparison and its network settings differ."
+    evidence: "Transfers paragraph, source Table 5 and Appendix D.2/D.5; Choose the mapping clarifies physical spacing."
+    section: "evidence-and-possible-causes"
+  - id: speech-feature-input
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can hand-crafted short frame features reduce the input length of a speech sequence classifier?"
+    purpose: "Train S4 on a shorter sequence of spectral features as a separate arm."
+    keywords: ["speech features", "short sequence", "spectral preprocessing", "feature extraction", "raw versus features"]
+    source_terms: ["MFCC", "mel-frequency cepstral coefficients", "SC10", "Table 5"]
+    operation: "Convert an utterance to the sequence of mel-frequency cepstral coefficient features used in the comparison and train an S4 classifier on ten speech classes."
+    condition: "The Table 5 S4 feature row uses 161 positions and reached 93.96%; it does not give a raw-waveform rate-transfer result. Input processing and task-specific settings differ."
+    evidence: "Transfers paragraph's SC10 scope and linked S4 Table 5 MFCC/Raw columns, Appendix D.2/Table 11."
+    section: "evidence-and-possible-causes"
+  - id: half-rate-transfer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a pretrained continuous-time sequence model be evaluated with samples arriving at a different regular rate?"
+    purpose: "Rescale the discretization interval for the changed observation spacing."
+    keywords: ["sampling rate transfer", "sample interval", "zero-shot rate change", "half-rate speech", "continuous dynamics"]
+    source_terms: ["SC10 0.5×", "Speech Commands", "delta scaling"]
+    operation: "Keep learned continuous dynamics, evaluate the waveform model at a step matching the new time between samples, and use its compatible discrete filter. The paper tested the raw SC10 classifier at half the original frequency."
+    condition: "SC10 Table 5 reports 96.30% at half rate vs 98.32% at full rate. This is one physical signal and rate change. The report's formal physical-readout conversion and fine-tuning reset are separate."
+    evidence: "Transfers paragraph and paper §4.3/Table 5; §B describes the old/new rate ratio and readout convention."
+    section: "evidence-and-possible-causes"
+  - id: forecast-horizon
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a sequence-to-sequence network forecast an entire future window without feeding it unknown targets?"
+    purpose: "Append masked future positions and read only the horizon outputs."
+    keywords: ["multi-step forecasting", "masked future positions", "direct horizon prediction", "context plus horizon"]
+    source_terms: ["Figure 5", "Appendix D.3.5", "S4 forecasting"]
+    operation: "Concatenate past values with masks covering the forecast window, apply the S4 sequence model once to the whole context-plus-horizon sequence, and take its last F outputs as the forecast."
+    condition: "Requires ordered time and known context. The report's decoder supplies explicit missingness and known covariates as a teaching extension. Some multivariate cells favor Informer, including ETTh1 at horizon 336."
+    evidence: "Figure 5 row, paper Appendix D.3.5 and Tables 13–14; Evidence, Transfers, identifies an explicit loss to Informer."
+    section: "what-the-diagrams-establish"
+  - id: generation-size
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I choose between sample throughput and likelihood in a multiscale autoregressive image model?"
+    purpose: "Keep base and large S4 generation tradeoffs attached to their tested size."
+    keywords: ["generation throughput", "density estimation", "quality versus speed", "model scaling", "autoregressive images"]
+    source_terms: ["Table 7 base", "Table 7 large", "multiscale backbone"]
+    operation: "Use the published multiscale S4 image-generation backbone. Choose base (8-block groups, starting width 128) or large (16,192) with corresponding training settings; generate pixels recurrently."
+    condition: "Table 7 base attained 2.92 bits/dimension at 65.1× and large 2.85 at 10.5×, measured with largest fitting batches. Exact causal pooling/upsampling alignment is outside this report; the simple tutorial is a different backbone."
+    evidence: "Generation quality and speed paragraph, Table 7 and Appendix D.3.1/D.3.3; Remaining gaps explains the missing implementation detail."
+    section: "evidence-and-possible-causes"
+  - id: length-doubling
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a learned finite-length kernel be extended to twice its reference length?"
+    purpose: "Convert its readout coordinate while preserving the old impulse prefix."
+    keywords: ["extend context", "longer kernel", "reference length doubling", "finite-length readout", "preserve prefix"]
+    source_terms: ["readout length transformation", "double_length", "C tilde"]
+    operation: "For the same frozen physical system, compute the doubled transformed readout by multiplying the old row by I+Abar^L. The historical release performs length setup without gradients. Rebuild length-specific kernel caches."
+    condition: "An unchanged sampling step and fixed dynamics preserve common-prefix outputs in exact arithmetic. The algebra gives no guarantee of useful accuracy beyond training length and does not transport optimizer state."
+    evidence: "Pure-length and doubling identities, last paragraph on release helper; Appendix C.3 and pinned core."
+    section: "b-change-maximum-length-or-sampling-interval"
+  - id: strict-future-reverse
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a full-sequence model read future positions while keeping the current position on its forward path?"
+    purpose: "Use a second, strictly future-aligned kernel in offline sequence mixing."
+    keywords: ["bidirectional context", "backward filter", "strict future", "full sequence", "offline classification"]
+    source_terms: ["bidirectional S4", "backward kernel packing", "Path-X"]
+    operation: "Combine the forward S4 kernel with a backward kernel whose released packing is shifted to use strict future positions. Retain the forward contribution for the current position."
+    condition: "Needs a complete ordered input. The report's proposed reverse-of-valid-sequence variant includes the present in both filters and cannot reuse backward weights unchanged; neither variant can see unseen inputs online."
+    evidence: "First paragraph of §E on pinned release's alignment; Evidence, updated Path-X recipe."
+    section: "e-add-future-context-only-where-the-task-permits-it"
+  - id: special-core-rates
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the training optimizer treat sensitive state dynamics differently from dense feature layers?"
+    purpose: "Assign selected state-space parameters explicit learning-rate and decay settings."
+    keywords: ["optimizer parameter groups", "separate learning rate", "state dynamics", "sensitive parameters"]
+    source_terms: ["AdamW", "state-space learning rate", "optimizer metadata"]
+    operation: "Use a separate learning-rate group for the state dynamics, input and discretization interval. The original Long Range Arena paper caps its designated HiPPO group at 0.001, while the historical code exposes optimizer metadata on a narrower set of parameters."
+    condition: "The paper's original Long Range Arena recipe names the readout C among parameters subject to its 0.001 maximum starting rate. The pinned code metadata omits the readout. The report's explicit no-decay group covering all core terms is a third policy."
+    evidence: "Paragraph beginning Use an explicitly constructed optimizer group, and the paper/release distinction there."
+    section: "5-complete-the-surrounding-model-and-learning-loop"
+  - id: selective-alternative
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "What if a fixed long filter should choose its memory update or read based on the current input?"
+    purpose: "Choose selective state dynamics in place of an input-invariant impulse response."
+    keywords: ["selective retention", "input dependent memory", "content dependent transition", "scan", "bounded state"]
+    source_terms: ["Mamba", "selective SSM", "input-dependent interval/input/readout"]
+    operation: "Derive the interval, input and output factors from each token and update state using the resulting per-token parameters. Use a scan over the sequence to evaluate it."
+    condition: "Changing parameters with tokens removes the fixed convolution used during S4 training. Evidence in Mamba concerns its tasks and system, not replacing S4 in place."
+    evidence: "Content-independent temporal interaction paragraph, Mamba §§3.2–3.3."
+    section: "specific-limits-and-candidate-improvements"
+  - id: memory-efficient-cauchy
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I construct a long trainable filter without storing every state-by-frequency term on the device?"
+    purpose: "Use a direct reduction that accumulates terms without materializing the full pairwise array."
+    keywords: ["reduce working memory", "avoid a large intermediate", "state by frequency", "long filter construction"]
+    source_terms: ["direct Cauchy reduction", "Appendix A", "Table 2", "KeOps"]
+    operation: "The reported implementation evaluates the four Cauchy sums directly with specialized memory handling and combines them to construct the finite Fourier-domain kernel. It does O(NL) arithmetic for state size N and reference length L."
+    condition: "Table 2 measured a single layer forward/backward on an A100 with different state sizes to match parameter counts. Those results do not measure an asymptotically fast Cauchy algorithm, a full optimizer step, or the tutorial’s chunk-recomputed backward."
+    evidence: "Opening evidence paragraph on Table 2 and Appendix A. The frequency derivation and §3 distinguish the four sums from the proposed backward-storage policy."
+    section: "evidence-and-possible-causes"
+  - id: plateau-schedule
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can sequence training lower its learning rate only when validation progress stalls?"
+    purpose: "Trigger decay on a validation plateau, with patience set for the task."
+    keywords: ["validation plateau", "reduce learning rate on plateau", "adaptive schedule", "patience"]
+    source_terms: ["constant learning rate with decay on validation plateau", "Long Range Arena", "Table 11"]
+    operation: "In the original Long Range Arena experiments use AdamW with a constant rate between reductions, checking validation progress to decide when to lower it. Configure state-space parameter rates and task-specific patience as part of the recipe."
+    condition: "The public old Path-X configuration and Table 11 disagree on patience. The updated Path-X system has another recipe. The tutorial’s successful-step cosine schedule is separate."
+    evidence: "Learning-loop schedule paragraph, S4 Appendix D.2/Table 11 and final historical configuration paragraph."
+    section: "5-complete-the-surrounding-model-and-learning-loop"
+  - id: mean-pooled-sequence-classifier
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a sequence model with one representation per position return one class for the overall example?"
+    purpose: "Pool the last-layer sequence before the classifier."
+    keywords: ["sequence classification", "mean pooling", "one label per sequence", "pool token states", "whole-sequence readout"]
+    source_terms: ["Long Range Arena", "mean pooling", "sequence-to-sequence"]
+    operation: "In the published Long Range Arena classification setup, mean-pool S4’s final sequence features over the length dimension and fit a classifier to the example label. The deployed classifier produces a sequence-level prediction."
+    condition: "Pooling follows the final sequence layer. For padded inputs the report’s portable procedure masks invalid positions and accumulates token sums and counts across chunks; these details are not established as every historical benchmark’s masking policy."
+    evidence: "Sequence classification row and deployment paragraph in the report; S4 Appendix D.2 specifies mean pooling for Long Range Arena."
+    section: "5-complete-the-surrounding-model-and-learning-loop"
+  - id: attention-replacement
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a language model replace self-attention with a sequence layer whose state stays fixed in size during generation?"
+    purpose: "Use S4 in a previously attention-based language-model backbone."
+    keywords: ["fixed memory generation", "replace self-attention", "language modeling", "bounded state", "autoregressive tokens"]
+    source_terms: ["WikiText-103", "Table 8", "Transformer backbone", "S4"]
+    operation: "Replace the strong Transformer baseline's self-attention with two S4 layers per block and gated activations after their linear maps to bring parameter counts closer. Train the 16-block language model on next-token prediction and use recurrent evaluation for generation."
+    condition: "The revised WikiText-103 S4 system attained 20.95 perplexity. Optimizers, schedules and the context setting differ in the comparison. The exact adaptive head and every preprocessing detail are outside the report."
+    evidence: "Changed training horizon and generation timing paragraphs, S4 §4.3/Table 8 and Appendix D.3.2–3.3; Remaining gaps describes the head."
+    section: "evidence-and-possible-causes"
+report_notes:
+  - id: task-wrapper
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a linear filter become a nonlinear end-to-end model with supervision tied to the returned predictions?"
+    purpose: "Use the report's explicit residual wrapper and task-specific output rules."
+    keywords: ["causal token prediction", "sequence classification", "forecasting", "masked loss", "feature mixing"]
+    source_terms: ["GELU", "GLU", "valid-token mean", "shifted targets"]
+    operation: "Project numeric features or embed token IDs, normalize at each token, apply S4, activate, mix through a gated projection and add the residual. For classification mean-pool valid outputs; for language predict each next token from its prefix; for forecasts regress only valid horizon targets while marking unknown inputs."
+    condition: "Preserve padding, per-task denominators, preprocessing and heads across training and deployment. This complete network is a teaching design; it does not reproduce the paper's multiscale generator or adaptive language head."
+    evidence: "Proposed wrapper opening and supervision table, plus the deployment paragraph."
+    section: "5-complete-the-surrounding-model-and-learning-loop"
+  - id: atomic-update
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I prevent a finite-looking update from storing invalid optimizer or filter state?"
+    purpose: "Validate the complete candidate update before making it the current checkpoint."
+    keywords: ["numerical stability", "optimizer moments", "nonfinite gradients", "atomic update", "derived kernel checks"]
+    source_terms: ["checked AdamW candidate", "successful optimizer steps", "second-moment overflow"]
+    operation: "Build tentative moments, bias corrections and parameters; check those values, denominators, and derived dynamics/kernels before committing them together. On failure retain committed parameters, moments and schedule and apply the declared attempted-batch policy."
+    condition: "Requires checked optimizer state and numerical thresholds. It addresses training integrity; no evaluation demonstrated a quality improvement."
+    evidence: "Training pseudocode and the second-moment overflow trace following the shared candidate-update check."
+    section: "5-complete-the-surrounding-model-and-learning-loop"
+  - id: recompute-reductions
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can training avoid storing the whole state-by-frequency tensor through backward?"
+    purpose: "Recompute each frequency chunk from the same independent parameters and Fourier adjoint."
+    keywords: ["activation recomputation", "chunked backward", "save memory", "frequency workspace"]
+    source_terms: ["frequency adjoint", "Cauchy reductions", "paired-coordinate gradients"]
+    operation: "Save the required parameter version and output adjoints. Recompute each chunk's four sums, accumulate both conjugate-partner and low-rank gradients, then free the chunk."
+    condition: "Chunking only the forward loop may still retain every intermediate. This trades arithmetic for storage; exact gradients need matching coordinates, frequency convention and normalization."
+    evidence: "Final paragraphs following kernel derivatives in §3; explicit report design, separate from Appendix A's historical backend."
+    section: "3-apply-a-linear-convolution-and-differentiate-the-actual-algorithm"
+  - id: train-through-conversion
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Can recurrent training keep an existing convolution checkpoint's transformed-readout optimization coordinates?"
+    purpose: "Differentiate through the conversion and recurrence at every parameter version."
+    keywords: ["streaming training", "cross-chunk gradients", "preserve optimizer coordinates", "differentiable export"]
+    source_terms: ["physical-readout solve", "retained graph", "one_recurrent_training_update"]
+    operation: "Inside each batch construct discrete dynamics, matrix powers and a differentiable solve for c. Carry a live graph across all chunks, aggregate global loss, backpropagate into original parameters and update once. Rebuild derived values after the step."
+    condition: "Unchanged coordinates can retain old moments. A detached frozen export loses required gradients; truncating or updating mid-sequence changes the training procedure. Dense solve costs recur each batch."
+    evidence: "§A, Resuming training requires a different setup; differential and recurrent-update pseudocode."
+    section: "a-change-execution-form-while-preserving-the-checkpoint"
+  - id: rate-length-convert
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I change kernel length or sampling rate while preserving the checkpoint's continuous parameters?"
+    purpose: "Recover and convert its physical readout before rediscretizing and fine-tuning."
+    keywords: ["sample interval", "sampling rate transfer", "extend context", "change reference length", "preserve weights"]
+    source_terms: ["convert_length_or_rate", "physical readout", "resampling"]
+    operation: "Solve for c in the old coordinates, retain continuous dynamics, scale Δ by old/new sample rate, rediscretize and compute the new transformed readout. Invalidate old caches and states; reset all core-group moments if training in the new coordinates."
+    condition: "Pure length change preserves common-prefix outputs under identical inputs. Rate changes need aligned observations/targets and anti-aliasing before decimation; exact output equality generally fails between rates."
+    evidence: "§B pseudocode, two conversion formulas and optimizer-state paragraph. This full checked conversion is a report proposal."
+    section: "b-change-maximum-length-or-sampling-interval"
+  - id: parallel-memory-growth
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I increase a trained filter's state capacity without changing its initial responses?"
+    purpose: "Add a parallel independently initialized state branch with zero initial output."
+    keywords: ["increase memory", "checkpoint preserving", "capacity growth", "parallel state", "function preserving"]
+    source_terms: ["parallel S4 branch", "zero transformed readout", "zero direct term"]
+    operation: "Sum a second S4 response into the old core before activation. Initialize its dynamics and input normally but set its readout and direct term to zero. Give only new parameters fresh state and test when their gradients first appear."
+    condition: "Old zero-state outputs are initially preserved. Readout and direct terms can learn first; dynamics start with no data gradient. It is not equivalent to enlarging or truncating one LegS basis."
+    evidence: "§C sum equation and first-gradient discussion."
+    section: "c-add-memory-capacity-without-pretending-a-larger-hippo-basis-is-a-prefix"
+  - id: identity-depth
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I add nonlinear depth without changing a trained sequence model at insertion?"
+    purpose: "Insert a new residual block behind a learnable zero scalar."
+    keywords: ["checkpoint preserving", "add layers", "zero gate", "initial function unchanged", "depth growth"]
+    source_terms: ["gamma F(h)", "zero scalar gate", "residual block"]
+    operation: "Insert h plus gamma times an independently initialized nonzero branch with gamma zero. Start fresh optimizer state, keep existing parameters and train the gain before expecting branch gradients."
+    condition: "Use a deterministic comparison or separate dropout random streams. A simultaneously zero output map can block the first gate gradient. A removed block has no such general guarantee."
+    evidence: "§D first two paragraphs and the gate/branch gradient description."
+    section: "d-add-depth-or-change-feature-width"
+  - id: fresh-width
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I change channel width when normalization couples the old and new channels?"
+    purpose: "Rebuild all interfaces coherently and train a new-width network."
+    keywords: ["resize channels", "feature width", "new representation width", "retrain from scratch"]
+    source_terms: ["H", "state-space copies", "feature mixing", "layer normalization"]
+    operation: "Initialize input projection, per-channel S4 cores, feature normalization/mixing and output heads at the new width; select interval, state size, peak rate and regularization for that model."
+    condition: "Copying old channel prefixes changes layer-normalization statistics and supplies no general exact pretrained conversion. Compare properly budgeted training before claiming a width benefit."
+    evidence: "§D final paragraph, Changing H."
+    section: "d-add-depth-or-change-feature-width"
+  - id: bidirectional-insertion
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can an offline classifier gain future context while keeping its causal checkpoint's initial outputs?"
+    purpose: "Add a zero-readout reversed branch before joint training."
+    keywords: ["bidirectional context", "offline classification", "checkpoint preserving", "future context", "reverse valid sequence"]
+    source_terms: ["inclusive reverse convolution", "backward transformed readout"]
+    operation: "Reverse valid observations, apply a second causal filter, reverse its outputs and add them to the forward filter with a single direct term. Set the added readout to zero and train it before expecting backward-dynamics gradients."
+    condition: "Requires a complete valid sequence and an offline task. The proposed inclusive backward alignment differs from the pinned strict-future release."
+    evidence: "§E directional equation, initialization and release-alignment distinction."
+    section: "e-add-future-context-only-where-the-task-permits-it"
+  - id: variable-gap-recurrence
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a trained fixed-rate state model handle irregular observation times?"
+    purpose: "Use a different discretization interval for each observed gap in the recurrent update."
+    keywords: ["irregular time", "uneven observations", "variable sample gaps", "continuous state", "streaming inference"]
+    source_terms: ["tau ratio", "physical readout", "per-gap recurrence"]
+    operation: "Convert the fixed-rate checkpoint to an independently trainable physical readout. Scale the base interval by each positive gap relative to the reference and recompute recurrent factors. Train on the live recurrence with declared endpoint or preceding-value input semantics."
+    condition: "A single convolution no longer applies. Exclude padding from gap calculations and prevent future endpoint leakage. The proposal has no measured benefit and is not an exact continuous-time solver."
+    evidence: "§F first three paragraphs on timing, readout conversion and optimizer reset."
+    section: "f-use-irregular-observation-times"
+  - id: gated-input-retrofit
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a fixed filter accept different amounts of input depending on the current token while retaining its convolution?"
+    purpose: "Learn an initially identity gate on the input to the state."
+    keywords: ["selective writes", "content gate", "checkpoint preserving", "keep convolution", "input modulation"]
+    source_terms: ["2 sigmoid gate", "ungated direct path", "conv(K,g times u)"]
+    operation: "Compute twice a sigmoid of a learned affine input, initializing weights and bias to zero. Filter this gated input, leave direct feedthrough ungated, and use the same gate in recurrent mode."
+    condition: "Initial gate equals one; an existing nonzero filter can supply first-step gate gradients. This controls writes only, not retention/transition. Compare with a fixed identity gate and matched baseline tuning."
+    evidence: "Content-independent temporal interaction, equation and initialization paragraph."
+    section: "specific-limits-and-candidate-improvements"
+  - id: diagonal-fresh-recipe
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I implement a simpler state-space filter to compare against a full low-rank model?"
+    purpose: "Train a fresh diagonal filter with a physical readout and a direct power-sum kernel."
+    keywords: ["simple diagonal filter", "omit low rank", "physical readout", "fresh model", "complex modes"]
+    source_terms: ["bilinear diagonal model", "normal-part frequencies", "direct powers"]
+    operation: "Hold the low-rank correction at zero, initialize stable conjugate diagonal modes, apply scalar bilinear discretization and sum c times bbar times successive powers of each discrete eigenvalue at each lag. Train c directly."
+    condition: "This proposed fresh-model recipe is motivated by published S4D. It supplies no general transformation of a trained S4 checkpoint; compare matched optimization and conditioning."
+    evidence: "Kernel construction and numerical conditioning paragraph, three scalar equations and its attribution to later diagonal literature."
+    section: "specific-limits-and-candidate-improvements"
+  - id: resource-accounting
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Which execution cost matters when comparing long-filter systems on my deployment task?"
+    purpose: "Account separately for building kernels, mixing features, recurrent stepping and readout conversion."
+    keywords: ["training memory", "streaming latency", "export cost", "full update", "backend arithmetic"]
+    source_terms: ["direct Cauchy reductions", "dense versus structured recurrent mode", "physical-readout solve"]
+    operation: "Measure complete training steps and validation separately; for frozen streaming, amortize the conversion over tokens and include the dense feature mixer and output head. For recurrent training, charge differentiation through rebuilt solves and retained states."
+    condition: "Specialized memory reductions do not automatically change arithmetic. The published layer benchmark compared different state sizes; timing depends on backend, batch, padding and precision."
+    evidence: "Efficient core may not dominate the system paragraphs and Table 2 in Evidence; formulas are the report's workload analysis."
+    section: "specific-limits-and-candidate-improvements"
+  - id: frozen-stream-parity
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I check that switching a fixed model to streaming changes neither the prediction nor the information available to it?"
+    purpose: "Separate a conversion error from a change in the checkpoint, input, or readout."
+    keywords: ["streaming parity", "fixed memory", "causal output comparison", "chunk boundaries", "one step at a time"]
+    source_terms: ["frozen conversion", "physical readout", "zero initial state", "one-token chunk"]
+    operation: "Freeze the weights, recover the physical readout, disable dropout and keep the same input projection, normalization, direct terms and head. Start from zero state. Compare outputs on the same ordered observations in one causal pass and across several chunk boundaries, including single steps, to a tolerance appropriate for the precision."
+    condition: "The compared networks must be causal through the readout. A reverse pass, normalization across time or inconsistent dropout invalidates the comparison. Timing and measured accuracy after training are separate questions."
+    evidence: "Section A, first two paragraphs. The report proposes this acceptance check using the published equivalence of two execution forms; it does not report a parity test on a deployed model."
+    section: "a-change-execution-form-while-preserving-the-checkpoint"

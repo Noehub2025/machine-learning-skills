@@ -1,0 +1,1010 @@
+report: ../ssf-2022-scaling-shifting-features.md
+choices:
+- id: diagonal-feature-modulation
+  pass: full-report
+  problem: Can fixed learned channel coefficients adapt pretrained features without adding token positions?
+  purpose: Train a scale and shift per selected output channel.
+  keywords:
+  - feature scale and shift
+  - static channel modulation
+  - frozen backbone
+  source_terms:
+  - SSF
+  - Equation 4
+  - elementwise scale and shift
+  operation: Apply y=s*x+t at selected feature outputs, sharing the same learned vectors across examples and positions;
+    train them and the task head on labels.
+  condition: The frozen operations still carry gradients to earlier pairs. Scales are unconstrained, and the coefficients
+    are learned rather than estimated from moments.
+  origin: paper-or-release
+  evidence: Section 3.2 and Equations 4–5 give the transform, gradients and deployment rule.
+  section: what-changes-in-the-network
+- id: vit-affine-placement
+  pass: full-report
+  problem: Which outputs of a transformer should receive task-specific channel corrections?
+  purpose: Adapt separate affine operations inside each block and at the input and output.
+  keywords:
+  - placement inside transformer
+  - QKV modulation
+  - feed-forward projections
+  source_terms:
+  - ViT release
+  - six sites per block
+  - patch convolution
+  - final norm
+  operation: Install pairs after both block normalizations, the packed query/key/value and attention output projections,
+    both feed-forward projections, the patch convolution and final token norm.
+  condition: Preserve packing order, pointwise nonlinearities and residuals, and respect the logical channel axis of each
+    call site.
+  origin: paper-or-release
+  evidence: The pinned ViT defines the exact geometry. The twelve-layer CIFAR-100 setting scores 93.99% at 0.28M in main
+    Table 6a.
+  section: what-changes-in-the-network
+- id: swin-placement-before-patch-reduction
+  pass: full-report
+  problem: How can feature modulation fit a windowed backbone that changes width across stages?
+  purpose: Use the local operation widths and adapt the normalized patch-merge vector.
+  keywords:
+  - windowed transformer
+  - patch-merging placement
+  - stage widths
+  source_terms:
+  - SSF Swin
+  - merge norm
+  - four parity subgrids
+  operation: Adapt the patch stem, block projections, norms and the 4C patch-merge output after normalization but before
+    reducing to 2C; modulate the final normalized sequence before pooling.
+  condition: Keep window shifts, masks, patch order and relative bias. The placement is defined by actual release call sites.
+  origin: paper-or-release
+  evidence: The Swin row and pinned graph specify the patch-merge order and feature locations.
+  section: the-same-transform-on-other-backbones
+- id: convnext-site-layout
+  pass: full-report
+  problem: Can learned channel pairs operate in a convolutional network with mixed feature layouts?
+  purpose: Wrap the executed convolutional, normalization and dense producers at the appropriate axis.
+  keywords:
+  - channels-first and channels-last
+  - depthwise convolution
+  - ConvNeXt tuning
+  source_terms:
+  - ConvNeXt release
+  - downsampling pairs
+  - stochastic depth
+  operation: Modulate stem and downsampling outputs and the channelwise block operations using each site's coordinates,
+    preserving activation, layer scale, stochastic depth and residual wiring.
+  condition: The convolutional-MLP branch does not use the same norm-pair path. The final ConvNeXt-B pair has a separate
+    folding limit.
+  origin: paper-or-release
+  evidence: The architecture table maps active sites and the export section explains the final normalization barrier.
+  section: the-same-transform-on-other-backbones
+- id: axial-shift-site-layout
+  pass: full-report
+  problem: Can learned channel modulation adapt a spatial mixer based on fixed axial shifts?
+  purpose: Apply pairs to pointwise projections and norms while keeping the shift pattern.
+  keywords:
+  - axial shift
+  - pointwise modulation
+  - preserve spatial mixing
+  source_terms:
+  - AS-MLP
+  - patch stem
+  - horizontal and vertical branches
+  operation: Apply separate pairs in the stem, block norms, axis projections, feed-forward operations, merge norm and pre-pool
+    final norm; retain the inherited spatial shifts.
+  condition: Preserve existing zero padding, shifts and spatial order. The tested architecture uses a different pretraining
+    corpus from other rows.
+  origin: paper-or-release
+  evidence: The AS-MLP row and pinned source distinguish inherited shifts from trainable adapters.
+  section: the-same-transform-on-other-backbones
+- id: near-identity-normal-initialization
+  pass: full-report
+  problem: Can trainable scales and shifts start close to the original representation?
+  purpose: Sample small deviations around scale one and shift zero.
+  keywords:
+  - near-identity start
+  - normal initialization
+  - preserve features approximately
+  source_terms:
+  - Table 6c
+  - s mean 1
+  - t mean 0
+  - standard deviation 0.02
+  operation: Sample each scale around one and each shift around zero using the released normal initialization.
+  condition: Expected identity does not preserve each example exactly. The cited CIFAR-100 row compares constant, uniform,
+    truncated and zero-centered starts.
+  origin: paper-or-release
+  evidence: The release and Table 6c supply normal settings and its one-task comparison.
+  section: what-changes-in-the-network
+- id: exact-identity-initialization
+  pass: full-report
+  problem: Can a newly installed affine feature adapter preserve the original features before training?
+  purpose: Start with scale one and shift zero.
+  keywords:
+  - identity initialization
+  - exact unchanged features
+  - constant start
+  source_terms:
+  - Table 6c constant
+  - s=1
+  - t=0
+  operation: Initialize every pair to one and zero and retain the same host and execution mode; both vectors can acquire
+    first-step task gradients.
+  condition: Same logits also require the same readout, preprocessing and deterministic execution. The published constant-start
+    comparison uses CIFAR-100.
+  origin: paper-or-release
+  evidence: Table 6c and the preceding example distinguish constant exact identity from random near-identity starts.
+  section: what-changes-in-the-network
+- id: initialization-distribution-ablation
+  pass: full-report
+  problem: What happens when both scale and shift start near zero?
+  purpose: Test the reported random start centered at zero for both coefficients.
+  keywords:
+  - zero-centered scales
+  - random initialization
+  - disrupted pretrained features
+  source_terms:
+  - Table 6c random
+  - CIFAR-100
+  operation: Draw the scale and shift vectors with means of zero and fit the same ViT-B/16 SSF task.
+  condition: This CIFAR-100 row scores 90.11%. Some runs did not converge. The distribution family, spread and failure frequency
+    are unavailable.
+  origin: paper-or-release
+  evidence: Section 4.3 describes the zero-centered start and Table 6c reports its score.
+  section: what-changes-in-the-network
+- id: fold-into-producer
+  pass: full-report
+  problem: Can task feature modulation disappear from the inference graph?
+  purpose: Scale the preceding affine producer's weights and absorb the shift into its bias.
+  keywords:
+  - merge adapter into weights
+  - fold scale shift
+  - no extra inference operator
+  source_terms:
+  - Equation 5
+  - output filter scaling
+  - bias folding
+  operation: Multiply output rows or convolution filters by scale and replace bias with scale times its original value plus
+    shift.
+  condition: Requires traceable channel layout, an exclusive or equivalently rewritten producer, and a schema that can represent
+    the offset. Existing groups are preserved for diagonal scales. Equation 5 is a local rule; the inspected evaluator keeps
+    explicit pairs.
+  origin: paper-or-release
+  evidence: Equation 5 gives the folding transform; the section gives linear and grouped convolution conditions.
+  section: fold-a-trained-task-into-a-deployment-model
+- id: fold-into-affine-normalization
+  pass: full-report
+  problem: Can feature modulation after normalization merge without changing how it computes statistics?
+  purpose: Compose the channel pairs with the normalization's affine parameters.
+  keywords:
+  - merge normalization affine
+  - keep normalization statistics
+  - folded channel adapter
+  source_terms:
+  - Equation 5
+  - affine norm coefficients
+  - LayerNorm
+  operation: Scale the learned norm multipliers and scale then shift the norm biases, preserving normalization axes, epsilon
+    and buffers.
+  condition: The norm affine layout must represent each output channel. A shared normalization call cannot be edited globally
+    when another call needs the original.
+  origin: paper-or-release
+  evidence: Equation 5 and the norm example identify the algebra and the ConvNeXt paragraph shows a shared-call restriction.
+  section: fold-a-trained-task-into-a-deployment-model
+- id: ssf-no-decay-vectors
+  pass: full-report
+  problem: Can scale and shift train without shrinking their identity-centered values through optimizer decay?
+  purpose: Assign one-dimensional vectors and biases to a no-decay group.
+  keywords:
+  - zero weight decay for adapters
+  - optimizer grouping
+  - per-channel parameters
+  source_terms:
+  - SSF optim_factory
+  - 1D parameters
+  - head weights
+  operation: Train SSF and task readout with release optimizer groups that exclude one-dimensional tensors and biases from
+    weight decay, while matrices remain eligible.
+  condition: The advertised decay does not apply to SSF vectors under this grouping. Some backbone-specific head norm parameters
+    also match the released name filter.
+  origin: paper-or-release
+  evidence: The pinned optimizer and training discussion specify which actual tensors receive decay.
+  section: fit-choose-and-evaluate-one-task
+- id: ema-evaluation
+  pass: full-report
+  problem: Can a smoothed model state determine the chosen adaptation checkpoint?
+  purpose: Update an exponential moving average and evaluate that state when enabled.
+  keywords:
+  - EMA model selection
+  - raw versus averaged weights
+  - state dictionary
+  source_terms:
+  - timm ModelEmaV2
+  - EMA top-1
+  - checkpoint flavor
+  operation: Update an independent averaged model from accepted training states and select by the averaged version's top-1
+    when the release enables it.
+  condition: The pinned averaging implementation traverses weights and buffers; the shifted evaluator can load raw state
+    from a multi-state checkpoint. Track which state was selected and served.
+  origin: paper-or-release
+  evidence: The training and export paragraphs identify released averaging, selection and loader behavior.
+  section: fit-choose-and-evaluate-one-task
+- id: declared-shift-subset-logits
+  pass: full-report
+  problem: How should a shift benchmark with a known subset of classes use a classifier trained on the full vocabulary?
+  purpose: Mask evaluation to ordered eligible output columns.
+  keywords:
+  - restricted logits
+  - canonical class map
+  - shift evaluation
+  source_terms:
+  - ImageNet-A and ImageNet-R
+  - ordered 200-class subset
+  operation: Map each benchmark class to the trained model's output index, select the 200 eligible columns and compute top-1
+    within that subset.
+  condition: Use the released ordered synset map and map local labels consistently; do not refit on these shifts.
+  origin: paper-or-release
+  evidence: Table 7, the release evaluator and the excluded-score example establish this protocol.
+  section: test-under-shifted-image-distributions
+- id: reference-normalized-corruption-error
+  pass: full-report
+  problem: Can image corruption performance be compared across severities and corruption types?
+  purpose: Normalize each corruption's average error by a fixed reference before aggregation.
+  keywords:
+  - corruption robustness
+  - normalized error
+  - severity levels
+  source_terms:
+  - ImageNet-C
+  - mean corruption error
+  - AlexNet reference
+  operation: Average classification error over five severities per corruption, divide by its AlexNet error, and average
+    across the 15 standard reference corruptions.
+  condition: Use all 1,000 classes and a preselected clean-trained model. Additional corruption folders do not enter the
+    reported mean.
+  origin: paper-or-release
+  evidence: Table 7 and the cited evaluator and denominators define this metric.
+  section: test-under-shifted-image-distributions
+- id: early-depth-pair-sweep
+  pass: full-report
+  problem: Can adapting the first two ViT blocks improve a frozen feature probe?
+  purpose: Fit SSF pairs in the first two blocks as a fixed shallow choice.
+  keywords:
+  - first two ViT blocks
+  - shallow SSF placement
+  - adaptation depth
+  source_terms:
+  - Table 6a two layers
+  - CIFAR-100
+  operation: Enable SSF scale and shift pairs only at the selected sites within the first two blocks and train with the
+    readout.
+  condition: Scores 92.69% at 0.11M trainable parameters on CIFAR-100, against 88.70% at 0.08M for zero adapted blocks.
+  origin: paper-or-release
+  evidence: Main Table 6a and its text identify the first two blocks and their comparison with linear probing.
+  section: evidence-alternatives-and-cost
+- id: omit-feed-forward-sites
+  pass: full-report
+  problem: How much does a task depend on adapting feed-forward activations?
+  purpose: Leave feed-forward modulation absent while fitting remaining sites.
+  keywords:
+  - feed-forward site ablation
+  - omit adapter family
+  - location control
+  source_terms:
+  - Table 6
+  - remove FFN sites
+  operation: Keep ordinary feed-forward operations but remove their SSF pairs, training the remaining pairs and head.
+  condition: Changes both placement and parameter count; 93.46 is specific to the CIFAR-100 ablation.
+  origin: paper-or-release
+  evidence: Main Table 6 reports the feed-forward omission relative to the full recipe.
+  section: evidence-alternatives-and-cost
+- id: omit-attention-sites
+  pass: full-report
+  problem: How much does a task depend on adapting attention activations?
+  purpose: Leave attention modulation absent while fitting remaining sites.
+  keywords:
+  - attention site ablation
+  - omit adapter family
+  - location control
+  source_terms:
+  - Table 6
+  - remove attention sites
+  operation: Keep ordinary attention but remove its SSF pairs while fitting the remaining pairs and head.
+  condition: Changes both placement and parameter count; 93.69 is specific to the CIFAR-100 ablation.
+  origin: paper-or-release
+  evidence: Main Table 6 reports the attention omission separately from removing feed-forward sites.
+  section: evidence-alternatives-and-cost
+- id: omit-embedding-sites
+  pass: full-report
+  problem: Can modulation save input-side parameters by leaving the pretrained embedding unchanged?
+  purpose: Omit SSF at embedding sites while retaining downstream adaptation.
+  keywords:
+  - input embedding ablation
+  - retain pretrained patches
+  - omit site
+  source_terms:
+  - Table 6
+  - embedding removal
+  operation: Leave the embedding outputs unmodulated and train the remaining pairs and head.
+  condition: The cited CIFAR-100 configuration reports 93.91; no row-level uncertainty is available for that margin.
+  origin: paper-or-release
+  evidence: Main Table 6 lists the embedding omission.
+  section: evidence-alternatives-and-cost
+- id: omit-normalization-sites
+  pass: full-report
+  problem: Can task adaptation omit all feature adapters adjacent to normalization?
+  purpose: Keep only non-normalization SSF sites.
+  keywords:
+  - normalization site ablation
+  - omit norm adapters
+  - placement control
+  source_terms:
+  - Table 6
+  - normalization removal
+  operation: Retain the original normalization operations and remove their SSF pairs while fitting unrelated pairs and the
+    head.
+  condition: The cited CIFAR-100 result is 93.80, and site count changes with placement.
+  origin: paper-or-release
+  evidence: Main Table 6 lists the normalization omission.
+  section: evidence-alternatives-and-cost
+- id: normalization-only-pairs
+  pass: full-report
+  problem: Can task adaptation be localized to normalization outputs?
+  purpose: Train pairs only on normalization sites with the classifier.
+  keywords:
+  - normalization-only
+  - affine norm adaptation
+  - placement control
+  source_terms:
+  - Table 6
+  - norm-only
+  - '93.26'
+  operation: Keep SSF modulation only after the model's normalization operations and fit those vectors and the head.
+  condition: This is an additional scale and shift at the norm outputs, rather than a broad update of original weights.
+  origin: paper-or-release
+  evidence: Main Table 6 distinguishes norm-only modulation from removal of normalization sites.
+  section: evidence-alternatives-and-cost
+- id: shift-only
+  pass: full-report
+  problem: Can an additive channel correction suffice without rescaling features?
+  purpose: Learn only a fixed offset per channel at the SSF sites.
+  keywords:
+  - shift without scale
+  - additive features
+  - bias-like adapter
+  source_terms:
+  - Table 6
+  - shift-only
+  - '93.49'
+  operation: Hold scale at its unit value and learn per-channel shifts with the task head.
+  condition: The parameter locations and initialization differ from tuning original biases; the reported CIFAR-100 result
+    is 93.49.
+  origin: paper-or-release
+  evidence: Table 6 includes shift-only and original bias tuning as separate controls.
+  section: evidence-alternatives-and-cost
+- id: channel-scale-only
+  pass: full-report
+  problem: Can multiplying each feature channel suffice without learned offsets?
+  purpose: Learn independent feature scales and omit additive shifts.
+  keywords:
+  - scale-only adapter
+  - channel gains
+  - no bias change
+  source_terms:
+  - Table 6
+  - scale-only
+  - '93.74'
+  operation: Learn a scale per selected output channel while holding shifts at zero; optimize the task head too.
+  condition: The ablation uses this paper's selected vision sites, which differ from the language activation-scaling precursor.
+  origin: paper-or-release
+  evidence: Table 6 reports the scale-only run; the related-work paragraph distinguishes the targeted language method.
+  section: evidence-alternatives-and-cost
+- id: shared-scalar-scale
+  pass: full-report
+  problem: Can per-site capacity shrink if channels share a single learned multiplier?
+  purpose: Use the scalar scale control instead of a separate gain for every channel.
+  keywords:
+  - scalar feature gate
+  - shared channel multiplier
+  - parameter budget
+  source_terms:
+  - Table 6
+  - scalar scale
+  - '93.59'
+  operation: Apply the tabulated scalar-scale modulation, sharing a scale across channels at a site, and train with the
+    same task classifier.
+  condition: The report identifies this as a separate CIFAR-100 row; further historical details beyond the row were not
+    recovered.
+  origin: paper-or-release
+  evidence: Main Table 6 distinguishes scalar scaling from channel-wise scaling.
+  section: evidence-alternatives-and-cost
+- id: original-bias-tuning-control
+  pass: full-report
+  problem: Can existing biases adapt the target task without installing new feature pairs?
+  purpose: Update existing model biases and a task classifier.
+  keywords:
+  - bias-only tuning
+  - no new affine pairs
+  - additive baseline
+  source_terms:
+  - Table 6
+  - bias tuning
+  - '93.39'
+  operation: Fit selected existing biases along with the task head while freezing the other pretrained parameters.
+  condition: Changing original biases can cover different sites and use different initialization than fitting explicit shift-only
+    pairs.
+  origin: paper-or-release
+  evidence: Main Table 6 compares original bias updates with shift-only and combined SSF.
+  section: evidence-alternatives-and-cost
+- id: linear-probe-control
+  pass: full-report
+  problem: Can a fixed original representation solve classification with only a new readout?
+  purpose: Use a head-only baseline before altering features.
+  keywords:
+  - linear probe
+  - classifier-only tuning
+  - frozen features
+  source_terms:
+  - Table 7
+  - linear probing
+  - native feature path
+  operation: Fit a new classification head on original frozen features and score its held-out and shifted performance with
+    the same class mapping.
+  condition: Cached features require deterministic transforms and model state. Table 7 uses a clean-trained ImageNet classifier.
+  origin: paper-or-release
+  evidence: Table 7 and the training section distinguish the unchanged features from learned modulation.
+  section: evidence-alternatives-and-cost
+- id: full-tuning-control
+  pass: full-report
+  problem: How does the adaptation tradeoff change if the whole model learns?
+  purpose: Compare with a classifier that updates all pretrained task-path weights.
+  keywords:
+  - full fine-tuning
+  - all weights
+  - same backbone comparison
+  source_terms:
+  - Tables 3–7
+  - full tuning
+  - SSF
+  operation: Train the full checkpoint and new head on the target task without explicit SSF pairs.
+  condition: Use a classification task and fixed input/backbone setup. Rates and regularization differ for some SSF and
+    full comparisons.
+  origin: paper-or-release
+  evidence: Main Tables 3–7 report classification comparisons separately from the dense baselines.
+  section: evidence-alternatives-and-cost
+- id: visual-prompt-control
+  pass: full-report
+  problem: How does adding learned visual tokens at the first block compare with channel modulation?
+  purpose: Evaluate shallow visual prompt tuning as a separately selectable classification baseline.
+  keywords:
+  - shallow visual prompts
+  - first-block prompt injection
+  - carried token states
+  source_terms:
+  - VPT-Shallow
+  - Figure 3
+  - Tables 5 and 7
+  operation: Insert learned prompt tokens before the first transformer block. Carry their transformed states through the
+    remaining frozen blocks and learn the prompts and task head.
+  condition: Figure 3 and Table 5 use 200 shallow prompts for the ViT CIFAR-100 comparison, which scores 90.38%. Table 7
+    is a separate ImageNet-trained shift evaluation.
+  origin: other-publication
+  evidence: Main Figure 3 and Tables 5 and 7 distinguish VPT-Shallow from VPT-Deep. The cited VPT paper defines shallow
+    token propagation.
+  section: evidence-alternatives-and-cost
+- id: conditional-feature-modulation
+  pass: full-report
+  problem: Should a feature adapter change its coefficients according to conditioning inputs?
+  purpose: Generate scale and shift from a conditioning representation.
+  keywords:
+  - conditional feature scaling
+  - dynamic coefficients
+  - feature modulation
+  source_terms:
+  - FiLM
+  - feature-wise linear modulation
+  operation: Compute featurewise scale and shift from conditioning information and apply the coefficients to features of
+    the current input.
+  condition: A single static folded weight assignment generally cannot represent differing coefficients across conditions.
+  origin: other-publication
+  evidence: The related-work paragraph identifies FiLM as the conditional predecessor of fixed SSF.
+  section: evidence-alternatives-and-cost
+- id: targeted-language-activation-scaling
+  pass: full-report
+  problem: Can language adaptation use only gains at attention memory and feed-forward sites?
+  purpose: Learn fixed activation scale vectors at selected language-model projections.
+  keywords:
+  - scale-only language tuning
+  - key value gains
+  - fixed task vectors
+  source_terms:
+  - IA-cubed
+  - IA3
+  - keys, values, feed-forward
+  operation: Scale selected key, value and feed-forward activations by learned task vectors while retaining the original
+    weights.
+  condition: Its operation sites and language task differ from the vision scale-only ablation.
+  origin: other-publication
+  evidence: The related-work paragraph cites the activation scaling publication and lists targeted features.
+  section: evidence-alternatives-and-cost
+- id: episodic-frozen-transfer
+  pass: full-report
+  problem: Can learned channel modulation help a frozen model in few-example episodes with a support-set classifier?
+  purpose: Compare task-level modulation with support-conditioned prediction.
+  keywords:
+  - episodic training
+  - support-derived classifier
+  - feature adaptation
+  source_terms:
+  - FiLM Transfer
+  - FiT
+  - frozen vision backbone
+  operation: Learn task-level feature pairs in a frozen visual checkpoint and use an episode's labeled support examples
+    to derive the classifier.
+  condition: The episodic optimization and support-derived head change more than the learned feature transformation.
+  origin: other-publication
+  evidence: The cited FiT paper is identified as a related alternative rather than the same supervised recipe.
+  section: evidence-alternatives-and-cost
+- id: mergeable-low-rank-weight-update
+  pass: full-report
+  problem: Can task adaptation change weight directions that channelwise scaling cannot represent?
+  purpose: Learn a low-rank additive matrix correction.
+  keywords:
+  - low-rank adaptation
+  - mix output directions
+  - merge dense weights
+  source_terms:
+  - LoRA
+  - additive update
+  - delta W
+  operation: Learn low-rank factors whose product adds a matrix increment to the original frozen weight, then merge the
+    increment for deployment if compatible.
+  condition: A row-scaled SSF weight only changes each row's magnitude and sign; the low-rank alternative can change directions.
+    Compare under matched tasks and budgets.
+  origin: other-publication
+  evidence: The related-method paragraph attributes the additive rule to LoRA and contrasts its representable change with
+    SSF.
+  section: evidence-alternatives-and-cost
+- id: dense-instance-prediction-transfer
+  pass: full-report
+  problem: Can static channel adaptation support detection and instance masks without losing image geometry?
+  purpose: Tune SSF on a frozen spatial backbone jointly with the detector neck and heads.
+  keywords:
+  - instance segmentation
+  - object detection
+  - multiresolution features
+  source_terms:
+  - Mask R-CNN
+  - Swin-T
+  - COCO
+  - Supplement Table 2
+  operation: Keep ordered spatial features from four backbone stages, train their scale-shift pairs and the native detector
+    heads using box and mask supervision, and restore predictions to the original image geometry.
+  condition: The classification head and pooling are discarded. Exact historical dense placements, schedules and evaluator
+    versions are incomplete.
+  origin: paper-or-release
+  evidence: Supplement Table 2 reports 34.9 box and 33.5 mask average precision for the recipe.
+  section: transfer-and-a-modification-to-test
+- id: dense-semantic-prediction-transfer
+  pass: full-report
+  problem: Can static channel adaptation supply per-pixel classification instead of one pooled image label?
+  purpose: Train SSF alongside a decoder that uses stage feature maps.
+  keywords:
+  - semantic segmentation
+  - multiresolution masking
+  - dense transfer
+  source_terms:
+  - UPerNet
+  - Swin-T
+  - ADE20K
+  - Supplement Table 2
+  operation: Feed four spatial stage outputs into the segmentation decoder and train task scale and shift pairs and dense
+    heads under pixel supervision.
+  condition: Retain void masks and geometry; preserve native selection and multiscale policies. Exact historical dense configuration
+    was not recovered.
+  origin: paper-or-release
+  evidence: Supplement Table 2 reports 38.9 and 39.8 under single- and multiscale validation.
+  section: transfer-and-a-modification-to-test
+- id: dense-neck-head-baseline
+  pass: full-report
+  problem: Can frozen spatial features serve a dense task if only the downstream prediction stack learns?
+  purpose: Train neck and heads on frozen multiscale maps.
+  keywords:
+  - frozen backbone
+  - dense head-only baseline
+  - spatial feature maps
+  source_terms:
+  - linear dense baseline
+  - Mask R-CNN
+  - Supplement Table 2
+  operation: Keep pretrained spatial maps fixed and optimize the detector's neck and task heads without SSF or prompts.
+  condition: The trainable downstream stack is a detector, and the COCO recipe reports 31.7 box AP and 31.2 mask AP over
+    the 12-epoch schedule.
+  origin: paper-or-release
+  evidence: The dense transfer paragraph defines the supplement's linear baseline and gives its COCO box/mask scores.
+  section: transfer-and-a-modification-to-test
+- id: near-identity-uniform-initialization
+  pass: full-report
+  problem: Can a bounded random start preserve the pretrained features approximately during initial updates?
+  purpose: Choose uniform initialization around the near-identity coefficients.
+  keywords:
+  - uniform initialization
+  - near-identity scale and shift
+  - bounded random start
+  source_terms:
+  - Table 6c uniform
+  - CIFAR-100
+  operation: Draw each scale near one and each shift near zero from their corresponding uniform distributions before fitting.
+  condition: The tested uniform recipe scores 93.87% on CIFAR-100. Endpoints and widths of the distributions are unavailable.
+  origin: paper-or-release
+  evidence: Section 4.3 explains the near-identity comparison and Table 6c gives a separate uniform row.
+  section: what-changes-in-the-network
+- id: near-identity-truncated-normal-initialization
+  pass: full-report
+  problem: Can restricting the tail of a near-identity initialization retain SSF accuracy?
+  purpose: Choose a truncated normal initializer for scale and shift.
+  keywords:
+  - truncated normal
+  - near-identity initialization
+  - tail-restricted start
+  source_terms:
+  - Table 6c trunc_normal
+  - CIFAR-100
+  operation: Draw scales around one and shifts around zero from truncated normal distributions before fitting.
+  condition: The tested recipe scores 93.93% on CIFAR-100. Spread and cutoffs are unavailable.
+  origin: paper-or-release
+  evidence: Section 4.3 and Table 6c give the separate truncated-normal arm.
+  section: what-changes-in-the-network
+- id: deep-visual-prompt-control
+  pass: full-report
+  problem: How does supplying a fresh prompt bank to every block compare with channel modulation?
+  purpose: Evaluate deep visual prompt tuning as a separate classification baseline.
+  keywords:
+  - deep visual prompts
+  - per-block replacement
+  - layer-specific prompt tokens
+  source_terms:
+  - VPT-Deep
+  - Figure 3
+  - Tables 3–5 and 7
+  operation: Insert independently learned prompt tokens at each block, replacing the preceding block's prompt states while
+    preserving the main token stream. Learn the prompt banks and task head.
+  condition: Figure 3 and Table 5 use 50 deep prompts in the ViT CIFAR-100 comparison, which scores 93.17%. Other datasets
+    and ImageNet shift scores have different evaluation contexts.
+  origin: paper-or-release
+  evidence: Main Figure 3 and Tables 3–5 and 7 distinguish this design and its outcome from shallow prompting.
+  section: evidence-alternatives-and-cost
+- id: deep-visual-prompts-instance-prediction
+  pass: full-report
+  problem: Can deep visual prompts support box and mask prediction with the native detector?
+  purpose: Use dense VPT-Deep rather than feature modulation in the COCO detector comparison.
+  keywords:
+  - deep visual prompts
+  - COCO detection and instance masks
+  - Swin-T Mask R-CNN
+  source_terms:
+  - VPT-Deep
+  - Supplement Table 2
+  - arXiv v3 Appendix B Table 9
+  operation: Use the deep prompt adaptation on ImageNet-1K-pretrained Swin-T feeding a trainable Mask R-CNN neck and heads;
+    preserve spatial outputs for boxes and masks.
+  condition: The COCO val2017 recipe reports 33.8 box AP and 32.5 mask AP after the 12-epoch schedule. Exact Swin prompt
+    routing is not given in this source.
+  origin: paper-or-release
+  evidence: Supplement Table 2 and arXiv v3 Appendix B Table 9 give the method row, detector and schedule.
+  section: transfer-and-a-modification-to-test
+- id: deep-visual-prompts-semantic-prediction
+  pass: full-report
+  problem: Can deep prompts supply spatial features to a per-pixel decoder?
+  purpose: Use dense VPT-Deep in the ADE20K semantic segmentation comparison.
+  keywords:
+  - deep visual prompts
+  - ADE20K semantic segmentation
+  - Swin-T UPerNet
+  source_terms:
+  - VPT-Deep
+  - Supplement Table 2
+  - arXiv v3 Appendix B Table 9
+  operation: Apply deep prompt adaptation to ImageNet-1K-pretrained Swin-T with the UPerNet feature aggregation and segmentation
+    decoder.
+  condition: The ADE20K model scores 37.0 single-scale and 37.9 multiscale mean intersection over union. Exact Swin prompt
+    routing is unavailable.
+  origin: paper-or-release
+  evidence: Supplement Table 2 and arXiv v3 Appendix B Table 9 report this distinct decoder and test protocol.
+  section: transfer-and-a-modification-to-test
+- id: semantic-neck-head-baseline
+  pass: full-report
+  problem: Can a segmentation decoder adapt a frozen spatial representation without prompts or SSF?
+  purpose: Use a frozen Swin-T backbone and fine-tune the UPerNet task stack.
+  keywords:
+  - frozen Swin semantic baseline
+  - decoder-only adaptation
+  - ADE20K
+  source_terms:
+  - linear probing
+  - Supplement Table 2
+  - arXiv v3 Appendix B Table 9
+  operation: Keep backbone weights fixed and train UPerNet neck and head on multiscale backbone feature maps.
+  condition: On ADE20K this recipe scores 35.7 single-scale and 36.8 multiscale mean intersection over union.
+  origin: paper-or-release
+  evidence: Supplement Table 2 and arXiv v3 Appendix B Table 9 give the model, frozen-backbone comparison and outcomes.
+  section: transfer-and-a-modification-to-test
+- id: full-instance-prediction-tuning
+  pass: full-report
+  problem: How much detection and mask quality can full adaptation recover?
+  purpose: Update the full COCO Mask R-CNN model including its Swin-T backbone.
+  keywords:
+  - full dense tuning
+  - COCO detection and masks
+  - Mask R-CNN
+  source_terms:
+  - full fine-tuning
+  - Supplement Table 2
+  - arXiv v3 Appendix B Table 9
+  operation: Initialize Swin-T from ImageNet-1K and optimize all backbone, detector neck and head weights for object detection
+    and instance segmentation.
+  condition: The 12-epoch COCO recipe gives 43.7 box AP and 39.8 mask AP.
+  origin: paper-or-release
+  evidence: Supplement Table 2 and arXiv v3 Appendix B Table 9 report the complete detector control.
+  section: transfer-and-a-modification-to-test
+- id: full-semantic-prediction-tuning
+  pass: full-report
+  problem: How much segmentation quality can full adaptation recover?
+  purpose: Update the full ADE20K UPerNet model including its Swin-T backbone.
+  keywords:
+  - full dense tuning
+  - ADE20K full segmentation baseline
+  - UPerNet
+  source_terms:
+  - full fine-tuning
+  - Supplement Table 2
+  - arXiv v3 Appendix B Table 9
+  operation: Initialize Swin-T from ImageNet-1K and optimize it jointly with the full UPerNet dense prediction stack.
+  condition: The ADE20K recipe gives 44.5 single-scale and 45.8 multiscale mean intersection over union.
+  origin: paper-or-release
+  evidence: Supplement Table 2 and arXiv v3 Appendix B Table 9 report the complete segmentation control.
+  section: transfer-and-a-modification-to-test
+- id: first-four-blocks-ssf
+  pass: full-report
+  problem: Can four early ViT blocks provide a stronger SSF setting than two?
+  purpose: Apply SSF at four contiguous early blocks.
+  keywords:
+  - first four ViT blocks
+  - early-block SSF
+  - four-layer ablation
+  source_terms:
+  - Table 6a four layers
+  - CIFAR-100
+  operation: Extend the first-two-layer setup to the next two contiguous blocks while keeping later blocks frozen and unmodulated
+    at their block sites.
+  condition: Scores 93.30% at 0.15M trainable parameters on CIFAR-100. Adding layers also adds trainable pairs.
+  origin: paper-or-release
+  evidence: Table 6a and the adjacent text report the growing prefix ablation.
+  section: evidence-alternatives-and-cost
+- id: first-eight-blocks-ssf
+  pass: full-report
+  problem: Can eight early ViT blocks retain most of the full-depth score?
+  purpose: Apply SSF at eight contiguous early blocks.
+  keywords:
+  - first eight ViT blocks
+  - early-block SSF
+  - eight-layer ablation
+  source_terms:
+  - Table 6a eight layers
+  - CIFAR-100
+  operation: Extend the early-block setup through block eight while keeping later blocks frozen and unmodulated at their
+    block sites.
+  condition: Scores 93.60% at 0.22M trainable parameters on CIFAR-100. Full depth scores 93.99% at 0.28M.
+  origin: paper-or-release
+  evidence: Table 6a and the adjacent text report the growing prefix ablation.
+  section: evidence-alternatives-and-cost
+- id: bottleneck-adapter-transfer-control
+  pass: full-report
+  problem: Can a frozen backbone adapt with an inserted nonlinear bottleneck rather than channel modulation?
+  purpose: Retain the published parallel point of comparison with prompt and scale-shift adaptation.
+  keywords:
+  - bottleneck adapter baseline
+  - down and up projections
+  - nonlinear residual adaptation
+  source_terms:
+  - SSF Section 3.1
+  - Equation 2
+  - Adapter
+  operation: Insert a trainable down-projection, nonlinearity and up-projection whose result is added on a residual path
+    behind the original layer. Fit task output parameters as specified for each host and keep the original backbone fixed.
+  condition: The projection width is a distinct capacity setting. Preserve task and backbone context for table comparisons,
+    and keep the inserted nonlinear inference operation when serving its output.
+  origin: paper-or-release
+  evidence: SSF Section 3.1 Equation 2 specifies the operation. Tables 3–5 and 7 give reported classification comparison
+    instances.
+  section: evidence-alternatives-and-cost
+report_notes:
+- id: fold-forward-into-dense-consumer
+  pass: full-report
+  problem: Can a static channel pair still be folded when its preceding operator cannot store a new bias?
+  purpose: Absorb the transformation into an immediately following dense consumer.
+  keywords:
+  - forward folding
+  - biasless producer
+  - exclusive consumer
+  source_terms:
+  - V diag(s)
+  - original V times t
+  - fold_task
+  operation: Scale the original downstream dense matrix's input columns and add its original weight matrix applied to the
+    shift to its bias.
+  condition: Requires an exclusive valid consumer and no intermediate nonlinearity. Padding makes analogous input-convolution
+    bias folding unsafe at borders.
+  origin: report-proposal
+  evidence: The report presents this as an alternate rule with the three-tap padding counterexample.
+  section: fold-a-trained-task-into-a-deployment-model
+- id: convnext-foldable-last-site
+  pass: full-report
+  problem: Can the final adapter in a convolutional classifier be placed where its coefficients can merge into an existing
+    operator?
+  purpose: Put a newly trained final pair after the head norm for an export-friendly graph.
+  keywords:
+  - ConvNeXt foldability
+  - post-normalization placement
+  - train before merge
+  source_terms:
+  - norm_pre
+  - head_norm_first
+  - last SSF
+  operation: Train a fresh route with the last modulation after head normalization and compare with the original placement.
+  condition: Moving an already fitted pre-norm pair changes the function. The default graph and shared alternate norm call
+    need a proven rewrite or explicit residual pair.
+  origin: report-proposal
+  evidence: The release-limit paragraph labels post-head-norm placement as an alternative architecture.
+  section: fold-a-trained-task-into-a-deployment-model
+- id: split-safe-refit
+  pass: full-report
+  problem: How can a release with a test-bound evaluation loader be used for independent recipe selection?
+  purpose: Use a fixed internal split and preselect endpoint and weight state before refitting.
+  keywords:
+  - validation before test
+  - preselect epoch and EMA flavor
+  - test leakage control
+  source_terms:
+  - VTAB 800/200
+  - train800val200
+  - test.txt
+  operation: Tune on a disjoint development split, freeze settings, endpoint and raw/average flavor, then refit and evaluate
+    the staged artifact once on test.
+  condition: The release's current default can evaluate the test split every epoch. The historical table's selection rule
+    cannot be inferred from the files.
+  origin: report-proposal
+  evidence: The report calls its choose_refit_test routine a portable split-safe protocol.
+  section: fit-choose-and-evaluate-one-task
+- id: paired-output-channel-mixing
+  pass: full-report
+  problem: Can a fitted channelwise adapter mix nearby feature directions without changing its first predictions?
+  purpose: Add disjoint, initially zero cross-channel coefficients at dense outputs.
+  keywords:
+  - off-diagonal channel mix
+  - preserve initialization
+  - foldable continuation
+  source_terms:
+  - pair_mix
+  - disjoint channel pairs
+  - extend_pairs
+  operation: Copy a fitted SSF and add two directed mixing coefficients per chosen disjoint channel pair, both initialized
+    to zero; train them with the existing adapter and head.
+  condition: Use a dense site with compatible output groups and a matched continuation budget. A norm or depthwise output
+    cannot generally represent the merged mixture.
+  origin: report-proposal
+  evidence: The proposed extension gives the affine rule, conversion checks and first-step derivative example.
+  section: transfer-and-a-modification-to-test
+- id: channel-moment-matching-control
+  pass: full-report
+  problem: Could observed gains come from aligning channel statistics instead of discriminatively learning the pairs?
+  purpose: Compare fixed moment matching with supervised scales and shifts.
+  keywords:
+  - moment matching
+  - causal control
+  - distribution alignment
+  source_terms:
+  - channel means and variances
+  - training-only moments
+  operation: Estimate channel moments from permitted training features and use a fixed transform as a control against learned
+    SSF pairs.
+  condition: Keep the task, model and held-out split fixed. This comparison is proposed, not a published result.
+  origin: report-proposal
+  evidence: The final related-method paragraph proposes moment matching to test the alignment hypothesis.
+  section: evidence-alternatives-and-cost
+- id: convnext-release-folding-barriers
+  pass: full-report
+  problem: Why can the final learned feature correction in a convolutional classifier require its own serving operator?
+  purpose: Inspect the entire residual, pooling and normalization path before attempting to merge the pair.
+  keywords:
+  - nonfoldable adapter
+  - ConvNeXt head normalization
+  - shared producer
+  source_terms:
+  - norm_pre identity
+  - head_norm_first
+  - SSF export
+  operation: For the default graph, trace the pair from the completed residual output through mean pooling into input-dependent
+    head normalization. For the alternate graph, check that the explicit path calls the same nonidentity norm twice whereas
+    the native path calls it once.
+  condition: A shift and scale can commute with full average pooling, but generally not through input-dependent normalization.
+    Editing only the residual branch also misses the skip; the pinned evaluator keeps pairs explicit.
+  origin: report-analysis
+  evidence: The real-limit paragraph and linked ConvNeXt forward identify both barriers.
+  section: fold-a-trained-task-into-a-deployment-model
+- id: ema-checkpoint-field-mismatch
+  pass: full-report
+  problem: Can an adapter checkpoint selected by averaged scores silently serve unaveraged weights?
+  purpose: Check the actual saved field read by the shifted-evaluation entry point.
+  keywords:
+  - raw versus EMA
+  - saved field identity
+  - compare endpoint reproduction
+  source_terms:
+  - timm 0.6.5
+  - resume_checkpoint
+  - state_dict
+  operation: Compare the trainer's raw or exponential-moving-average weight selection with the shifted evaluator's chosen
+    checkpoint field.
+  condition: The pinned evaluator reads the ordinary raw state dictionary, whereas validation can select by averaged top-1.
+    The file name does not establish which field is loaded.
+  origin: report-analysis
+  evidence: The training section attributes the two behaviors to the pinned trainer and timm checkpoint reader.
+  section: fit-choose-and-evaluate-one-task
+- id: compact-averaged-task-state
+  pass: full-report
+  problem: Can a smoothed task state share a base without losing changes to tensors outside its adapters?
+  purpose: Save every tensor or persistent buffer that differs from the immutable source.
+  keywords:
+  - compact task bundle
+  - EMA buffers
+  - sparse checkpoint overlay
+  source_terms:
+  - make_task_artifact
+  - exact base digest
+  - ModelEmaV2
+  operation: Compare named selected tensors and buffers with the original, retain all differences and private task state,
+    then verify restored raw predictions.
+  condition: Averaging can affect frozen weights and buffers in the pinned implementation. Use a complete copy if a sparse
+    artifact cannot represent the selected state.
+  origin: report-proposal
+  evidence: The report's sparse overlay proposal follows its description of full-state averaging.
+  section: fit-choose-and-evaluate-one-task
+- id: declare-logical-channel-axis
+  pass: full-report
+  problem: How can a feature adapter avoid applying coefficients across the wrong axis when shape extents coincide?
+  purpose: Bind the channel index to the actual executed call site's layout.
+  keywords:
+  - channel axis
+  - ambiguous shape
+  - channels-first versus channels-last
+  source_terms:
+  - SSF helper
+  - declared layout
+  - receiver-bound site
+  operation: Declare the logical channel axis at each site and preserve the channel mapping across permutations rather than
+    infer it from equal-sized dimensions.
+  condition: Channels-last memory format can still have a channels-first logical layout. Use independent model-bound site
+    metadata for each copy.
+  origin: report-proposal
+  evidence: The four-element counterexample distinguishes library heuristics and the portable explicit layout rule.
+  section: what-changes-in-the-network
+- id: one-time-schema-checked-fold
+  pass: full-report
+  problem: How can a task be folded and exported while detecting repeated merges or incompatible operator schemas?
+  purpose: Fold a restored explicit task once and check the reopened artifact at serving precision.
+  keywords:
+  - one-time merge
+  - schema parity
+  - partial fold
+  - restore serving artifact
+  source_terms:
+  - fold_task
+  - raw-input fixtures
+  - explicit pair manifest
+  operation: Copy the explicit selected model, attempt proven graph rewrites, leave unsupported pairs explicit, and reload
+    and compare raw logits and decisions under target tolerance.
+  condition: A target requiring its original schema must reject partial or schema-changing exports. Reapplying the transform
+    would compound coefficients; rounding may change near-tie decisions.
+  origin: report-proposal
+  evidence: The fold_task procedure and export discussion specify form, schema and dtype checks.
+  section: fold-a-trained-task-into-a-deployment-model

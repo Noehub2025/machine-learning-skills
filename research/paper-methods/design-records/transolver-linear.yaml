@@ -1,0 +1,366 @@
+report: ../transolver-linear-2026-physics-attention-as-linear-attention.md
+choices:
+  - id: exact-factorization
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can an existing point-to-summary attention model be re-expressed without changing its learned predictions?"
+    purpose: "Expose the gather and return factors of a trained operator while retaining its intermediate operation."
+    keywords: ["same predictions", "preserve checkpoint", "global context", "factor attention", "weighted summaries", "tied routing"]
+    source_terms: ["Physics-Attention", "linear-attention equivalence", "mass normalization", "token attention"]
+    operation: "Hu rewrites Wu's head as Q G(KᵀV). Set Q to the original per-point slice probabilities W and divide each column of W by that slice's mass to obtain K. Keep the original value projection and learned slice attention in G. Use the original return weights, output projection and caller."
+    condition: "Preserve Wu's release denominator offset of 1e-5 where applicable. A point softmax on log W reproduces ideal mass normalization for positive entries; a point softmax on W changes it. Retain dropout draws for a training comparison."
+    evidence: "Hu Eqs. 1–7 and Wu irregular head, comparison table and the paragraphs below it. This is Hu's equivalence for Wu's trained construction, not the new LinearNO identity-middle model."
+    section: "the-change-in-one-head"
+  - id: reproduced-mass-baseline
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What published baseline tests a full field predictor with the same routing weights for gathering and returning, plus attention between summaries?"
+    purpose: "Compare independent routing against an actual implementation of the earlier tied field model."
+    keywords: ["shared assignments", "distant points", "global context", "weighted summaries", "baseline", "tied routing", "pool information across irregular locations"]
+    source_terms: ["Transolver reproduction", "Physics-Attention", "separate value stream", "slice mass"]
+    operation: "Wu's original model uses separate projected point streams for values and routing, a per-point softmax over slices, mass-normalized weighted pooling, learned attention between slice tokens and return through the same routing. Hu trains a reproduction as its Table 1 comparator."
+    condition: "The pinned Wu irregular head adds 1e-5 to mass and uses a raw learned temperature; its structured head uses spatial projections and a clamped temperature. The trained artifacts behind the reproduction are not identified by those source files."
+    evidence: "Construction table and Wu irregular/structured head links. Hu Table 1 and the measurements table distinguish the reproduced baseline (.0053 Airfoil, .0030 Pipe, .0065 Elasticity) from Table 10's tied-softmax ablation."
+    section: "the-change-in-one-head"
+  - id: tied-softmax-with-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one learned assignment feed both gathering and return while a second softmax normalizes the gathered values?"
+    purpose: "Test shared routing with attention between summaries under Hu's control normalization."
+    keywords: ["shared assignments", "tied routing", "normalize gathered features", "attention between summaries", "ablation"]
+    source_terms: ["tied ablation", "softmax of normalized W", "Table 10 row 1", "slice attention"]
+    operation: "Compute W from a slice softmax for each point. Use W for the return. Take a point softmax of each already-normalized column W to gather projected values. Apply learned attention between summaries before returning them to points."
+    condition: "This changes Wu's original mass-normalized gather. Keep the same tied control when isolating removal of the middle. The released standard head does not supply the fitted token-layer parameters used in these rows."
+    evidence: "Hu Tables 4/10 row 1, and the construction table. Relative errors in the report's measurements table are .0067 Airfoil, .0029 Pipe and .0069 Elasticity. This is a paper-defined control."
+    section: "the-change-in-one-head"
+  - id: untied-with-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can the sources contributing to a summary differ from the destinations reading it while retaining interaction between summaries?"
+    purpose: "Learn independent gather and return assignments with the middle attention intact."
+    keywords: ["asymmetric routing", "separate gather and return", "attention between summaries", "global context", "control"]
+    source_terms: ["untied ablation", "independent keys", "Table 10 row 2", "slice attention"]
+    operation: "Apply a softmax across points to independent key logits per slice, pool values, attend between the pooled rows, then distribute the updated rows by independent query logits normalized across slices at each point."
+    condition: "The tied comparator also changes how key scores are normalized. Holding this independent route fixed makes row 2 versus row 4 the relevant middle-attention comparison. Exact fitted ablation head weights are unavailable."
+    evidence: "Hu Tables 4/10 row 2, compared with rows 1 and 4. The report's measurements table gives .0032 Pipe versus .0029 under tied control with attention; freeing the route does not improve every task in this condition."
+    section: "the-change-in-one-head"
+  - id: tied-softmax-identity
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can one shared routing map move information between distant locations without an attention layer between summaries?"
+    purpose: "Test a cheaper middle while keeping the tied control's gather and return maps."
+    keywords: ["omit middle attention", "remove attention", "shared assignments", "global context", "distant points", "simpler baseline"]
+    source_terms: ["tied ablation", "identity middle", "Table 10 row 3"]
+    operation: "As in row 1, use per-point slice probabilities W for return and a point softmax of W for gather. Send the gathered value summaries directly back to points, omitting the entire learned token-attention operation."
+    condition: "Compared with row 1, removal hurts Airfoil and Pipe but helps several other tasks. The separate Fig. 1 removal comparison uses a different baseline and cannot replace these rows."
+    evidence: "Hu Tables 4/10 rows 1 and 3 and the report's full comparison table. Example Airfoil .0067 to .0071, Pipe .0029 to .0030, Darcy .0064 to .0052."
+    section: "the-change-in-one-head"
+  - id: independent-identity-routing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can every destination receive a different mixture of distant sources without computing pairwise scores or attention between summaries?"
+    purpose: "Use separately learned gathering and return weights and contract through a small set of summaries."
+    keywords: ["global context", "distant points", "asymmetric routing", "separate gather and return", "remove attention", "low rank", "weighted summaries", "pool information across irregular locations"]
+    source_terms: ["LinearNO", "independent query and key", "identity middle", "Table 10 row 4"]
+    operation: "From point features form separate query, key and value projections. Normalize key logits over active points of the same mesh, gather KᵀV, and apply query weights normalized over slices without another token operation. Preserve the point order through head merging, residuals and the field readout. Supervised field loss updates both scorers and value/output paths."
+    condition: "For fixed factors each head's point mixture QKᵀ is row-stochastic with rank at most min(N,M). The complete model is nonlinear and need not conserve a physical integral. Each mesh needs a nonempty source set; the two normalization axes must not mix cases."
+    evidence: "Hu Eqs. 8–9, Tables 1, 4 and 10. With independent routing, row 4 beats row 2 on all six reported errors; against the separate reproduced baseline the complete method also improves all six. No paired error spread is supplied."
+    section: "the-change-in-one-head"
+  - id: softmax-axes
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Along which axes should independent gather and return scores compete?"
+    purpose: "Choose whether each location allocates weight across summaries and whether each summary averages across locations."
+    keywords: ["normalization axis", "row stochastic", "preserve constant values", "compare softmax axes", "gather and return"]
+    source_terms: ["Table 6", "query over slices", "key over points", "normalization dimensions"]
+    operation: "With point-by-slice score matrices, independently apply a query softmax and a key softmax and use Q(KᵀV). Hu tests (query axis, key axis) equal to (points, slices), (slices, slices), (points, points), and (slices, points). Only the last combination guarantees a row-stochastic product for general logits."
+    condition: "Normalize within each valid mesh. Axes change output scale and gradients as well as weighting. Table 6 concerns Airfoil, Darcy and Elasticity; the comparison does not establish why the preferred axes work."
+    evidence: "What the measurements establish, paragraph on Table 6, and Hu Table 6's four rows. The slices/points pair gives the lowest relative error of the four on all three tasks."
+    section: "what-the-measurements-establish"
+  - id: slice-count
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How many summaries per head are needed to represent nonlocal interactions within a compute budget?"
+    purpose: "Tune the rank ceiling and routing work against held-out field error."
+    keywords: ["number of summaries", "low rank", "bottleneck width", "capacity", "global mixing", "rank ceiling"]
+    source_terms: ["number of slices M", "Tables 5 and 11", "slice analysis"]
+    operation: "Train and compare models with different numbers of query/key slice columns per head. Gathering and return each contract through M summaries, giving fixed-input point mixing rank at most min(N,M); larger M increases routing and contraction cost."
+    condition: "The count is task-dependent. Navier–Stokes improves from .0771 at 16 to .0563 at 256, while Airfoil is .0047 at 128 and .0050 at 256. Default main-model counts and independently trained sweep rows differ."
+    evidence: "Hu Tables 5, 8 and 11 and the slice-count paragraph of What the measurements establish. These sweeps train models at their chosen counts; there is no published conversion of a trained checkpoint here."
+    section: "what-the-measurements-establish"
+  - id: measure-mixing-rank
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one inspect how many independent point-mixing directions are used in a particular head and layer?"
+    purpose: "Distinguish realized numerical rank from the architectural slice count."
+    keywords: ["rank utilization", "redundant summaries", "singular values", "rank ceiling", "layer diagnostic"]
+    source_terms: ["Figure 4(d)", "attention matrix rank", "singular value decomposition"]
+    operation: "Inspect the singular values of the factored point-mixing matrix for a head's fixed input, estimate its numerical rank, then summarize head ranks per layer. Hu's Airfoil figure reports separate head means across eight layers with 64 slices."
+    condition: "Numerical rank depends on a singular-value threshold and precision. The authors give no cutoff or repeatability interval. These ranks do not count labeled physical states or prove conservation."
+    evidence: "Hu Fig. 4(d) and Slice Analysis specify singular value decomposition; the figure-reading paragraph separates head means, slice-count errors and physical interpretation."
+    section: "what-the-measurements-establish"
+  - id: coefficient-and-ranking
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can field predictions be evaluated both for accurate physical loads and for choosing between designs?"
+    purpose: "Compare coefficient error and ordering across cases alongside pointwise field accuracy."
+    keywords: ["rank designs", "rank correlation", "absolute load", "lift and drag", "field to scalar", "surface forces", "Reynolds number", "outside training range", "change of inlet speed", "velocity shift", "absolute load vs ranking"]
+    source_terms: ["AirfRANS", "Shape-Net Car", "lift coefficient", "drag coefficient", "Spearman correlation"]
+    operation: "Derive forces from signed surface pressure and viscous traction, project and normalize to obtain lift for airfoils or drag for cars. Evaluate coefficient errors and Spearman correlation of predicted versus reference design rankings separately from volume and surface field errors."
+    condition: "Requires surface and physical reference information and comparable cases. A monotonic ordering can improve even while coefficient error worsens under a change of flow conditions."
+    evidence: "Hu Appendix B Eqs. 25–29 and Tables 2, 12–13. Under shifted Reynolds numbers LinearNO vs reproduced Transolver increases lift error from .1622 to .2400 but raises rank correlation from .9904 to .9951."
+    section: "what-the-measurements-establish"
+  - id: irregular-point-stress
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an unordered set of locations produce one stress estimate per valid input point?"
+    purpose: "Train a geometry-to-field predictor without imposing a grid neighborhood."
+    keywords: ["irregular mesh", "pointwise prediction", "same coordinates", "stress prediction", "coordinate only", "global context"]
+    source_terms: ["Elasticity", "972 points", "LinearNO_temp", "per-mesh relative L2"]
+    operation: "Embed coordinates individually, add the learned offset for absent input field, then apply per-point normalized residual blocks with independent gather/return. Decode the normalized readout to physical stress with training statistics. Update the model on each mesh's relative stress error and keep its weights and training statistics for prediction."
+    condition: "The dataset's boundary and load convention must hold. Exclude padding before all normalizations and losses. The released example uses 64 slices, eight heads and eight blocks, cosine-scheduled AdamW and clipped gradients; the launcher selects checkpoint evaluation."
+    evidence: "Hu's Elasticity field, fit and train_elasticity paths, pinned irregular head, Table 8 and Table 1. First 1,000 train/last 200 evaluation; .0050 reported versus .0065 reproduced Transolver."
+    section: "build-and-train-a-field-predictor"
+  - id: structured-local-preprocessing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a field predictor use immediate spatial neighbors before a global mixing step?"
+    purpose: "Extract local features on an ordered rectangular grid and then aggregate across the full field."
+    keywords: ["local context", "ordered grid", "spatial neighbors", "local and global", "structured mesh"]
+    source_terms: ["LinearNO_Conv", "padded 3 by 3 convolution", "structured Airfoil", "Mach number"]
+    operation: "Reshape the rectangular mesh in its original order and apply a padded 3-by-3 convolution before splitting features into heads. Gather and return globally, merge heads and use the structured output network. A structured Airfoil case maps coordinates to Mach number; Pipe maps grid coordinates to velocity."
+    condition: "Removing arbitrary holes or reordering rows before the convolution changes neighbors. The dynamic Navier–Stokes caller uses point projection instead. The release includes variants with and without routing temperatures."
+    evidence: "Hu's final paragraph under Build and train, the standard head and grid implementation, Appendix B/Table 8. The Airfoil/Pipe comparisons concern complete field recipes rather than an isolated convolution test."
+    section: "build-and-train-a-field-predictor"
+  - id: temperature-routing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should the gathering and return distributions have separate learned sharpness controls?"
+    purpose: "Scale the two sets of logits separately or use the release's temperature-free head."
+    keywords: ["adaptive sharpness", "temperature free", "routing temperature", "softmax saturation", "independent routing"]
+    source_terms: ["LinearNO_temp", "LinearNO_Conv_temp", "tau_q", "tau_k"]
+    operation: "For the temperature head, learn a query and a key temperature for each head, clamp them to 0.01–1 and divide their respective projected logits before softmax. The temperature-free branch feeds the logits directly to the same axis-specific softmaxes."
+    condition: "Elasticity uses the clamped version, and the inspected AirfRANS forward pass has no temperature. A strictly out-of-range scalar has zero derivative through the clamp. Different task launchers do not form an isolated comparison of sharpness."
+    evidence: "The field routine, its gradient paragraph and structured-launcher paragraph cite Hu's standard head variants. Supporting source inspection identifies the separate AirfRANS/car switches. Wu's 2024 irregular head uses a different raw temperature."
+    section: "build-and-train-a-field-predictor"
+  - id: darcy-permeability
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a field predictor distinguish cases that share coordinates but have different spatial material properties?"
+    purpose: "Include the observed property field in each point's inputs before global mixing."
+    keywords: ["same geometry different fields", "material conditioning", "permeability", "pressure prediction", "input field"]
+    source_terms: ["Darcy", "porous medium", "relative L2", "spatial gradient regularization"]
+    operation: "Feed coordinates and pointwise permeability to the structured model; use global gather/return to predict pressure at grid locations. The published recipe adds a spatial-gradient term weighted by 0.1 to relative field loss."
+    condition: "The property map must be available at inference and aligned with the grid. The cited recipe does not isolate the effect of this loss weight or permeability conditioning."
+    evidence: "The opening paragraph of Build and train and its Appendix B link give the required field; Appendix B data and Table 8 specify output and loss. Main table reports .0050 versus .0055 for the reproduced Transolver."
+    section: "build-and-train-a-field-predictor"
+  - id: teacher-forced-rollout
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one shared next-step predictor be trained with known states and used when future states are unavailable?"
+    purpose: "Distinguish one-step supervised training from a multistep rollout on the model's own predictions."
+    keywords: ["sequence forecasting", "teacher forcing", "rolling window", "repeated predictions", "autoregressive", "error accumulation"]
+    source_terms: ["Navier–Stokes", "ten-frame input", "coordinate-to-reference distances", "ten-step rollout"]
+    operation: "Use a point projection with coordinates represented relative to reference positions and a ten-frame field window. Train the next-frame field against truth and append the true next frame to the training window. During evaluation append the predicted frame and repeat ten times."
+    condition: "Temporal order and recent states must be available. Do not use future truths in a simulated deployment rollout. This task-specific caller uses a different preprocessing path, loss/schedule and slice count from irregular Elasticity."
+    evidence: "Last paragraph of Build and train, pinned exp_ns.py lines 120–228 and Hu Appendix B/Table 8. Table 1 reports .0699 versus .0882 under the authors' task evaluation."
+    section: "build-and-train-a-field-predictor"
+  - id: conditioned-airfoil-fields
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an irregular flow model distinguish operating conditions and surface from surrounding fluid on an airfoil?"
+    purpose: "Provide inlet, distance and orientation information to the field model as well as coordinates."
+    keywords: ["boundary conditions", "same geometry different flow", "surface normals", "distance to surface", "airfoil pressure", "lift prediction", "inlet speed", "operating conditions", "geometry and velocity"]
+    source_terms: ["AirfRANS", "inlet velocity", "outward normals", "volume and surface losses"]
+    operation: "Use 2D positions, inlet velocity, distance to the airfoil and surface normals (zero off the surface) as inputs to the released temperature-free head. Train to predict velocity, pressure and turbulent viscosity, weighting volume and surface relative losses as in Table 8. Use physical fields for subsequent load evaluation."
+    condition: "These are irregular AirfRANS inputs. The separate structured Airfoil Mach prediction uses a different input and output contract. Table 2 performance and Table 13 shifted Reynolds-number behavior refer to complete models."
+    evidence: "Build and train opening task paragraph, linked Appendix B and Table 8, and the supporting inspection's AirfRANS head. Table 2 reports .0491 lift error versus .1230 for the reproduced comparator."
+    section: "build-and-train-a-field-predictor"
+  - id: car-geometry-fields
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which geometric features identify surfaces and neighboring flow in a fixed-condition car simulation?"
+    purpose: "Predict pressure and velocity using signed distance and normals along with 3D positions."
+    keywords: ["distance to surface", "surface normals", "geometry to field", "car flow", "volume velocity", "drag prediction"]
+    source_terms: ["Shape-Net Car", "signed distance", "surface and volume", "clamped temperatures"]
+    operation: "Supply position, signed distance and normal for each car sample point. The release's head uses independent temperature-scaled query/key routes. Train the field model with both surface and volume losses and derive the drag metric from its fields."
+    condition: "Shape-Net Car uses 32,186 points and fixed driving conditions. The AirfRANS inlet features, loss weighting and temperature-free head are different. Field error and accuracy of design ranking answer separate questions."
+    evidence: "Build and train opening paragraph, Appendix B/Table 8 and supporting inspection of the car head. Table 2 reports .0106 drag error and .9925 rank correlation, versus .0117 and .9914 for reproduced Transolver."
+    section: "build-and-train-a-field-predictor"
+  - id: completion-processed-values
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a few observed location–value pairs support predictions at a separate, larger set of requested locations?"
+    purpose: "Gather a common state from observations and use query coordinates alone to select mixtures of it."
+    keywords: ["separate query locations", "sparse observations", "interpolate missing values", "different input and output points", "shared summaries", "global context", "sparse measurements", "irregular observations", "sensor locations", "new observations", "no fitting on a new instance", "arbitrary coordinates", "observation set", "sensor readings", "sensor values at known locations", "different signals at the same coordinate"]
+    source_terms: ["Burgers completion", "cross-attention", "processed observed states", "CrossLinearNO"]
+    operation: "Embed observed coordinates and measured values, self-mix the observations, then use their normalized final states for both cross keys and values in the release. Embed query coordinates with the shared coordinate encoder, gather over all observations and return to each requested ID with query weights. Train all components from squared error over the requested interval."
+    condition: "At least one observed point is required. Queries may include observed IDs but the predictions are not overwritten with measurements. This completes the same observed time interval and is not a forecast. Code uses four self blocks plus one cross and 48 slices per head; Appendix E lists eight layers and 256 slices."
+    evidence: "Hu Appendix E Fig. 5 and report's complete/burgers_attention, Hu release CrossLinearNO.forward at 3f2b80d. Table 14's relative absolute errors cannot be assigned to this particular configuration or value path."
+    section: "predict-at-different-coordinates"
+  - id: completion-initial-values
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a sparse-observation decoder use processed keys to weight the original embedded measurements?"
+    purpose: "Retain the initial observed value stream as a cross-attention alternative."
+    keywords: ["separate query locations", "raw observation path", "initial embeddings", "sparse observations", "cross attention", "sparse measurements", "irregular observations", "sensor locations", "observation set", "arbitrary coordinates"]
+    source_terms: ["Appendix E equation 30", "initial observed values", "final observed keys"]
+    operation: "Use the processed observed states for the cross keys, but project the initial observed embeddings for cross values. Compute point-normalized summary values, mix them with query weights and return predictions at requested coordinates."
+    condition: "This is the written Eq. 30 route, distinct from code using final states for both. With a single observation the key softmax is one and the self blocks have no training path through the equation's values or keys. Which path yielded Table 14 is unresolved."
+    evidence: "The second paragraph of Predict at different coordinates directly compares Hu Appendix E Eq. 30, Fig. 5 and CrossLinearNO.forward, including the singleton example."
+    section: "predict-at-different-coordinates"
+  - id: completion-subset-training
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training simulate different densities of partial observations while supervising a complete output field?"
+    purpose: "Vary which measured values the model can read while retaining all query labels for the loss."
+    keywords: ["random observations", "sparse field completion", "missing values", "observation fraction", "resample input subset", "full output labels", "sparse measurements", "observed locations", "observed points", "location and time"]
+    source_terms: ["Burgers completer", "observation ratio", "time rows 32–95", "Table 14"]
+    operation: "For each batch uniformly resample distinct observed indices from the 8,192 positions in the selected space–time window. Share that index set across cases in the batch, supply measured values only there, and supervise predictions on all query positions with squared error. Predict with actual observed values at use time."
+    condition: "The published setting is partial interpolation with observations inside the evaluation interval. The released training uses Adam with a one-cycle rate and inverse first-moment cycle; reported evaluation is per-case relative mean absolute error and needs a nonzero denominator."
+    evidence: "Hu Appendix E and train_completion. The recorded Table 14 errors at 20%, 10%, 5%, 1%, 0.5% are .73%, .71%, .78%, 1.24%, 1.51%; the LNO comparator is better at 10% (.48%). The generating configuration is unspecified."
+    section: "predict-at-different-coordinates"
+  - id: kernel-linear-attention
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can queries retrieve a normalized global value summary without materializing all pairwise similarities?"
+    purpose: "Use kernel features and associative products to share key–value statistics."
+    keywords: ["global context", "all pairs", "shared summaries", "linear attention", "normalize kernel similarity"]
+    source_terms: ["Katharopoulos et al.", "normalized kernel", "associativity"]
+    operation: "Katharopoulos et al. transform queries and keys with kernel features. Sum key-feature/value outer products and key features separately, then apply each query feature to the common numerator and denominator to obtain its normalized value."
+    condition: "Normalization and feature map define the operator; changing to independent axis-specific softmaxes generally changes the kernel. This predecessor supplies the framework, not Hu's supervised field results."
+    evidence: "Why this is a linear-attention construction cites Katharopoulos et al., §3.2. The report contrasts the kernel denominator with Shen's two normalization axes."
+    section: "why-this-is-a-linear-attention-construction"
+  - id: efficient-image-attention
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can every location read information from all the others with work linear in the number of locations?"
+    purpose: "Use separate softmax factors across channels and spatial sites."
+    keywords: ["global context", "spatial sites", "separate normalization axes", "weighted summaries", "factor attention"]
+    source_terms: ["Shen et al.", "Efficient Attention", "spatial softmax", "channel softmax"]
+    operation: "Shen et al. normalize key scores over spatial locations to gather values into channel summaries and normalize queries across channels to return mixtures to image sites. Reassociate the products to avoid a quadratic site-by-site matrix."
+    condition: "Separate softmax factors generally do not equal a dense softmax over dot products. The field predictor reuses the axes with points and slices, but its PDE training and measurements belong to Hu et al."
+    evidence: "Why this is a linear-attention construction and Shen et al., §3. Hu Table 6 separately tests the axes in field models."
+    section: "why-this-is-a-linear-attention-construction"
+  - id: latent-anchor-decoder
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can observations be compressed into learned latent anchors and read out at a different set of coordinates?"
+    purpose: "Use anchor–point attention for gathering, transform latent rows, and decode with query-to-anchor attention."
+    keywords: ["separate query locations", "sparse observations", "learned anchors", "latent states", "different input and output points", "sparse measurements", "irregular observations", "sensor locations", "new observations", "without fitting a new instance", "arbitrary coordinates", "sensor readings", "sensor values at known locations"]
+    source_terms: ["Wang and Wang", "Latent Neural Operator", "LNO", "Burgers completer"]
+    operation: "Wang and Wang's LNO gathers values from observations into learned anchor rows using attention normalized over sources, transforms those latent states, and mixes them at each query by weights normalized across anchors. The earlier study supplies the completion benchmark."
+    condition: "Routing and values can use different input streams. A nonidentity latent transform is part of this design. Hu's final cross decoder and its self blocks over observations are a separate architecture."
+    evidence: "Why this is a linear-attention construction cites Wang and Wang §§3–4; Predict at different coordinates identifies the earlier Burgers task. Hu Appendix E Table 14 compares LNO, with .48% relative absolute error at 10% observations."
+    section: "why-this-is-a-linear-attention-construction"
+  - id: refactor-fixed-anchors
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can attention to learned latent anchors be rewritten as point-feature projections without changing its computation?"
+    purpose: "Expose the same gather/return structure for fixed anchor parameters."
+    keywords: ["same predictions", "factor attention", "fixed anchors", "global summaries", "cross attention equivalence"]
+    source_terms: ["Appendix F", "learnable latent tokens", "anchor–point dot products"]
+    operation: "For fixed learned anchors, express the projected anchor–point dot products as linear functions of point key features; normalize across source points for gathering. Re-express the reverse query-to-anchor scores over anchors and retain the original latent transformations as the middle."
+    condition: "Match the original positional and field streams, normalization and middle operation. The equivalence does not turn a transformed latent architecture into the identity-middle LinearNO or make Table 14 results interchangeable."
+    evidence: "Hu Appendix F, contrasted with Wang and Wang §3 in the first paragraph of Why this is a linear-attention construction. This is Hu's algebraic reading of learned anchor attention."
+    section: "why-this-is-a-linear-attention-construction"
+  - id: per-token-linear-middle
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a field model keep nonlocal point mixing while replacing attention between summaries with a learned channel transform?"
+    purpose: "Keep gather and return, and train a per-summary linear map instead of pairwise token interactions."
+    keywords: ["remove attention", "replace token attention", "per-token map", "shared summaries", "nonlocal mixing", "simple middle"]
+    source_terms: ["Wen and Mishra", "per-token linear map", "three-dimensional flows", "repeated nonlocal mixing"]
+    operation: "Wen and Mishra replace attention among summaries with a learned linear channel map applied separately to each summary, retaining repeated nonlocal gathering and return over points. Compare trained alternatives at matched update budgets."
+    condition: "The map differs from Hu's identity middle. The later comparisons use nine 3D flow tasks, standardized best-validation relative absolute error and three seeds for main arms. Tied routes can suffice there, with exceptions such as DrivAerML surface."
+    evidence: "Why this is a linear-attention construction, last paragraph, citing Wen and Mishra §3, Table 1 and Appendix E. Removing repeated nonlocal mixing is a separate intervention from removing inter-token attention."
+    section: "why-this-is-a-linear-attention-construction"
+  - id: pointwise-only-control
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Do predictions at each location need information from elsewhere in the same sample?"
+    purpose: "Train a pointwise baseline that can use only the features supplied at the output location."
+    keywords: ["local only", "no global context", "pointwise baseline", "independent locations", "remove global mixing"]
+    source_terms: ["Wen and Mishra", "MlpOnly", "MlpOnly-Wide"]
+    operation: "Remove the nonlocal communication from every block. Apply the remaining feed-forward maps and residuals independently at each location, then predict the corresponding fields. Compare against a trained model that exchanges information between locations."
+    condition: "Local inputs may already include externally computed geometry features. Increasing pointwise width still gives the network no additional path to the other rows. The nine later benchmarks differ from Hu’s controlled comparison."
+    evidence: "The report’s final paragraph under Why this is a linear-attention construction links Wen and Mishra Section 3, Table 1 and Appendix D. They report strong degradation on several tasks. This is a later control, not a LinearNO training result."
+    section: "why-this-is-a-linear-attention-construction"
+  - id: single-global-exchange-control
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Does a network need to exchange information across locations repeatedly through its depth?"
+    purpose: "Compare a single gather and return with repeated updates of the full field."
+    keywords: ["one global exchange", "repeat global mixing", "single bottleneck", "global context", "pointwise baseline comparison"]
+    source_terms: ["Wen and Mishra", "SliceOnce"]
+    operation: "Gather point features into summaries once, process the summary stream through the network depth, and return once to the points with a point-level skip. Train this model separately from the one that updates its point features and forms new summaries at every layer."
+    condition: "This control still communicates across locations. It also changes how the pointwise decoding path uses the summaries. Its difference from the full system cannot isolate the number of exchanges alone."
+    evidence: "The report cites the comparison of removing repeated nonlocal mixing. Wen and Mishra Section 3, Table 1 and Appendix A describe SliceOnce and its decoding restriction. The comparison is from their benchmarks."
+    section: "why-this-is-a-linear-attention-construction"
+  - id: reuse-first-layer-assignments
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Must a network recompute group membership as the field changes through its layers?"
+    purpose: "Keep cross-location exchange in every layer while holding the input-defined groups fixed through depth."
+    keywords: ["reuse assignments", "fixed groups", "repeat global mixing", "same memberships across layers"]
+    source_terms: ["Wen and Mishra", "FrozenSlice"]
+    operation: "For one input, compute soft memberships in the first layer. Reuse those assignments at the later gathers and returns while the point values continue to change."
+    condition: "The memberships still depend on the current sample. Their reuse requires compatible point and group axes across layers. Results came from Wen and Mishra’s benchmark suite."
+    evidence: "The comparison cited at the end of Why this is a linear-attention construction links Wen and Mishra Section 3 and its FrozenSlice control. The control retains repeated exchange and changes the assignment calculation."
+    section: "why-this-is-a-linear-attention-construction"
+  - id: separate-return-with-temperature
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a point read different groups from those to which it contributes?"
+    purpose: "Test the effect of separate read and write maps while keeping token attention."
+    keywords: ["separate read and write", "independent assignments", "learned temperature", "retain token attention"]
+    source_terms: ["Wen and Mishra", "Untied"]
+    operation: "In the later baseline keep the original slice gather and learned token attention. Compute the return weights with their own point-to-group projection and temperature. Retrain with the comparison’s budget."
+    condition: "Wen and Mishra also report a composite LinearNO variant with changed middle and normalization. The standalone Untied control preserves the original middle. Their tying comparison uses different tasks from Hu’s controlled table."
+    evidence: "The final paragraph of Why this is a linear-attention construction discusses their tie comparison. Wen and Mishra Section 3 and Appendix E distinguish Untied and Untied-LN."
+    section: "why-this-is-a-linear-attention-construction"
+  - id: held-out-operating-range
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Will a model preserve the ordering and the numerical values of predicted loads outside the training range?"
+    purpose: "Compare models under a held-out operating range using separate field, coefficient and ranking metrics."
+    keywords: ["outside training range", "operating condition shift", "Reynolds number", "change of inlet speed", "coefficient error", "velocity shift", "extrapolation", "lift prediction"]
+    source_terms: ["AirfRANS", "OOD Reynolds", "OOD angles", "Tables 12 and 13"]
+    operation: "Train on the selected central Reynolds-number range. Evaluate cases below and above it, using inlet conditions as inputs. Compare predicted fields, relative lift coefficient error and rank correlation on the same held-out cases. Hu et al. also report a separate angle-of-attack shift."
+    condition: "A Reynolds-number shift is an analogue for a velocity shift only with suitable flow conditions. Rankings and aggregate relative errors do not establish a tolerance in physical units for an individual design."
+    evidence: "The paragraph on shifted conditions links Hu et al. Appendix D and Tables 12–13. For reproduced Transolver versus LinearNO the Reynolds split gives relative lift errors 0.1622 versus 0.2400 and rank correlations 0.9904 versus 0.9951. Table 2 uses the ordinary split."
+    section: "what-the-measurements-establish"
+report_notes:
+  - id: sampling-measure
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "When does a learned weighted point average approximate a spatial integral?"
+    purpose: "Identify the sampling distribution represented by the gather before interpreting its output physically."
+    keywords: ["mesh density", "duplicate points", "sampling measure", "area weighting", "nonuniform samples", "physical conservation"]
+    source_terms: ["Theorem 1", "Monte Carlo ratio", "ratio of integrals", "positive denominator"]
+    operation: "For fixed features and weights, write each column's weighted mean as the ratio of sample averages of exponential-score times value and exponential-score alone. Consider their limits under independent draws from the same measure; changes in point density can change the result."
+    condition: "Positive denominator and integrable terms are needed. Duplicating a location can change its share. The limit supplies no guarantee of correct physical measure, conserved totals or an error bound for a trained solver."
+    evidence: "Hu Theorem 1/Appendix A give the Monte Carlo interpretation. The report's duplicated-cell example and conditional explanation identify the consequences of nonuniform sampling."
+    section: "why-this-is-a-linear-attention-construction"
+  - id: reuse-observed-summaries
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can separate batches of query points read the same observations without changing their predictions?"
+    purpose: "Share the cross layer's complete observed summaries across query chunks."
+    keywords: ["many queries", "reuse reference", "shared summaries", "query chunks", "separate query locations", "sparse measurements", "repeated queries", "observation set"]
+    source_terms: ["cross layer", "KᵀV", "fixed observed summaries"]
+    operation: "Process the full observed set once in the frozen completion model. Gather cross values using keys normalized over all observations and retain that state. Process independent chunks of requested coordinates against those same summaries."
+    condition: "Only the query side is chunk-independent. Splitting the observation set and normalizing each part separately generally changes predictions. Rebuild if observed coordinates, measurements or weights change."
+    evidence: "Report analysis in the cost paragraph of Why this is a linear-attention construction, derived from Appendix E's cross contractions. No cached implementation speedup is reported."
+    section: "why-this-is-a-linear-attention-construction"
+  - id: duplicate-and-split-slices
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a trained model add more summaries without an initial jump in its field predictions?"
+    purpose: "Double the bottleneck, retain its starting function and give identical children a way to specialize."
+    keywords: ["preserve predictions", "expand trained model", "increase rank", "more summaries", "break symmetry", "frozen parameters"]
+    source_terms: ["widen_and_fit", "duplicate query and key columns", "new key columns", "identity middle"]
+    operation: "Duplicate every query/key slice column in each chosen identity-middle layer. Paired query probabilities halve and gathered values match, preserving the return initially. Update only the new key columns on the first step with everything else including moments/decay frozen. Verify a child summary separates in each widened layer, then train all components and deploy both children."
+    condition: "Requires the same irregular LinearNO checkpoint interface, statistics, tasks and paired softmax axes. Equal gradients can leave duplicates identical; this conversion cannot preserve a learned middle from Wu's checkpoint. Compare original continuation, symmetric duplicates and a larger fresh model at matched budgets."
+    evidence: "Report proposal in widen_and_fit, the first-step gradient example and final comparison paragraph. Hu's slice-count sweep varied trained-from-scratch models and supplies no measured widening result."
+    section: "adapt-a-trained-linearno-when-its-slice-count-is-too-small"

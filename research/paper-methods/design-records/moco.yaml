@@ -1,0 +1,344 @@
+report: ../moco-2020-momentum-contrast.md
+choices:
+  - id: paired-views
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an unlabeled example provide both a query and its correct match?"
+    purpose: "Teach correspondence across independent changes in framing and appearance."
+    keywords: ["paired views","same source","unlabeled examples","positive pairs","which views match"]
+    source_terms: ["two-crop transform","instance discrimination","MoCo v1"]
+    operation: "Draw two independent augmentations of the same photograph. In v1 each uses a resized crop, occasional grayscale, shuffled color jitter and optional horizontal flip. Pass one to the query encoder and the other to the key encoder."
+    condition: "Shuffle must be undone before comparing matching views. The base queue has no rule excluding same-identity negatives from earlier visits. The transforms require target-relevant content to survive both views."
+    evidence: "MoCo §3.3 and Algorithm 1. Pinned main_moco.py, TwoCropsTransform and the v1 augmentation path. Torchvision v0.5.0 specifies the report's crop fallback and color semantics, without establishing the exact historical library version."
+    section: inputs-encoder-and-views
+  - id: query-only-contrast
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which samples should compete with a positive pair when negatives come from prior updates?"
+    purpose: "Discriminate a fresh positive from a large set of stored negatives with one trainable query."
+    keywords: ["which samples are compared","stopped keys","historical negatives","one positive","query gradients"]
+    source_terms: ["InfoNCE","old queue","positive column zero"]
+    operation: "Compute one cross-entropy per query with its currently encoded positive and K keys from the pre-insertion queue. Use normalized dot products divided by temperature. Backpropagate through the query only."
+    condition: "Current other-image keys do not enter this query's denominator. The release clones and detaches the old queue before enqueue. v1 uses 128-dimensional keys and temperature 0.07."
+    evidence: "MoCo §3.1 Eq. 1 credits van den Oord, Li and Vinyals, Representation Learning with Contrastive Predictive Coding, for InfoNCE, and Wu et al., Non-Parametric Instance Discrimination, for the temperature. Algorithm 1 and pinned builder.py, forward, implement the single directed loss with detached queued negatives."
+    section: loss-normalization-and-mutable-state
+  - id: queue-residence
+    origin: paper-or-release
+    pass: full-report
+    problem: "How many recent examples should remain available when only a small training batch fits?"
+    purpose: "Choose the negative pool's size and age without storing old encoder activations."
+    keywords: ["negative examples", "historical negatives", "key age", "refresh rate", "how long features remain", "bounded memory", "small batch", "retain features across updates", "store previous examples", "reuse stored negatives"]
+    source_terms: ["first-in first-out queue","dictionary size","residence horizon"]
+    operation: "After scoring against the old queue, enqueue all newly encoded keys and evict the oldest. With constant global insertion count N and a full divisible queue of capacity K, entries used on an update are 1 to K/N updates old."
+    condition: "Storage scales with K times feature width, while score work also grows with the number of queries. Increasing capacity changes the number and age of competitors together. The release requires K divisible by N."
+    evidence: "MoCo §3.2 and Algorithm 1 define the queue. Figure 3 reports 54.7% to 60.6% ImageNet linear top-1 as capacity rises from 256 to 65,536. The report derives the 256-update horizon for K=65,536, N=256."
+    section: change-queue-size-batch-size-or-update-frequency
+  - id: initial-dictionary
+    origin: paper-or-release
+    pass: full-report
+    problem: "What comparisons are available before any historical examples have arrived?"
+    purpose: "Supply competing keys on the first contrastive update."
+    keywords: ["initialize negative pool","empty queue","first training step","no cached features"]
+    source_terms: ["normalized random dictionary","queue_ptr"]
+    operation: "Start with K Gaussian random feature vectors normalized individually and pointer zero. As real keys arrive they replace the random rows in order."
+    condition: "Random vectors have no observed sample identity. Initializing empty and admitting only the paired positive would give zero loss gradient until competing keys exist. No warm-start comparison is reported."
+    evidence: "Pinned MoCo builder.py, MoCo.__init__, registers torch.randn(dim, K), normalizes columns and sets queue_ptr to zero. The positive-only gradient follows from Eq. 1."
+    section: loss-normalization-and-mutable-state
+  - id: moving-key-encoder
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can newly computed keys remain comparable to negative features from older updates?"
+    purpose: "Slow the change in the encoder that produces keys while training the query network by gradient."
+    keywords: ["stable training targets","historical features","slow key encoder","target parameter updates","stopped target","average weights for training targets"]
+    source_terms: ["momentum encoder","exponential moving average","Equation 2"]
+    operation: "Copy query parameters at initialization. Average key parameters toward the updated query parameters at each optimizer step. Keys and the old queue receive no gradient. Use the same projected space on both paths."
+    condition: "The moving average applies to learned parameters, including normalization affine terms. Key running moments come from its own forwards. A slower encoder can lag the query and cannot make old features current."
+    evidence: "MoCo §3.2 Eq. 2 and Algorithm 1. §4.1 momentum ablation uses K=4,096: m=0 fails, and m=0.99, 0.999, 0.9999 give 57.8%, 59.0%, 58.9% ImageNet linear top-1 respectively. The default dictionary is larger."
+    section: construction-and-development
+  - id: state-order
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which teacher and dictionary should produce the loss when an implementation enqueues during its forward pass?"
+    purpose: "Keep gradient computation tied to the dictionary and positive encoder from the intended training step."
+    keywords: ["old negatives","early queue update","teacher phase","resume teacher","forward side effects"]
+    source_terms: ["Algorithm 1","_momentum_update_key_encoder","queue.clone().detach()"]
+    operation: "Algorithm 1 encodes keys then advances query and key parameters. The release instead averages from the current query before encoding, clones the old queue for the logits, and enqueues before query backward."
+    condition: "With copied initialization, constant momentum, one forward per completed optimizer step and no skipped steps, the report derives matching key sequences after reindexing. A checkpoint in the release's after-optimizer phase has one average pending. Repeated forwards can change the sequence."
+    evidence: "MoCo Algorithm 1 and pinned builder.py, forward and _dequeue_and_enqueue. The checkpoint phase conversion is the report's derivation under the stated assumptions."
+    section: one-complete-update
+  - id: shuffle-normalization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I prevent positive views from recognizing each other through their local batch statistics?"
+    purpose: "Vary who shares statistics on the key side while preserving the identity of each positive pair."
+    keywords: ["paired-view shortcut","normalization participants","device-local statistics","restore sample correspondence","cross-device shuffle"]
+    source_terms: ["Shuffle BN","_batch_shuffle_ddp","_batch_unshuffle_ddp"]
+    operation: "Keep query groups fixed, apply one shared random global permutation to key images, normalize independently in local groups, then invert that permutation before matching keys and inserting them in the queue."
+    condition: "Needs multiple normalization groups and a shared ordering across workers. Shuffling within one globally normalized group has no effect on the participant set. It does not guarantee every positive changes group on every step."
+    evidence: "MoCo §3.3, pinned builder.py shuffle and unshuffle functions. In Appendix A Figure A.1 the no-shuffle comparison produces high lookup accuracy but poor ImageNet nearest-neighbor monitoring in the first 80 epochs. The monitor is distinct from linear evaluation."
+    section: shuffle-and-restore-correspondence
+  - id: key-normalization-state
+    origin: paper-or-release
+    pass: full-report
+    problem: "Whose statistics should a stopped target encoder use during training?"
+    purpose: "Keep the key encoder adapted to inputs it actually sees while controlling how its affine parameters change."
+    keywords: ["stopped target","training-mode normalization","target statistics","teacher buffers","batch statistics"]
+    source_terms: ["local batch normalization","key encoder","no_grad"]
+    operation: "Run query and key encoders with current local training statistics. The key encoder updates its own running moments on key inputs under no gradient. Its learned scales and offsets follow the query parameter average."
+    condition: "Stopping derivatives does not freeze running statistics. The shuffle changes which key samples share moments. The linear v1 head has no extra batch normalization on projected vectors."
+    evidence: "Pinned MoCo builder.py, forward, in training mode and _momentum_update_key_encoder; §3.3 describes local-group normalization. The selected Torchvision backbone specifies where normalization occurs."
+    section: loss-normalization-and-mutable-state
+  - id: linear-projection
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an encoder compare compact vectors during training while retaining wider features for later tasks?"
+    purpose: "Limit the size of each stored key independently of the exported image feature."
+    keywords: ["training-only head","compact keys","export features","projection width","no predictor","training-only projection"]
+    source_terms: ["linear projection","128-dimensional key","MoCo v1"]
+    operation: "Map each globally pooled 2,048-dimensional feature to 128 coordinates with one affine layer, then normalize for comparison. Use matching query and key head shapes and discard the head for transfer."
+    condition: "v1 has no hidden activation, predictor or normalization layer inside the head. Changing its output dimension changes queue storage and the representation basis. MoCo v2 tests a nonlinear head separately."
+    evidence: "MoCo §3.3 and §4.1. Pinned builder.py uses the backbone's final linear layer in default v1 mode. Frozen evaluation loads the query backbone before that layer."
+    section: inputs-encoder-and-views
+  - id: pooled-image-feature
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier get one feature vector by averaging over the positions in a feature map?"
+    purpose: "Provide one query feature per image for a training projection or a frozen classifier."
+    keywords: ["whole sample prediction","one vector per image","aggregate spatial features","readout","global average pooling","pool local features"]
+    source_terms: ["ResNet-50","global average pooling","query encoder"]
+    operation: "Average the last bottleneck stage over its spatial positions. Use the resulting 2,048-dimensional query-backbone feature for a task readout."
+    condition: "The queue stores normalized projected keys. A linear downstream classifier reads the unnormalized pooled query feature and needs no key network or queue."
+    evidence: "MoCo §4.1 explicitly fits the classifier on global average pooling features. The report's selected Torchvision v0.5.0 ResNet-50 specifies the spatial reduction."
+    section: inputs-encoder-and-views
+  - id: residual-path
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a residual block carry its input forward when its resolution or channel count changes?"
+    purpose: "Align a short skip path with the bottleneck branch before combining them."
+    keywords: ["earlier features","identity shortcut","downsample shortcut","residual branch"]
+    source_terms: ["ResNet-50","bottleneck","projection shortcut"]
+    operation: "Add the input to the learned bottleneck branch at equal shape. Use a normalized 1×1 projected shortcut for a change of width or resolution, coordinating its stride with that of the 3×3 middle convolution. Rectify after addition."
+    condition: "The report follows Torchvision v0.5.0 with symmetric padding. It identifies a concrete inherited backbone without claiming that it recovers every original dependency version."
+    evidence: "MoCo §3.3 specifies ResNet. Torchvision v0.5.0 resnet.py, Bottleneck and stage construction, documents the inherited route used in the reconstruction."
+    section: inputs-encoder-and-views
+  - id: frozen-probe
+    origin: paper-or-release
+    pass: full-report
+    problem: "How do I test which labels are linearly predictable from an unlabeled encoder?"
+    purpose: "Fit only a labeled readout while preserving the query features acquired during pretraining."
+    keywords: ["frozen features","linear probe","one label per image","freeze normalization","export query encoder","linear classifier on frozen features"]
+    source_terms: ["linear classification protocol","main_lincls.py"]
+    operation: "Keep the query backbone and all its normalization buffers fixed in evaluation mode. Fit a fresh affine classifier on its unnormalized pooled features using cross-entropy on labeled images."
+    condition: "The fitted head sees a new class vocabulary. The key network, negative queue and contrastive projection are absent. Backbone weights alone do not freeze running statistics."
+    evidence: "MoCo §4.1; pinned main_lincls.py, frozen-backbone training. ImageNet head fitting used batch 256, 100 epochs, learning rate 30 and no weight decay; evaluation reports single-crop top-1."
+    section: published-training-and-complete-evaluation
+  - id: pretraining-population
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which unlabeled population should supply positive pairs and historical negatives?"
+    purpose: "Compare representations trained on a curated collection and on a much larger collection selected through related hashtags."
+    keywords: ["unlabeled population","pretraining data selection","hashtag selection","domain transfer","more pretraining data"]
+    source_terms: ["ImageNet-1M","Instagram-1B","IG-1B"]
+    operation: "Pretrain on ImageNet training images without using their labels, or on about 940M Instagram images selected through about 1,500 ImageNet-related hashtags. Evaluate the resulting encoders on target tasks."
+    condition: "Corpus sizes, acquisition criteria, class balance, training schedules and exposure counts differ. Access to the Instagram corpus is a separate requirement."
+    evidence: "MoCo §4 gives the selection rule and the two schedules. §4.2 and the Appendix give task-dependent outcomes; on VOC semantic segmentation the two MoCo sources give 72.5 and 73.6 mean intersection-over-union versus 74.4 for supervised pretraining."
+    section: evidence-and-possible-causes
+  - id: encoder-width
+    origin: paper-or-release
+    pass: full-report
+    problem: "Would a wider deployed encoder justify its extra parameters?"
+    purpose: "Compare representation capacity at the encoder that the downstream task actually retains."
+    keywords: ["model width","larger encoder","deployment parameters","whole system cost"]
+    source_terms: ["R50w2×","R50w4×","ImageNet linear classification"]
+    operation: "Increase the channel widths of the residual encoder and compare frozen-feature classification under ImageNet pretraining."
+    condition: "The parameter axis counts one exported encoder. During training there is also a key encoder, queue and optimizer. Linear evaluation by itself does not settle detection or deployment cost."
+    evidence: "MoCo Table 1 and its parameter plot: ordinary ResNet-50 has 24M parameters and 60.6% top-1; four-times width has about 375M and 68.6%."
+    section: what-the-diagrams-establish
+  - id: end-to-end-current-keys
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can all contrastive keys use current encoder features and receive gradients?"
+    purpose: "Use an end-to-end current-batch dictionary as an alternative to a stopped historical queue."
+    keywords: ["which samples are compared","same batch negatives","both branches train","no stored features","compare negatives from the current batch"]
+    source_terms: ["end-to-end contrastive mechanism","Figure 2a"]
+    operation: "Encode keys from the current minibatch. Include the positive among its K keys, compare against the other K−1, and backpropagate through both query and key encoders. The paper uses shuffled normalization here too."
+    condition: "Dictionary size is limited by the batch that can retain activations. Figure 3 uses a common pretext task but the queue and bank have K negatives, and the large-batch learning rate is adjusted."
+    evidence: "MoCo §3.2, Figure 2a and §4.1, Figure 3. The historical current-batch construction is also attributed to Ye et al. in the report; its own original loss differs from this MoCo comparison."
+    section: what-the-diagrams-establish
+  - id: visited-feature-bank
+    origin: other-publication
+    pass: full-report
+    problem: "How can a learner sample comparisons from the entire training population without encoding them again?"
+    purpose: "Keep one feature per identified image and refresh it on visits."
+    keywords: ["historical negatives","feature reuse","negative examples","persistent sample identity","whole dataset memory","reuse stored negatives"]
+    source_terms: ["Wu et al.","memory bank","Figure 2b"]
+    operation: "Store per-instance representations and refresh the entry for a visited image. Sample stored negatives without differentiating through them. In the MoCo comparison, the positive can also come from a previous visit."
+    condition: "Requires persistent identity for each stored example. Momentum on a stored instance feature in the predecessor differs from momentum on MoCo's encoder parameters. MoCo tests this storage arrangement with its own contrastive softmax."
+    evidence: "Wu et al., Non-Parametric Instance Discrimination, §§3.1–3.3. MoCo §4.1, Figure 3 and footnote 2: the authors reproduce 54.3% with the predecessor's noise-contrastive estimation and 4,096 negatives (original 54.0%). Their 58.0% bank uses InfoNCE and 65,536 negatives, changing both the loss and pool size."
+    section: construction-and-development
+  - id: v2-nonlinear-head
+    origin: other-publication
+    pass: full-report
+    problem: "Can a more flexible training projection improve the features retained by the encoder?"
+    purpose: "Compare linear and nonlinear projections at compatible temperatures while preserving the downstream feature width."
+    keywords: ["training-only head","nonlinear projection","export features","retune temperature","head-only comparison","training-only projection"]
+    source_terms: ["Improved Baselines with Momentum Contrastive Learning","MoCo v2","MLP head"]
+    operation: "Replace v1's linear layer on both branches with a 2,048→2,048 affine layer, rectification, then a 2,048→128 affine layer. Keep the historical-key objective and retune temperature."
+    condition: "The v2 experiments train the new head as part of pretraining. Continuing from v1 with a newly initialized head and emptying its old feature basis is a separate report proposal."
+    evidence: "Chen et al., Improved Baselines with Momentum Contrastive Learning, §3, Tables 1–2: at 200 epochs the head with temperature 0.07 gives 62.9% versus 60.6% for v1, and 0.2 gives 66.2%. The full recipe gives 67.5% at 200 epochs and 71.1% at 800 epochs; neither is the effect of the projection alone."
+    section: add-a-projection-layer-or-change-the-representation-width
+  - id: v2-stronger-views
+    origin: other-publication
+    pass: full-report
+    problem: "Should positive views vary more in appearance if the target task uses local features?"
+    purpose: "Change the augmentation recipe independently of the projection and evaluate on the target task."
+    keywords: ["stronger paired views","positive pair construction","blur","transfer to detection","augmentation-only comparison"]
+    source_terms: ["MoCo v2","aug+","Gaussian blur"]
+    operation: "In the stronger released view policy, apply jitter with probability 0.8 and a smaller hue range, then occasional grayscale and Gaussian blur. Draw the two views independently."
+    condition: "The head-only and augmentation-only variants rank differently for ImageNet linear accuracy and detection. The full v2 result also changes projection, temperature and learning-rate schedule."
+    evidence: "Chen et al., Improved Baselines with Momentum Contrastive Learning, §3 and Tables 1–2; pinned main_moco.py, aug_plus path. The augmentation-only variant improves detection more than the head-only one in their comparison."
+    section: add-a-projection-layer-or-change-the-representation-width
+  - id: learning-rate-schedule
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should learning rate change across a long run of contrastive pretraining?"
+    purpose: "Tie the decay schedule to the amount and source of data used in the published recipe."
+    keywords: ["pretraining schedule","learning rate decay","training duration","examples processed"]
+    source_terms: ["ImageNet step schedule","Instagram exponential decay","MoCo v2 cosine schedule"]
+    operation: "For v1 ImageNet pretraining, train the query with stochastic gradient descent, momentum 0.9 and tenfold rate drops at epochs 120 and 160 of 200. The Instagram run uses a factor of 0.9 per 62,500 updates and trains for 1.25M updates."
+    condition: "The two datasets, initial rates and batch sizes differ. MoCo v2 separately studies cosine decay with its head and augmentation changes. None of the cross-corpus comparisons isolates the schedule."
+    evidence: "MoCo §4, Training, and pinned main_moco.py, adjust_learning_rate in default step mode. The v2 schedule change is attributed in the report's projection section to Improved Baselines, §§2–3."
+    section: published-training-and-complete-evaluation
+  - id: debiased-negatives
+    origin: other-publication
+    pass: full-report
+    problem: "Can a learner reduce same-class contamination without identifying each matching queued item?"
+    purpose: "Use a class-collision model to adjust negative contributions."
+    keywords: ["false negatives","same class contamination","unknown labels","class prior"]
+    source_terms: ["Debiased Contrastive Learning","Chuang et al."]
+    operation: "Correct the estimated contribution of sampled negatives for an assumed fraction of same-class examples using positive samples and a class prior."
+    condition: "The class prior and sampling model need evidence in the new population. MoCo v1 applies neither this correction nor an identifier filter to its queue."
+    evidence: "Chuang et al., Debiased Contrastive Learning, §§3.1 and 5.1, via the MoCo report's cited SimCLR findings. No MoCo v1 result isolates a correction."
+    section: specific-limits-and-candidate-improvements
+  - id: downstream-transfer
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should a detector adapt features from unlabeled pretraining when their scale differs from supervised features?"
+    purpose: "Allow the detector to adapt both the backbone and new layers under a comparable fine-tuning protocol."
+    keywords: ["fine-tune all layers","downstream detection","adapt normalization","new layers","freeze normalization","limited training schedule"]
+    source_terms: ["feature normalization during fine-tuning","synchronized batch normalization","PASCAL VOC","C4","dilated C5"]
+    operation: "Fine-tune the detector end to end. Train the inherited normalization layers with cross-device synchronized moments and use batch normalization in newly initialized layers where specified, including the feature pyramid network. Apply the same fine-tuning settings to the supervised and contrastive comparisons."
+    condition: "Backbone and schedule matter. In the long-tailed LVIS supervised baseline, frozen backbone normalization gives 24.4 mask average precision versus 23.2 for tuned normalization under the 2× schedule. Other target tasks can also rank initializations differently."
+    evidence: "MoCo §4.2, Normalization and Schedules, Tables 2–3, and Appendix A.4. In five-trial VOC comparisons, C4 gives overall average precision 55.9 versus 53.5 and average precision at intersection-over-union 0.5 gives 81.5 versus 81.3 (MoCo versus supervised). Dilated C5 gives 54.6 versus 54.0 overall but 81.1 versus 81.4 at 0.5. No queue-only gain follows."
+    section: evidence-and-possible-causes
+  - id: downstream-duration-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How much of an apparent transfer advantage depends on how long the target detector trains?"
+    purpose: "Compare supervised, contrastive and random initialization at more than one downstream budget."
+    keywords: ["detection transfer","longer fine-tuning","scratch baseline","matched schedules","training budget"]
+    source_terms: ["Mask R-CNN","COCO","2× schedule","6× schedule","Table A.1"]
+    operation: "Train the same ResNet-50 feature-pyramid detector under 2× and 6× schedules, starting from random, supervised ImageNet, MoCo ImageNet or MoCo Instagram weights. Measure box and mask average precision separately."
+    condition: "The long schedule helps scratch training substantially. Fine-tuning costs and the prior cost of pretraining still differ. The results apply to the detector configurations tested."
+    evidence: "MoCo Appendix A.8, Table A.1: from 2× to 6× COCO box average precision rises from 36.7 to 41.4 from scratch, 40.6 to 41.9 from supervised ImageNet and 40.8 to 42.3 from MoCo ImageNet. This comparison does not isolate the queue."
+    section: evidence-and-possible-causes
+  - id: separate-negative-pools
+    origin: other-publication
+    pass: full-report
+    problem: "Does every part of a contrastive update need the same number and age of negatives?"
+    purpose: "Choose the comparison pool separately for a query's overall weight and for which keys it moves toward or away from."
+    keywords: ["historical negatives","key age","negative pool size","fresh negatives","which samples are compared"]
+    source_terms: ["Zhang et al.","scalar and vector dictionaries","InfoNCE query gradient"]
+    operation: "With momentum keys stopped, use the vector pool to form a relative-probability-weighted mean of negative keys minus the positive key. Multiply that difference by the scalar pool’s total negative probability mass and divide by the vector temperature for the full query gradient. In a surrogate loss, detach the resulting gradient vector before taking its dot product with the live query."
+    condition: "The weighted vector also changes in length. With identical pools and temperature the decomposition recovers the base query gradient up to its explicit temperature factor. Different pools change the update."
+    evidence: "Zhang et al., Dual Temperature Helps Contrastive Learning Without Many Negative Samples, §4 Eqs. 6–7, Figure 2 and Table 1. Eq. 6 gives the minimizing gradient direction; the expanded expression printed in Eq. 7 reverses its sign. In 200-epoch MoCo v2 CIFAR-100 online linear top-1 evaluation, with the scalar pool fixed at 65,536, the newest 256 vector keys outperform a random or oldest set of 256."
+    section: evidence-and-possible-causes
+  - id: dual-temperature
+    origin: other-publication
+    pass: full-report
+    problem: "Can the loss emphasize hard competitors within a query without giving hard queries most of the training weight?"
+    purpose: "Adjust relative negative weights separately from the total weight assigned to each query."
+    keywords: ["weight hard negatives","sample weight","few negatives","contrastive temperature","independent temperatures"]
+    source_terms: ["dual temperature","intra-anchor weighting","inter-anchor weighting"]
+    operation: "Use one softmax temperature for relative weights within the negative pool, and a second temperature for the probability mass of all negatives that scales the query's contribution. Preserve the stopped-key update when using a momentum encoder."
+    condition: "For a batch with no competing keys, both the denominator and the scalar lose their contrastive meaning. Changing both temperatures together cannot independently control the two weights."
+    evidence: "Zhang et al., Dual Temperature Helps Contrastive Learning Without Many Negative Samples, §5.1 and Table 3. CIFAR-100 online linear top-1 accuracy was 54.11% at vector/scalar temperatures 0.1/1 versus 49.52% at 0.1/0.1 and 31.28% at 1/0.1."
+    section: evidence-and-possible-causes
+  - id: dictionary-free-current-keys
+    origin: other-publication
+    pass: full-report
+    problem: "Can the negative pool be restricted to the current batch while a slowly updated encoder still supplies targets?"
+    purpose: "Avoid storing historical negatives while retaining stable, stopped keys."
+    keywords: ["no feature storage","no queue","current batch negatives","stopped target","small dictionary","compare negatives from the current batch"]
+    source_terms: ["SimMoCo","dictionary removal","dual temperature"]
+    operation: "Use other observations' current momentum-encoder keys as negatives and the paired current key as positive. Use the two-temperature objective to control hard queries and hard negative keys separately."
+    condition: "Fresh positives and negatives now share the current key encoder. This is a changed MoCo v2 objective and sample set, not a queue-removal test on unchanged v1."
+    evidence: "Zhang et al., Dual Temperature Helps Contrastive Learning Without Many Negative Samples, §5.1 Table 2 compares current keys against the previous iteration's keys at the same temperatures and batch size 256; at 0.1/1 online linear top-1 accuracies are 54.11% and 54.03%."
+    section: evidence-and-possible-causes
+  - id: dictionary-and-momentum-free
+    origin: other-publication
+    pass: full-report
+    problem: "Can both views learn by gradient without a historical dictionary or a separate key encoder?"
+    purpose: "Use one current encoder and explicit per-query weighting to update both sides."
+    keywords: ["no queue","no teacher","same batch negatives","both branches train","no averaged teacher","compare negatives from the current batch"]
+    source_terms: ["SimCo","momentum removal","dual temperature"]
+    operation: "Score each query against all opposite-view keys, with its own paired key positive. Multiply the negative log probability at temperature α by a detached ratio of total negative probability masses at β and α. Differentiate the log probability through both views and average the two directed losses."
+    condition: "Requires a nonzero denominator for that ratio. Same-view negatives are absent. SimCLR's denominator also includes other same-view examples. The MoCo v1 release implements neither this loss nor this gradient path."
+    evidence: "Zhang et al., Dual Temperature Helps Contrastive Learning Without Many Negative Samples, §5.2 Eq. 9. The operation follows the equation. Algorithm 1 in Appendix C uses unscaled logits in its final log-softmax and does not reproduce the equation when α differs from one. Tables 2–3 concern stopped-key variants."
+    section: evidence-and-possible-causes
+report_notes:
+  - id: streamed-dictionary
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I compute the same first-order query gradient with less temporary score memory?"
+    purpose: "Replace the dense score matrix while keeping a fixed old dictionary."
+    keywords: ["score memory","queue logits","same gradient"]
+    source_terms: ["chunked query loss"]
+    operation: "Stream the positive and negative key chunks through a stable running exponential sum and weighted-key sum, then seed one query backward pass."
+    condition: "Requires stopped keys and fixed temperature. Storage for the queue and dot-product arithmetic remain. This does not supply temperature or higher-order derivatives."
+    evidence: "Report derivation, Reduce similarity-memory use without changing the objective. No implementation test or performance measurement."
+    section: reduce-similarity-memory-use-without-changing-the-objective
+  - id: false-negative-identities
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a historical negative be excluded when it is known to be the query's own entity?"
+    purpose: "Mask exact identity collisions while retaining the fresh positive."
+    keywords: ["false negatives","duplicate identity","persistent identifiers"]
+    source_terms: ["identity-aware queue"]
+    operation: "Store a verified entity identifier with each key and exclude matching IDs from the denominator. Reject a query batch under the proposed rule if any query has no eligible negatives."
+    condition: "A broad device or session ID might cover distinct target states. Unknown same-class collisions remain."
+    evidence: "Report proposal, Specific limits and candidate improvements. It differs from the Chuang et al. prior-based correction."
+    section: specific-limits-and-candidate-improvements
+  - id: retention-conversion
+    origin: report-analysis
+    pass: full-report
+    problem: "How can I change the optimizer batch without changing the teacher's nominal memory in images?"
+    purpose: "Match exponential decay per observed image under constant retention."
+    keywords: ["teacher age","batch size change","equal image exposures"]
+    source_terms: ["exposure-preserving momentum"]
+    operation: "Raise the previous momentum to the new-to-old global batch-size ratio. For a queue-size change the report separately proposes retaining newest entries or marking new fillers."
+    condition: "Matching exponential coefficients does not preserve normalization, encoder trajectory or feature drift."
+    evidence: "Report derivation and suggested finite comparisons under Change queue size, batch size or update frequency."
+    section: change-queue-size-batch-size-or-update-frequency
+  - id: sensor-transfer
+    origin: report-proposal
+    pass: full-report
+    problem: "What defines a positive pair for a fixed-length multichannel recording?"
+    purpose: "Build pairs and normalization from a verified physical acquisition model."
+    keywords: ["sensor windows","synchronized measurements","domain transfer"]
+    source_terms: ["same physical interval","calibrated noise"]
+    operation: "Use recordings of the same verified interval or add calibrated noise. Train a new layer-normalized encoder with the queue and fit a frozen probe."
+    condition: "Requires correspondence or noise calibration and a task for which the state is unchanged. The photographic encoder is not transferred."
+    evidence: "Report proposal, Transfer to fixed-length sensor windows. No sensor performance was measured."
+    section: transfer-to-fixed-length-sensor-windows
+  - id: alternative-gradient-explanation
+    origin: report-analysis
+    pass: full-report
+    problem: "Does a larger dictionary help because it covers more examples or because it changes the gradient?"
+    purpose: "Separate the scalar and vector factors of the contrastive query gradient."
+    keywords: ["negative freshness","hard negatives","gradient magnitude","number of negatives"]
+    source_terms: ["dual temperature","Zhang et al."]
+    operation: "Use Zhang et al.'s factorization and their dictionary-size and freshness comparisons to interpret the joint effect of new negatives on a query."
+    condition: "The vector is unnormalized and its length also changes. The report does not specify the full dual-temperature or dictionary-free update. Those are changed algorithms."
+    evidence: "Zhang et al., Dual Temperature Helps Contrastive Learning Without Many Negative Samples, §§4–5, Figure 2 and Tables 1–3; principal ablations use MoCo v2 on CIFAR-100 for 200 epochs."
+    section: evidence-and-possible-causes

@@ -1,0 +1,1427 @@
+report: ../boft-2024-butterfly-orthogonal-finetuning.md
+choices:
+- id: butterfly-input-rotation
+  pass: full-report
+  problem: How can I adapt a frozen weight matrix by mixing all input coordinates with fewer trainable parameters than a
+    dense rotation?
+  purpose: Reuse one structured rotation across output neurons with successive fixed regroupings.
+  keywords:
+  - orthogonal adapter
+  - butterfly factorization
+  - common input rotation
+  - global coordinate mixing
+  - frozen base
+  source_terms:
+  - BOFT
+  - orthogonal butterfly
+  - F product
+  - Cayley blocks
+  operation: Learn small orthogonal blocks and conjugate each stage by its fixed permutation. Multiply stages in the specified
+    order to rotate the layer's input space, then apply the frozen weight, optional per-output gain and bias.
+  condition: Stage count and block width control structural reachability. Full reachability does not guarantee nonzero learned
+    coupling. The deployed method can merge into a single weight matrix.
+  origin: paper-or-release
+  evidence: Equations 1–3 and Figures 2–5 give the product and reachability. Appendix H repeats the fitting experiment with
+    learned orthogonal targets.
+  section: from-a-common-rotation-to-a-butterfly
+- id: one-stage-block-oft
+  pass: full-report
+  problem: Can I use a cheaper common rotation when my task needs mixing only within fixed groups?
+  purpose: Train one block-diagonal stage and omit cross-group mixing.
+  keywords:
+  - one-stage orthogonal finetuning
+  - block diagonal rotation
+  - local input groups
+  - frozen matrix
+  source_terms:
+  - Orthogonal Finetuning
+  - OFT
+  - m equals one
+  operation: Apply an independent local rotation in each disjoint group of input coordinates and share the resulting block-diagonal
+    map across output rows. Set later butterfly stages to identity to recover this family.
+  condition: The grouping limits which coordinates can directly interact. The implementation fallback can silently reduce
+    a configured BOFT adapter to this family.
+  origin: other-publication
+  evidence: The report attributes the precursor to OFT, and Tables 1, 4 and 6 compare it with multistage alternatives. The
+    quarter-turn trace witnesses cross-group coupling unavailable here.
+  section: from-a-common-rotation-to-a-butterfly
+- id: additive-low-rank-adapter
+  pass: full-report
+  problem: Can I adapt a frozen layer with an additive low-rank update when preserving pairwise neuron geometry is too restrictive?
+  purpose: Compare a rank-constrained additive update against a shared rotation.
+  keywords:
+  - low-rank adaptation
+  - additive weight change
+  - change row geometry
+  - frozen weight
+  - LoRA
+  source_terms:
+  - Low-Rank Adaptation
+  - LoRA
+  - two thin matrices
+  operation: Train two thin matrices and add their product to the fixed pretrained weight. Evaluate with the original task
+    head or the same separately adapted task head used in comparisons.
+  condition: The rank constraint applies to the additive change. It imposes different restrictions from a shared rotation.
+    Match target modules and trainable budget when comparing.
+  origin: other-publication
+  evidence: The construction section attributes the operation to LoRA and explains how it can change relationships preserved
+    by a pure rotation. The method tables include low-rank comparators.
+  section: from-a-common-rotation-to-a-butterfly
+- id: blocked-layout-and-stage-count
+  pass: full-report
+  problem: How do I choose legal block dimensions and a stage count for an orthogonal butterfly adapter?
+  purpose: Trade local block width, reachable coordinate span and stored parameter count.
+  keywords:
+  - butterfly stage count
+  - block size divisibility
+  - non-power-of-two width
+  - parameter budget
+  - cross-block mixing
+  source_terms:
+  - BOFT LAYOUT
+  - boft_block_size
+  - boft_block_num
+  - butterfly factors
+  operation: Specify either block size or count and derive the other exactly. For multiple stages require even block size
+    and divisibility of block count by two to the power of stages minus one. Regroup alternating half-block chunks over
+    a window that doubles each stage.
+  condition: Count the initial block-diagonal factor as an actual stage. When the custom extension is unavailable, inspected
+    releases can fall back to one stage. Size-one blocks have zero rotation freedom.
+  origin: paper-or-release
+  evidence: The pinned constructor and later configuration plus the examples distinguish legal width 12 with two stages
+    from the illegal three-stage case.
+  section: 1-resolve-the-shapes-and-construct-the-block-rotations
+- id: cayley-block-solve
+  pass: full-report
+  problem: How can I learn an orthogonal map using unconstrained real block parameters?
+  purpose: Project raw tensors to skew form and use a differentiable Cayley solve.
+  keywords:
+  - orthogonal parameterization
+  - skew-symmetric matrix
+  - differentiable linear solve
+  - identity initialization
+  - Cayley rotation
+  source_terms:
+  - BOFT ROTATIONS
+  - Cayley transform
+  - paper Q versus release S
+  operation: Take half the difference between the raw block and its transpose. Solve C times I plus S equals I minus S in
+    the release sign convention. Start zero raw blocks to obtain identity and train their skew components.
+  condition: A finite real skew block admits the solve in exact arithmetic and cannot give an eigenvalue of minus one. Symmetric
+    raw perturbations have no effect. The paper uses the opposite sign symbol.
+  origin: paper-or-release
+  evidence: The paper §4, pinned solve and identity derivative give the map, sign conversion and first-step learnability.
+  section: 1-resolve-the-shapes-and-construct-the-block-rotations
+- id: unit-gain-rotation
+  pass: full-report
+  problem: Can I adapt a layer while preserving its neuron lengths, pairwise inner products and singular values?
+  purpose: Restrict the adaptation to a shared input rotation with unit gains.
+  keywords:
+  - preserve neuron geometry
+  - fixed unit gains
+  - preserve singular values
+  - shared orthogonal rotation
+  - row Gram
+  source_terms:
+  - OFT geometry
+  - BOFT Section 5
+  - W star W star transpose
+  operation: Apply the common orthogonal map to input coordinates and keep all row gains at one. The adapted row Gram equals
+    the original Gram, preserving row lengths and singular values.
+  condition: This applies to the pure weight rotation, not independently trained bias, heads or control modules. A legal
+    local butterfly further restricts the orthogonal maps it can realize.
+  origin: paper-or-release
+  evidence: The geometry section derives Gram preservation and explains reachability versus exact maps. The earlier OFT
+    and BOFT analyses supply this limit case.
+  section: geometry-gains-and-limits-of-the-parameterization
+- id: trainable-output-gains
+  pass: full-report
+  problem: Can a common input rotation also adjust the overall strength of each output neuron?
+  purpose: Add independently trainable row gains to a shared rotation.
+  keywords:
+  - per-output scale
+  - learned gains
+  - singular-value change
+  - row scaling
+  - zero gain
+  source_terms:
+  - BOFT s
+  - diag(s)
+  - PEFT gain
+  operation: Initialize one gain per output to one. Multiply each output's rotated linear contribution by its gain before
+    adding the bias. Train gains alongside block parameters when enabled.
+  condition: The release leaves gains unconstrained. Positive gains preserve normalized directions but change lengths and
+    possibly singular values. Mixed signs can change cosines and zero gains erase row information.
+  origin: paper-or-release
+  evidence: The pinned original forward and gain allocation specify treatment. The report's identity and duplicated-row
+    examples show changed singular values and reversed cosine.
+  section: geometry-gains-and-limits-of-the-parameterization
+- id: multiplicative-block-dropout
+  pass: full-report
+  problem: How do I regularize a factorized rotation without breaking orthogonality during training?
+  purpose: Replace complete local blocks with identity rather than rescaling activations.
+  keywords:
+  - orthogonal dropout
+  - identity replacement
+  - shared mask
+  - one stage per call
+  - multiplicative dropout
+  source_terms:
+  - BOFT MASK
+  - Appendix A.5
+  - floor p times r
+  operation: For each training invocation choose one stage uniformly and choose floor of probability times block count of
+    its blocks without replacement. Replace those rotations with identity for all rows. Disable masks for evaluation and
+    merge.
+  condition: The pinned release solves all blocks before masking. Small probabilities may yield zero replacements. Scaling
+    survivors would destroy orthogonality. The paper describes fractions of stages and of blocks rather than the release's
+    single-stage rule.
+  origin: paper-or-release
+  evidence: The dropout source and worked examples distinguish two replacements at four blocks and probability 0.5 from
+    no replacements at eight and probability 0.1.
+  section: 2-draw-one-mask-and-apply-the-stages-in-order
+- id: rotated-weight-versus-activation-path
+  pass: full-report
+  problem: How can I run a butterfly adapter by constructing the rotated pretrained weight before each linear call?
+  purpose: Reproduce the original library's weight-side computation.
+  keywords:
+  - activation-side multiplication
+  - rotate frozen weights
+  - equivalent linear forward
+  - restore bias
+  - quantization
+  source_terms:
+  - BOFT original PEFT and later PEFT
+  - R product
+  operation: Form the dense rotation product, rotate the detached base weight, scale its output rows, and run the ordinary
+    linear operator with the original or declared bias.
+  condition: This is the original release's forward. Weight casts and orientation must match the reference. The later activation-side
+    route computes the same expression in real arithmetic but can round differently.
+  origin: paper-or-release
+  evidence: The pinned original and later forwards plus the displayed row-batch equation specify the two paths.
+  section: implementation-from-configuration-to-export
+- id: freeze-base-train-adapter-extras
+  pass: full-report
+  problem: How can I adapt selected pretrained linear layers while retaining the starting model and training a task-specific
+    head when needed?
+  purpose: Add identity-initialized adapter state and update only its parameters and explicit extras.
+  keywords:
+  - freeze base weights
+  - identity retrofit
+  - trainable head and bias
+  - selected modules
+  - parameter-efficient fine-tuning
+  source_terms:
+  - BOFT TRAIN
+  - original wrapper
+  - AdamW
+  - control caller
+  operation: Keep pretrained weights frozen and install zero raw rotation blocks and unit gains in each selected module.
+    Train block parameters, gains and declared extra heads, biases or controllers from task loss while backpropagating through
+    the frozen base.
+  condition: Module layout controls parameter sharing. Separate query, key and value wrappers and a fused wrapper use different
+    rotations. A new head can change overall predictions immediately although the wrapped layer starts unchanged.
+  origin: paper-or-release
+  evidence: The original wrapper and control example identify updated tensors. The report distinguishes frozen parameters
+    from gradients that still pass through them.
+  section: 3-train-the-adapter-save-it-and-resume-it
+- id: standalone-merged-export
+  pass: full-report
+  problem: How can I deploy a trained orthogonal adapter without running its factor stack at inference?
+  purpose: Fold the rotation and gain into ordinary linear-layer weights once.
+  keywords:
+  - merge orthogonal adapter
+  - standalone inference
+  - no adapter computation
+  - preserve bias
+  - shared aliases
+  source_terms:
+  - BOFT merge
+  - W star
+  - PEFT merge and unmerge
+  operation: Disable dropout, reconstruct the learned rotation, combine frozen weight with the transposed rotation and row
+    gains, and deploy an ordinary linear operation with the task bias and trained extras.
+  condition: Requires the exact original base, compatible aliases, known precision and one merge. Applying an active adapter
+    to an already merged layer changes predictions. Training resume uses the unmerged state.
+  origin: paper-or-release
+  evidence: The pinned merge paths support the algebraic fold. The report separates exact-arithmetic equivalence from a
+    finite fixture check in deployment precision.
+  section: 4-export-reverse-or-remove-factors
+- id: reverse-orthogonal-merge
+  pass: full-report
+  problem: Can I recover a base weight from an already merged adapter without rerunning training?
+  purpose: Reverse the recorded merge using the stored rotations and nonzero gains.
+  keywords:
+  - unmerge BOFT
+  - inverse rotation
+  - reciprocal gains
+  - reverse merge order
+  - base checkpoint restoration
+  source_terms:
+  - PEFT unmerge
+  - RESTORE
+  - transpose of orthogonal rotation
+  operation: Undo row gains by division and apply the inverse weight transformation using the saved orthogonal rotation.
+    Reverse successive merges in opposite order.
+  condition: Stored gains must be nonzero and the merge state matching. Small gains and lossy casts can erase information.
+    Recovery of full original state also requires original bias and extras.
+  origin: paper-or-release
+  evidence: The pinned unmerge code documents reversed stacks. The report's float16 example gives zero remerge residual
+    even though casting lost the original scalar.
+  section: 4-export-reverse-or-remove-factors
+- id: remove-factors-without-retraining
+  pass: full-report
+  problem: Can I see how much a trained generator uses successive orthogonal factors without fitting new models?
+  purpose: Turn whole learned stages into identity cumulatively at evaluation.
+  keywords:
+  - factor removal
+  - staged ablation
+  - fixed trained control head
+  - no retraining
+  - landmark conditioning
+  source_terms:
+  - BOFT Figure 10
+  - ordered stage ablation
+  - REMOVE_SEQUENCE
+  operation: On fixed evaluation inputs replace every block of the leftmost remaining product factor with identity, corresponding
+    to decreasing stage index, while retaining gains and other trained modules. Repeat for the next selected stage.
+  condition: Published Figure 10 has conflicting counts between its stated m and plotted matrices, so exact replay requires
+    saved factor dimensions. The visual comparison does not establish continuous interpolation or monotonic behavior.
+  origin: paper-or-release
+  evidence: Figure 10 and its caption describe the order and fixed-prompt landmark examples. The report identifies the still-active
+    control head at the all-removed endpoint.
+  section: 4-export-reverse-or-remove-factors
+- id: output-head-only-placement
+  pass: full-report
+  problem: Can I reserve orthogonal adaptation for a downstream decoder rather than touching the encoder?
+  purpose: Apply compatible rotations only to task-facing linear decoder layers.
+  keywords:
+  - adapter placement
+  - mask decoder only
+  - frozen segmentation backbone
+  - trainable capacity
+  source_terms:
+  - BOFT Table 5
+  - HQ-SAM
+  - Segment Anything Model
+  operation: Attach BOFT to the high-quality mask decoder's linear layers and train under the published task recipe, keeping
+    other model weights frozen as defined by that adaptation.
+  condition: This comparison concerns four segmentation datasets and uses mean and boundary intersection over union. Parameter
+    counts and scores depend on block size and number of stages.
+  origin: paper-or-release
+  evidence: Table 5 reports 0.04M and 89.5/81.6 for four stages at block size four, versus 0.06M and 89.5/82.2 for two stages
+    at block size eight.
+  section: what-the-task-results-support
+- id: joint-controller-and-denoiser
+  pass: full-report
+  problem: Can a compact trainable controller add spatial conditioning to a frozen generator while adapters change attention
+    projections?
+  purpose: Train the controller and adapting projections together under the same generation loss.
+  keywords:
+  - diffusion control
+  - joint controller training
+  - attention projections
+  - landmarks
+  - spatial conditioning
+  source_terms:
+  - BOFT Stable Diffusion 2.1
+  - Appendix A.5
+  - ControlNet example
+  operation: Attach adapters to selected denoiser query, key and value projections and train a lightweight convolutional
+    controller alongside adapters and declared biases. Export both learned contributions for conditioned generation.
+  condition: The paper and release offer different target details, including optional text-encoder adaptation in the release.
+    Preserve matching module names and conditioning inputs. Compare separate landmark and segmentation metrics.
+  origin: paper-or-release
+  evidence: Tables 6 and 9 and Appendix A.5 specify the protocol. The released control caller optimizes both controller
+    and trainable denoiser parameters.
+  section: what-the-task-results-support
+- id: subject-generation-prior-control
+  pass: full-report
+  problem: How can I adapt attention for subject-driven generation while retaining a class prior during training?
+  purpose: Train a compact attention adapter with instance and class examples in the task loss.
+  keywords:
+  - subject-driven generation
+  - cross-attention adapter
+  - prior preservation
+  - class images
+  - instance adaptation
+  source_terms:
+  - BOFT DreamBooth
+  - Appendix A
+  - prior loss weight one
+  operation: Train the designated cross-attention projections on subject examples and class images using the prior-preservation
+    loss. Keep the shared pretrained generator weights frozen except for the declared adaptation parameters.
+  condition: The paper names query, key and value modules. The released example also lists output and added key/value projections
+    and can include the text encoder. Record matched placement.
+  origin: paper-or-release
+  evidence: Appendix A and the pinned subject example support the prior-weight-one recipe with 200 class images and the
+    placement difference.
+  section: what-the-task-results-support
+- id: approximate-cayley-activation-side
+  pass: full-report
+  problem: Can I avoid the cost of an exact Cayley solve when adapting a quantized model?
+  purpose: Compare activation-side orthogonal fine-tuning with a truncated Cayley approximation.
+  keywords:
+  - truncated Cayley approximation
+  - activation-side adaptation
+  - quantized frozen base
+  - reducing adapter cost
+  source_terms:
+  - OFTv2
+  - Cayley–Neumann
+  - later efficiency study
+  operation: Apply the adaptation on activations and use a truncated Cayley–Neumann parameterization in the later orthogonal
+    fine-tuning recipe.
+  condition: The approximate map and later single-stage implementation do not predict speed or exact-gradient behavior for
+    the report's multistage exact grouped alternative.
+  origin: other-publication
+  evidence: The report cites the later OFTv2 study and distinguishes its approximation and measured performance from the
+    proposed exact block calculation.
+  section: adaptation-and-a-testable-implementation-improvement
+- id: defer-rotation-to-activations
+  pass: full-report
+  problem: Can I apply a shared input rotation to activations instead of changing the weight seen by the base operator?
+  purpose: Use the later library's activation-side computation.
+  keywords:
+  - activation-side rotation
+  - unmodified frozen operator
+  - preserve bias
+  - quantized base
+  source_terms:
+  - BOFT later PEFT
+  - R product
+  - original weight-side forward
+  operation: Apply the dense rotation to each activation row, run the base layer, subtract the base bias, apply the output
+    gains, and restore the bias.
+  condition: This is algebraically equivalent to rotating and scaling the weight for the specified real linear layer. The
+    later implementation still forms the dense rotation. Casting or quantization can affect equality.
+  origin: paper-or-release
+  evidence: The pinned later forward and the report's row-batch equation give the exact order. The original pinned release
+    instead sends a rotated weight to the linear operator.
+  section: implementation-from-configuration-to-export
+- id: force-one-stage-fallback
+  pass: full-report
+  problem: What should I expect if a multistage adapter cannot load its fast block-diagonal extension?
+  purpose: Recognize the released one-stage compatibility branch.
+  keywords:
+  - custom extension unavailable
+  - reduces to one stage
+  - lost cross-block mixing
+  - actual factor dimension
+  source_terms:
+  - BOFT PEFT fallback
+  - block OFT
+  - fast block diagonal
+  operation: When the inspected implementation cannot use its extension, set the actual factor count to one and use only
+    local block-diagonal rotations.
+  condition: The requested count may be larger than the loaded factor count. Results from this fallback do not evaluate
+    the intended multistage connectivity.
+  origin: paper-or-release
+  evidence: The constructors in both inspected versions and layout discussion explain why the actual loaded shape controls
+    scope.
+  section: 1-resolve-the-shapes-and-construct-the-block-rotations
+- id: paper-stage-and-block-dropout
+  pass: full-report
+  problem: Can I regularize a structured rotation by masking fractions of both stages and local blocks?
+  purpose: Distinguish the paper-described masking policy from the pinned one-stage implementation.
+  keywords:
+  - multiplicative dropout
+  - fraction of stages
+  - fraction of blocks
+  - orthogonal factors
+  - paper variant
+  source_terms:
+  - BOFT §4
+  - Appendix A.5
+  - identity blocks
+  operation: Select a fraction of the stages and a fraction of local blocks within selected stages, substituting identity
+    for the selected rotations.
+  condition: This is the method description. The released caller draws exactly one stage and uses its own floor rule for
+    blocks. The report does not recover a separate measured outcome for the abstract masking policy.
+  origin: paper-or-release
+  evidence: Section 4 describes staged fractions. The release dropout and numerical mask traces locate the one-stage difference.
+  section: 2-draw-one-mask-and-apply-the-stages-in-order
+- id: disable-multiplicative-dropout
+  pass: full-report
+  problem: Can I train the structured adapter without randomly dropping entire rotation blocks?
+  purpose: Keep all learned rotations active in every invocation.
+  keywords:
+  - zero dropout
+  - keep all blocks
+  - deterministic rotation mask
+  - regularization ablation
+  source_terms:
+  - BOFT MASK
+  - probability zero
+  - default configuration
+  operation: Set dropout probability to zero while training and use the empty mask. Every block contributes to the current
+    factor product.
+  condition: The library's zero-dropout default differs from several task recipes. Evaluation also uses an empty mask at
+    any training probability.
+  origin: paper-or-release
+  evidence: The configuration and MASK discussion show the default and the shared train/evaluation mask conditions.
+  section: 2-draw-one-mask-and-apply-the-stages-in-order
+- id: fit-random-orthogonal-targets
+  pass: full-report
+  problem: How can I isolate whether butterfly depth changes approximation of random full rotations before testing a downstream
+    task?
+  purpose: Compare matrix reconstruction error at different block widths and stage counts.
+  keywords:
+  - random orthogonal targets
+  - approximation capacity
+  - reconstruction error
+  - matched block widths
+  source_terms:
+  - BOFT Figure 5
+  - 512 by 512
+  - ten seeds
+  operation: Fit butterfly factors to dense random orthogonal matrices and compare their reconstruction errors as the design
+    dimensions change.
+  condition: This measures capacity to approximate random orthogonal matrices. It cannot estimate transfer accuracy or the
+    benefit of extra connectivity independent of added parameters.
+  origin: paper-or-release
+  evidence: Figure 5 fits dense 512 by 512 targets across ten seeds and shows the effect of adding stages at fixed block
+    width.
+  section: from-a-common-rotation-to-a-butterfly
+- id: fit-learned-orthogonal-targets
+  pass: full-report
+  problem: How can I assess approximation capacity on learned rotations instead of random matrices?
+  purpose: Use orthogonal targets related to an adapted pretrained model.
+  keywords:
+  - learned orthogonal targets
+  - DINOv2
+  - approximation error
+  - learned matrix reconstruction
+  source_terms:
+  - BOFT Figure 19
+  - Appendix H
+  - 1024 by 1024
+  operation: Fit butterfly factors to the learned orthogonal targets from DINOv2 and compare reconstruction over factor
+    settings.
+  condition: This directly optimizes matrix reconstruction and is separate from adapting an image classifier from scratch.
+    Scope is the ten reported target matrices.
+  origin: paper-or-release
+  evidence: Appendix H Figure 19 reports the related reconstruction experiment on ten learned 1024 by 1024 targets.
+  section: from-a-common-rotation-to-a-butterfly
+- id: vtab-stage-width-control
+  pass: full-report
+  problem: When visual transfer can afford 1.99 million adapter parameters, how does a two-stage orthogonal adapter with
+    wider local blocks perform?
+  purpose: Test the two-stage width-eight configuration in frozen visual transformer layers.
+  keywords:
+  - two stages
+  - width eight
+  - visual transfer
+  - target accuracy and size
+  source_terms:
+  - BOFT Table 4
+  - DINOv2-large
+  - VTAB
+  operation: Fit two stages with block width eight in the frozen visual transformer attention and feedforward linear layers,
+    alongside a new task classifier.
+  condition: The protocol selects best final test accuracy over a learning-rate search and excludes the classifier from
+    the adapter count. The 19 chosen rates for this configuration are absent from the appendix.
+  origin: paper-or-release
+  evidence: Table 4 prints 77.9 at 1.99M for the two-stage width-eight arm. The prose names the separate four-stage width-four
+    arm best, contrary to these table values.
+  section: what-the-task-results-support
+- id: selected-segmentation-stage-width
+  pass: full-report
+  problem: Which compact decoder configuration preserves region accuracy at 0.04 million adapter parameters?
+  purpose: Evaluate four stages at block width four in the segmentation decoder.
+  keywords:
+  - boundary intersection over union
+  - decoder-only adapter
+  - stage and block tradeoff
+  - mask refinement
+  source_terms:
+  - BOFT Table 5
+  - HQ-SAM
+  - m and b
+  operation: Fit four stages of width four only in linear layers of the high-quality mask decoder and compare region and
+    boundary scores over four datasets.
+  condition: The experiment fixes the segmentation decoder target placement and reports separate mean and boundary intersection
+    over union. The width-eight alternative uses more adapter parameters.
+  origin: paper-or-release
+  evidence: Table 5 reports 89.5 mean intersection over union and 81.6 mean boundary intersection over union at 0.04M for
+    four stages and width four. The HQ-SAM modules have a separate comparator entry.
+  section: what-the-task-results-support
+- id: instruction-transfer-language-model
+  pass: full-report
+  problem: Can I use a frozen large language model with structured adapters for instruction tuning and evaluate it without
+    demonstrations as well as with them?
+  purpose: Select the instruction-tuning setup and keep each evaluation policy visible.
+  keywords:
+  - instruction tuning
+  - Alpaca
+  - zero-shot and five-shot
+  - frozen language model
+  - orthogonal adapter
+  source_terms:
+  - BOFT Llama-2-7B
+  - Table 2
+  - Appendix A.3
+  operation: Fit the structured adaptation on Alpaca and evaluate the resulting model with the paper's five-shot and zero-shot
+    MMLU protocols.
+  condition: Llama-2-7B in Table 2 uses two butterfly stages and block width eight, with 0.12% trainable parameters. Appendix
+    A.3 uses Alpaca with learning rate 0.0001 and dropout 0.1. Its 47.9% few-shot and 46.7% zero-shot MMLU belong to that
+    complete setup.
+  origin: paper-or-release
+  evidence: Table 2 reports 47.9/46.7 for BOFT and 47.5/46.2 for OFT in five-shot/zero-shot order.
+  section: what-the-task-results-support
+- id: math-transfer-language-model
+  pass: full-report
+  problem: Can I choose a separate adapter recipe for mathematical reasoning instead of transferring the instruction-tuning
+    settings?
+  purpose: Evaluate a task-specific adapter recipe on two math benchmarks.
+  keywords:
+  - math fine-tuning
+  - MetaMathQA-40K
+  - GSM8K
+  - MATH
+  - adapter setting
+  source_terms:
+  - BOFT Table 3
+  - Llama-2-7B
+  - Appendix A.3
+  operation: Fit the structured adapter on MetaMathQA-40K using its own learning rate and dropout, then evaluate on GSM8K
+    and MATH with the specified policy.
+  condition: Llama-2-7B in Table 3 uses two butterfly stages and block width eight, with 0.12% trainable parameters. Appendix
+    A.3 uses MetaMathQA-40K with learning rate 0.0008 and dropout 0.05. Its 50.6% GSM8K and 8.6% MATH belong to that complete
+    setup.
+  origin: paper-or-release
+  evidence: Table 3 reports 50.6/8.6 for BOFT, 50.1/8.4 for OFT and 50.2/7.8 for LoRA.
+  section: what-the-task-results-support
+- id: optional-text-encoder-adaptation
+  pass: full-report
+  problem: Can the conditioning encoder adapt along with the denoiser and task controller in the released generator recipe?
+  purpose: Allow task gradients into selected text encoder parameters only when requested.
+  keywords:
+  - optional text encoder
+  - learn conditional representation
+  - diffusion adaptation
+  - target module matching
+  source_terms:
+  - BOFT ControlNet example
+  - DreamBooth example
+  - text encoder option
+  operation: Enable the release's optional text-encoder adaptation route alongside its configured denoiser or controller
+    adaptation and include those trainable parameters in the fit.
+  condition: The active module matches depend on the host and release. The published task rows do not isolate the contribution
+    of changing text features.
+  origin: paper-or-release
+  evidence: The task results text cites both released examples and distinguishes their optional paths from the paper's named
+    denoiser projections.
+  section: what-the-task-results-support
+- id: frozen-spatial-filter-rotation
+  pass: full-report
+  problem: Can a butterfly adapter wrap a convolution that stores several filter dimensions instead of a simple weight matrix?
+  purpose: Use the convolution wrapper's own filter-coordinate convention.
+  keywords:
+  - convolutional BOFT
+  - flattened filter layout
+  - rotation axes
+  - convolution wrapper
+  source_terms:
+  - PEFT BOFT Conv2d
+  - filter flattening
+  operation: Use the released convolution-specific wrapper, flatten the filter coordinates according to its layer layout,
+    apply the structured input rotation and restore the convolution tensor arrangement.
+  condition: Do not reuse a dense layer's orientation without deriving the flattening. The report identifies the wrapper
+    but does not reconstruct every convolution case.
+  origin: paper-or-release
+  evidence: The implementation introduction and original layer source distinguish the convolution wrapper from the fully
+    traced dense linear case.
+  section: implementation-from-configuration-to-export
+- id: vtab-four-stages-width-four
+  pass: full-report
+  problem: Can I fit a deeper orthogonal butterfly with narrower local blocks under a 1.77 million parameter visual adaptation
+    budget?
+  purpose: Evaluate the four-stage width-four visual transfer configuration at its stated budget.
+  keywords:
+  - four-by-four butterfly
+  - visual transfer
+  - narrow local blocks
+  - matched adapter budget
+  - DINOv2
+  source_terms:
+  - BOFT Table 4
+  - VTAB
+  - (4,4)
+  operation: Fit four stages of width four in attention and feedforward linear layers and train the downstream classifier.
+    Compare the 19-task accuracy mean with other adapters.
+  condition: The published selection uses final test accuracy over rates, and the count excludes the classifier. The nearby
+    prose and printed table disagree on the best recipe.
+  origin: paper-or-release
+  evidence: Table 4 reports 77.4 at 1.77M for this arm, 76.6 at 1.77M for rank-four LoRA and 77.9 at 1.99M for (2,8).
+  section: what-the-task-results-support
+- id: segmentation-two-stages-width-eight
+  pass: full-report
+  problem: What if segmentation has enough adapter budget to prioritize boundary accuracy with wider local blocks?
+  purpose: Evaluate two stages at block width eight in the same mask decoder.
+  keywords:
+  - two-by-eight butterfly
+  - decoder only
+  - higher boundary score
+  - segmentation metrics
+  - wider local blocks
+  source_terms:
+  - BOFT Table 5
+  - HQ-SAM
+  - (2,8)
+  operation: Fit two stages of width eight only in high-quality mask decoder linear layers. Keep the segmentation protocol
+    and measure region and boundary scores separately.
+  condition: This comparison uses four datasets. The same mean region score at lower parameter count need not imply the
+    same boundary score.
+  origin: paper-or-release
+  evidence: Table 5 reports 89.5/82.2 at 0.06M for (2,8), versus 89.5/81.6 at 0.04M for (4,4).
+  section: what-the-task-results-support
+- id: landmark-lora-rank16
+  pass: full-report
+  problem: How did LoRA rank 16 perform as a landmark-conditioning choice?
+  purpose: Recover the measured adapter budget and landmark error for this training arm.
+  keywords:
+  - landmark conditioning
+  - LoRA rank 16
+  - training budget
+  - face landmark error
+  source_terms:
+  - BOFT Table 6
+  - Stable Diffusion 2.1
+  - Appendix A.5
+  operation: Set the additive denoiser adapter rank to 16 on the paper's denoiser projections while training a lightweight
+    image controller jointly.
+  condition: Use the paper's landmark setup and treat the adapter method, rank or block layout and parameter count as the
+    reported combination.
+  origin: paper-or-release
+  evidence: Table 6 gives 8.878 landmark error and 2.52M reported parameters for that row.
+  section: what-the-task-results-support
+- id: landmark-lora-rank64
+  pass: full-report
+  problem: How did LoRA rank 64 perform as a landmark-conditioning choice?
+  purpose: Recover the measured adapter budget and landmark error for this training arm.
+  keywords:
+  - landmark conditioning
+  - LoRA rank 64
+  - training budget
+  - face landmark error
+  source_terms:
+  - BOFT Table 6
+  - Stable Diffusion 2.1
+  - Appendix A.5
+  operation: Set the additive denoiser adapter rank to 64 on the paper's denoiser projections while training a lightweight
+    image controller jointly.
+  condition: Use the paper's landmark setup and treat the adapter method, rank or block layout and parameter count as the
+    reported combination.
+  origin: paper-or-release
+  evidence: Table 6 gives 8.062 landmark error and 10.08M reported parameters for that row.
+  section: what-the-task-results-support
+- id: landmark-lora-rank128
+  pass: full-report
+  problem: How did LoRA rank 128 perform as a landmark-conditioning choice?
+  purpose: Recover the measured adapter budget and landmark error for this training arm.
+  keywords:
+  - landmark conditioning
+  - LoRA rank 128
+  - training budget
+  - face landmark error
+  source_terms:
+  - BOFT Table 6
+  - Stable Diffusion 2.1
+  - Appendix A.5
+  operation: Set the additive denoiser adapter rank to 128 on the paper's denoiser projections while training a lightweight
+    image controller jointly.
+  condition: Use the paper's landmark setup and treat the adapter method, rank or block layout and parameter count as the
+    reported combination. Table 9 repeats the error in a LoRA column labeled 2.52M. Use Table 6 for this exact rank and
+    budget.
+  origin: paper-or-release
+  evidence: Table 6 gives 8.038 landmark error and 20.17M reported parameters for that row.
+  section: what-the-task-results-support
+- id: landmark-oft-blocks16
+  pass: full-report
+  problem: How did OFT with 16 blocks perform as a landmark-conditioning choice?
+  purpose: Recover the measured adapter budget and landmark error for this training arm.
+  keywords:
+  - landmark conditioning
+  - OFT with 16 blocks
+  - training budget
+  - face landmark error
+  source_terms:
+  - BOFT Table 6
+  - Stable Diffusion 2.1
+  - Appendix A.5
+  operation: Train one block-diagonal orthogonal factor with 16 blocks on the paper's denoiser projections while training
+    a lightweight image controller jointly.
+  condition: Use the paper's landmark setup and treat the adapter method, rank or block layout and parameter count as the
+    reported combination.
+  origin: paper-or-release
+  evidence: Table 6 gives 8.876 landmark error and 2.71M reported parameters for that row.
+  section: what-the-task-results-support
+- id: landmark-oft-blocks4
+  pass: full-report
+  problem: How did OFT with 4 blocks perform as a landmark-conditioning choice?
+  purpose: Recover the measured adapter budget and landmark error for this training arm.
+  keywords:
+  - landmark conditioning
+  - OFT with 4 blocks
+  - training budget
+  - face landmark error
+  source_terms:
+  - BOFT Table 6
+  - Stable Diffusion 2.1
+  - Appendix A.5
+  operation: Train one block-diagonal orthogonal factor with 4 blocks on the paper's denoiser projections while training
+    a lightweight image controller jointly.
+  condition: Use the paper's landmark setup and treat the adapter method, rank or block layout and parameter count as the
+    reported combination.
+  origin: paper-or-release
+  evidence: Table 6 gives 6.537 landmark error and 10.50M reported parameters for that row.
+  section: what-the-task-results-support
+- id: landmark-oft-blocks2
+  pass: full-report
+  problem: How did OFT with 2 blocks perform as a landmark-conditioning choice?
+  purpose: Recover the measured adapter budget and landmark error for this training arm.
+  keywords:
+  - landmark conditioning
+  - OFT with 2 blocks
+  - training budget
+  - face landmark error
+  source_terms:
+  - BOFT Table 6
+  - Stable Diffusion 2.1
+  - Appendix A.5
+  operation: Train one block-diagonal orthogonal factor with 2 blocks on the paper's denoiser projections while training
+    a lightweight image controller jointly.
+  condition: Use the paper's landmark setup and treat the adapter method, rank or block layout and parameter count as the
+    reported combination.
+  origin: paper-or-release
+  evidence: Table 6 gives 6.407 landmark error and 20.89M reported parameters for that row.
+  section: what-the-task-results-support
+- id: landmark-boft-blocks32-stages2
+  pass: full-report
+  problem: How did BOFT with 32 blocks and 2 stages perform as a landmark-conditioning choice?
+  purpose: Recover the measured adapter budget and landmark error for this training arm.
+  keywords:
+  - landmark conditioning
+  - BOFT with 32 blocks and 2 stages
+  - training budget
+  - face landmark error
+  source_terms:
+  - BOFT Table 6
+  - Stable Diffusion 2.1
+  - Appendix A.5
+  operation: Train 2 butterfly factors with 32 blocks each on the paper's denoiser projections while training a lightweight
+    image controller jointly.
+  condition: Use the paper's landmark setup and treat the adapter method, rank or block layout and parameter count as the
+    reported combination.
+  origin: paper-or-release
+  evidence: Table 6 gives 8.070 landmark error and 2.66M reported parameters for that row.
+  section: what-the-task-results-support
+- id: landmark-boft-blocks32-stages6
+  pass: full-report
+  problem: How did BOFT with 32 blocks and 6 stages perform as a landmark-conditioning choice?
+  purpose: Recover the measured adapter budget and landmark error for this training arm.
+  keywords:
+  - landmark conditioning
+  - BOFT with 32 blocks and 6 stages
+  - training budget
+  - face landmark error
+  source_terms:
+  - BOFT Table 6
+  - Stable Diffusion 2.1
+  - Appendix A.5
+  operation: Train 6 butterfly factors with 32 blocks each on the paper's denoiser projections while training a lightweight
+    image controller jointly.
+  condition: Use the paper's landmark setup and treat the adapter method, rank or block layout and parameter count as the
+    reported combination.
+  origin: paper-or-release
+  evidence: Table 6 gives 6.731 landmark error and 7.69M reported parameters for that row.
+  section: what-the-task-results-support
+- id: landmark-boft-blocks16-stages5
+  pass: full-report
+  problem: How did BOFT with 16 blocks and the table's 5-stage label perform as a landmark-conditioning choice?
+  purpose: Recover the measured adapter budget and landmark error for this training arm.
+  keywords:
+  - landmark conditioning
+  - BOFT with 16 blocks and the table's 5-stage label
+  - training budget
+  - face landmark error
+  source_terms:
+  - BOFT Table 6
+  - Stable Diffusion 2.1
+  - Appendix A.5
+  operation: Use 16 blocks and 5 stages as printed in Table 6 on the paper's denoiser projections while training a lightweight
+    image controller jointly.
+  condition: Use the paper's landmark setup and treat the adapter method, rank or block layout and parameter count as the
+    reported combination. The neighboring prose names 4 stages for the 16-block comparison. The result is recorded under
+    the printed Table 6 label and exact configuration is unresolved.
+  origin: paper-or-release
+  evidence: Table 6 gives 6.387 landmark error and 12.93M reported parameters for that row.
+  section: what-the-task-results-support
+- id: landmark-boft-blocks8-stages4
+  pass: full-report
+  problem: How did BOFT with 8 blocks and 4 stages perform as a landmark-conditioning choice?
+  purpose: Recover the measured adapter budget and landmark error for this training arm.
+  keywords:
+  - landmark conditioning
+  - BOFT with 8 blocks and 4 stages
+  - training budget
+  - face landmark error
+  source_terms:
+  - BOFT Table 6
+  - Stable Diffusion 2.1
+  - Appendix A.5
+  operation: Train 4 butterfly factors with 8 blocks each on the paper's denoiser projections while training a lightweight
+    image controller jointly.
+  condition: Use the paper's landmark setup and treat the adapter method, rank or block layout and parameter count as the
+    reported combination.
+  origin: paper-or-release
+  evidence: Table 6 gives 5.667 landmark error and 20.76M reported parameters for that row.
+  section: what-the-task-results-support
+- id: landmark-training-curve-oft-baseline
+  pass: full-report
+  problem: How does training single-factor OFT at 32 blocks affect the landmark trajectory?
+  purpose: Compare a training-time stage choice under fixed block count.
+  keywords:
+  - landmark training curve
+  - single-factor OFT
+  - 32 blocks
+  - convergence
+  source_terms:
+  - BOFT Figure 8
+  - Section 6.3
+  - epoch landmarks
+  operation: Train the single block-diagonal orthogonal factor with 32 blocks from the starting checkpoint with the jointly
+    trained controller, and record landmark error over epochs.
+  condition: Use the fixed 32-block configuration and a separate fit for each stage choice. Training-time depth also changes
+    parameter count. The paper labels OFT zero added butterfly components. In total-factor conventions this still has one
+    trained block-diagonal factor.
+  origin: paper-or-release
+  evidence: 'Figure 8: The OFT curve gives the zero-butterfly-component reference.'
+  section: what-the-task-results-support
+- id: landmark-training-curve-boft-two
+  pass: full-report
+  problem: How does training BOFT with two stages at 32 blocks affect the landmark trajectory?
+  purpose: Compare a training-time stage choice under fixed block count.
+  keywords:
+  - landmark training curve
+  - BOFT with two stages
+  - 32 blocks
+  - convergence
+  source_terms:
+  - BOFT Figure 8
+  - Section 6.3
+  - epoch landmarks
+  operation: Train two butterfly factors with 32 blocks each from the starting checkpoint with the jointly trained controller,
+    and record landmark error over epochs.
+  condition: Use the fixed 32-block configuration and a separate fit for each stage choice. Training-time depth also changes
+    parameter count.
+  origin: paper-or-release
+  evidence: 'Figure 8: The BOFT curve labeled m=2 gives the two-stage result.'
+  section: what-the-task-results-support
+- id: landmark-training-curve-boft-four
+  pass: full-report
+  problem: How does training BOFT with four stages at 32 blocks affect the landmark trajectory?
+  purpose: Compare a training-time stage choice under fixed block count.
+  keywords:
+  - landmark training curve
+  - BOFT with four stages
+  - 32 blocks
+  - convergence
+  source_terms:
+  - BOFT Figure 8
+  - Section 6.3
+  - epoch landmarks
+  operation: Train four butterfly factors with 32 blocks each from the starting checkpoint with the jointly trained controller,
+    and record landmark error over epochs.
+  condition: Use the fixed 32-block configuration and a separate fit for each stage choice. Training-time depth also changes
+    parameter count.
+  origin: paper-or-release
+  evidence: 'Figure 8: The BOFT curve labeled m=4 gives the intermediate four-stage result.'
+  section: what-the-task-results-support
+- id: landmark-training-curve-boft-six
+  pass: full-report
+  problem: How does training BOFT with six stages at 32 blocks affect the landmark trajectory?
+  purpose: Compare a training-time stage choice under fixed block count.
+  keywords:
+  - landmark training curve
+  - BOFT with six stages
+  - 32 blocks
+  - convergence
+  source_terms:
+  - BOFT Figure 8
+  - Section 6.3
+  - epoch landmarks
+  operation: Train six butterfly factors with 32 blocks each from the starting checkpoint with the jointly trained controller,
+    and record landmark error over epochs.
+  condition: Use the fixed 32-block configuration and a separate fit for each stage choice. Training-time depth also changes
+    parameter count.
+  origin: paper-or-release
+  evidence: 'Figure 8: The BOFT curve labeled m=6 falls fastest and is lowest throughout the plotted epochs.'
+  section: what-the-task-results-support
+- id: glue-two-stage-width-eight
+  pass: full-report
+  problem: What is the reported two-stage BOFT setup for adapting a pretrained language encoder?
+  purpose: Record the benchmark-specific BOFT arm independently from its orthogonal and low-rank competitors.
+  keywords:
+  - DeBERTaV3-base
+  - GLUE
+  - BOFT two stages
+  - width eight
+  source_terms:
+  - BOFT Table 1
+  - Section 6.1
+  - development set
+  operation: Train two butterfly stages with block width eight on the paper's DeBERTaV3-base target layers.
+  condition: Use the eight General Language Understanding Evaluation tasks, task-specific settings and their original metrics.
+  origin: paper-or-release
+  evidence: Table 1 reports mean development score 89.89 and 0.75M effective trainable parameters.
+  section: what-the-task-results-support
+- id: glue-oft-width-sixteen
+  pass: full-report
+  problem: What is the one-factor orthogonal comparator for the DeBERTaV3-base GLUE run?
+  purpose: Distinguish the one-factor adapter from the two-stage arrangement.
+  keywords:
+  - DeBERTaV3-base
+  - GLUE
+  - OFT
+  - block width 16
+  source_terms:
+  - BOFT Table 1
+  - Section 6.1
+  - development set
+  operation: Use one block-diagonal orthogonal factor of width sixteen in the paper's language-encoder adaptation recipe.
+  condition: Use the same task metrics. The adapter itself and the parameter count differ from BOFT.
+  origin: paper-or-release
+  evidence: Table 1 gives mean development score 89.77, 73.91 on CoLA and 0.79M effective trainable parameters.
+  section: what-the-task-results-support
+- id: glue-lora-rank-eight
+  pass: full-report
+  problem: Which low-rank comparator can I retrieve for the DeBERTaV3-base GLUE experiment?
+  purpose: Record the benchmark-specific rank and parameter cost.
+  keywords:
+  - DeBERTaV3-base
+  - GLUE
+  - LoRA rank eight
+  source_terms:
+  - BOFT Table 1
+  - Section 6.1
+  - development set
+  operation: Apply the reported additive rank-eight adapter to the pretrained encoder then evaluate its development predictions
+    on the eight tasks.
+  condition: Use the metrics and task-specific settings in the paper. This rank choice is distinct from the landmark and
+    VTAB arms.
+  origin: paper-or-release
+  evidence: Table 1 gives mean development score 88.50 and 1.33M effective trainable parameters.
+  section: what-the-task-results-support
+- id: vtab-six-stages-width-two
+  pass: full-report
+  problem: How does the smallest BOFT configuration in the paper's DINOv2 comparison perform?
+  purpose: Retrieve the tested six-stage, width-two visual adapter.
+  keywords:
+  - VTAB-1K
+  - DINOv2-large
+  - six stages
+  - width two
+  source_terms:
+  - BOFT Table 4
+  - Section 6.2
+  - visual transfer
+  operation: Train six butterfly stages with width-two blocks in the target visual-transformer linear layers while training
+    the task head.
+  condition: Reported trainable count excludes the classifier and final test accuracy was selected over a learning-rate
+    search.
+  origin: paper-or-release
+  evidence: Table 4 gives 77.1% average accuracy across 19 tasks at 1.11M.
+  section: what-the-task-results-support
+- id: vtab-oft-width-sixteen
+  pass: full-report
+  problem: Which DINOv2 single-factor orthogonal arm supplies the VTAB comparator?
+  purpose: Record its exact budget and test result separately from the two BOFT layouts.
+  keywords:
+  - VTAB-1K
+  - DINOv2-large
+  - OFT
+  - width sixteen
+  source_terms:
+  - BOFT Table 4
+  - Section 6.2
+  - visual transfer
+  operation: Train a single block-diagonal orthogonal factor of block width sixteen on the paper's target layers with the
+    task head.
+  condition: The count excludes the classifier. Use a validation-only search when running a new experiment.
+  origin: paper-or-release
+  evidence: Table 4 gives 77.3% average accuracy at 2.10M.
+  section: what-the-task-results-support
+- id: vtab-lora-rank-four
+  pass: full-report
+  problem: Which additive rank gives the matched-storage comparator for the four-stage visual adapter?
+  purpose: Retrieve the rank-four arm and distinguish its adaptation geometry from butterfly rotation.
+  keywords:
+  - VTAB-1K
+  - DINOv2-large
+  - LoRA rank four
+  source_terms:
+  - BOFT Table 4
+  - Section 6.2
+  - visual transfer
+  operation: Train additive rank-four adapters with a new task head using the paper's visual transfer recipe.
+  condition: The reported 1.77M excludes the task classifier. Only the trainable count is equal to the four-stage width-four
+    setting.
+  origin: paper-or-release
+  evidence: Table 4 reports 76.6% average accuracy at 1.77M.
+  section: what-the-task-results-support
+- id: segmentation-hq-sam-modules-control
+  pass: full-report
+  problem: What is the published segmentation comparator that changes the decoder features rather than its linear weights?
+  purpose: Retrieve the separate high-quality output token and feature-fusion arm.
+  keywords:
+  - HQ-SAM
+  - high-quality token
+  - feature fusion
+  - HQSeg-44K
+  source_terms:
+  - BOFT Table 5
+  - Section 6.2
+  - mask comparison
+  operation: Train the additional high-quality output token and global-local feature fusion using the HQ-SAM protocol.
+  condition: Use the same segmentation data and report region overlap and boundary overlap separately. This arm adds inference
+    modules.
+  origin: paper-or-release
+  evidence: Table 5 reports 89.1 mean intersection over union and 81.8 mean boundary intersection over union at 1.33M.
+  section: what-the-task-results-support
+- id: segmentation-full-mask-decoder-control
+  pass: full-report
+  problem: How does fitting the entire mask decoder compare to changing its linear layers?
+  purpose: Retrieve the full-decoder adaptation option.
+  keywords:
+  - SAM
+  - full mask decoder
+  - segmentation
+  - 4.06M
+  source_terms:
+  - BOFT Table 5
+  - Section 6.2
+  - Finetune SAM
+  operation: Train the full mask decoder while retaining the rest of the Segment Anything Model as in the paper's control.
+  condition: Keep evaluation endpoints and masks matched. This does not train the entire foundation model.
+  origin: paper-or-release
+  evidence: Table 5 reports mean intersection over union 88.5 and mean boundary intersection over union 80.5 at 4.06M.
+  section: what-the-task-results-support
+- id: segmentation-oft-width-sixteen
+  pass: full-report
+  problem: What is the one-factor decoder-only orthogonal control?
+  purpose: Identify the independently selectable block-orthogonal adaptation of the segmentation decoder.
+  keywords:
+  - mask decoder
+  - OFT
+  - width sixteen
+  - HQSeg-44K
+  source_terms:
+  - BOFT Table 5
+  - Section 6.2
+  - OFT-SAM
+  operation: Use the one-factor orthogonal decoder adapter of width sixteen while keeping the other model components frozen.
+  condition: Use the original segmentation evaluation across the four datasets.
+  origin: paper-or-release
+  evidence: Table 5 reports 88.9 mean intersection over union and 81.4 mean boundary intersection over union at 0.07M.
+  section: what-the-task-results-support
+- id: segmentation-unadapted-sam-control
+  pass: full-report
+  problem: What is the unadapted reference for mask quality in Table 5?
+  purpose: Measure the original decoder before deploying any of the proposed adaptations.
+  keywords:
+  - SAM baseline
+  - no training
+  - mask decoder
+  - HQSeg-44K
+  source_terms:
+  - BOFT Table 5
+  - Section 6.2
+  - promptable segmentation
+  operation: Keep the full original model unadapted and run its promptable mask predictions on the stated evaluation sets.
+  condition: Pair its prompt conventions and evaluation with the adapted arms.
+  origin: paper-or-release
+  evidence: Table 5 reports 79.5 mean intersection over union and 71.1 mean boundary intersection over union with no trained
+    parameters.
+  section: what-the-task-results-support
+- id: s2i-boft-selection
+  pass: full-report
+  problem: What was the segmentation-to-image result selected for BOFT across the reported controller budgets?
+  purpose: Retrieve segmentation conditioning distinct from landmark conditioning.
+  keywords:
+  - segmentation-to-image
+  - BOFT
+  - trained spatial controller
+  - pixel accuracy
+  source_terms:
+  - BOFT Table 9
+  - Appendix A.5
+  - S2I
+  operation: Train the BOFT variant with the image controller, conditioning on semantic segmentation maps. Take the paper's
+    reported selected result across its parameter configurations.
+  condition: Use the Table 9 segmentation row. Treat 20.76M as its printed method-column label, and do not infer a full
+    task-by-stage grid from it.
+  origin: paper-or-release
+  evidence: Table 9 reports mean intersection over union 28.83, mean accuracy 41.24 and pixel accuracy 67.74.
+  section: what-the-task-results-support
+- id: s2i-oft-selection
+  pass: full-report
+  problem: What is the separate OFT result selected for segmentation-to-image conditioning?
+  purpose: Retrieve the task-specific orthogonal control and outcome.
+  keywords:
+  - segmentation-to-image
+  - OFT
+  - trained spatial controller
+  - region overlap
+  source_terms:
+  - BOFT Table 9
+  - Appendix A.5
+  - S2I
+  operation: Train the image controller jointly with the OFT denoiser variant using semantic segmentation inputs. Take the
+    paper's selected result across its parameter configurations.
+  condition: Read the OFT column of Table 9 under the segmentation task. Its printed parameter label is 20.89M.
+  origin: paper-or-release
+  evidence: Table 9 reports mean intersection over union 29.44, mean accuracy 42.12 and pixel accuracy 67.53.
+  section: what-the-task-results-support
+- id: s2i-lora-selection
+  pass: full-report
+  problem: What is the selected LoRA segmentation-to-image comparison in the original report?
+  purpose: Preserve the actual segmentation metrics without assigning the conflicting landmark budget.
+  keywords:
+  - segmentation-to-image
+  - LoRA
+  - trained spatial controller
+  - budget discrepancy
+  source_terms:
+  - BOFT Table 9
+  - Appendix A.5
+  - S2I
+  operation: Train the image controller jointly with the LoRA denoiser variant using segmentation maps. Read the selected
+    LoRA segmentation result.
+  condition: Use the chart as a selected-result comparison. Its printed LoRA parameter label is 2.52M, while its landmark
+    result corresponds to a different Table 6 row. Exact cross-task rank or budget parity cannot be recovered.
+  origin: paper-or-release
+  evidence: Table 9 reports mean intersection over union 24.72, mean accuracy 37.88 and pixel accuracy 60.43 for its LoRA
+    segmentation column.
+  section: what-the-task-results-support
+- id: vtabs-frozen-linear-readout-baseline
+  pass: full-report
+  problem: How much downstream performance is available from the unmodified frozen visual features with only a linear readout?
+  purpose: Retain the published frozen-feature comparator for this visual adaptation benchmark.
+  keywords:
+  - frozen linear probe
+  - DINOv2 features
+  - zero backbone trainable parameters
+  source_terms:
+  - BOFT Table 4
+  - VTAB
+  - Linear
+  operation: Freeze the DINOv2-large visual backbone and fit only the task linear classifier for each benchmark task.
+  condition: The table reports backbone-side trainable parameters separately from the task classifier. Keep the benchmark
+    selection policy in scope.
+  origin: paper-or-release
+  evidence: BOFT Table 4 reports 62.7% mean accuracy and zero trainable backbone-side parameters.
+  section: what-the-task-results-support
+- id: vtabs-full-backbone-tuning-baseline
+  pass: full-report
+  problem: How did complete visual fine-tuning compare against constrained rotation on the benchmark?
+  purpose: Give full DINOv2 adaptation its own tested visual reference.
+  keywords:
+  - full visual fine tuning
+  - DINOv2-large
+  - VTAB baseline
+  source_terms:
+  - BOFT Table 4
+  - Full
+  operation: Tune the DINOv2-large backbone and task classifier for each of the benchmark tasks, then apply the same task
+    evaluation protocol.
+  condition: The table excludes the task classifier from the stated parameter count. Its selection policy is part of the
+    result.
+  origin: paper-or-release
+  evidence: BOFT Table 4 reports 74.6% mean accuracy and 304.4M backbone-side trainable parameters.
+  section: what-the-task-results-support
+report_notes:
+- id: row-gram-feasibility
+  pass: full-report
+  problem: How do I check whether a proposed adapted weight could come from any pure shared input rotation?
+  purpose: Use row Gram agreement as an expressivity check before fitting a restricted butterfly.
+  keywords:
+  - test orthogonal feasibility
+  - row Gram matrix
+  - expressivity
+  - impossible target
+  - pure shared rotation
+  source_terms:
+  - BOFT geometry
+  - pairwise neuron inner products
+  - orthogonal equivalence
+  operation: Compare the original and candidate row Gram matrices. A pure common input rotation requires equality. In unrestricted
+    real orthogonal space equality is sufficient for some orthogonal map.
+  condition: The specified butterfly and finite Cayley blocks restrict allowed maps further and cannot implement an exact
+    reflection by rotations alone. Learned gains change the criterion.
+  origin: report-analysis
+  evidence: The geometry discussion derives the necessary and unrestricted sufficient condition and distinguishes the ideal
+    larger butterfly family from practical stacks.
+  section: geometry-gains-and-limits-of-the-parameterization
+- id: exact-grouped-application
+  pass: full-report
+  problem: Can I compute an exact multistage rotation without materializing a full square matrix?
+  purpose: Use indexed reordering and batched small rotations on activations.
+  keywords:
+  - avoid dense rotation matrix
+  - grouped application
+  - exact Cayley blocks
+  - same output and gradients
+  - block permutation
+  source_terms:
+  - BOFT ACTION grouped
+  - CHECK_GROUPED
+  - noncommuting sentinel
+  operation: Walk the factors in reverse stage order for row activations, scatter by stage permutation, multiply each contiguous
+    block by its learned rotation and gather back. Compare outputs and gradients against the dense product under the same
+    mask.
+  condition: Preserve orientation, factor order and bias/gain handling. Both paths solve all blocks. This portable implementation
+    is proposed, and actual training speed and memory need measurement.
+  origin: report-proposal
+  evidence: The quarter-turn trace and independent dense-versus-grouped sentinels check output and gradients, including
+    a dropped block.
+  section: adaptation-and-a-testable-implementation-improvement
+- id: separate-gain-and-connectivity-controls
+  pass: full-report
+  problem: How can I tell whether a butterfly adapter needs intergroup mixing or just more parameters and learned gains?
+  purpose: Compare isolated connectivity and gain controls with matched adapter training sets and budgets.
+  keywords:
+  - gain-only baseline
+  - fixed unit gains
+  - repeated grouping
+  - matching scalar budget
+  - adapter ablation
+  source_terms:
+  - BOFT gain control
+  - permutation control
+  - head-only baseline
+  operation: Compare head only, low-rank adaptation, single-stage orthogonal fine-tuning and multistage butterfly. Within
+    the butterfly, test fixed unit gains, gain only and repeated identical grouping while holding block count and size fixed.
+  condition: Use the same checkpoint, splits, module placement, validation allowance and head. Report stored scalars and
+    free coordinates when matching both is impossible. The report proposes the tests without measured results.
+  origin: report-proposal
+  evidence: The adaptation section specifies the controls and identifies their ability to separate parameter count, gains
+    and new coordinate connections.
+  section: adaptation-and-a-testable-implementation-improvement
+- id: fused-versus-separate-rotations
+  pass: full-report
+  problem: Should query, key and value share an input rotation or learn different ones?
+  purpose: Match adapter ownership to the desired projection layout.
+  keywords:
+  - fused query key value
+  - shared rotation
+  - separate adapters
+  - projection ownership
+  source_terms:
+  - BOFT fused projection
+  - independently wrapped projections
+  operation: A fused projection receives one input rotation shared by all its output rows. Three independently wrapped projections
+    can each learn a different rotation. Keep that choice recorded with the task layout.
+  condition: The two parameterizations have different degrees of freedom. The report does not describe a matched benchmark,
+    and weights cannot be reassigned between layouts unchanged.
+  origin: report-analysis
+  evidence: The introduction to implementation describes the consequence of fused versus separate adapter placement.
+  section: implementation-from-configuration-to-export
+- id: restore-exact-base-backup
+  pass: full-report
+  problem: How can I recover the exact pretrained state after a deployment merge changed or rounded the task weights?
+  purpose: Restore a verified immutable copy of the original host.
+  keywords:
+  - exact base restore
+  - immutable backup
+  - lossy merge
+  - restore original bias and extras
+  source_terms:
+  - BOFT RESTORE original_base
+  - original state manifest
+  operation: Keep the original weights, biases and other affected base state. Verify backup identity and restore the original
+    model from that copy.
+  condition: This proposed restoration does not depend on invertible gains. It covers original task-independent state, not
+    training continuation from the merged copy.
+  origin: report-proposal
+  evidence: The RESTORE trace contrasts the exact backup with a float16 remerge residual of zero despite loss of the original
+    weight.
+  section: 4-export-reverse-or-remove-factors
+- id: gain-only-control
+  pass: full-report
+  problem: How can I measure whether learned output magnitudes alone explain an adapter's task gain?
+  purpose: Train output scaling while holding the rotations at identity.
+  keywords:
+  - gain-only tuning
+  - per-output scaling baseline
+  - no coordinate mixing
+  source_terms:
+  - BOFT proposed gain-only arm
+  - s
+  - identity Cayley blocks
+  operation: Keep adapters' rotations fixed at identity, then train the output gain vector and shared comparison head under
+    the common recipe.
+  condition: Compare with unit-gain rotation and full butterfly arms using the same base, module placement, search budget
+    and split. This proposed control has no observed result.
+  origin: report-proposal
+  evidence: The adaptation section names gain-only and unit-gain controls to separate magnitude changes from mixing.
+  section: adaptation-and-a-testable-implementation-improvement
+- id: fixed-unit-gain-control
+  pass: full-report
+  problem: How can I estimate the effect of learned rotation without allowing row magnitudes to change?
+  purpose: Fit the rotation under a fixed unit gain.
+  keywords:
+  - unit output gain
+  - pure rotation control
+  - hold singular values
+  - no trainable row scaling
+  source_terms:
+  - BOFT proposed s=1 arm
+  - shared rotation
+  operation: Set every gain to one and keep it frozen while learning the butterfly blocks and common task head.
+  condition: Hold bias, trainable extras, target modules and validation search fixed across comparisons. This is the proposed
+    controlled experiment, separate from the algebraic unit-gain property.
+  origin: report-proposal
+  evidence: The adaptation section proposes fixing s at one. The geometry section derives the pure weight rotation's row-Gram
+    preservation.
+  section: adaptation-and-a-testable-implementation-improvement
+- id: repeated-grouping-control
+  pass: full-report
+  problem: How can I tell whether added stages help because they connect new groups or because they add capacity?
+  purpose: Hold stage and block dimensions fixed while reusing the same grouping at every stage.
+  keywords:
+  - repeat identical block grouping
+  - topology ablation
+  - matched raw arrays
+  - remove cross-group mixing
+  source_terms:
+  - BOFT proposed permutation control
+  - repeated grouping
+  - b and m
+  operation: Repeat an identical coordinate grouping at each stage and compare with the changing butterfly regrouping at
+    the same block width and stage count.
+  condition: The same stored parameter count does not imply identical representational degrees of freedom. Use the same
+    initialization, head and optimization budget.
+  origin: report-proposal
+  evidence: The report proposes this permutation test to isolate access to new groups at matched stored dimensions.
+  section: adaptation-and-a-testable-implementation-improvement
+- id: head-only-adaptation-control
+  pass: full-report
+  problem: How can I check whether the frozen model already contains adequate features before fitting structured rotations?
+  purpose: Fit the same task head while keeping the pretrained features fixed.
+  keywords:
+  - head-only baseline
+  - fixed pretrained encoder
+  - existing representation suffices
+  - structured adaptation comparison
+  source_terms:
+  - BOFT proposed head-only control
+  - common task head
+  operation: Keep the pretrained model and all rotations unchanged while fitting the same task-specific output head used
+    in the other arms.
+  condition: Use the same split, precision and selection effort. This report proposes the control for a new task; it does
+    not attribute a result to it in the cited BOFT comparison.
+  origin: report-proposal
+  evidence: The adaptation section calls for a head-only reference before comparing additive, block-only and butterfly adaptation.
+  section: adaptation-and-a-testable-implementation-improvement

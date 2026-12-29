@@ -1,0 +1,1561 @@
+report: ../cbm-2020-concept-bottleneck-models.md
+choices:
+- id: profile-unseen-class
+  pass: full-report
+  problem: How can a predictor recognize a class for which it has no labeled training images?
+  purpose: Match predicted properties against known profiles of unseen classes.
+  keywords:
+  - zero-shot prediction
+  - unseen class
+  - class description
+  - shared attributes
+  source_terms:
+  - direct attribute prediction
+  - Lampert et al.
+  - attribute priors
+  operation: Train binary visual attribute classifiers. For each candidate class, multiply probabilities of its specified
+    attribute values given the image divided by the corresponding prior probabilities. Choose the highest-scoring profile.
+  condition: Requires known class profiles, learned visual attributes, equal class priors and factorized attribute priors
+    for this scoring form. The second mapping uses profiles of unseen classes.
+  origin: other-publication
+  evidence: Opening comparison, Lampert et al., Figure 2 and Equation 2. Koh et al. instead fit a second mapping on labeled
+    target classes.
+  section: what-the-bottleneck-contributes
+- id: serial-concept-path
+  pass: full-report
+  problem: How can a person correct an intermediate measurement and change the prediction for one input?
+  purpose: Require every route from the input to the target to pass through the editable measurements.
+  keywords:
+  - editable intermediate predictions
+  - supervised bottleneck
+  - human correction
+  - rerun head only
+  source_terms:
+  - concept bottleneck model
+  - Figure 1
+  - g and f
+  operation: Predict named coordinates with an encoder. A supervised task head reads only those coordinates. Cache the
+    vector for the input, overwrite the answered coordinates in the head's units and run the head again.
+  condition: Needs a meaningful coordinate schema and enough information in the retained measurements. The intervention
+    changes this predictor's answer for the same input; it supplies no causal effect on the actual object.
+  origin: paper-or-release
+  evidence: Figure 1 and Sections 2 and 5; the report introduction illustrates editing a throat attribute without rerunning
+    the image encoder.
+  section: what-the-bottleneck-contributes
+- id: input-bypass
+  pass: full-report
+  problem: How can a head retain input information when named attributes omit important details?
+  purpose: Feed original input features to the head alongside the estimated concepts.
+  keywords:
+  - incomplete concepts
+  - residual information
+  - direct input path
+  - edit control
+  source_terms:
+  - image features
+  - side channel
+  - Figure 1
+  operation: Pass both predicted attributes and a representation of the original image to the target predictor. A coordinate
+    edit changes the attribute input while leaving the image path active.
+  condition: Relevant when annotations omit predictive information. Other paths may still encode an edited attribute
+    even after every concept is replaced. The report provides no accuracy estimate for this alternative.
+  origin: paper-or-release
+  evidence: Figure 1 discussion of adding original features to the task head, and the last paragraph of the adaptation
+    section.
+  section: what-the-bottleneck-contributes
+- id: knee-ordinal-target
+  pass: full-report
+  problem: How should a clinical target be encoded when concept assessments depend on the patient's grade history?
+  purpose: Merge the two low target grades in the study's regression task to reflect its finding-assessment protocol.
+  keywords:
+  - ordinal target
+  - grading scheme
+  - continuous score
+  - protocol-dependent assessments
+  source_terms:
+  - Kellgren–Lawrence
+  - OAI
+  - modified grade units
+  operation: Map original radiographic grades 0 and 1 to a single target 0, then map grades 2, 3 and 4 to 1, 2 and 3.
+    Fit a continuous scalar target and score root mean squared error in these modified units.
+  condition: One observation is a knee at one visit. Some concepts were recorded only if either knee ever had grade 2
+    or higher; this motivated the merge. A dataset using a different assessment protocol needs separate justification.
+  origin: paper-or-release
+  evidence: Target and Concepts rows plus the Appendix A paragraph on findings unassessed in low-grade patients.
+  section: construct-the-supervision-before-fitting
+- id: knee-concept-labels
+  pass: full-report
+  problem: How can a predictor learn editable ordinal measurements from an incompletely assessed imaging cohort?
+  purpose: Prepare a fixed set of frequent findings and preserve the measurement scale used for corrections.
+  keywords:
+  - protocol-defined missingness
+  - ordinal concepts
+  - standardize measurements
+  - training statistics
+  source_terms:
+  - OAI
+  - osteophytes
+  - joint-space narrowing
+  - sclerosis
+  operation: Use zeros for protocol-defined unassessed findings, truncate fractional progression codes for single-image
+    prediction and drop columns absent in at least 95% of training observations. Standardize the ten retained clinical
+    findings using training statistics.
+  condition: One observation is a knee at one visit. A general missing value cannot be converted to clinical absence
+    without a corresponding protocol. The retained measurements exclude chondrocalcinosis.
+  origin: paper-or-release
+  evidence: Concepts row, training-statistics paragraph and the ten-finding list, Appendix A. The report specifies storing
+    means and sample standard deviations for scoring later answers.
+  section: construct-the-supervision-before-fitting
+- id: species-template-vote
+  pass: full-report
+  problem: How can noisy per-image attribute labels provide shared supervision across a class?
+  purpose: Vote within classes on the fitting split and retain attributes common to enough classes.
+  keywords:
+  - class-level supervision
+  - noisy annotations
+  - majority vote
+  - class template
+  - tie convention
+  source_terms:
+  - CUB
+  - 312 attributes
+  - species-level labels
+  - generate_new_data.py
+  operation: Count binary labels by species and attribute, skipping only an absent bit with certainty code 1. Set the
+    class bit to one whenever positive counts meet or exceed negative counts, even in a zero–zero cell. Retain attributes
+    present in at least ten species; assign each training image its class template.
+  condition: The bird recipe retains 112 of 312 attributes for 200 species, including labels on hidden parts. Species
+    identity is available for supervision and oracle simulation; inference must work without it. A template can disagree
+    with an individual.
+  origin: paper-or-release
+  evidence: Construct the supervision table, bird_schema and pinned CUB aggregation. The release settles ties in favor
+    of presence.
+  section: construct-the-supervision-before-fitting
+- id: independent-clean-head
+  pass: full-report
+  problem: How can a head learn on trusted intermediate answers independently of the measurement predictor?
+  purpose: Train the two stages against separate labels so the head expects clean coordinates.
+  keywords:
+  - head trained separately
+  - no previous encoder pass
+  - train head on ground truth
+  - independent stages
+  - corrected measurements
+  - fully corrected inputs
+  source_terms:
+  - independent bottleneck
+  - true standardized findings
+  - binary species attributes
+  operation: Fit the encoder to the concept labels only. Separately fit the task head from true concepts and task labels,
+    without an image or task gradients into the encoder. At deployment provide predicted standardized measurements on
+    knees or predicted probabilities in the released bird recipe. Corrections can restore the training representation.
+  condition: Needs labeled concept-to-target pairs. Uncorrected or partially corrected inputs can differ from those used
+    to train the head.
+  origin: paper-or-release
+  evidence: Independent row, fit and predict, and the independent regressor paragraph; Figure 4 discusses the fully corrected
+    knee case.
+  section: fit-the-encoder-and-task-head
+- id: sequential-predicted-head
+  pass: full-report
+  problem: How can a head learn the kinds of measurement errors it will receive at prediction time?
+  purpose: Fit the head to predicted concepts from an already trained encoder.
+  keywords:
+  - head trained separately on cached predictions
+  - staged training
+  - train on predictions
+  - frozen encoder
+  - detached features
+  - noisy bottleneck
+  source_terms:
+  - sequential bottleneck
+  - raw logits
+  - stage-one predictions
+  operation: Fit the encoder only to concepts. Run its selected checkpoint on training images and fit the head to target
+    labels from those predicted coordinates. Ordinary birds use raw logits and knees use signed standardized measurements.
+    Use the same representation at inference; target gradients train only the head.
+  condition: Needs matching feature order and encoder checkpoint. The pinned knee trainer freezes parameters while the
+    outer model enters training mode, so running statistics can still move. The tutorial also freezes those statistics.
+  origin: paper-or-release
+  evidence: Sequential row, fit branches and release-style Inception paragraph, including the separate CUB export and
+    OAI training-mode caveat.
+  section: fit-the-encoder-and-task-head
+- id: joint-supervision
+  pass: full-report
+  problem: How can task labels help shape intermediate predictions while keeping named supervision?
+  purpose: Fit encoder and head together using target loss and concept loss.
+  keywords:
+  - joint training
+  - end-to-end concepts
+  - task gradient through measurements
+  - weighted concept loss
+  source_terms:
+  - joint bottleneck
+  - lambda
+  - normalized joint loss
+  operation: Pass current encoder outputs to the head and combine task loss with weighted, summed concept losses. In
+    the normalized bird recipe divide the combined loss by 1 + lambda × K for K attributes; each prevalence multiplier
+    scales its attribute term in the numerator. The knee release divides by one plus the sum of concept weights. Both
+    losses update the encoder, while the task loss updates the head.
+  condition: Needs aligned images, concepts and targets. Ordinary bird heads read raw logits and knee heads read standardized
+    measurements. The main study chose lambda 1 on knees and 0.01 on birds. Changing the loss reduction changes what
+    a weight means.
+  origin: paper-or-release
+  evidence: Joint row, fit at lines 100–107, and the reduction and training paragraphs. Section 3 describes joint fitting
+    and the linked CUB and OAI trainers supply the implementation.
+  section: fit-the-encoder-and-task-head
+- id: joint-sigmoid
+  pass: full-report
+  problem: How can hard answers be written directly into a jointly trained binary concept predictor?
+  purpose: Pass probabilities to the head during both fitting and prediction.
+  keywords:
+  - probability interface
+  - saturated gradients
+  - direct binary edits
+  - intervention versus unaided accuracy
+  source_terms:
+  - joint sigmoid
+  - sigmoid-connected ablation
+  - CUB
+  operation: Apply sigmoid to each encoder logit before the bird species head. Train the encoder and head jointly with
+    concept and task losses. Write a corrected bit as 0 or 1 in the head input.
+  condition: On CUB the sigmoid-connected joint model had unaided species error 0.224 versus 0.199 for the ordinary joint-logit
+    model but benefited more from later interventions. The extra sigmoid factor in the task gradient does not establish
+    the cause.
+  origin: paper-or-release
+  evidence: Joint row and derivative paragraph; What the experiments establish, Figure 4 and Section 6.2, supply the
+    measured comparison.
+  section: fit-the-encoder-and-task-head
+- id: bird-loss-weight
+  pass: full-report
+  problem: How can training weight binary attributes that vary widely in prevalence?
+  purpose: Scale each attribute's entire binary loss using its training label ratio.
+  keywords:
+  - attribute imbalance
+  - loss weighting
+  - weights on both outcomes
+  - negative examples
+  source_terms:
+  - CUB trainer
+  - n0/n1
+  - weighted binary cross-entropy
+  operation: Set an attribute weight to the number of negatives divided by the number of positives on training rows.
+    Multiply both outcomes' binary logit loss by the same attribute weight. For bird concept-only fitting, average the
+    summed terms over coordinates and examples.
+  condition: Requires both labels for the ratio used here. Positive-only weighting has a different gradient. Averaging
+    the concept sum alone in the joint objective changes its weight relative to the target loss.
+  origin: paper-or-release
+  evidence: component_loss, fit and the paragraph linking the pinned CUB trainer; Appendix B.2 motivates rare-positive
+    balancing.
+  section: fit-the-encoder-and-task-head
+- id: inception-auxiliary-branch
+  pass: full-report
+  problem: How can intermediate image features contribute a second training signal that disappears at inference?
+  purpose: Train an auxiliary prediction branch and keep only the main branch for deployment.
+  keywords:
+  - auxiliary supervision
+  - intermediate branch
+  - training-only head
+  - shared task head
+  source_terms:
+  - Inception-v3
+  - CUB
+  - auxiliary attribute logits
+  operation: Compute main and auxiliary attribute logits from the same backbone. In joint training use the same species
+    head for both. Add the main branch loss and 0.4 times the auxiliary branch loss and take one optimizer step. Use
+    only the main branch in evaluation.
+  condition: This is the release-style Inception objective. A separate parallel task/concept head for multitask learning
+    has a different effect on whether editing a concept can change a task prediction.
+  origin: paper-or-release
+  evidence: Release-style Inception training paragraph and pinned joint forward. The fit block above gives the core single-output-path
+    objective.
+  section: fit-the-encoder-and-task-head
+- id: standardized-answer
+  pass: full-report
+  problem: How can a raw ordinal answer replace a learned coordinate expressed in standardized units?
+  purpose: Transform the answer using the original training scale before recomputing the output.
+  keywords:
+  - human measurement
+  - correction units
+  - ordinal answer
+  - standardized coordinate
+  source_terms:
+  - OAI
+  - clinical grade
+  - training mean and standard deviation
+  operation: For the queried knee and finding, subtract that finding's training mean from the raw human grade and divide
+    by its training standard deviation. Replace just that coordinate and run the scalar head on the edited vector.
+  condition: Requires a matched concept order, original grade units and a nonzero training standard deviation. The answer
+    refers to this knee and visit.
+  origin: paper-or-release
+  evidence: correct and the worked knee example, with unit definitions in the supervision table and Appendix A.
+  section: ask-a-question-write-the-answer-then-recompute-the-prediction
+- id: probability-bit-answer
+  pass: full-report
+  problem: How can an answer change a classifier that reads probabilities of named attributes?
+  purpose: Replace an eligible attribute probability by a hard binary answer.
+  keywords:
+  - hard answer
+  - probability coordinates
+  - replace binary attribute
+  - edit group
+  source_terms:
+  - CUB independent
+  - sigmoid joint
+  - hard 0 or 1
+  operation: Cache the probability vector, write 0 or 1 for each answered member of the selected group, and run the species
+    head again. Several positive and negative bits can change from one question.
+  condition: Requires a head that reads probabilities, as in released independent birds or the joint sigmoid alternative.
+    A raw-logit head interprets these numbers differently.
+  origin: paper-or-release
+  evidence: Opening paragraph, correct and worked bird example. Section 6.2 describes interventions in the head's representation.
+  section: ask-a-question-write-the-answer-then-recompute-the-prediction
+- id: training-quantile-answer
+  pass: full-report
+  problem: How can a binary correction be expressed in the raw score units a classifier learned?
+  purpose: Use finite low and high percentiles of the fitted predictor for each attribute.
+  keywords:
+  - finite logit correction
+  - hard label to score
+  - intervention calibration
+  - training quantiles
+  source_terms:
+  - CUB
+  - fifth and ninety-fifth percentiles
+  - raw logits
+  operation: Estimate separate 5th and 95th logit percentiles for each attribute on the training images. Replace an answered
+    negative or positive bit with its low or high percentile, respectively, then recompute the task prediction.
+  condition: For logit-connected heads. A zero logit denotes probability 0.5; taking the inverse sigmoid of 0 or 1 gives
+    infinite values. Even the high percentile of a rare attribute may imply probability below 0.5.
+  origin: paper-or-release
+  evidence: Section 6.2 description, calibrate_logits and correct. The later visibility/calibration bullet distinguishes
+    the evaluation-split calculation in the released script.
+  section: ask-a-question-write-the-answer-then-recompute-the-prediction
+- id: knee-order-aggregate
+  pass: full-report
+  problem: How can a fixed question order prioritize measurements whose correction most improves population predictions?
+  purpose: Rank isolated single-measurement corrections on validation cases.
+  keywords:
+  - question ordering
+  - intervention priority
+  - fixed ranking
+  - aggregate validation error
+  source_terms:
+  - OAI
+  - Appendix B.3
+  - singleton corrections
+  - target RMSE
+  operation: Replace one coordinate at a time with its standardized true value on validation knees. Order coordinates
+    by improvement in aggregate target error; the report implements that description using root mean squared error. Apply
+    the same order to successive corrections on test knees.
+  condition: Needs validation outcomes and true findings. Each singleton is compared with the uncorrected baseline; this
+    order stays fixed after edits and may miss interactions.
+  origin: paper-or-release
+  evidence: Knee ordering bullet and rank_knee, distinguishing the supplement's description, the report's implementation
+    and the pinned row-winner alternative.
+  section: ask-a-question-write-the-answer-then-recompute-the-prediction
+- id: knee-order-row-vote
+  pass: full-report
+  problem: How can each validation case cast one vote for the most useful question?
+  purpose: Rank coordinates by how often their singleton edit produces the greatest individual error reduction.
+  keywords:
+  - question ordering
+  - per-case improvement
+  - majority of winners
+  - intervention priority
+  source_terms:
+  - OAI intervention_model.py
+  - absolute error
+  - precomputed orders
+  operation: For each validation knee, evaluate each singleton edit and choose the one with the largest reduction in
+    absolute target error. Count the winners across cases to obtain a fixed ordering for test-time interventions.
+  condition: The release analysis split is selectable; set it deliberately. A few large benefits can produce a different
+    ranking under aggregate error. Example commands use stored orders.
+  origin: paper-or-release
+  evidence: Knee ordering bullet, pinned intervention_model.py lines 161–207. The Appendix B.3 description uses a different
+    ranking.
+  section: ask-a-question-write-the-answer-then-recompute-the-prediction
+- id: visible-only-answer
+  pass: full-report
+  problem: How can an intervention use only the parts of an input that an annotator can see?
+  purpose: Preserve predictions for queried attributes whose values are hidden.
+  keywords:
+  - visibility
+  - abstention
+  - observable edits
+  - unknown answers
+  source_terms:
+  - Section 6.2
+  - visible attributes
+  - CUB
+  operation: Ask about a group and overwrite the visible members in the head's units. Keep the prior value for an invisible
+    member under the main paper description. In the report's human interface an unknown answer also leaves the coordinate
+    intact.
+  condition: Requires per-image visibility. A group can use one question even if few members change. A simulated species
+    value and an actual answer for the individual have different meanings.
+  origin: paper-or-release
+  evidence: Bird visibility and calibration bullet, comparing Section 6.2 with Appendix B.3; correct records the separate
+    human unknown case.
+  section: ask-a-question-write-the-answer-then-recompute-the-prediction
+- id: hidden-as-absent
+  pass: full-report
+  problem: How does a simulation treat a hidden feature as a negative answer when a group is queried?
+  purpose: Write absence for the invisible members of a queried group.
+  keywords:
+  - invisible attributes
+  - absent versus unobservable
+  - forced negative
+  - oracle simulation
+  source_terms:
+  - CUB
+  - Appendix B.3
+  - visibility flag
+  operation: For an invisible queried attribute assign zero under the supplement's simulation. When visibility handling
+    is enabled in the released logit path, map this zero to the attribute's low logit percentile before evaluating the
+    head.
+  condition: This rule requires per-image visibility. Absence is an oracle convention and can contradict the actual hidden
+    state. Real abstention has a different meaning.
+  origin: paper-or-release
+  evidence: Bird visibility and calibration bullet, comparing main text, supplement and pinned CUB intervention script.
+  section: ask-a-question-write-the-answer-then-recompute-the-prediction
+- id: group-query
+  pass: full-report
+  problem: How can one human question correct several related binary measurements?
+  purpose: Use related attributes as a group and count one question per queried group.
+  keywords:
+  - question budget
+  - grouped attributes
+  - multi-bit correction
+  - random groups
+  source_terms:
+  - CUB
+  - query groups
+  - ten-character prefix
+  operation: Build groups from consecutive runs of shared ten-character prefixes in the complete ordered name list, keeping
+    retained attribute indices inside each group. Query distinct groups at random for a bird image, edit eligible members
+    and rerun its species head.
+  condition: The release rule depends on name spelling and ordering. A question may change several attributes, or none
+    if queried answers are unavailable under a skip policy.
+  origin: paper-or-release
+  evidence: bird_schema grouping code in the supervision section; Bird budget and uncertainty bullet and released trial
+    loop.
+  section: ask-a-question-write-the-answer-then-recompute-the-prediction
+- id: width-only-control
+  pass: full-report
+  problem: How can one test whether a narrow representation alone explains the effect of concept supervision?
+  purpose: Fit a task-only image model with the same intermediate width as the supervised bottleneck.
+  keywords:
+  - matched capacity
+  - bottleneck width
+  - no concept labels
+  - latent control
+  source_terms:
+  - standard matched bottleneck
+  - linear probe
+  - Tables 1–2
+  operation: Train a target predictor through a width-matched layer without a concept loss. At zero corrections, modified
+    knee-grade root mean squared error was 0.441 ± 0.006 and bird species error was 0.175 ± 0.008.
+  condition: These test results belong to the width-only task models. Separate linear probes gave mean concept errors
+    of 0.680 for knees and 0.093 for birds. Target spreads are two standard deviations over seeds.
+  origin: paper-or-release
+  evidence: No corrections table, Standard matched bottleneck row, and Tables 1–2 discussion.
+  section: what-the-experiments-establish
+- id: direct-image-control
+  pass: full-report
+  problem: How can task prediction be compared against a model that uses no named intermediate measurements?
+  purpose: Train a task-only predictor on images without a narrow concept layer.
+  keywords:
+  - direct prediction
+  - end-to-end baseline
+  - no bottleneck
+  - no concept supervision
+  source_terms:
+  - standard no bottleneck
+  - Tables 1–2
+  operation: Fit the image model directly to target labels. At zero corrections the test knee target root mean squared
+    error was 0.443 ± 0.008 and bird species error was 0.173 ± 0.003.
+  condition: The main table supplies target metrics only, with spreads of two standard deviations over seeds. This arm
+    has no defined concept-coordinate correction.
+  origin: paper-or-release
+  evidence: No corrections table, Standard, no bottleneck row, and its comparison with the width-matched standard model.
+  section: what-the-experiments-establish
+- id: auxiliary-concept-control
+  pass: full-report
+  problem: How can named labels improve an image classifier when users only need its output?
+  purpose: Use separate task and concept heads on shared features.
+  keywords:
+  - multitask learning
+  - auxiliary concept supervision
+  - shared backbone
+  - parallel heads
+  source_terms:
+  - multitask auxiliary concepts
+  - Figure 1
+  - Tables 1–2
+  operation: Train shared image features with separate concept and target prediction losses. Use the target head at inference.
+    At zero corrections the test knee target root mean squared error was 0.425 ± 0.010 and CUB top-one species error
+    was 0.162 ± 0.002.
+  condition: The target head does not consume the auxiliary outputs. Editing one of those outputs cannot change its prediction.
+    Spreads are twice the standard deviation over seeds.
+  origin: paper-or-release
+  evidence: No corrections table, Multitask auxiliary concepts row. The Figure 1 comparison explains the separate data
+    paths.
+  section: what-the-experiments-establish
+- id: posthoc-concept-probe
+  pass: full-report
+  problem: How can one test whether a task-only representation contains decodable named information?
+  purpose: Fit separate linear concept predictors after the task model has been trained.
+  keywords:
+  - linear probe
+  - post hoc decoding
+  - recover concepts
+  - representation diagnostics
+  source_terms:
+  - standard model via probe
+  - OAI mean concept RMSE
+  - CUB mean attribute error
+  operation: Fit a linear predictor to recover each labeled concept from the trained width-matched standard representation.
+    The reported mean probe errors were 0.680 for knee findings in standardized units and 0.093 for bird attributes.
+  condition: Needs concept-labeled examples for the probe. Decodability alone does not identify a coordinate edit that
+    controls the task prediction. These are concept metrics, separate from task accuracy.
+  origin: paper-or-release
+  evidence: No corrections table, standard matched-width row, plus explanation immediately after the table and Figure
+    1 discussion.
+  section: what-the-experiments-establish
+- id: knee-linear-head
+  pass: full-report
+  problem: How does a linear decision rule respond to corrected clinical measurements?
+  purpose: Replace the nonlinear scalar head with a linear mapping of the same knee findings.
+  keywords:
+  - linear readout
+  - corrected measurement
+  - head capacity
+  - intervention curve
+  source_terms:
+  - OAI linear bottleneck
+  - Figure 4
+  - linear head
+  operation: Fit a linear scalar task head on the knee bottleneck in the ablation in place of the nonlinear head, then
+    measure target root mean squared error as oracle findings are substituted.
+  condition: Figure 4 reports less benefit under correction despite similar starting accuracy. No exact separate endpoint
+    for a linear head is stated in the report.
+  origin: paper-or-release
+  evidence: Figure 4 paragraph, sentence comparing the nonlinear and linear OAI heads.
+  section: what-the-experiments-establish
+- id: knee-weak-supervision
+  pass: full-report
+  problem: What happens when the task loss receives much more emphasis than named measurement accuracy?
+  purpose: Train a weakly concept-supervised joint model and test the response to complete corrections.
+  keywords:
+  - loss tradeoff
+  - weak concept supervision
+  - intervention failure
+  - fully corrected prediction
+  source_terms:
+  - OAI
+  - joint lambda 0.01
+  - under-supervised joint control
+  operation: Jointly fit the knee encoder and head with concept weight 0.01, then progressively replace coordinates with
+    oracle findings. At full correction its target error was slightly worse than its own unaided starting error.
+  condition: This is the OAI weight ablation. The main OAI model used weight 1. The numerically identical 0.01 in the
+    main bird model uses a different task and reduction.
+  origin: paper-or-release
+  evidence: Figure 4 paragraph, under-supervised joint control; Fit the encoder and task head gives the selected main
+    settings.
+  section: what-the-experiments-establish
+- id: background-shift
+  pass: full-report
+  problem: How can a test expose reliance on a visual background correlated with the target?
+  purpose: Break a class-to-background assignment between training and evaluation.
+  keywords:
+  - spurious background
+  - shortcut learning
+  - distribution shift
+  - class context
+  source_terms:
+  - CUB
+  - Places backgrounds
+  - Figure 5
+  - Table 3
+  operation: Assign each training species a Places background category, shuffle the assignment for test images and score
+    species errors. Under this constructed shift the standard, joint, sequential and independent predictors had errors
+    0.627, 0.482, 0.496 and 0.482, respectively.
+  condition: The comparison changes more than concept supervision. It evaluates that assigned background shift only.
+    It does not isolate a cause or establish robustness to new habitats, cameras or labelers.
+  origin: paper-or-release
+  evidence: Section 7, Figure 5 and Table 3, summarized in the last paragraph of the experiments section.
+  section: what-the-experiments-establish
+- id: embedding-probability-edit
+  pass: full-report
+  problem: How can a named answer edit the mixture of two learned representations for a concept?
+  purpose: Use a probability to mix input-dependent concept embeddings and intervene on that probability.
+  keywords:
+  - editable embeddings
+  - soft mixture
+  - retain input context
+  - random interventions during training
+  source_terms:
+  - Concept Embedding Models
+  - Espinosa Zarlenga et al.
+  - positive and negative embeddings
+  operation: Learn two input-dependent vectors per concept. Mix them using a predicted probability, expose the model
+    to random corrections during training, and replace the mixing probability on intervention.
+  condition: Even with every probability corrected, the vectors can carry information about the individual input. The
+    later model's results do not establish performance of a fixed scalar bottleneck.
+  origin: other-publication
+  evidence: Adaptation section, second paragraph, Espinosa Zarlenga et al., Sections 3 and 5.4.
+  section: adapt-a-trained-model-to-partially-corrected-inputs
+- id: scalar-random-training-edits
+  pass: full-report
+  problem: How does exposing a scalar concept predictor to random training corrections affect generalization?
+  purpose: Compare random training interventions on ordinary bottlenecks across tasks with different concept coverage.
+  keywords:
+  - train with corrected concepts
+  - scalar interventions
+  - incomplete concepts
+  - random intervention training
+  source_terms:
+  - Concept Embedding Models
+  - ordinary bottlenecks
+  - CelebA
+  - CUB
+  - Figure A.16
+  operation: In the later study's ordinary scalar bottlenecks, replace randomly selected predicted concepts with supplied
+    concept values during training and feed the resulting vector to the task predictor. At intervention probability 0.25
+    the authors found possible harm on their concept-incomplete CelebA task and small gains on CUB, which they treated
+    as concept-complete.
+  condition: These outcomes belong to the scalar baselines of Espinosa Zarlenga et al. The later embedding model edits
+    a mixing probability, and the separate report proposal freezes the encoder and updates only its task head using at
+    most one visible group per selected row.
+  origin: other-publication
+  evidence: Adaptation section, second paragraph, later paper Section 5.4 and Appendix A.12, Figure A.16.
+  section: adapt-a-trained-model-to-partially-corrected-inputs
+- id: knee-nonlinear-head
+  pass: full-report
+  problem: How can a scalar predictor use interactions among signed ordinal measurements?
+  purpose: Learn a nonlinear mapping that can be reevaluated after editing individual measurements.
+  keywords:
+  - nonlinear readout
+  - edited measurements
+  - interactions between findings
+  - scalar regression
+  source_terms:
+  - OAI
+  - ResNet-18
+  - two rectified hidden layers
+  - nonlinear head
+  operation: Pool the ImageNet-pretrained residual encoder's features and project them linearly to ten signed, standardized
+    clinical measurements. Feed only these values to two width-50 rectified hidden layers and a linear scalar output.
+    Fit the target in modified knee-grade units.
+  condition: Applies to the main nonlinear OAI bottlenecks. Figure 4 reports that two ordered oracle corrections brought
+    their target root mean squared error from above 0.4 to about 0.3. The linear-head ablation showed less benefit. These
+    approximate pooled descriptions do not give separate endpoint estimates for each training scheme.
+  origin: paper-or-release
+  evidence: Appendix B.1–B.2 architecture paragraph; What the experiments establish, Figure 4 comparison of linear and
+    nonlinear heads.
+  section: fit-the-encoder-and-task-head
+- id: bird-affine-readout
+  pass: full-report
+  problem: How can separate binary measurements drive one mutually exclusive class decision?
+  purpose: Learn an affine map from ordered concept values to class logits and use a softmax.
+  keywords:
+  - multiclass readout
+  - independent binary outputs
+  - one target class
+  - attribute order
+  source_terms:
+  - CUB
+  - Inception-v3
+  - 112 to 200
+  - softmax
+  operation: Fine-tune an ImageNet-pretrained Inception-v3 encoder with a logit for each of 112 attributes. Connect the
+    chosen readout of those logits to one affine map returning 200 species scores. Take the softmax across species and
+    return the most likely class.
+  condition: Keep attribute order and connection units fixed. The attribute sigmoids are separate binary predictions;
+    they do not share the species softmax. Independent and sigmoid-joint birds pass probabilities, ordinary sequential
+    and joint birds use logits.
+  origin: paper-or-release
+  evidence: Opening architecture paragraph, Appendix B.2, the regime table and predict. The worked correction explains
+    the distinction between class and attribute predictions.
+  section: fit-the-encoder-and-task-head
+- id: masked-knee-loss
+  pass: full-report
+  problem: How can incomplete intermediate labels contribute a supervised loss during joint fitting?
+  purpose: Mask undefined findings while retaining other observed terms and the target signal.
+  keywords:
+  - missing intermediate labels
+  - masked regression
+  - summed coordinate loss
+  - joint objective
+  source_terms:
+  - OAI models.py
+  - weighted squared errors
+  - normalized joint loss
+  operation: In the released OAI joint loss, omit undefined concept values, sum weighted squared errors across concepts,
+    average over rows and divide the combined target-plus-concept loss by one plus the total concept weight.
+  condition: The tutorial recommends sanitizing missing entries before subtracting, then zeroing their terms. This masking
+    rule does not provide complete ground-truth inputs for an independently trained clean-concept head.
+  origin: paper-or-release
+  evidence: Paragraph following fit and predict, discussion of OAI models.py lines 529–584 and missing-target handling.
+  section: fit-the-encoder-and-task-head
+- id: knee-image-recipe
+  pass: full-report
+  problem: What image preparation and fine-tuning budget accompany the knee predictor?
+  purpose: Preserve the radiograph input convention and reproduce its bounded optimization search.
+  keywords:
+  - medical grayscale inputs
+  - checkpoint preprocessing
+  - partial fine-tuning
+  - translation augmentation
+  source_terms:
+  - OAI
+  - 512 pixels
+  - ResNet-18
+  - Adam
+  operation: Appendix A resizes radiographs to 512 by 512, scales by the maximum pixel value and z-scores. The pinned
+    loader expects preprocessed images and repeats the grayscale channel three times. Fine-tune the last 12 convolutions
+    in batches of 8 with horizontal and vertical translations, trying Adam rates 0.00005, 0.0005 and 0.005, halving every
+    ten epochs and selecting within 30.
+  condition: These are OAI image-training settings. Its independent regressor has a separate fitter and stopping procedure.
+    The report's explicit per-image maximum and fitted training-pixel scaling convention is a tutorial choice for new
+    builds.
+  origin: paper-or-release
+  evidence: Image input and published training paragraphs, Appendix A and pinned OAI input loader; Appendix B and independent
+    regressor reference.
+  section: fit-the-encoder-and-task-head
+- id: bird-image-recipe
+  pass: full-report
+  problem: What input views and optimization settings accompany the bird encoder during fitting?
+  purpose: Use the bird training views and compare the schedules and regularization within that recipe.
+  keywords:
+  - image augmentation
+  - bird encoder
+  - small image crops
+  - momentum training
+  source_terms:
+  - CUB
+  - Inception-v3
+  - Appendix B.2
+  - training crops
+  operation: Use 299-pixel training crops with color jitter and horizontal flips, batch size 64 and stochastic gradient
+    descent with momentum 0.9. Compare learning rates 0.001 and 0.01, constant or stepped schedules and two regularization
+    strengths.
+  condition: These are the supplement's bird training settings. The example head commands have their own refit behavior;
+    the report cannot assign an example command to an exact figure checkpoint.
+  origin: paper-or-release
+  evidence: Training details paragraph, Appendix B.2, and surrounding published-versus-release checkpoint caveat.
+  section: fit-the-encoder-and-task-head
+- id: bird-direct-loader
+  pass: full-report
+  problem: Which image transform must travel with a released classifier when evaluating or calibrating its scores?
+  purpose: Keep external normalization and the pretrained network's internal channel transform together.
+  keywords:
+  - checkpoint portability
+  - preprocessing mismatch
+  - calibration images
+  - center crop
+  source_terms:
+  - CUB dataset.py
+  - center crop 299
+  - Inception channel transform
+  operation: The pinned direct evaluation loader center-crops to 299 with preliminary resize disabled, maps pixels to
+    [0,1], then applies (v−0.5)/2 per channel. The pretrained Inception constructor enables another internal channel
+    transform by default.
+  condition: Appendix B.2 describes a center crop and resize to 299. The release's cache exporter can invoke training
+    transforms, so reproducing direct predictions requires matching the actual view and checkpoint.
+  origin: paper-or-release
+  evidence: Image input paragraph, CUB loader and Inception preprocessing links, and preceding cache export paragraph.
+  section: fit-the-encoder-and-task-head
+- id: bird-appendix-inference-view
+  pass: full-report
+  problem: Which bird evaluation view does the published supplement describe?
+  purpose: Use the published crop-and-resize convention as a distinct source recipe.
+  keywords:
+  - inference crop and resize
+  - evaluation image size
+  - paper preprocessing
+  - release difference
+  source_terms:
+  - CUB
+  - Appendix B.2
+  - center crop and resize
+  operation: At inference, apply the supplement's center crop and resize to 299 before running the bird predictor.
+  condition: The pinned direct loader center-crops to 299 with preliminary resize commented out; the supplement does
+    not establish matching transformed pixels. No isolated result compares these two choices.
+  origin: paper-or-release
+  evidence: Image input paragraph, Appendix B.2 description and the pinned direct loader comparison.
+  section: fit-the-encoder-and-task-head
+- id: bird-feature-export
+  pass: full-report
+  problem: How can a second-stage fitting job reuse predictions from one selected image encoder?
+  purpose: Materialize intermediate features and train the sequential task head from files.
+  keywords:
+  - cache predictions
+  - fit head offline
+  - frozen features
+  - feature export
+  source_terms:
+  - CUB sequential
+  - generate_new_data.py
+  - train transform
+  operation: Export predictions from the selected bird encoder and fit the task head on the resulting feature files.
+    The pinned export calls its training-transform function even on validation/test cache generation, while direct inference
+    uses an evaluation loader.
+  condition: Keep the feature order and encoder fixed; views may differ across paths. The report recommends image IDs
+    and explicit deterministic evaluation views for repeatable comparisons.
+  origin: paper-or-release
+  evidence: Release-style Inception paragraph, cache export lines 174–207. The sequential row gives the head's gradient
+    boundary.
+  section: fit-the-encoder-and-task-head
+- id: bird-validation-checkpoint
+  pass: full-report
+  problem: How can a fitting run retain an independently selected checkpoint?
+  purpose: Use held-out validation accuracy to choose a checkpoint before any optional refit.
+  keywords:
+  - held-out selection
+  - validation accuracy
+  - checkpoint selection
+  - ordinary training run
+  source_terms:
+  - CUB trainer
+  - normal run
+  - independent and sequential head commands
+  operation: Reserve 20% of the official CUB training set for validation. In the pinned trainer's ordinary mode keep
+    the checkpoint with best held-out validation accuracy.
+  condition: Example independent and sequential head commands omit the separate refit flag. Their examples do not identify
+    which checkpoint generated a result in the paper.
+  origin: paper-or-release
+  evidence: Training details paragraph and Unit and split row in Construct the supervision before fitting.
+  section: fit-the-encoder-and-task-head
+- id: bird-pooled-refit
+  pass: full-report
+  problem: How can a chosen image-training configuration make use of the validation examples in a final fit?
+  purpose: Pool fitting and validation examples only after choosing the configuration.
+  keywords:
+  - post-selection refit
+  - training plus validation
+  - training-accuracy checkpoint
+  source_terms:
+  - CUB trainer
+  - refit flag
+  - Appendix B
+  operation: Appendix B describes refitting the selected bird configuration on train plus validation. In the pinned trainer,
+    enabling the refit flag pools the rows and saves the checkpoint with best training accuracy.
+  condition: This checkpoint rule differs from a normal validation-selected run. Example independent and sequential head
+    commands omit the flag; no figure-specific checkpoint identity follows from them.
+  origin: paper-or-release
+  evidence: Training details paragraph, pinned trainer behavior and paper experimental protocol; Unit and split table
+    row.
+  section: fit-the-encoder-and-task-head
+- id: eval-quantile-answer
+  pass: full-report
+  problem: How does the released intervention evaluate finite corrections using the current feature distribution?
+  purpose: Compute per-attribute endpoints from evaluation predictions before replacing raw logits.
+  keywords:
+  - transductive calibration
+  - evaluation split percentiles
+  - logit intervention
+  - unlabeled test distribution
+  source_terms:
+  - CUB tti.py
+  - evaluation-split quantiles
+  - test by default
+  operation: Obtain the selected evaluation split's predicted logits. Use the per-attribute 5th percentile for negative
+    answers and 95th for positive answers in raw-logit heads, then recompute species predictions.
+  condition: This release behavior uses evaluation features even without species labels for estimating quantiles. Paper
+    Section 6.2 describes training-set percentiles. The two endpoint sets need not match.
+  origin: paper-or-release
+  evidence: Bird visibility and calibration bullet, contrasting Section 6.2 and the pinned script.
+  section: ask-a-question-write-the-answer-then-recompute-the-prediction
+- id: release-instance-oracle
+  pass: full-report
+  problem: When should a simulated correction write an instance's own attribute bit into the model?
+  purpose: Select per-image annotations or class-level labels as distinct sources of answers.
+  keywords:
+  - per-image answers
+  - annotation source
+  - split alignment
+  - raw instance bits
+  - oracle
+  source_terms:
+  - CUB tti.py
+  - test metadata
+  - visibility
+  - class_level
+  - instance_level
+  operation: For each selected coordinate, the instance-level branch copies the raw test metadata bit; the class-level
+    branch copies the attribute label supplied by the evaluation data. If enabled, the visibility rule then writes zero
+    on hidden attributes. On the logit path convert the resulting bit to its finite per-attribute endpoint and recompute
+    the species prediction.
+  condition: The pinned script reads raw bits and visibility from test metadata even when predictions come from another
+    split. Match split and image IDs before combining these sources. The class-level simulation and per-photo bits can
+    disagree for one individual.
+  origin: paper-or-release
+  evidence: Bird visibility and calibration bullet. In pinned CUB/tti.py, simulate_group_intervention chooses class-level
+    or instance-level replacements before the visibility and percentile conversions. Its caller run reads test.pkl, evaluates
+    the selected split and sets REPLACE_VAL.
+  section: ask-a-question-write-the-answer-then-recompute-the-prediction
+- id: species-template-oracle
+  pass: full-report
+  problem: How can a simulation supply group answers without interviewing a person for each photograph?
+  purpose: Look up the reference species profile offline and apply the selected per-image visibility convention.
+  keywords:
+  - simulated oracle
+  - class-level answers
+  - grouped edits
+  - unavailable individual labels
+  source_terms:
+  - CUB
+  - species template bits
+  - visibility
+  - Appendix B.3
+  operation: For an image with known reference species, offer that species' retained bits as answers for the queried
+    group. Combine them with the image's visibility flags, then convert eligible values to the units the task head reads.
+  condition: An offline reference species is required. This simulation can disagree with the individual due to age, sex,
+    ambiguity or occlusion. The pinned script also provides a different raw-instance metadata path, and the answer is
+    unavailable to a live model until supplied.
+  origin: paper-or-release
+  evidence: Inputs paragraph before curve and its Appendix B.3 simulation, plus What an answer means in the supervision
+    table.
+  section: ask-a-question-write-the-answer-then-recompute-the-prediction
+- id: best-query-trial
+  pass: full-report
+  problem: How does the released evaluator summarize bird accuracy at a fixed question budget?
+  purpose: Resample groups for each budget and retain the best trial per supplied model.
+  keywords:
+  - random query selection
+  - maximum accuracy
+  - independent budget draws
+  - test-time intervention
+  source_terms:
+  - CUB tti.py
+  - five trials
+  - released trial loop
+  operation: For each image and budget, sample distinct groups afresh. The example uses five trials, takes their maximum
+    accuracy for a model, then averages these maxima over supplied models.
+  condition: This release statistic describes a best-of-trials result. It differs from expected accuracy under an operator's
+    random queries. Exact Figure 4 reproduction is unresolved.
+  origin: paper-or-release
+  evidence: Bird budget and uncertainty bullet, released trial loop and aggregation.
+  section: ask-a-question-write-the-answer-then-recompute-the-prediction
+- id: sampled-label-curve
+  pass: full-report
+  problem: Can additional measurement labels reduce the number of examples needed for a target error level?
+  purpose: Compare target errors at several labeled-example counts while keeping hyperparameter choices fixed.
+  keywords:
+  - sample efficiency
+  - annotation cost
+  - learning curve
+  - fewer examples
+  source_terms:
+  - Figure 2
+  - OAI
+  - sequential model
+  - full-data standard model
+  operation: Subsample examples, reuse full-data hyperparameter choices with early stopping and compare target errors.
+    In OAI the authors report that the sequential model reached roughly the full-data standard model's target root mean
+    squared error with about a quarter of the examples.
+  condition: Each retained bottleneck example carries additional concept supervision. Annotator time was not matched.
+    The result does not supply a cost-matched saving or generalize the linear bound to these nonlinear networks.
+  origin: paper-or-release
+  evidence: Figure 2 paragraph, learning-curve description and stated limits.
+  section: what-the-experiments-establish
+- id: linear-two-sample-bound
+  pass: full-report
+  problem: Under what assumptions can two supervised linear regressions have lower asymptotic excess prediction error?
+  purpose: Fit an input-to-concept map and a concept-to-target map on distinct samples and compare their excess risk.
+  keywords:
+  - linear regression
+  - excess risk
+  - sample allocation
+  - low-dimensional concepts
+  - noisy measurements
+  source_terms:
+  - Appendix C
+  - two least-squares stages
+  - isotropic Gaussian
+  - orthonormal directions
+  operation: Fit the two least-squares stages on separate samples of size n each. Against direct regression on n examples,
+    the asymptotic excess mean squared error ratio is at most ((k/d) σY² + σC²)/(σY² + σC²), with input dimension d,
+    concept count k, target noise variance σY² and concept noise variance σC².
+  condition: Requires isotropic Gaussian inputs, linearly generated noisy concepts, orthonormal concept directions, unit
+    target coefficient and independent noise. This compares different sample budgets. It does not predict finite nonlinear
+    performance or annotation cost savings.
+  origin: paper-or-release
+  evidence: Figure 2 paragraph, authors' Appendix C analysis and excess error ratio.
+  section: what-the-experiments-establish
+- id: linear-direct-comparator
+  pass: full-report
+  problem: What is the task-only comparator for the two-stage linear excess-risk analysis?
+  purpose: Fit a direct least-squares map from inputs to targets on one sample.
+  keywords:
+  - direct linear regression
+  - single-stage comparator
+  - n labeled examples
+  - excess mean squared error
+  source_terms:
+  - Appendix C
+  - direct regression
+  - linear analysis
+  operation: Fit direct regression of the target on the input using n examples. Use its asymptotic excess mean squared
+    error as the denominator when comparing the estimator fitted on two separate samples of n.
+  condition: This is the analytic comparator under the stated Gaussian, orthonormal, independent-noise model, not a measured
+    knee or bird score. The sample and supervision budgets differ.
+  origin: paper-or-release
+  evidence: Figure 2 paragraph, Appendix C comparison against direct regression on n examples.
+  section: what-the-experiments-establish
+- id: per-concept-diagnostics
+  pass: full-report
+  problem: How can concept prediction quality be assessed separately for individual attributes?
+  purpose: Evaluate individual continuous or binary coordinates using a task-appropriate score.
+  keywords:
+  - per-attribute accuracy
+  - concept quality
+  - correlation
+  - F1 score
+  source_terms:
+  - Figure 2
+  - OAI
+  - CUB
+  - per-concept correlations
+  operation: For the labeled test concepts compare the knee predictor and observed continuous values by per-concept correlation.
+    For the binary bird attributes compute per-concept F1 scores. Retain individual results as well as aggregate concept
+    error.
+  condition: These summarize agreement with the supplied annotation targets. Agreement alone does not identify which
+    corrections will improve the task outcome or whether a template is correct for a particular bird.
+  origin: paper-or-release
+  evidence: Figure 2 paragraph for correlations and F1; Tables 1–2 report the separate mean concept metrics.
+  section: what-the-experiments-establish
+- id: zero-query-knee-independent
+  pass: full-report
+  problem: What does a nonlinear knee predictor trained on true findings achieve before and after oracle corrections?
+  purpose: Compare a separately trained clean-concept regressor at the unaided and fully corrected endpoints.
+  keywords:
+  - zero-query accuracy
+  - clean-concept head
+  - full correction
+  - knee regression
+  source_terms:
+  - OAI
+  - independent nonlinear bottleneck
+  - Figure 4
+  - Tables 1–2
+  operation: Train the signed ten-finding image encoder on concept labels and the nonlinear scalar head on true standardized
+    findings. With zero queries the held-out target root mean squared error was 0.435 ± 0.024 and mean concept root mean
+    squared error was 0.529. Once all ten coordinates were corrected, this head had the lowest target error among the
+    compared main schemes.
+  condition: Test targets use modified grade units; concept errors use standardized units. Task spreads are two standard
+    deviations over seeds. The ordering at full correction is qualitative in this report.
+  origin: paper-or-release
+  evidence: No corrections table, Independent row; Figure 4 paragraph; architecture and head inputs in Fit the encoder
+    and task head.
+  section: what-the-experiments-establish
+- id: zero-query-knee-sequential
+  pass: full-report
+  problem: How does a nonlinear knee predictor fare when its head learns on frozen encoder predictions?
+  purpose: Measure target and concept error at zero queries under the sequential estimator.
+  keywords:
+  - zero-query accuracy
+  - staged knee regression
+  - predicted findings
+  - nonlinear head
+  source_terms:
+  - OAI
+  - sequential nonlinear bottleneck
+  - Tables 1–2
+  operation: Fit the ten signed measurements under concept supervision, freeze encoder parameters and fit the nonlinear
+    scalar head on predicted findings. At zero queries test target root mean squared error was 0.418 ± 0.004 and mean
+    concept root mean squared error was 0.527.
+  condition: Target units are modified knee grades; concept errors use standardized findings. Task spreads are twice
+    the standard deviation across seeds. The release may still update running statistics in stage two.
+  origin: paper-or-release
+  evidence: No corrections table, Sequential row; Fit the encoder and task head, regime table and release mode caveat.
+  section: what-the-experiments-establish
+- id: zero-query-knee-joint
+  pass: full-report
+  problem: How well does a jointly trained nonlinear knee bottleneck predict before any edits?
+  purpose: Evaluate the selected joint concept and target objective on held-out knees.
+  keywords:
+  - zero-query accuracy
+  - joint knee regression
+  - nonlinear head
+  - concept-weight tradeoff
+  source_terms:
+  - OAI
+  - joint nonlinear bottleneck
+  - lambda 1
+  - Tables 1–2
+  operation: Fit encoder and nonlinear scalar head together on modified knee grades and ten signed standardized findings,
+    at the paper's selected concept weight 1. At zero queries test target root mean squared error was 0.418 ± 0.004 and
+    mean concept root mean squared error was 0.543.
+  condition: Task spreads are two standard deviations over seeds. The weak-weight and linear-head intervention controls
+    have separate evidence.
+  origin: paper-or-release
+  evidence: No corrections table, Joint row, with fitting architecture and weights in the earlier training section.
+  section: what-the-experiments-establish
+- id: zero-query-bird-independent
+  pass: full-report
+  problem: How well do predicted probabilities work for classifying birds when the head was trained on true attributes?
+  purpose: Evaluate the independent bird interface before assistance.
+  keywords:
+  - zero-query accuracy
+  - clean attribute labels
+  - probabilities at inference
+  - classification error
+  source_terms:
+  - CUB
+  - independent bottleneck
+  - Inception-v3
+  - Tables 1–2
+  operation: Train the bird encoder on 112 class-template bits and its affine species head on true bits. The released
+    independent recipe passes predicted probabilities when unaided. Held-out top-one species error was 0.240 ± 0.012
+    and mean attribute error was 0.034 at zero queries.
+  condition: Spreads on task errors are two standard deviations over seeds. Attribute errors concern the adopted CUB
+    labels. The public example commands do not identify the exact figure checkpoint.
+  origin: paper-or-release
+  evidence: No corrections table, Independent row; Independent row in the regime table identifies the release connection.
+  section: what-the-experiments-establish
+- id: zero-query-bird-sequential
+  pass: full-report
+  problem: How well does a bird head perform when it learns from the same raw-score representation it uses at inference?
+  purpose: Measure unaided species and attribute errors for the staged logit interface.
+  keywords:
+  - zero-query accuracy
+  - train on predicted logits
+  - frozen bird features
+  - classification error
+  source_terms:
+  - CUB
+  - sequential bottleneck
+  - Inception-v3
+  - Tables 1–2
+  operation: Train the bird encoder on 112 template bits, detach its predicted logits, and fit an affine species head
+    on those training predictions. Held-out top-one species error was 0.243 ± 0.006 and mean attribute error was 0.034
+    at zero queries.
+  condition: Spreads on task errors are two standard deviations over seeds. Caching and transforms must match for repeated
+    predictions; the example commands do not reconstruct the exact figure checkpoint.
+  origin: paper-or-release
+  evidence: No corrections table, Sequential row; Fit the encoder and task head gives the ordinary CUB representation.
+  section: what-the-experiments-establish
+- id: zero-query-bird-joint
+  pass: full-report
+  problem: How does a jointly trained raw-score classifier behave with zero and increasing numbers of answers?
+  purpose: Track the ordinary logit model's starting accuracy and subsequent oracle-intervention curve.
+  keywords:
+  - zero-query accuracy
+  - raw logits
+  - intervention rebound
+  - grouped corrections
+  source_terms:
+  - CUB
+  - joint-logit bottleneck
+  - lambda 0.01
+  - Tables 1–2
+  - Figure 4
+  operation: Fit the 112-attribute encoder and affine species head together with raw logit connections and the selected
+    CUB concept weight 0.01. At zero queries held-out species error was 0.199 ± 0.006 and mean attribute error was 0.031.
+    Under grouped interventions, species error initially fell, leveled off and partly rebounded; its plotted endpoint
+    remained below its starting error.
+  condition: The task spread is twice the standard deviation across seeds. The separate sigmoid-joint arm started at
+    0.224 species error and later benefited more. Neither a gradient explanation nor an optimal order follows from this
+    curve.
+  origin: paper-or-release
+  evidence: No corrections table, Joint row, and Figure 4 paragraph with its caption caveat. The training section describes
+    the setting and readout.
+  section: what-the-experiments-establish
+- id: shift-standard
+  pass: full-report
+  problem: How does a standard bird predictor perform when the species-to-background association changes?
+  purpose: Measure the standard control on a deliberately shuffled visual context.
+  keywords:
+  - background shift
+  - standard classifier
+  - shortcut dependence
+  - shifted species error
+  source_terms:
+  - CUB
+  - Places
+  - standard model
+  - Table 3
+  operation: Train the standard species predictor with the assigned Places backgrounds and evaluate its predictions after
+    shuffling the species-to-background assignment. Shifted species error was 0.627.
+  condition: The report names the standard arm. It does not specify which matched-width variant supplied it. This is
+    a shifted-image result without a correction budget experiment.
+  origin: paper-or-release
+  evidence: Figure 5 paragraph, Section 7 and Table 3, standard model result.
+  section: what-the-experiments-establish
+- id: shift-independent
+  pass: full-report
+  problem: How does training a head on true attributes fare when the bird background shortcut changes?
+  purpose: Measure the independent bottleneck on the controlled background-shift task.
+  keywords:
+  - background shift
+  - independent clean-concept head
+  - spurious context
+  - shifted species error
+  source_terms:
+  - CUB
+  - Places
+  - independent model
+  - Table 3
+  operation: On the species-specific assigned backgrounds train the attribute encoder on concept labels and the independent
+    species head on true concepts. Predict from estimated attributes on the shuffled-background test images. Shifted
+    species error was 0.482.
+  condition: The training scheme, architecture and supervision form one evaluated system. This finding does not establish
+    that an individual attribute or type of supervision caused the result.
+  origin: paper-or-release
+  evidence: Figure 5 paragraph, Section 7 and Table 3, independent model; independent regime described in the fitting
+    section.
+  section: what-the-experiments-establish
+- id: shift-sequential
+  pass: full-report
+  problem: How does a head trained on predicted attributes fare when backgrounds no longer identify bird species?
+  purpose: Measure the staged bottleneck under a controlled shift in spurious context.
+  keywords:
+  - background shift
+  - staged training
+  - predicted attributes
+  - shifted species error
+  source_terms:
+  - CUB
+  - Places
+  - sequential model
+  - Table 3
+  operation: Train the concept encoder on assigned-background bird images and fit the species head on its predictions
+    with no task gradient into encoder weights. Apply both stages to the shuffled-background test set. Shifted species
+    error was 0.496.
+  condition: This evaluates the complete sequential predictor under the specified background reassignment. It supplies
+    no estimate of general robustness to new habitats or cameras.
+  origin: paper-or-release
+  evidence: Figure 5 paragraph, Section 7 and Table 3, sequential model; the fitting section defines its stage boundary.
+  section: what-the-experiments-establish
+- id: shift-joint
+  pass: full-report
+  problem: How does joint concept and target supervision fare after the species-background relationship changes?
+  purpose: Measure the joint bird bottleneck under controlled spurious context.
+  keywords:
+  - background shift
+  - end-to-end concepts
+  - shifted species error
+  - spurious context
+  source_terms:
+  - CUB
+  - Places
+  - joint model
+  - Table 3
+  operation: Fit the bird encoder and species head together on concept and class labels with species-specific training
+    backgrounds. Evaluate on test images with shuffled background assignments. Shifted species error was 0.482.
+  condition: This is the joint model in Table 3. The experiment changes several ingredients together; it does not separately
+    identify concept supervision, architecture or optimization effects.
+  origin: paper-or-release
+  evidence: Figure 5 paragraph, Section 7 and Table 3, joint model; the fitting section defines joint training.
+  section: what-the-experiments-establish
+- id: patient-held-out-split
+  pass: full-report
+  problem: How can evaluation keep repeated visits or multiple samples from the same individual out of the other splits?
+  purpose: Split by patient before processing the knee-level observations.
+  keywords:
+  - patient-level split
+  - repeated visits
+  - grouped train test split
+  - multiple knees per person
+  - correlated observations
+  source_terms:
+  - OAI
+  - one knee at one visit
+  - patient-disjoint splits
+  operation: Assign patients to training, validation and test before processing. Keep all knees and visits from each
+    person together. The resulting splits held 21,340, 3,709 and 11,320 knee/visit observations from 2,456, 421 and 1,295
+    people, respectively.
+  condition: The evaluation unit remains one knee at one visit. Some clinical findings and target grades use different
+    reading protocols; the split counts alone do not quantify the benefit of grouping observations.
+  origin: paper-or-release
+  evidence: Unit and split and What an answer means rows in the OAI supervision table, Appendix A.
+  section: construct-the-supervision-before-fitting
+report_notes:
+- id: head-refit-edited
+  pass: full-report
+  problem: How can a deployed probability bottleneck handle one human correction without fitting the image model again?
+  purpose: Refit its existing classifier on a mixture of predicted and partially corrected inputs.
+  keywords:
+  - retrain the head
+  - partial correction of one group
+  - frozen encoder
+  - head-only adaptation
+  - one-question budget
+  - partial correction
+  - real operator answers
+  source_terms:
+  - adapt_head
+  - probability-connected CBM
+  - edited refit
+  operation: Freeze the original encoder and running statistics; cache deterministic probabilities. Copy the existing
+    linear head. For each fitting row, with the intended assisted fraction, draw one random group and replace only observed
+    coordinates by instance answers. Update only the head with task cross-entropy.
+  condition: Requires the same task, schema, checkpoint and visibility-aware operator policy. Compare against equal-budget
+    unedited-only head training and the untouched checkpoint on disjoint lots. The procedure is a report proposal with
+    no measured result.
+  origin: report-proposal
+  evidence: adapt_head and its caller, matched-trial and cost paragraphs. The first copied head predicts the original
+    scores; even its first update can change unaided outputs.
+  section: adapt-a-trained-model-to-partially-corrected-inputs
+- id: transfer-new-schema
+  pass: full-report
+  problem: How can a predictor transfer to a new inspection task whose attributes and outputs differ?
+  purpose: Reuse compatible visual weights and rebuild the task-specific heads from target-domain annotations.
+  keywords:
+  - new schema
+  - new classes
+  - transfer backbone
+  - instance labels
+  - lot split
+  source_terms:
+  - quality inspection
+  - observable groups
+  - variance-scaled initialization
+  operation: Collect per-instance answers and visibility, keeping product lots together in splits. Transfer compatible
+    image weights, replace both the concept projection and task head, initialize new affine rows independently with variance-scaled
+    weights and zero biases, and compare independent, sequential and joint objectives.
+  condition: Requires new target-domain concept and task labels with enough observable information for the decision.
+    The conversion changes predictions immediately. This is a proposed transfer without a validation result.
+  origin: report-proposal
+  evidence: Opening paragraph of the adaptation section, quality inspection example.
+  section: adapt-a-trained-model-to-partially-corrected-inputs
+- id: soft-information-check
+  pass: full-report
+  problem: What can a performance drop after hardening a soft attribute score establish?
+  purpose: Interpret a difference between continuous and thresholded inputs without attributing it to one source of information.
+  keywords:
+  - concept leakage
+  - hard versus soft bottleneck
+  - uncertainty
+  - decodability
+  source_terms:
+  - Mahinpei et al.
+  - hard bits
+  - within-label information
+  operation: A soft value can vary across inputs that decode to the same binary label. Thresholding discards this variation,
+    including useful uncertainty as well as information unrelated to the intended concept. A difference in downstream
+    error by itself cannot separate these explanations.
+  condition: Mahinpei et al. demonstrated hidden information on controlled concept-learning tasks. The report gives no
+    leakage estimate on knees or birds. Separate report proposals define the soft, refitted hard-bit and true-concept
+    heads used in its suggested diagnostic.
+  origin: report-analysis
+  evidence: Final adaptation paragraph, citing Mahinpei et al. Section 3 for the controlled finding and distinguishing
+    the report's interpretation and proposed checks.
+  section: adapt-a-trained-model-to-partially-corrected-inputs
+- id: paired-question-curves
+  pass: full-report
+  problem: How can assisted prediction error be compared when different models face the same sequence of questions?
+  purpose: Use nested question budgets and pair the query order across models.
+  keywords:
+  - paired comparison
+  - intervention curve
+  - attempted questions
+  - visible edits
+  - mean query performance
+  source_terms:
+  - curve
+  - seeded permutation
+  - trial mean and dispersion
+  operation: Cache the starting coordinates. For each bird image and trial, draw one seeded permutation of groups and
+    evaluate its prefixes across budgets for every model. Average over seeds, report dispersion and count both attempted
+    groups and observable edits. For knees, use the fixed validation ranking.
+  condition: Needs aligned IDs, held-out targets and a declared visibility policy. Unknown or skipped members can leave
+    a counted question with no numerical edit. The pinned bird evaluator redraws at each budget and retains a maximum
+    instead.
+  origin: report-proposal
+  evidence: curve and Bird budget and uncertainty bullet, report's portable protocol. Means, not best-trial accuracy,
+    target expected performance.
+  section: ask-a-question-write-the-answer-then-recompute-the-prediction
+- id: threshold-joint-validation
+  pass: full-report
+  problem: How can a task predictor be selected subject to a minimum acceptable quality of its intermediate answers?
+  purpose: Qualify joint settings by concept error before comparing target error across them.
+  keywords:
+  - validation ceiling
+  - joint loss weight selection
+  - concept accuracy constraint
+  - model selection
+  source_terms:
+  - joint setting selection
+  - supplied_concept_error_ceiling
+  - UNQUALIFIED
+  operation: For each fresh concept-weight run select its best validation task checkpoint. Measure its concept error,
+    reject runs exceeding a declared ceiling and select the lowest target error among qualifying settings. The tutorial
+    returns unqualified if none pass.
+  condition: For knees use target root mean squared error and the mean of per-concept root mean squared errors. For birds
+    use top-one species error and mean binary attribute error. The paper supplies chosen weights, no universal ceiling;
+    the ceiling and deterministic tie rules are tutorial inputs.
+  origin: report-proposal
+  evidence: Inputs for fitting paragraph and Joint setting selection block; the training details give paper weights of
+    1 on knees and 0.01 on birds.
+  section: fit-the-encoder-and-task-head
+- id: head-refit-unedited
+  pass: full-report
+  problem: How can a head-only adaptation control separate the effect of ordinary retraining from training on edits?
+  purpose: Fit the copied head using exactly the same inputs and training budget, with no answers replaced.
+  keywords:
+  - unedited control
+  - zero correction probability
+  - matched budget
+  - frozen encoder
+  source_terms:
+  - adapt_head
+  - train_p=0
+  - unedited-only refit
+  operation: Freeze the encoder and its running statistics and cache deterministic probabilities. Start from the old
+    linear head, use unchanged cached vectors, and update weights and biases by plain stochastic gradient descent on
+    task cross-entropy. Pair rows, learning-rate choices and update budget with the edited arm.
+  condition: The report proposes up to five passes per fitted trial and the same two fixed rates for both arms. The unedited-only
+    arm can still change assisted and unaided performance. No resulting score was measured.
+  origin: report-proposal
+  evidence: adapt_head, its loop over train_p and the matched-trial paragraph.
+  section: adapt-a-trained-model-to-partially-corrected-inputs
+- id: head-untouched
+  pass: full-report
+  problem: What baseline shows whether any additional head training helps a deployed assisted classifier?
+  purpose: Carry the existing checkpoint through the same zero- and one-question evaluation.
+  keywords:
+  - untouched control
+  - original checkpoint
+  - no updates
+  - no adaptation
+  source_terms:
+  - adapt_head caller
+  - W0 and b0
+  - baseline eligible
+  operation: Run the original frozen probability encoder and original head with zero or one query under the same visibility
+    policy, validation images and query permutations as every fitted candidate. Evaluate task error in both cases.
+  condition: This proposed control adds no fitting updates. It stays eligible under the chosen unaided tolerance and
+    wins an exact selection tie. The report supplies no validation numbers for these proposed arms.
+  origin: report-proposal
+  evidence: Candidate initialization, eligibility and winner in the adaptation caller.
+  section: adapt-a-trained-model-to-partially-corrected-inputs
+- id: assisted-head-selection
+  pass: full-report
+  problem: How should a team choose a head if only some visits include a correction?
+  purpose: Combine paired zero- and one-question validation errors at the intended use rate.
+  keywords:
+  - deployment mix
+  - assisted fraction
+  - unaided error tolerance
+  - candidate head selection
+  source_terms:
+  - p_use
+  - tau
+  - mixed operating error
+  - zero and one query
+  operation: Keep the original checkpoint and equal-budget edited/unedited head refits. For positive assisted fraction
+    require a refit to improve on the original one-question error and stay within the unaided-error tolerance. Minimize
+    expected error using the intended assisted fraction, preferring the original on an exact tie.
+  condition: Use shared permutations across models on disjoint validation cases. At zero assisted fraction select on
+    unaided error alone. If the fraction is unknown report both endpoints. Evaluate the selected recipe on unseen lots
+    and actual operator answers.
+  origin: report-proposal
+  evidence: adapt_head caller, eligibility and winner expressions, plus matched-trial paragraph. No deployment improvement
+    was measured.
+  section: adapt-a-trained-model-to-partially-corrected-inputs
+- id: hard-bit-refit
+  pass: full-report
+  problem: How can a diagnostic head be fitted when only thresholded attribute decisions may reach it?
+  purpose: Refit a separate head on hard predicted attributes for a soft-information diagnostic.
+  keywords:
+  - hard bottleneck
+  - separate head refit
+  - thresholded predictions
+  - information leakage
+  source_terms:
+  - hard bits
+  - discretization
+  - Mahinpei et al.
+  operation: Threshold predicted attributes to bits, fit a separate target head on those bit vectors, and compare with
+    a soft-input head and a head on true concepts. Stratify by attribute combination and visibility.
+  condition: This is a proposed diagnostic. Lost uncertainty can affect performance alongside unintended information.
+    The report supplies no result for this refit on knees or birds.
+  origin: report-proposal
+  evidence: Final adaptation paragraph, diagnostic inspired by controlled concept-learning evidence in Mahinpei et al.
+  section: adapt-a-trained-model-to-partially-corrected-inputs
+- id: true-concept-diagnostic
+  pass: full-report
+  problem: How can a diagnostic evaluate the target information in the annotated answers themselves?
+  purpose: Use true concept vectors for fitting and evaluation of a target-only head.
+  keywords:
+  - concept sufficiency
+  - oracle input head
+  - ground truth attributes
+  - annotation information
+  source_terms:
+  - ground-truth-concept-only head
+  - Mahinpei et al.
+  - visibility
+  operation: Fit a target predictor using annotated concepts and evaluate with true concepts, alongside separately evaluated
+    soft and hard predicted inputs. Inspect cases by concept combination and visibility.
+  condition: Requires matched ground-truth measurements at evaluation. This diagnostic differs from evaluating an independently
+    fitted head on unaided estimates. No score for the proposed diagnostic is supplied.
+  origin: report-proposal
+  evidence: Final adaptation paragraph, comparison against a ground-truth-concept-only head.
+  section: adapt-a-trained-model-to-partially-corrected-inputs
+- id: soft-input-diagnostic
+  pass: full-report
+  problem: How can a diagnostic measure the predictive value of the complete soft attribute scores?
+  purpose: Use the existing soft head as the reference for a discretization comparison.
+  keywords:
+  - soft score baseline
+  - hidden information
+  - predictive uncertainty
+  - leakage diagnostic
+  source_terms:
+  - soft head
+  - Mahinpei et al.
+  - within-label information
+  operation: Evaluate the existing target head on soft concept scores. Compare it with separately fitted hard-bit and
+    true-concept heads using matched rows and strata of annotated combinations and visibility.
+  condition: The report uses Mahinpei et al.'s controlled findings to motivate this comparison. The soft-versus-hard
+    difference can reflect useful uncertainty as well as information beyond the intended attributes.
+  origin: report-proposal
+  evidence: Final adaptation paragraph on soft scores and the three-way comparison; there is no measured target-domain
+    result.
+  section: adapt-a-trained-model-to-partially-corrected-inputs
+- id: second-view
+  pass: full-report
+  problem: How can an inspection system resolve a defect hidden from both the image and all feasible user answers?
+  purpose: Acquire a view that can actually contain the missing evidence.
+  keywords:
+  - hidden defect
+  - missing measurement
+  - additional view
+  - incomplete evidence
+  source_terms:
+  - quality inspection
+  - second view
+  - concept completeness
+  operation: When neither the observed photo nor any answer about it can reveal a critical defect, request a second view
+    that exposes that side before making the decision.
+  condition: Requires access to a genuinely informative view and an evaluation of its cost and benefit. Merely editing
+    coordinates on the old image cannot recover absent evidence. This is a report proposal without measured outcomes.
+  origin: report-proposal
+  evidence: Final adaptation paragraph, hidden-defect counterexample.
+  section: adapt-a-trained-model-to-partially-corrected-inputs
+- id: head-cache-budget
+  pass: full-report
+  problem: What compute and storage are required to compare many heads on the same fixed measurements?
+  purpose: Account for cached encoder outputs, head updates and repeated assisted validation.
+  keywords:
+  - feature cache
+  - validation budget
+  - encoder reuse
+  - assisted prediction latency
+  source_terms:
+  - fixed views
+  - H candidate heads
+  - T seeds
+  - head-only refit
+  operation: Encode each fitting and validation image once. For K concepts and D classes store (Ntrain+Nval)K feature
+    values plus IDs, labels and visibility, and D(K+1) values per saved head. A head update per row costs order KD; zero/one-query
+    validation uses 2HTNval head calls for H heads and T query seeds.
+  condition: Requires frozen weights, running statistics, transforms and schema. Changing them invalidates cached features,
+    and a changed encoder requires new logit calibration. Count human time, trials and validation; cache one K-vector
+    per live example.
+  origin: report-analysis
+  evidence: Adaptation cost paragraph; these are cost counts for the shown loop, not benchmark timings.
+  section: adapt-a-trained-model-to-partially-corrected-inputs

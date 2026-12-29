@@ -1,0 +1,506 @@
+report: ../auto-rate-tuning-2019-batch-normalization.md
+choices:
+- id: partition-invariant-blocks
+  pass: full-report
+  problem: Which parameters can rely on automatic directional step scaling?
+  purpose: Find complete blocks whose positive rescaling leaves every batch loss unchanged.
+  keywords:
+  - scale invariance
+  - filter grouping
+  - tune separate parameter groups
+  source_terms:
+  - Definition 2.1
+  - fully normalized chain
+  operation: Test the whole training objective for each proposed block. In a fully normalized affine chain group each entire
+    pre-normalization output filter; assign other parameters to the scale-sensitive group unless another symmetry applies.
+  condition: A shared raw path, penalty on the invariant weights, fixed stabilizer or arbitrary grouping can break the symmetry.
+    Training symmetry need not hold with fixed inference buffers.
+  origin: paper-or-release
+  evidence: Sections 2.1–2.4; examples in the construction paragraph.
+  section: construction-and-development
+- id: internal-affine-joint-block
+  pass: full-report
+  problem: Can gains and offsets share an invariant direction in a normalized network?
+  purpose: Identify an additional invariant block in the authors' specific rectified chain.
+  keywords:
+  - gain and bias
+  - internal affine parameters
+  - scale symmetry
+  source_terms:
+  - joint gain-and-offset vector
+  - next BN
+  operation: Group every gain and offset of one nonfinal normalized layer into one vector. A common positive factor passes
+    through the rectifier and is canceled by the next batch normalization.
+  condition: Requires the fully normalized, positively homogeneous chain with zero stabilizer. Separate gain changes and
+    the final layer's gain/offset do not share this justification.
+  origin: paper-or-release
+  evidence: Sections 2.1–2.4 and Appendix D's parameter grouping.
+  section: construction-and-development
+- id: ideal-channel-normalization
+  pass: full-report
+  problem: How can a channel ignore a positive rescaling of its filter during training?
+  purpose: Normalize statistics across examples and spatial positions in each output channel.
+  keywords:
+  - batch statistics
+  - channel normalization
+  - scale invariant weights
+  source_terms:
+  - batch normalization
+  - ideal mode
+  operation: Compute the batch mean and variance of each raw output channel. Subtract the mean, divide by its standard deviation,
+    then apply a learned gain and offset. Use zero stabilizer for the paper's ideal symmetry.
+  condition: Requires strictly positive variance for each normalized group. The stored-statistics convention of the historical
+    experiment is unknown.
+  origin: paper-or-release
+  evidence: Equations 3 and 7; inherited batch normalization from Ioffe and Szegedy, instantiated in the Appendix D network.
+  section: normalize-an-output-channel-and-maintain-inference-state
+- id: relative-variance-stabilizer
+  pass: full-report
+  problem: How can normalization handle a constant batch without breaking positive filter-scale invariance?
+  purpose: Scale the variance stabilizer with the squared filter norm.
+  keywords:
+  - zero variance
+  - scale invariant epsilon
+  - differentiable denominator
+  - small batch
+  - nonzero filter
+  source_terms:
+  - relative smoothing
+  - Equation 8
+  operation: Add e times the squared norm of the full channel filter to the empirical variance before taking the square
+    root. Differentiate the stabilizer with respect to that filter. An explicit dense input covariance is unnecessary.
+  condition: Positive coefficient and nonzero filter keep the denominator defined at zero batch variance. Other paths using
+    the weight must preserve the symmetry.
+  origin: paper-or-release
+  evidence: Equation 8 and the matched rescaling example in the channel section.
+  section: normalize-an-output-channel-and-maintain-inference-state
+- id: fixed-variance-stabilizer
+  pass: full-report
+  problem: How can a standard normalization layer avoid division by zero?
+  purpose: Add a fixed numerical stabilizer to each channel variance.
+  keywords:
+  - constant epsilon
+  - zero variance
+  - batch normalization
+  source_terms:
+  - original BN
+  - constant stabilizer
+  operation: Follow Ioffe and Szegedy's batch normalization and add a positive constant before the square root. Apply affine
+    gain and offset. At prediction use the chosen stored population statistics.
+  condition: Positive rescaling of a filter changes the relative importance of the constant, especially at small variance;
+    exact directional invariance does not follow.
+  origin: other-publication
+  evidence: Original BN cited in the report and Equations 3, 7–8; the constant-mode example exhibits the difference.
+  section: normalize-an-output-channel-and-maintain-inference-state
+- id: intrinsic-sgd
+  pass: full-report
+  problem: How can plain gradient descent automatically reduce each filter's directional step?
+  purpose: Track the unit direction and squared radius of each invariant block.
+  keywords:
+  - automatic learning rate
+  - filter norm growth
+  - directional learning rate
+  - effective learning rate
+  - filter direction
+  source_terms:
+  - intrinsic coordinates
+  - Theorem 2.5
+  - auto rate-tuning
+  operation: For squared norm G and unit-direction gradient h, normalize $v-(\eta/G)h$ and set the new G to $G+\eta^2\lVert
+    h\rVert^2/G$. Update scale-sensitive parameters using their own rate. Reconstruct w as $\sqrt{G}\,v$.
+  condition: Equivalent to plain gradient descent on exactly invariant, nonzero blocks. Momentum, adaptive updates and decay
+    on these weights require separate analyses.
+  origin: paper-or-release
+  evidence: Lemmas 2.2 and 2.4, Theorem 2.5; worked raw step verifies the recurrence.
+  section: express-the-same-training-step-in-intrinsic-coordinates
+- id: fixed-radius-projection
+  pass: full-report
+  problem: How can I test whether growing filter lengths explain robustness to a large learning rate?
+  purpose: Remove radius growth while retaining a directional gradient step.
+  keywords:
+  - constant weight norm
+  - fixed-radius control
+  - projected gradient descent
+  source_terms:
+  - projected SGD
+  - Appendix D
+  operation: After every ordinary gradient step multiply each candidate invariant vector by the old norm divided by its
+    new norm. Update scale-sensitive parameters normally. The first direction matches ordinary SGD, but later effective
+    steps differ.
+  condition: Match starts, batches and rate choices. The experiment omits momentum, dropout, weight decay and rate decay.
+    Projection modifies all subsequent gradients.
+  origin: paper-or-release
+  evidence: Appendix D and the raw versus intrinsic projection example.
+  section: train-ordinarily-or-run-the-projection-control
+- id: full-batch-rate-choice
+  pass: full-report
+  problem: Which learning rates support the full-batch stationarity bound for a scale-invariant objective?
+  purpose: Choose rates separately for invariant and scale-sensitive parameters.
+  keywords:
+  - full-batch convergence
+  - separate learning rates
+  - intrinsic gradient norm
+  source_terms:
+  - Theorem 3.1
+  - best intrinsic gradient
+  operation: Use a fixed positive rate for invariant blocks and a suitable curvature-dependent rate for the remaining parameters.
+    Measure the smallest gradient norm in unit-vector and remaining-parameter coordinates across steps.
+  condition: Lower-bounded smooth per-group loss, nonzero blocks and bounded intrinsic Hessians. Preserve original normalization
+    groups when averaging the full objective. The $O(T^{-1/2})$ bound concerns the best intrinsic norm.
+  origin: paper-or-release
+  evidence: Theorem 3.1 and discussion of the differing curvature-rate factors in the statement and preceding prose.
+  section: evidence-and-possible-causes
+- id: stochastic-rate-choice
+  pass: full-report
+  problem: How should the two rates decay when using independent stochastic batches?
+  purpose: Apply the paper's rate schedules for stochastic stationarity.
+  keywords:
+  - stochastic convergence
+  - slow decay
+  - two learning-rate schedules
+  source_terms:
+  - Theorem 4.2
+  - expected squared intrinsic gradient
+  operation: Set invariant rate $\eta_w(t+1)^{-\alpha}$, $0\le\alpha\le1/2$, and the remaining rate $\eta_g(t+1)^{-1/2}$
+    with curvature-dependent coefficient. Track the minimum expected squared intrinsic gradient norm.
+  condition: In addition to smoothness and nonzero weights the gradient on remaining parameters has bounded variance. The
+    log factor is $\log T$ for $\alpha<1/2$ and $(\log T)^{3/2}$ for $\alpha=1/2$, over $\sqrt{T}$.
+  origin: paper-or-release
+  evidence: Theorem 4.2 and the report's distinction between squared and unsquared bounds.
+  section: evidence-and-possible-causes
+- id: separate-rate-experiment
+  pass: full-report
+  problem: How can I vary the rate of invariant filters without increasing the classifier's rate?
+  purpose: Compare how ordinary and fixed-radius updates cope with high invariant rates.
+  keywords:
+  - learning-rate sweep
+  - invariant filters
+  - separate parameter groups
+  - high-rate recovery
+  source_terms:
+  - Figure 1
+  - ordinary SGD
+  - projected SGD
+  operation: On the ten-output modified VGG-style network, hold the scale-sensitive rate at 0.1 and vary the invariant rate
+    from 0.01 to 100. Ordinary SGD reached low training loss across the plotted sweep; projected SGD retained high loss
+    at the largest rates.
+  condition: No momentum, decay or dropout. Conference left panels attempt ten runs per point, with rare nonfinite ordinary
+    losses at separate rates above 10 and unknown failure counts. Projection changes subsequent gradient trajectories.
+  origin: paper-or-release
+  evidence: Figure 1 and Appendix D; supplied curves versus conference captions.
+  section: what-the-diagrams-establish
+- id: common-rate-experiment
+  pass: full-report
+  problem: What happens when one nominal rate governs both invariant and magnitude-sensitive parameters?
+  purpose: Run the common-rate control and distinguish training fit, test accuracy and numerical failures.
+  keywords:
+  - common learning rate
+  - no normalization control
+  - high-rate failures
+  - held-out accuracy
+  source_terms:
+  - Figures 2–3
+  - common rate
+  - test accuracy
+  operation: Use one rate for both parameter groups in the normalized arms and train the unnormalized comparator. Inspect
+    train loss and test accuracy separately. Supplied Appendix D reports ordinary SGD test accuracy above 75% across the
+    plotted rate sweep; the projected arm's accuracy loss coincided with underfitting.
+  condition: The supplied result applies to this model and sweep. Conference Figure 2 omits some nonfinite no-BN losses.
+    Apparent 10% accuracy on nonfinite outputs is invalid. The trajectories cannot isolate an independent generalization
+    effect of radius growth.
+  origin: paper-or-release
+  evidence: Supplied Appendix D and Figures 2–3, with conference captions and the interpretation in Evidence and possible
+    causes.
+  section: what-the-diagrams-establish
+- id: plain-unnormalized-host
+  pass: full-report
+  problem: What is a usable control when removing batch normalization from a classifier?
+  purpose: Train the original affine and rectified stack without channel statistics.
+  keywords:
+  - no normalization
+  - ordinary SGD
+  - unnormalized baseline
+  source_terms:
+  - Appendix D
+  - no BN
+  operation: Initialize the affine weights with Glorot uniform initialization, retain trainable affine biases and apply
+    rectifiers according to the chosen experimental head. Update weights and biases with ordinary SGD.
+  condition: Keep topology and training budget aligned. The dataset, historical padding/pooling details and exact output/loss
+    implementation are unavailable.
+  origin: paper-or-release
+  evidence: Appendix D and the report's no-BN branch; Figure 2 compares it under a common rate.
+  section: reconstruct-the-experimental-host-and-the-matched-initialization-control
+- id: first-batch-calibration
+  pass: full-report
+  problem: Can matching initial channel moments replace normalization during later training?
+  purpose: Calibrate an otherwise unnormalized classifier once using its first training batch.
+  keywords:
+  - one-time calibration
+  - data-dependent initialization
+  - no normalization after initialization
+  - first batch
+  source_terms:
+  - conference Appendix D.2
+  - matched initialization
+  operation: Visit affine layers in dependency order. For each output divide weights by its first-batch standard deviation
+    and shift/scale its bias to subtract the first-batch mean. Train the resulting network normally with no later normalization.
+  condition: Requires positive initial channel variances. Loss approached zero below 0.01 but at about 0.01585 it failed
+    to reach zero and sometimes became nonfinite in this control; exact failure counts are missing.
+  origin: paper-or-release
+  evidence: Conference Appendix D.2 only, and first-calibration branch.
+  section: reconstruct-the-experimental-host-and-the-matched-initialization-control
+- id: equation-two-output-head
+  pass: full-report
+  problem: Should a normalized classifier pass signed scores directly to the loss?
+  purpose: Retain the final normalized affine outputs as class scores.
+  keywords:
+  - signed logits
+  - final normalization
+  - output activation
+  source_terms:
+  - Equation 2 head
+  operation: Use rectifiers between layers, then output the last normalized layer without a final rectifier. Apply the same
+    convention during prediction.
+  condition: Equation 2's stated model differs from Appendix D's literal experimental head. The historical binary was unavailable.
+  origin: paper-or-release
+  evidence: Equation 2 versus supplied Appendix D, including the two-negative-score example.
+  section: reconstruct-the-experimental-host-and-the-matched-initialization-control
+- id: appendix-final-rectifier
+  pass: full-report
+  problem: How do I reproduce the stated classifier that rectifies even its final scores?
+  purpose: Select the literal experimental output head.
+  keywords:
+  - nonnegative logits
+  - final rectification
+  - tied class predictions
+  source_terms:
+  - Appendix D head
+  - modified VGG
+  operation: Rectify every affine output, including the ten final normalized scores. Use these outputs in training and evaluation
+    for both ordinary and projected arms.
+  condition: Rectification can turn unequal negative scores into a tie. Historical output/loss implementation remains unknown.
+  origin: paper-or-release
+  evidence: Supplied Appendix D and the report's comparison with Equation 2.
+  section: reconstruct-the-experimental-host-and-the-matched-initialization-control
+- id: weight-normalization-direction
+  pass: full-report
+  problem: How can a layer separate the length of a weight from its learned direction without using batch statistics?
+  purpose: Parameterize a weight by a scalar magnitude and a normalized vector.
+  keywords:
+  - batch-independent direction
+  - weight magnitude
+  - explicit unit vector
+  source_terms:
+  - weight normalization
+  - Salimans and Kingma
+  operation: Represent the direction by a raw vector divided by its norm and learn a separate scale. Use the effective weight
+    in the layer; positive rescaling of the raw direction does not change it.
+  condition: Requires a nonzero raw vector. This predecessor uses no batch statistics and was not an experimental arm in
+    Appendix D.
+  origin: other-publication
+  evidence: Weight normalization, cited in Construction and development.
+  section: construction-and-development
+- id: regularize-scale-sensitive-group
+  pass: full-report
+  problem: How can I bound scale-sensitive parameters without invalidating a filter's scale symmetry?
+  purpose: Confine the theory's parameter penalty to the remaining unconstrained group.
+  keywords:
+  - regularization
+  - preserve scale invariance
+  - separate weight decay groups
+  source_terms:
+  - Appendix C
+  - scale-variant parameters
+  operation: Apply the stated penalty to g under Appendix C's conditions to bound the scale-sensitive parameters. Keep invariant
+    filters out of that penalty when applying the paper's argument.
+  condition: This is a sufficient-conditions construction for the theory. Appendix D explicitly used no weight decay. Penalizing
+    the invariant filters changes the objective under rescaling.
+  origin: paper-or-release
+  evidence: Appendix C, summarized after Theorems 3.1 and 4.2.
+  section: evidence-and-possible-causes
+- id: wngrad-norm-growth
+  pass: full-report
+  problem: Can a norm-growth mechanism adapt optimization steps without collecting batch activation statistics?
+  purpose: Identify an optimizer-based alternative to deriving a directional rate from batch normalization.
+  keywords:
+  - automatic learning rate
+  - norm growth
+  - optimizer without batch statistics
+  - WNGrad
+  source_terms:
+  - WNGrad
+  - optimizer
+  operation: WNGrad uses norm growth to construct an adaptive optimizer. This is a separate design from relying on scale-invariant
+    pre-normalization filters under ordinary gradient descent.
+  condition: The maintained report identifies this mechanism and cites the predecessor. It gives no WNGrad recurrence or
+    head-to-head Appendix D result; the intrinsic SGD equations here cannot be substituted for it.
+  origin: other-publication
+  evidence: WNGrad, cited in Construction and development; this entry is restricted to the mechanism specified in that passage.
+  section: construction-and-development
+- id: separate-rate-ordinary
+  pass: full-report
+  problem: What happens under separate rates with batch normalization and ordinary SGD?
+  purpose: Retrieve the actual classifier and optimization rule tested in this sweep.
+  keywords:
+  - separate rate sweep
+  - ordinary optimizer control
+  source_terms:
+  - Appendix D
+  - ordinary training
+  - separate rate
+  operation: Use batch normalization and ordinary SGD and fix the scale-sensitive rate at 0.1 and vary the invariant rate
+    from 0.01 to 100. Keep the unconstrained parameter update.
+  condition: Modified ten-output VGG-style classifier without momentum, rate decay, weight decay or dropout. Figure left
+    panels aggregate the last five epochs. The dataset is unresolved.
+  origin: paper-or-release
+  evidence: Figure 1 shows low ordinary training loss across the plotted range. Conference captions note rare nonfinite
+    runs at separate rates above 10 without per-rate counts.
+  section: what-the-diagrams-establish
+- id: separate-rate-projected
+  pass: full-report
+  problem: What happens under separate rates with batch normalization and fixed-radius projected SGD?
+  purpose: Retrieve the actual classifier and optimization rule tested in this sweep.
+  keywords:
+  - separate rate sweep
+  - projected optimizer control
+  source_terms:
+  - Appendix D
+  - projected training
+  - separate rate
+  operation: Use batch normalization and fixed-radius projected SGD and fix the scale-sensitive rate at 0.1 and vary the
+    invariant rate from 0.01 to 100. Restore each invariant block to its previous radius after every step.
+  condition: Modified ten-output VGG-style classifier without momentum, rate decay, weight decay or dropout. Figure left
+    panels aggregate the last five epochs. The dataset is unresolved.
+  origin: paper-or-release
+  evidence: Figure 1 shows that training loss remains high at the largest invariant rates with fixed radii.
+  section: what-the-diagrams-establish
+- id: common-rate-ordinary
+  pass: full-report
+  problem: What happens under common rates with batch normalization and ordinary SGD?
+  purpose: Retrieve the actual classifier and optimization rule tested in this sweep.
+  keywords:
+  - common rate sweep
+  - ordinary optimizer control
+  source_terms:
+  - Appendix D
+  - ordinary training
+  - common rate
+  operation: Use batch normalization and ordinary SGD and sweep one common learning rate across all trainable groups. Keep
+    the unconstrained parameter update.
+  condition: Modified ten-output VGG-style classifier without momentum, rate decay, weight decay or dropout. Figure left
+    panels aggregate the last five epochs. The dataset is unresolved.
+  origin: paper-or-release
+  evidence: The supplied Appendix D reports above 75% test accuracy across the plotted rate sweep for ordinary training.
+    Do not infer that every attempted run converged.
+  section: what-the-diagrams-establish
+- id: common-rate-projected
+  pass: full-report
+  problem: What happens under common rates with batch normalization and fixed-radius projected SGD?
+  purpose: Retrieve the actual classifier and optimization rule tested in this sweep.
+  keywords:
+  - common rate sweep
+  - projected optimizer control
+  source_terms:
+  - Appendix D
+  - projected training
+  - common rate
+  operation: Use batch normalization and fixed-radius projected SGD and sweep one common learning rate across all trainable
+    groups. Restore each invariant block to its previous radius after every step.
+  condition: Modified ten-output VGG-style classifier without momentum, rate decay, weight decay or dropout. Figure left
+    panels aggregate the last five epochs. The dataset is unresolved.
+  origin: paper-or-release
+  evidence: Figures 2–3 show that projected networks lose accuracy where they underfit. The evidence does not isolate a
+    separate generalization effect of projection.
+  section: what-the-diagrams-establish
+- id: common-rate-unnormalized
+  pass: full-report
+  problem: What happens under common rates with an unnormalized classifier with ordinary SGD?
+  purpose: Retrieve the actual classifier and optimization rule tested in this sweep.
+  keywords:
+  - common rate sweep
+  - unnormalized optimizer control
+  source_terms:
+  - Appendix D
+  - unnormalized training
+  - common rate
+  operation: Use an unnormalized classifier with ordinary SGD and sweep one common learning rate across all trainable groups.
+    Keep the unconstrained parameter update.
+  condition: Modified ten-output VGG-style classifier without momentum, rate decay, weight decay or dropout. Figure left
+    panels aggregate the last five epochs. The dataset is unresolved.
+  origin: paper-or-release
+  evidence: The conference Figure 2 caption excludes some nonfinite no-normalization losses from the mean. Chance-like output
+    on invalid runs does not establish a usable test accuracy.
+  section: what-the-diagrams-establish
+report_notes:
+- id: convert-pretrained-epsilon
+  pass: full-report
+  problem: How can I introduce relative smoothing without changing a checkpoint's immediate outputs?
+  purpose: Convert a fixed stabilizer into a per-filter relative coefficient.
+  keywords:
+  - checkpoint conversion
+  - preserve logits
+  - change batch normalization epsilon
+  source_terms:
+  - relative smoothing
+  - e0 over squared radius
+  operation: Set each fixed coefficient to its old epsilon divided by its current squared filter norm. Keep weights, affine
+    parameters and stored statistics. In future differentiate the product of this constant and the changing squared norm.
+  condition: Requires a nonzero filter and unchanged surrounding operations. Verify training and inference outputs separately.
+    Subsequent gradients differ and optimizer state needs separate treatment.
+  origin: report-proposal
+  evidence: Report proposal under Preserve a pretrained BN layer while introducing relative smoothing.
+  section: use-and-adapt-the-method
+- id: angle-diagnostic
+  pass: full-report
+  problem: Is a large nominal rate actually turning a weight direction by a large angle?
+  purpose: Compare the predicted angular change with the actual update.
+  keywords:
+  - filter rotation
+  - directional step
+  - broken scale invariance
+  source_terms:
+  - tangent gradient
+  - angular trajectory
+  operation: Check orthogonality of the raw gradient and weight. Compare $\arctan(\eta\lVert g\rVert/\lVert w\rVert)$ with
+    the angle measured between old and new weights, and log subsequent radii.
+  condition: Plain SGD, nonzero finite weights. One angular step cannot distinguish projected and unprojected variants.
+    Failure frequency and held-out accuracy answer separate questions.
+  origin: report-proposal
+  evidence: Report derivation and diagnostic in Specific limits.
+  section: specific-limits-and-candidate-improvements
+- id: fair-intrinsic-rate-sweep
+  pass: full-report
+  problem: How should I compare nominal rates when initial filter radii differ?
+  purpose: Expose actual directional steps and training failures in the comparison.
+  keywords:
+  - fair rate comparison
+  - starting radius
+  - held-out accuracy
+  source_terms:
+  - intrinsic gradient
+  - effective rate
+  operation: Hold initialization, batches, optimizer and budget fixed. Record radii, $\eta/G$, raw and intrinsic gradients,
+    failures and held-out outcomes. Tune magnitude-sensitive groups on the target task.
+  condition: A batch check can falsify the scale symmetry but cannot prove it for every batch. Other optimizers change the
+    recurrence.
+  origin: report-proposal
+  evidence: Report proposal under Compare starting rates fairly and Invalid transfer.
+  section: use-and-adapt-the-method
+- id: portable-inference-buffers
+  pass: full-report
+  problem: How can a reconstructed normalized classifier predict on a single example?
+  purpose: Make the report's portable inference convention explicit.
+  keywords:
+  - running statistics
+  - batch-independent prediction
+  - inference buffers
+  source_terms:
+  - exponential moving average
+  - population-denominator variance
+  operation: Accumulate per-channel raw means and population-denominator variances in moving averages initialized to zero
+    and one. Use the stored moments at inference, including the selected stabilizer and affine transform.
+  condition: The historical TensorFlow statistics configuration was unavailable. The scale symmetry is a property of the
+    batch training loss, not of fixed buffers after independently rescaling a weight.
+  origin: report-analysis
+  evidence: Report's stated reconstruction convention before channel pseudocode; Remaining gaps and sources.
+  section: normalize-an-output-channel-and-maintain-inference-state

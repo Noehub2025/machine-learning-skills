@@ -1,0 +1,586 @@
+report: ../densenet-2017-dense-connectivity.md
+choices:
+  - id: dense-connections
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a later layer reuse shallow and deep features separately on the same grid?"
+    purpose: "Keep each newly computed channel available to all later transforms at that resolution."
+    keywords: ["feature reuse","preserve earlier features","skip connections","separate channels","concatenate across depth"]
+    source_terms: ["dense connectivity","feature maps","dense block"]
+    operation: "For layer i, concatenate the block input and all i−1 prior outputs in production order. Produce k new maps, append them once, and send the entire stack to the transition or head. Train all producers from the final image-label loss, summing gradient slices from every consumer."
+    condition: "All slices must describe the same sample and aligned spatial grid. The transition starts a new stack. An extra edge shares a map rather than introducing a separate filter."
+    evidence: "Huang et al., §3, Eq. 2 and Figs. 1–2 specify the graph. The author's Torch layer supplies the channel order and backward accumulation. Fig. 5 shows learned weights on earlier groups, without a causal ablation."
+    section: read-and-extend-a-block
+  - id: basic
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a layer extend the feature stack with one spatial convolution?"
+    purpose: "Use the published basic transform as a direct alternative to an inner pointwise projection."
+    keywords: ["no bottleneck","plain spatial filtering","narrow output","append new maps"]
+    source_terms: ["basic DenseNet","composite function"]
+    operation: "Normalize a working copy of all incoming channels with this consumer's batch normalization (BN), apply a rectified linear unit (ReLU), then a stride-one, padded 3×3 convolution to k new channels. Append only those k channels."
+    condition: "Each consumer owns its BN parameters and moments. For the uncompressed basic small-image configuration choose the 16-channel paper stem and full-width transitions."
+    evidence: "Huang et al., §3 and Fig. 4 left, give the basic transform and compare basic, C, B and BC on augmented CIFAR-10. Table 2 reports 5.24% error at depth 40, growth 12 in the basic model."
+    section: read-and-extend-a-block
+  - id: bottleneck
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a layer read many old channels while limiting the input width of its spatial filters?"
+    purpose: "Mix the full stack with a pointwise convolution before spatial filtering."
+    keywords: ["narrow internal layer","wide input","expensive spatial mixing","limit convolution cost","limit channels before spatial filtering"]
+    source_terms: ["DenseNet-B","bottleneck layer","4k"]
+    operation: "Apply BN, ReLU and a 1×1 projection to 4k channels, then BN, ReLU and a padded 3×3 convolution to k. Append the final k channels."
+    condition: "This confines the 3×3 input, even when the 4k intermediate is wider than an early layer's input. For the B-only arm retain full-width transitions."
+    evidence: "Huang et al., §3 and Fig. 4 left, specify and compare B at full transition width and BC with compression. The report's weight-count derivation places the single-layer savings threshold at input width greater than 7.2k under its assumptions."
+    section: read-and-extend-a-block
+  - id: compressed-transition
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the network control channel growth when it reduces spatial resolution?"
+    purpose: "Project features to a smaller width before pooling."
+    keywords: ["downsample","compress channels","limit downstream width","transition across scales"]
+    source_terms: ["DenseNet-C","compression factor theta","transition layer"]
+    operation: "For M input channels apply BN, ReLU and a learned 1×1 convolution to floor(theta M) outputs, then average-pool nonoverlapping 2×2 windows at stride two. Start the next block with that tensor."
+    condition: "The compressed paper variant uses theta=0.5. Require a positive output width. C alone retains basic transforms while BC also uses bottlenecks. The old channels cease to be separately addressable."
+    evidence: "Huang et al., §3, Table 1 and Fig. 4 left, give C and BC. Table 1's operator convention and the author graph place ReLU before the projection."
+    section: read-and-extend-a-block
+  - id: full-width-transition
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a block halve its spatial resolution while retaining its channel count?"
+    purpose: "Keep a learned mixing step at the downsampling boundary."
+    keywords: ["uncompressed transition","preserve width","same channel count","downsample"]
+    source_terms: ["theta=1","transition without compression"]
+    operation: "Apply BN, ReLU and an M-to-M 1×1 convolution to the complete block stack. Average-pool 2×2 windows at stride two and pass the result as the next block's input."
+    condition: "The number of channels survives. Their values and spatial sampling change. Combine with a basic layer or a bottleneck for the basic and B arms respectively."
+    evidence: "Huang et al., §3 and Fig. 4 left, define the theta=1 control and compare architectures at several parameter counts on augmented CIFAR-10."
+    section: read-and-extend-a-block
+  - id: bc-classifier
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier reuse intermediate features under a parameter budget at several spatial scales?"
+    purpose: "Combine narrow spatial inputs within each block with width reduction between blocks."
+    keywords: ["parameter-efficient classifier","narrow growth","compress transition","multiscale classifier"]
+    source_terms: ["DenseNet-BC","DenseNet-121","growth rate"]
+    operation: "For ImageNet-121 start with 64 channels at 56×56, stack 6, 12, 24 and 16 bottleneck transforms with k=32 and inner width 128. Halve width and grid between stages, then normalize, rectify, spatially average and classify the full 1024-channel output. Train jointly from image labels."
+    condition: "The 224-pixel configuration uses the 7×7 stride-two stem with BN, ReLU and max pooling. The 32-pixel three-block models use a different stem and depth calculation."
+    evidence: "Huang et al., Table 1 and the 121 trace specify the complete graph. Table 3 reports 25.02/7.71% single-crop ImageNet top-1/top-5 error for this complete classifier."
+    section: construct-an-executable-specification
+  - id: small-image-stem
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier preserve spatial detail when its image input is only 32 pixels across?"
+    purpose: "Start its first feature block at the input resolution."
+    keywords: ["small image","preserve input resolution","no stem pooling","stem width"]
+    source_terms: ["CIFAR stem","3×3 stride-one convolution","paper versus release"]
+    operation: "Apply one padded 3×3 stride-one convolution before the three equal-length dense blocks. Set output width to 16 for the paper's basic model or 2k for its BC model."
+    condition: "The released Torch constructor always starts at 2k. Turning the bottleneck off alone leaves a different basic stem when 2k differs from 16. The ImageNet model has a different stem."
+    evidence: "Huang et al., §3 compared with the pinned densenet.lua constructor, as detailed immediately below the stage table."
+    section: construct-an-executable-specification
+  - id: large-image-stem
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier reduce the cost of its first high-resolution feature block?"
+    purpose: "Downsample the large image before storing successive channel groups."
+    keywords: ["high resolution input","reduce activation grid","first layer","stem"]
+    source_terms: ["ImageNet stem","DenseNet-121","7×7 convolution"]
+    operation: "On a 224×224 image apply a 7×7 stride-two convolution with pad three and output width 2k, then BN, ReLU, and a 3×3 stride-two max pool with pad one. Begin the first block on a 56×56 grid."
+    condition: "All four ImageNet configurations use this stem. The 161 model uses k=48 and the other three use 32. These results do not isolate stem choice."
+    evidence: "Huang et al., Table 1 and the author Torch graph specify the stem and model widths."
+    section: construct-an-executable-specification
+  - id: depth
+    origin: paper-or-release
+    pass: full-report
+    problem: "How many sequential transforms should a feature-reusing classifier perform at each resolution?"
+    purpose: "Vary block length independently of the number of channels created per transform."
+    keywords: ["increase depth","more transformations","block length","sequential computation"]
+    source_terms: ["depth","block configuration","DenseNet-169","DenseNet-201"]
+    operation: "Set positive integer lengths for each block. For equal three-block small models solve m=(depth−4)/3 for basic and (depth−4)/6 for bottleneck models. At k=32 ImageNet depths 121/169/201 use (6,12,24,16), (6,12,32,32) and (6,12,48,32)."
+    condition: "More transforms imply additional sequential work and wider inputs later in the block. Nominal depth counts individual convolutions, so comparing B and basic at fixed nominal depth changes the transform count."
+    evidence: "Huang et al., Table 1 gives stage lengths. Table 2 reports 5.24% and 4.10% error for the augmented CIFAR-10 basic models at depths 40 and 100 with k=12."
+    section: construct-an-executable-specification
+  - id: shared-dropout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier regularize new features that many later layers will reuse?"
+    purpose: "Sample one dropout outcome at each published site and share the resulting feature across its consumers."
+    keywords: ["shared dropout mask","no data augmentation","reused feature","dropout during training"]
+    source_terms: ["p=0.2","standard dense layer","convolutional dropout"]
+    operation: "During the unaugmented training recipe, drop entries independently with p=0.2 after convolutions except the stem, scaling survivors by 1/(1−p). In the standard bottleneck this includes the inner projection and new spatial output. Apply transition dropout before pooling. Disable it at evaluation."
+    condition: "The ordinary augmented paper runs use p=0. The released custom dense-layer memory modes omit the two within-block sites even when transition dropout remains active."
+    evidence: "Huang et al., §4.2 and Table 2 footnotes identify the training condition. Torch DenseConnectLayer.lua and densenet.lua specify standard/custom sites."
+    section: construct-an-executable-specification
+  - id: global-class-head
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier return one prediction for the whole sample when the final grid contains features from several depths?"
+    purpose: "Average every final channel over the grid so the classifier can use features from all retained depths."
+    keywords: ["global pooling","image level labels","collapse spatial map","final classifier","pool local features","equal weight per position"]
+    source_terms: ["global average pooling","classification layer"]
+    operation: "Apply final BN and ReLU to the complete final dense stack. Average each channel over the final grid and pass the vector to the affine class head. Backpropagate the image-label loss through every available group."
+    condition: "The released 7- or 8-cell fixed kernel and reshape implement a global head on the published grids. Changing the image size can change that equivalence."
+    evidence: "Huang et al., §3 and Table 1, and the pinned densenet.lua head specify the paper and release forms. The reported classifier scores use this head as part of the full model."
+    section: construct-an-executable-specification
+  - id: growth-rate
+    origin: paper-or-release
+    pass: full-report
+    problem: "How many new features should each layer add when later layers can reuse all earlier features?"
+    purpose: "Trade the size of each new group against the width and cost of every later read."
+    keywords: ["growth rate","width versus depth","channel budget","new features per layer"]
+    source_terms: ["k","CIFAR-10+","DenseNet growth"]
+    operation: "Set a fixed k for the new outputs of each transform. Layer i reads C0+(i−1)k inputs and the full block returns C0+mk. Rebuild consumer layers and transitions for the selected width."
+    condition: "At fixed depth the result depends on augmentation. Changing k can also change inner bottlenecks, compressed outputs and the 2k stem where used."
+    evidence: "Huang et al., Table 2: basic depth-100, k=12/24, gave augmented CIFAR-10 errors 4.10/3.74% and unaugmented errors 5.77/5.83%. Each reported model/task error had one evaluation."
+    section: what-the-evidence-distinguishes
+  - id: weight-use
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which earlier channel groups did a trained layer give large coefficients?"
+    purpose: "Inspect connections by producer and consumer across depth, including transitions and the classifier."
+    keywords: ["feature reuse diagnosis","connection weight","earlier maps","feature importance"]
+    source_terms: ["Figure 5","average absolute filter weight"]
+    operation: "Group each consumer's input coefficients by source, summarize absolute weights normalized by source feature count, and plot the source-by-consumer matrix for each block. Mark nonexistent edges and readout columns."
+    condition: "Fig. 5 describes a trained basic 40-layer, k=12 network on augmented CIFAR-10. Feature amplitudes and BN scale affect the interpretation. Deletion effects require a separate intervention."
+    evidence: "Huang et al., §5 and Fig. 5 describe the calculation and concentration of some classifier weights in later groups."
+    section: what-the-evidence-distinguishes
+  - id: sequential
+    origin: other-publication
+    pass: full-report
+    problem: "How can a convolutional stack keep only the preceding transform as the next stage's input?"
+    purpose: "Build a baseline without cross-depth feature access."
+    keywords: ["sequential stack","last layer only","no skip connections"]
+    source_terms: ["plain convolutional network","H_i(X_i−1)"]
+    operation: "Compute each transform from the previous output alone, then pass the final representation to the task head and backpropagate the final loss through the chain."
+    condition: "Old maps cannot be read directly by later filters. Changing the wiring generally changes each transform's input width."
+    evidence: "The report's comparison of plain, residual, Inception and dense interfaces follows Huang et al., §3, Eqs. 1–2. Its matched-width sequential experiment is proposed separately."
+    section: where-the-idea-came-from
+  - id: residual-add
+    origin: other-publication
+    pass: full-report
+    problem: "How can successive convolutional layers preserve a same-width reference while learning a correction?"
+    purpose: "Add the residual transform to its input on aligned coordinates."
+    keywords: ["identity shortcut","additive skip","fixed width","residual correction"]
+    source_terms: ["residual learning","preactivation ResNet"]
+    operation: "Transform the block input on the residual branch and add an identity shortcut when coordinates match. For the preactivation small-image comparison, normalization and activation precede branch weights so the same-shape shortcut can pass through sums. Train the classifier end to end."
+    condition: "Addition merges the old and new values into the same coordinates. A change in width or grid needs a compatible shortcut."
+    evidence: "He et al.'s residual networks supply the design. Huang et al., Table 2, compare the 1001-layer preactivation ResNet (4.62%, 10.2M parameters) with BC-100/12 (4.51%, 0.8M) on augmented CIFAR-10. Different complete networks were compared."
+    section: where-the-idea-came-from
+  - id: parallel-branches
+    origin: other-publication
+    pass: full-report
+    problem: "How can one layer preserve responses from several filters operating at different spatial scales?"
+    purpose: "Keep the outputs of parallel branches separately available by concatenating channels."
+    keywords: ["multiscale features","parallel filters","concatenate branches","same depth"]
+    source_terms: ["Inception","Going Deeper with Convolutions"]
+    operation: "In Szegedy et al.'s Inception module send the same incoming map through parallel pointwise, larger-kernel and pooling branches. Match spatial coordinates, concatenate branch outputs along channels and pass the joined map to the next module. Train through the classifier."
+    condition: "The branches share one input depth. This construction needs aligned output grids and allocates channels to each branch."
+    evidence: "The report cites Going Deeper with Convolutions for the parallel concatenation precedent. DenseNet's experiments use a different source of channel groups."
+    section: where-the-idea-came-from
+  - id: spiral-all-to-all
+    origin: other-publication
+    pass: full-report
+    problem: "How can a feed-forward classifier give every later hidden layer direct access to earlier outputs?"
+    purpose: "Use fixed all-earlier-to-all-later connectivity with ordinary units."
+    keywords: ["reuse intermediate activations","feedforward skip links","every preceding layer"]
+    source_terms: ["Lang and Witbrock","two spirals"]
+    operation: "Fix the skip graph before training. Feed earlier activations to each later layer, learn the connection weights jointly by backpropagation from the classification output and retain the graph at prediction."
+    condition: "Lang and Witbrock used two interleaved spirals with ordinary feed-forward units. There is no spatial grid or convolutional weight sharing in this precedent."
+    evidence: "The report cites Lang and Witbrock's two-spiral architecture as an earlier fixed all-layer graph. No corresponding DenseNet test isolates its influence."
+    section: where-the-idea-came-from
+  - id: cascade-correlation
+    origin: other-publication
+    pass: full-report
+    problem: "How can a network grow by adding useful features while keeping earlier feature producers fixed?"
+    purpose: "Choose a new unit against residual error and reuse it in later expansions."
+    keywords: ["incremental network growth","frozen feature producers","add a hidden unit","residual error"]
+    source_terms: ["Fahlman and Lebiere","cascade-correlation"]
+    operation: "Train candidate units on the correlation between their output and the network's residual output errors. Install a selected unit with its incoming weights frozen, connect it to the outputs and future candidates, refit output weights and repeat."
+    condition: "Requires a supervised residual error and a growth stage. The constructed network's frozen features remain available at prediction. DenseNet instead fixes its graph before joint training."
+    evidence: "Fahlman and Lebiere's Cascade-Correlation Learning Architecture supplies the constructive training procedure cited in the historical comparison."
+    section: where-the-idea-came-from
+  - id: stochastic-depth
+    origin: other-publication
+    pass: full-report
+    problem: "How can a deep residual classifier use shorter routes or fewer branch computations during training?"
+    purpose: "Randomly bypass residual branches per minibatch while retaining the deep network for prediction."
+    keywords: ["shorten training path","skip layers randomly","less training computation","full depth at inference","skip residual branches during training"]
+    source_terms: ["stochastic depth","survival probability"]
+    operation: "Draw a Bernoulli survival flag for each eligible residual block. Keep the shortcut, execute and update active residual branches from the supervised loss, and bypass dropped branches. At test time run all branches, scaling each residual output by its training survival probability in the original formulation."
+    condition: "Requires a bypass with the correct grid and channels. The per-minibatch branch decision differs from elementwise dropout or the dense block's deterministic concatenation."
+    evidence: "Huang et al., Deep Networks with Stochastic Depth, §§3–4, provide the training/test policy. The DenseNet authors cite it as inspiration, without testing it as part of their dense block."
+    section: where-the-idea-came-from
+  - id: deep-supervision
+    origin: other-publication
+    pass: full-report
+    problem: "How can a deep classifier give early layers direct supervised targets?"
+    purpose: "Attach companion objectives to intermediate feature representations during training."
+    keywords: ["auxiliary loss","intermediate supervision","early layers","shorter gradient route","supervise intermediate features"]
+    source_terms: ["Deeply-Supervised Nets","companion objective"]
+    operation: "In Lee et al.'s classifier, attach classifiers to hidden representations and optimize their weighted supervised companion objectives together with the final objective. Use the output classifier for the final prediction."
+    condition: "Requires label-compatible intermediate heads. DenseNet's ordinary final classifier has multiple graph routes with no extra intermediate label losses."
+    evidence: "Lee et al., Deeply-Supervised Nets, define the predecessor. The report distinguishes that explicit supervision from Huang et al.'s short routes to one classifier."
+    section: where-the-idea-came-from
+  - id: final-loss
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can one image label train every feature producer that has many downstream readers?"
+    purpose: "Use a single classifier loss and accumulate all gradient contributions at the shared producer."
+    keywords: ["end-to-end training","final loss only","shared feature gradient","one classification target"]
+    source_terms: ["mean cross-entropy","negative log likelihood"]
+    operation: "On each minibatch compute the mean negative log-softmax at the true class, backpropagate from the affine image head through all uses, split incoming concatenation gradients by channel ownership and sum contributions to each producer. Update filter and affine parameters together."
+    condition: "No auxiliary targets or block losses enter the original dense classifier. During inference restore weights and normalization moments and return the head's class scores."
+    evidence: "Huang et al., §§3–4, training description and the released trainer specify the single image-head task. The report's two small traces illustrate the gradient sum."
+    section: data-loss-updates-and-model-selection
+  - id: center-crop
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can image classification use one deterministic view per image when inference time is limited?"
+    purpose: "Rank class logits from one centered crop."
+    keywords: ["one crop","single view","inference budget","validation"]
+    source_terms: ["single-crop testing","center crop","ImageNet"]
+    operation: "Resize the shorter image side to 256, apply the release's unit-range red-green-blue channel normalization, select the central 224×224 crop, and rank the trained classifier's logits with frozen BN. Count one trial per image."
+    condition: "The standard single-crop ImageNet protocol has no left/right or corner fusion. Class-column order must match training."
+    evidence: "Author transforms and train.lua implement the view and ranking. Huang et al., Table 3, DenseNet-121 single crop gives top-1/top-5 errors 25.02/7.71%."
+    section: data-loss-updates-and-model-selection
+  - id: ten-crop-logits
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier combine predictions from several crops of the same image?"
+    purpose: "Aggregate class logits over views before computing one image-level rank."
+    keywords: ["multi-crop evaluation","multiple views","aggregate logits","crop ensemble"]
+    source_terms: ["ten-crop testing","sum scores","top-k error"]
+    operation: "Evaluate center and four corner crops of the resized image and its horizontal reflection. Sum all ten raw logit vectors by image and class, then rank classes and score one prediction per image."
+    condition: "Each view needs the same class order. The released ten-crop loss call receives 10B rows and B labels, although the score helper groups rows correctly. Averaging probabilities can change the rank."
+    evidence: "Torch image loader, transforms and score helper specify ten views and logit summation. Huang et al., Table 3, DenseNet-121 ten-crop top-1/top-5 errors 23.61/6.66%."
+    section: data-loss-updates-and-model-selection
+  - id: image-augmentation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can training and evaluation use different views of the same large images?"
+    purpose: "Diversify training images while keeping the evaluation crop reproducible."
+    keywords: ["image crops","color augmentation","validation preprocessing","horizontal flip"]
+    source_terms: ["random resized crop","PCA lighting","ImageNet normalization"]
+    operation: "For training use resized random crops, brightness/contrast/saturation jitter, principal component analysis lighting noise, channel normalization and random reflection. For ordinary validation resize the shorter side and take the deterministic center crop."
+    condition: "Use unit-range red-green-blue images with the recorded training channel convention. The paper's ImageNet comparisons use their whole classifier and training recipe."
+    evidence: "The pinned datasets/imagenet.lua and datasets/transforms.lua specify these operations and normalization. The paper identifies the ImageNet training setup."
+    section: data-loss-updates-and-model-selection
+  - id: cifar-augmented
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can small-image training include translations and reflections while evaluation uses the original image?"
+    purpose: "Increase training variation for the published augmented CIFAR comparison."
+    keywords: ["small image augmentation","horizontal translation","padded crop","CIFAR+"]
+    source_terms: ["CIFAR-10+","data augmentation"]
+    operation: "Normalize using training-channel statistics. The released CIFAR-10 loader flips horizontally and takes a random 32-pixel crop from an image padded by four cells after normalization. Use the original test image for evaluation."
+    condition: "The plus column in the paper uses translation and/or mirroring, ordinarily with dropout disabled. The release's default loader augments even when dropout is changed."
+    evidence: "Huang et al., §§4.1–4.2 and Table 2 identify the augmented conditions. The author CIFAR-10 path specifies actual order and units."
+    section: data-loss-updates-and-model-selection
+  - id: unaugmented
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a small-image classifier be trained without changing the training images' geometry?"
+    purpose: "Preserve original images and use dropout in the published no-augmentation recipe."
+    keywords: ["train without augmentation","no random crop","image-preserving training","no mirroring"]
+    source_terms: ["CIFAR without augmentation","SVHN","dropout"]
+    operation: "For unaugmented CIFAR use images normalized by training-channel statistics without translation or flipping. For Street View House Numbers use training plus extra images, hold out 6,000 for validation, divide pixels by 255 and train without augmentation. Apply p=0.2 dropout at the specified non-stem convolution sites."
+    condition: "Evaluation disables dropout. CIFAR final-epoch selection and the digit dataset's lowest-validation-error selection differ. The pinned loader alone does not recreate the no-augmentation runs."
+    evidence: "Huang et al., §§4.1–4.2 and Table 2 footnotes give preprocessing and regularization. The best reported Street View House Numbers row was basic DenseNet-100, k=24, 1.59% error."
+    section: data-loss-updates-and-model-selection
+  - id: final-checkpoint
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which weights should a small-image classifier return after fitting on all its training data?"
+    purpose: "Report the final completed epoch under the paper's CIFAR protocol."
+    keywords: ["final epoch","use all training data","checkpoint selection","no validation selection"]
+    source_terms: ["CIFAR final model","50,000 training images"]
+    operation: "Use a 5,000-image development holdout to develop the configuration. For its final CIFAR run train on all 50,000 training images and score the last checkpoint on the 10,000-image test set."
+    condition: "This protocol fixes the training duration. The release's running-best policy and the paper's digit-dataset validation selection are distinct."
+    evidence: "Huang et al., §§4.1–4.2 and the report's checkpoint discussion identify the final checkpoint and split."
+    section: data-loss-updates-and-model-selection
+  - id: validation-checkpoint
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier choose one trained checkpoint from a validation error curve?"
+    purpose: "Retain the model with the smallest observed validation error."
+    keywords: ["lowest validation error","checkpoint selection","held out digits","training restart"]
+    source_terms: ["SVHN","best top-1","checkpoints.lua"]
+    operation: "In the paper's digit experiment hold out 6,000 training examples, evaluate checkpoints and test the one with lowest validation error. The release's outer loop writes a best checkpoint on a strict improvement in top-1 error."
+    condition: "The paper supplies a dataset-specific selection rule. The pinned release lacks that dataset in its CLI and resets its running best to infinity on restart, so a resumed series can select a different checkpoint."
+    evidence: "Huang et al., §4.2, for the digit experiment. Author main.lua and checkpoints.lua for the release's comparison and restart behavior."
+    section: data-loss-updates-and-model-selection
+  - id: paper-schedule
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the learning rate track the duration of training a dense classifier?"
+    purpose: "Replicate the published optimizer and discrete step schedule at its reported batch and epoch budget."
+    keywords: ["step decay","classifier training schedule","batch size change","Nesterov momentum"]
+    source_terms: ["stochastic gradient descent","learning-rate drops","DenseNet-161"]
+    operation: "Start stochastic gradient descent at 0.1 with Nesterov momentum 0.9, no dampening and weight decay 0.0001. For CIFAR/SVHN use batch 64, 300/40 epochs and tenfold drops halfway and three quarters through. For ImageNet use batch 256, 90 epochs, drops after 30 and 60."
+    condition: "DenseNet-161 uses batch 128, 100 epochs and an additional drop after 90. Release defaults and its optional cosine schedule differ. A model-level difference can include a change in training budget."
+    evidence: "Huang et al., §4.2 gives training conditions, with train.lua resolving the ordinary ImageNet epoch indexing."
+    section: data-loss-updates-and-model-selection
+  - id: coupled-decay
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which classifier parameters should receive weight decay in a reproduction of the Torch optimizer?"
+    purpose: "Reproduce the release's momentum update on its flattened trainable vector."
+    keywords: ["weight decay on normalization","momentum buffers","coupled weight decay","classifier optimizer"]
+    source_terms: ["Torch SGD","Nesterov","flattened parameters"]
+    operation: "For all trainable coordinates add λw to the data gradient. Set first velocity to that result, then accumulate μv plus the new decayed gradient on later steps. Subtract rate times the sum of decayed gradient and μ times updated velocity."
+    condition: "Includes trainable biases and BN affine coordinates present in the flattened vector. Running moments are separate buffers. Predictions use trained weights and moments without optimizer state."
+    evidence: "Author train.lua and the cited Torch SGD source define this behavior. The report's scalar example checks the first step. Historical Torch library revisions are not pinned."
+    section: data-loss-updates-and-model-selection
+  - id: standard-storage
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can dense-layer training keep its original dropout sites without replaying the preactivation?"
+    purpose: "Use the ordinary layer as the reference for memory and derivative comparisons."
+    keywords: ["store intermediate activations","no recomputation","dropout compatibility","memory baseline"]
+    source_terms: ["standard implementation","naive concatenation"]
+    operation: "Build and retain each layer's concatenated and normalized input for its backward pass. Apply any standard dropout sites, keep the producer's output and backpropagate all consumer slices to it."
+    condition: "At fixed growth and grid, the saved inputs contain a quadratic sum of channel reads with depth. Use the same architecture and dropout conditions when comparing to custom modes."
+    evidence: "Pinned Torch standard layer and release benchmark: CIFAR-10 BC-100, k=12, standard used 5453M memory units and 0.153 s/minibatch on a Titan X. This measures an implementation."
+    section: why-parameters-and-activation-memory-scale-differently
+  - id: shared-concat
+    origin: other-publication
+    pass: full-report
+    problem: "How can training avoid saving a separate copy of all preceding maps for each dense layer?"
+    purpose: "Rebuild the concatenated input from independently retained feature groups."
+    keywords: ["training memory","shared buffer","copied activations","reassemble features","avoid duplicate storage"]
+    source_terms: ["Pleiss et al.","mode 3","memory-efficient DenseNet"]
+    operation: "Keep the ordered feature groups and a shared concatenate workspace. Join the required groups into it on forward, reassemble the same input on backward, and add the split input gradients to the appropriate groups. Mode 3 retains the first normalized activation for each consumer."
+    condition: "Scratch cannot be overwritten while a concurrent consumer still needs it. The released custom dense layers omit within-block dropout. Reproducing a nonzero-dropout reference needs additional work."
+    evidence: "Pleiss et al., Memory-Efficient Implementation of DenseNets, and author DenseConnectLayer.lua, mode 3. The reported 1655M figure is for mode 4."
+    section: why-parameters-and-activation-memory-scale-differently
+  - id: replay-preactivation
+    origin: other-publication
+    pass: full-report
+    problem: "How can a dense network trade backward computation for less training activation memory?"
+    purpose: "Reuse temporary storage for both concatenation and the first normalization and activation."
+    keywords: ["activation recomputation","checkpointing","shared scratch","replay batch normalization","memory budget"]
+    source_terms: ["Pleiss et al.","mode 4","memory-efficient DenseNet"]
+    operation: "Save producer maps. Before backward rebuild their concatenation and replay the first training-mode BN and ReLU with the original participants and weights. Differentiate the remaining transform and the replayed normalization, accumulate gradients by source, and restore the first BN's post-forward running moments."
+    condition: "A replay must not add a second statistics observation. The released custom layer omits within-block dropout. Protect concurrent scratch users, and account for stochastic masks if extending the implementation."
+    evidence: "Later Pleiss et al. report and pinned mode-4 code/benchmark. With BC-100, k=12 on CIFAR-10/Titan X: 1655M and 0.175 s/minibatch versus standard 5453M and 0.153 s. These are training measurements."
+    section: why-parameters-and-activation-memory-scale-differently
+  - id: log-spaced
+    origin: other-publication
+    pass: full-report
+    problem: "How can a wide-ranging feature history remain reachable when a layer can afford only a few direct inputs?"
+    purpose: "Concentrate short skip paths at exponentially increasing distances."
+    keywords: ["sparse connections","limited previous layers","logarithmic spacing","short gradient paths","distant features"]
+    source_terms: ["Log-DenseNet","V1","power-of-two distances"]
+    operation: "At depth i concatenate groups from distances 1,2,4,... up to i at that layer's resolution. Apply the feature transform and append its growth group. The non-bottleneck V1 experiment transforms each old group independently across downsampling boundaries."
+    condition: "Table 1 holds the direct input count comparable across patterns. Block-end auxiliary losses shared half the training weight, followed by one epoch optimizing the final prediction alone."
+    evidence: "Hu et al., Log-DenseNet, Eq. 2, §4.1 and Table 1. CIFAR-100, (52,32): logarithmic sources 20.58%, evenly spaced 23.10%, nearest 24.79% error. These are separately trained graphs."
+    section: what-the-evidence-distinguishes
+  - id: evenly-spaced
+    origin: other-publication
+    pass: full-report
+    problem: "How can a sparse layer sample old features across its entire history at a fixed read budget?"
+    purpose: "Spread the selected input depths at approximately uniform intervals."
+    keywords: ["sparse connections","evenly spaced features","uniform depth sampling","limited inputs"]
+    source_terms: ["EVENLY-SPACED","Log-DenseNet V1 control"]
+    operation: "Given the logarithmic count of incoming groups, select the preceding depth and earlier groups at roughly equal intervals across the available history (paper §4.1 rounds the source indices). Concatenate those maps at common resolution and train a new group."
+    condition: "Use the same non-bottleneck V1 transitions, growth, depth and auxiliary training/final epoch protocol as the logarithmic-distance arm."
+    evidence: "Hu et al., §4.1 and Table 1, specify the index selection and report 23.10% CIFAR-100 error at (52,32), versus 20.58% logarithmic and 24.79% nearest."
+    section: what-the-evidence-distinguishes
+  - id: nearest
+    origin: other-publication
+    pass: full-report
+    problem: "How can a sparse layer use its small feature-read budget entirely on the most recent layers?"
+    purpose: "Preserve contiguous short-range access as a comparison to distributed skip connections."
+    keywords: ["sparse connections","most recent features","local depth window","limited inputs"]
+    source_terms: ["NEAREST","Log-DenseNet V1 control"]
+    operation: "Use the prescribed logarithmic fan-in at depth i to select the immediately preceding consecutive groups, concatenate their resolution-matched maps and compute the new group. Fit all layers with the V1 comparison recipe."
+    condition: "The count matches the comparison's incoming-group budget. For Table 1 the layers lack bottlenecks and receive the same auxiliary losses and final-only last epoch."
+    evidence: "The Log-DenseNet discussion links Hu et al., §4.1 and Table 1, whose NEAREST column gives 24.79% CIFAR-100 error for (52,32), compared with 23.10% evenly spaced and 20.58% logarithmic."
+    section: what-the-evidence-distinguishes
+  - id: independent-transition
+    origin: other-publication
+    pass: full-report
+    problem: "How can old features stay separately selectable after a downsampling boundary in a sparse network?"
+    purpose: "Reduce the grid of each old feature group individually."
+    keywords: ["downsample previous layers separately","preserve group identity","across blocks","sparse feature reuse"]
+    source_terms: ["Log-DenseNet V1","independent transition"]
+    operation: "On each group's latest version, apply a same-width 1×1 convolution then 2×2 average pooling. Make the new versions available to later consumers that select these group indices. Train the transition and sparse layers together."
+    condition: "Requires one projection per group and a smaller common grid. V1 has no dense projection of the full concatenated history at the boundary."
+    evidence: "Hu et al., Log-DenseNet, §3.3, V1 and Fig. 1b. Table 1's fan-in comparison uses this transition in all three arms."
+    section: what-the-evidence-distinguishes
+  - id: grouped-transition
+    origin: other-publication
+    pass: full-report
+    problem: "How can a sparse classifier aggregate a whole block's features efficiently across changes of resolution?"
+    purpose: "Compress the just-completed block and carry compact summaries of earlier blocks."
+    keywords: ["compress previous blocks","downsample summaries","sparse network transition","aggregate history"]
+    source_terms: ["Log-DenseNet V2","block compression"]
+    operation: "Concatenate the current block and use a 1×1 projection to g log L channels for growth g and depth L. Separately mix previously compressed groups with a width-preserving 1×1 map. Average-pool both paths 2×2 and concatenate the results."
+    condition: "Uses compressed summaries for cross-block access. The input-count ablation in Table 1 used V1, so its error figures do not isolate V2 transitions."
+    evidence: "Hu et al., §3.3 and Fig. 1c, specify the two projections and pooling. The report distinguishes the V1 and V2 interfaces."
+    section: what-the-evidence-distinguishes
+  - id: block-end-losses
+    origin: other-publication
+    pass: full-report
+    problem: "How can a sparse feature-reuse network supply label gradients to earlier blocks during training?"
+    purpose: "Supplement the final classifier with temporary block-end classifiers."
+    keywords: ["auxiliary losses","block-end supervision","train early layers","final classifier","supervise intermediate features"]
+    source_terms: ["Log-DenseNet","deep supervision","final-only epoch"]
+    operation: "At each selected block end, train an auxiliary prediction on the last new group plus its inputs. Allocate half the total loss weight across auxiliary predictions and half to the final prediction. After convergence train for one more epoch on the final prediction alone, which supplies the delivered classifier."
+    condition: "This is the companion training procedure used for the sparse graph comparison. A difference between wiring patterns does not measure the effect of auxiliary supervision alone."
+    evidence: "Hu et al., §3.3, Deep supervision, and §4.1, describe the heads, weighting, last epoch and their use in the V1 sparse-input comparisons."
+    section: what-the-evidence-distinguishes
+  - id: dense-decoder
+    origin: other-publication
+    pass: full-report
+    problem: "How can a dense classifier's feature reuse support per-pixel labels without exploding decoder width?"
+    purpose: "Combine encoder detail with newly created decoder features while retaining a full final stack for pixel classification."
+    keywords: ["semantic segmentation","per-pixel prediction","dense decoder","skip connection","high-resolution features"]
+    source_terms: ["FC-DenseNet103","transition up","Tiramisu"]
+    operation: "Save each down-block stack. Descend through channel-preserving 1×1 transitions and 2×2 max pooling. Upsample new groups with a learned stride-two 3×3 transposed convolution, crop to align, concatenate the encoder skip and grow a dense block. Send only new groups to the next upsampler. Feed the entire last stack to a 1×1 per-class head and train on pixel labels."
+    condition: "In the 103-layer model the last head receives 80 upsampled, 112 skip and 64 new channels. Train from scratch for the CamVid comparison. Current-batch normalization also runs at evaluation."
+    evidence: "Jégou et al., Fully Convolutional DenseNets, Tables 2–3 and linked FC-DenseNet.py/layers.py give graph, crop and final readout. CamVid mean intersection over union was 66.9% versus 55.2% for the classic upsampling system."
+    section: selecting-and-changing-a-design
+  - id: classic-decoder
+    origin: other-publication
+    pass: full-report
+    problem: "How can a segmentation decoder restore resolution with standard convolutional layers?"
+    purpose: "Use a fixed-depth sequential convolution stack at each upsampling level as a published control."
+    keywords: ["semantic segmentation","classic upsampling","ordinary decoder","sequential decoder"]
+    source_terms: ["Classic Upsampling","FC-DenseNet comparison"]
+    operation: "Replace each dense block of the upsampling path with three successive ordinary convolutions. The widths at the five coarse-to-fine levels are 512, 256, 128, 128 and 64. Produce class scores per pixel and train for segmentation."
+    condition: "CamVid 11-class split. The control differs in size and processing as well as its internal wiring. The result concerns two complete encoder-decoder networks."
+    evidence: "The per-pixel passage cites Jégou et al.'s 55.2% classic comparison. Their §4.2 and Table 3 specify the three-convolution decoder, 20M parameters and result versus 66.9% mean intersection over union for FC-DenseNet103."
+    section: selecting-and-changing-a-design
+  - id: current-batch-eval
+    origin: other-publication
+    pass: full-report
+    problem: "How can a segmentation checkpoint be evaluated when it has no trained running normalization moments?"
+    purpose: "Replicate the current-batch normalization protocol used by the published dense segmenter."
+    keywords: ["inference batch statistics","no running averages","batch-dependent predictions","segmentation evaluation"]
+    source_terms: ["FC-DenseNet","current batch statistics","use_averages=False"]
+    operation: "During both training and validation, calculate normalization statistics over the current batch and grid. The release disables both use and updating of running averages. Use the validation graph at test and compare pixel classes from the trained head."
+    condition: "Predictions can depend on companions, crop size and batch size. Stored buffers alone do not supply fitted population moments for this release."
+    evidence: "Jégou et al.'s training description and train.py document this behavior in the CamVid model whose complete system obtained 66.9% mean intersection over union."
+    section: selecting-and-changing-a-design
+  - id: segmentation-transfer
+    origin: other-publication
+    pass: full-report
+    problem: "How can a trained segmentation model transfer to a different set of pixel labels?"
+    purpose: "Initialize the spatial backbone from a source domain and replace its incompatible class mapping."
+    keywords: ["segmentation domain transfer","new label vocabulary","fine-tune pixel classifier","reuse encoder-decoder"]
+    source_terms: ["FC-DenseNet","CamVid","Gatech"]
+    operation: "Start from the CamVid dense segmentation weights, remove the source softmax head, construct the new label output and fine-tune the model on Gatech segmentation supervision. Predict a target class at each pixel."
+    condition: "Requires target labels and compatible spatial features. The CamVid comparison trained from scratch and does not measure the gain of this transfer operation."
+    evidence: "Jégou et al., Fully Convolutional DenseNets, Gatech transfer experiment, as recorded in the per-pixel passage. No matched transfer gain is claimed here."
+    section: selecting-and-changing-a-design
+  - id: crop-to-full
+    origin: other-publication
+    pass: full-report
+    problem: "How can a segmentation network first train on feasible patches and then adapt to full images?"
+    purpose: "Change training resolution and learning rate late in a supervised segmentation run."
+    keywords: ["crop training","full-image fine-tuning","resolution change","pixel labels"]
+    source_terms: ["FC-DenseNet","RMSprop","CamVid"]
+    operation: "Train the dense segmenter from scratch on 224-pixel crops with pixel supervision using RMSprop at 0.001, multiplying by 0.995 per epoch. Fine-tune on full images at 0.0001. Monitor validation mean intersection over union or mean accuracy and retain the chosen model."
+    condition: "CamVid used batches of three. Paper patience 100/50 and reported vertical flips differ from the released crop patience 150 and training entry's horizontal flip request."
+    evidence: "Jégou et al.'s training protocol and linked CamVid configuration/trainer specify source-specific settings. The full model's 66.9% mean intersection over union does not isolate the resolution change."
+    section: selecting-and-changing-a-design
+  - id: reset-head
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier reuse a dense backbone with a different label vocabulary?"
+    purpose: "Replace the class head while copying compatible trained features and normalization state."
+    keywords: ["transfer classification","reset classifier","new labels","pretrained feature extractor","new label vocabulary"]
+    source_terms: ["DenseNet init.lua","resetClassifier"]
+    operation: "Use the release's model setup to retain compatible layer parameters and BN running state and initialize a new affine classifier for the target class count. Fit with target labels and return predictions in the new class order."
+    condition: "The release copy helper traverses parameter lists by position. Equal widths alone cannot establish that channels or labels correspond."
+    evidence: "Author models/init.lua implements resetting the classifier and copying state. Compatible semantic mapping is a report condition, not a measured target-transfer result."
+    section: selecting-and-changing-a-design
+  - id: "release-cosine-schedule"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the learning rate decay smoothly throughout a fixed training budget?"
+    purpose: "Replace milestone drops with a schedule defined per minibatch."
+    keywords: ["smooth learning rate", "known training length", "cosine annealing"]
+    source_terms: ["cosine schedule", "LR decay", "train.lua"]
+    operation: "Use the Torch release option to decay the rate along a single half cosine over epochs times minibatches, reaching zero on the final update. The ordinary option instead selects the paper-style milestone schedule."
+    condition: "This is an optional released training configuration. DenseNet’s published accuracy does not establish that this schedule improved it."
+    evidence: "DenseNet release train.lua (the per-batch update and Trainer:learningRateCosine), linked from the report’s training section; the paper §4.2 describes the milestone baseline. https://github.com/liuzhuang13/DenseNet/blob/e3d24fb44997875f6eddc90dfd605e028d052bad/train.lua#L202-L207 ."
+    section: "data-loss-updates-and-model-selection"
+report_notes:
+  - id: expand-checkpoint
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a trained dense classifier gain a new final layer without changing its initial logits?"
+    purpose: "Preserve the existing readout while opening a trainable path for additional features."
+    keywords: ["function-preserving expansion","widen pretrained model","zero head columns"]
+    source_terms: ["final block append","classifier column extension"]
+    operation: "Append a new group at the final block end, extend the per-channel final normalization, and append zero classifier columns for the new group. Copy the old order, head and state. Verify finite outputs and layer/logit parity after casting before fine-tuning."
+    condition: "Requires independently normalized final channels, the original head interface and trainable new head columns. The producer initially has zero task gradient through those columns. Earlier insertion also changes later consumers and possibly transition widths."
+    evidence: "Report derivation in Checkpoint mapping. The original study did not test this insertion or establish later training behavior."
+    section: selecting-and-changing-a-design
+  - id: calibrate-frozen
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a segmenter trained with current-batch statistics be converted for batch-independent inference?"
+    purpose: "Estimate fixed moments while accounting for normalization dependencies."
+    keywords: ["fixed inference statistics","normalization calibration","batch-independent predictions"]
+    source_terms: ["frozen normalization","pooled population variance"]
+    operation: "Freeze weights and dropout. Traverse normalizers in forward order. With previously calibrated upstream layers frozen, accumulate count-weighted moments per channel over representative training-split inputs, then install that layer's mean and population variance. Validate held-out predictions and intersection over union."
+    condition: "Positive counts, finite buffers, declared preprocessing, and representative resolution are required. One set of fixed moments need not reproduce every possible batch-dependent prediction."
+    evidence: "Proposed calibration in the paragraph after Per-pixel labels. The linked segmenter instead uses current-batch evaluation."
+    section: selecting-and-changing-a-design
+  - id: offline-temporal
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a feature-reusing block operate on variable-length labelled clips without learning from padded time steps?"
+    purpose: "Build a temporal dense block and pool only real frames into a clip prediction."
+    keywords: ["offline audio","temporal feature reuse","padded sequences","valid frames"]
+    source_terms: ["length buckets","masked average","temporal dense block"]
+    operation: "Group equal true lengths after stripping padding. Apply stride-one temporal filters and per-consumer normalization at the actual clip boundaries, concatenate in time-aligned channel order, and pool nonoverlapping valid pairs at each transition. Average surviving frames for clip classification."
+    condition: "Reject empty outputs before an update and train temporal filters with clip labels. Image spatial kernels have no unique 1D mapping. Check predictions after altering only unused padding."
+    evidence: "Report's Temporal features proposal. The cited image experiments supply no evidence of accuracy on clips."
+    section: selecting-and-changing-a-design
+  - id: streaming-temporal
+    origin: report-proposal
+    pass: full-report
+    problem: "How can dense feature reuse support online predictions without reading future frames?"
+    purpose: "Carry causal history through all filters and pooling boundaries."
+    keywords: ["streaming sequence","causal inference","zero future information","frame timestamps"]
+    source_terms: ["causal temporal dense block","pending pool cell"]
+    operation: "Use causal temporal convolutions and fixed training moments. Carry per-stream filter history, incomplete two-frame pool windows and prefix sum/count for classification. Emit a pooled frame only when its second real input arrives and reset on a new clip."
+    condition: "Preserve timestamps and availability through all paths. Compare with a causal baseline at matched latency and verify that editing future frames cannot affect past outputs."
+    evidence: "Report's Temporal features proposal. No published DenseNet classifier result tests it."
+    section: selecting-and-changing-a-design
+  - id: sparse-within-block
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a designer test sparse within-block reads while retaining the original transitions and classifier?"
+    purpose: "Separate removal of direct edges from a change in cross-scale representation."
+    keywords: ["isolate sparse edges","fixed dense readout","sparse checkpoint adaptation","controlled wiring"]
+    source_terms: ["within-block logarithmic control","retained slices"]
+    operation: "Restart depth indices at each block, concatenate only its power-of-two predecessor groups, then pass the entire block list to the unchanged readout. Slice the consumer's first BN and convolution by retained source identities if starting from dense weights. Compare matched training and measured resource budgets."
+    condition: "Missing inputs generally change logits. Hu et al.'s trained V1 and V2 employ different transitions and supervision. Their reported error does not transfer to this control."
+    evidence: "Report's controlled within-block alternative directly after the published Log-DenseNet comparison."
+    section: what-the-evidence-distinguishes
+  - id: ablate-retrain
+    origin: report-proposal
+    pass: full-report
+    problem: "Does a trained classifier depend on a particular source feature, and can a new classifier work without it?"
+    purpose: "Separate the effect of deleting a trained input from the ability of a new model to compensate."
+    keywords: ["causal importance","feature ablation","prune then retrain","matched resource budget"]
+    source_terms: ["sparse reuse control","consumer slice"]
+    operation: "Suppress selected producer slices at fixed downstream consumers, compare paired logits and held-out errors, then train the pruned architecture separately. Hold data and schedule fixed and measure parameters, speed and peak memory before retuning to a chosen resource budget."
+    condition: "Figure 5 weight magnitudes alone cannot decide which channels to drop. Fixed-architecture and matched-cost comparisons answer different questions."
+    evidence: "Report's discriminating comparison at the end of the evidence section. The authors did not run this full set of controls."
+    section: what-the-evidence-distinguishes
+  - id: image-loss
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a ten-crop evaluator compute a valid validation loss with one label per image?"
+    purpose: "Define the loss denominator and align targets to the prediction unit."
+    keywords: ["crop loss","image-level validation loss","number of labels","multi-view evaluation"]
+    source_terms: ["ten-crop criterion","grouped logits"]
+    operation: "Group raw crop scores by image, compute the declared sum or mean logit vector, and take cross-entropy once against that image label. Alternatively repeat each label per crop for a separately identified crop-level loss. Omit loss if only ranking is required."
+    condition: "Sum and mean preserve ranking at fixed crop count but can change cross-entropy. The release's ungrouped criterion receives a different number of rows and labels."
+    evidence: "Report's static reading of dataloader.lua and the test loop, followed by proposed evaluation repairs. No inference about how the paper executed its metric."
+    section: data-loss-updates-and-model-selection

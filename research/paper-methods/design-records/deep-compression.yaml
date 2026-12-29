@@ -1,0 +1,630 @@
+report: ../deep-compression-2016-pruning-quantization-coding.md
+choices:
+  - id: compression-stages
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a trained model fit a much smaller download while preserving task accuracy?"
+    purpose: "Reduce the number of connections, the number of distinct learned values, and finally the bits spent storing their locations and values."
+    keywords: ["model file size", "compress a trained model", "storage budget", "small download", "shared values", "smaller model file", "reduce file size for delivery"]
+    source_terms: ["Deep Compression", "pruning", "trained quantization", "Huffman coding"]
+    operation: "Prune small weights and retrain survivors on labels. Cluster survivors per layer, fix their positions and assignments, then retrain the shared scalars. Freeze the model and encode its position and value streams separately for delivery."
+    condition: "Recovery needs task data. The receiver must decode the archive or execute the corresponding sparse representation. Savings from the first two stages can change predictions."
+    evidence: "Figure 1 and Tables 1–5, 7 give cumulative results. AlexNet 240→6.9 MB, VGG-16 552→11.3 MB; LeNet-300-100 1,070→27 KB and LeNet-5 1,720→44 KB. These are full-pipeline file and classifier results without uncertainty or packed whole-model timing."
+    section: "which-change-belongs-to-which-stage"
+  - id: magnitude-prune-and-recover
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which individual connections can I remove from a trained model and still fit the original task?"
+    purpose: "Reduce active weights while allowing survivors to repair the prediction."
+    keywords: ["remove weak connections", "small weights", "fixed mask", "pruning only", "recover after pruning", "sparse weights", "train only the surviving connections"]
+    source_terms: ["magnitude pruning", "threshold", "retraining", "Han et al."]
+    operation: "Threshold absolute values within each eligible layer, remove small connections and continue supervised training from surviving learned values with deleted positions held at zero. Deliver the recovered sparse network, with one free scalar per survivor if stopping here."
+    condition: "Layer sensitivities differ. Thresholds can be scaled by each layer's standard deviation. Biases and other eligible parameters may still learn. A sparse position also costs bytes."
+    evidence: "Han et al.'s pruning predecessor supplies the inherited removal and recovery rule and is the pruning-only comparison in Table 7. Its 27 MB AlexNet entry omits index overhead. Figure 6 compares individual and combined stages."
+    section: "prune-weights-and-recover-the-sparse-network"
+  - id: iterative-prune-recover
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a trained model tolerate more weight removal without losing the chance to recover between cuts?"
+    purpose: "Allow task training to adapt surviving weights before the next pruning decision."
+    keywords: ["prune in stages", "repeated pruning", "progressive removal", "recover after pruning", "train only the surviving connections"]
+    source_terms: ["iterative pruning", "Han, Pool, Tran and Dally"]
+    operation: "Starting from learned weights, alternate removing small surviving weights and retraining the remaining ones under the updated fixed mask. Each new mask is a subset of the previous one."
+    condition: "Needs repeated supervised recovery and its associated tuning and training budget. Measure the immediate and recovered task scores."
+    evidence: "Han et al. pruning predecessor, §§3–5, reported ninefold versus fivefold AlexNet connection reduction for repeated versus single aggressive pruning at its accuracy criterion."
+    section: "prune-weights-and-recover-the-sparse-network"
+  - id: one-shot-prune-recover
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can I remove weights in a single pass when only one recovery period is affordable?"
+    purpose: "Compare a single aggressive cut with repeated rounds of deletion and retraining."
+    keywords: ["one-shot pruning", "single pruning pass", "one recovery period", "pruning schedule", "train only the surviving connections"]
+    source_terms: ["single-step pruning", "Han, Pool, Tran and Dally"]
+    operation: "From a trained dense network, delete small-magnitude weights in one pass and retrain survivors on the task under that fixed mask."
+    condition: "The starting weights and recovery opportunity matter. The predecessor's one-shot criterion and network bound the result."
+    evidence: "Han et al. pruning predecessor, §§3–5: the single aggressive step reached fivefold versus ninefold for iterative pruning on AlexNet at its accuracy criterion."
+    section: "prune-weights-and-recover-the-sparse-network"
+  - id: layer-family-recovery
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Which parts of a pruned network should update during recovery?"
+    purpose: "Restrict supervised retraining to one group of layers while preserving the rest of the network."
+    keywords: ["freeze other layers", "selective recovery", "which weights to train", "partial fine tuning"]
+    source_terms: ["layer-by-layer retraining", "layer family", "Han et al."]
+    operation: "Retrain the surviving weights in one layer family with the other family fixed. Preserve each pruned support during recovery and allow gradients through frozen downstream computations."
+    condition: "Choose the active parameter set explicitly. The predecessor also describes whole-network recovery in its AlexNet experiment."
+    evidence: "Han et al.'s pruning predecessor, §3.3 for the family restriction and §4.2 for the different AlexNet recipe."
+    section: "prune-weights-and-recover-the-sparse-network"
+  - id: whole-network-recovery
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can all surviving layers adapt together after connections are deleted?"
+    purpose: "Let changes in one pruned layer be compensated by updates elsewhere."
+    keywords: ["joint fine tuning", "train all survivors", "whole-network recovery", "fixed mask"]
+    source_terms: ["whole-network retraining", "AlexNet", "Han et al."]
+    operation: "Use task gradients to retrain eligible survivors throughout the network under their fixed masks, initialized from the trained weights."
+    condition: "Labeled recovery data and a training budget are needed. The AlexNet predecessor used a substantially smaller initial rate for recovery."
+    evidence: "Han et al.'s pruning predecessor, §4.2, reports whole-network AlexNet recovery. §3.3 also describes restricting training to a layer family. No isolated comparison of these scopes is claimed."
+    section: "prune-weights-and-recover-the-sparse-network"
+  - id: reduced-recovery-rate
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How large a step should surviving weights take when retraining a pruned model?"
+    purpose: "Fine-tune retained learned values with a lower rate than initial dense training."
+    keywords: ["small learning rate", "recover after pruning", "mild fine tuning", "post-pruning learning rate"]
+    source_terms: ["fine-tuning", "Han et al.", "small fixed rate"]
+    operation: "Keep the final learned values of surviving weights and the new mask. Train those free weights on the task using a reduced recovery learning rate."
+    condition: "The earlier digit experiments used one-tenth and AlexNet one-hundredth of the initial dense rate. These rates do not establish an appropriate centroid update."
+    evidence: "Han et al. pruning predecessor, §§3–5. The report's adaptation section also contrasts small-rate fine-tuning with two rewinding methods at severe pruning."
+    section: "prune-weights-and-recover-the-sparse-network"
+  - id: dropout-after-pruning
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Should the dropout probability change when pruning reduces a layer's connectivity?"
+    purpose: "Match a proposed capacity-dependent dropout setting to the surviving network."
+    keywords: ["adjust dropout", "capacity after pruning", "regularization after compression"]
+    source_terms: ["dropout probability", "Han et al."]
+    operation: "Scale the previous dropout probability by the square root of the ratio of remaining to original connections and use it during supervised recovery."
+    condition: "This predecessor heuristic extrapolates from neuron counts and connectivity. It is not established for arbitrary irregular masks."
+    evidence: "Han et al. pruning predecessor, §§3–5, as distinguished from the magnitude threshold, optimizer and regularization comparison."
+    section: "prune-weights-and-recover-the-sparse-network"
+  - id: absolute-weight-penalty
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Which penalty can make small weights easier to delete before retraining?"
+    purpose: "Encourage small or zero values with an absolute-weight penalty and assess both immediate and recovered accuracy."
+    keywords: ["L1 regularization", "sparsity penalty", "immediate pruning accuracy"]
+    source_terms: ["L1", "Han et al."]
+    operation: "Apply an absolute-weight penalty to eligible weights, delete small magnitudes, then evaluate the pruned network both before and after supervised recovery."
+    condition: "Compare against the squared-weight penalty under the same stage and objective. Immediate advantage need not persist after retraining."
+    evidence: "Han et al. pruning comparison observed an L1 advantage immediately after deletion in some settings; L2 did better after retraining in the reported comparison."
+    section: "prune-weights-and-recover-the-sparse-network"
+  - id: squared-weight-penalty
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Which penalty should I compare when quality after pruning and retraining matters?"
+    purpose: "Provide a squared-weight regularization control through pruning and supervised recovery."
+    keywords: ["L2 regularization", "recover after pruning", "weight penalty", "final accuracy"]
+    source_terms: ["L2", "Han et al."]
+    operation: "Use a squared-weight penalty on trainable weights, prune low magnitudes and recover with the fixed sparse topology. Compare held-out utility after recovery."
+    condition: "The predecessor's result concerns its trained free weights. A penalty on expanded shared weights also depends on cluster occupancy."
+    evidence: "Han et al.'s pruning predecessor compares L1 and L2, with L2 doing better after retraining in the reported comparison."
+    section: "prune-weights-and-recover-the-sparse-network"
+  - id: loss-sensitivity-pruning
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Which weights have low individual deletion cost if I can afford diagonal loss curvature?"
+    purpose: "Rank connections with a diagonal second-order estimate rather than magnitude alone."
+    keywords: ["prune important weights", "curvature", "loss-aware pruning", "weight importance"]
+    source_terms: ["Optimal Brain Damage", "Hessian diagonal", "LeCun Denker and Solla"]
+    operation: "Near a fitted solution approximate the loss increase for deleting weight i by one half of its squared value times its loss-Hessian diagonal. Prune low-cost weights and retrain the surviving network."
+    condition: "Assumes a locally valid quadratic with negligible cross-parameter effects. Correlated compensating changes require a different operation."
+    evidence: "The report compares earlier Hessian-based pruning to magnitude. Han et al. §7 names LeCun, Denker and Solla, Optimal Brain Damage, and distinguishes it from Optimal Brain Surgeon. No matched score in Deep Compression."
+    section: "which-change-belongs-to-which-stage"
+  - id: pretrained-weight-clustering
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a trained fully connected layer reuse a small set of scalar values without first deleting edges?"
+    purpose: "Approximate existing weights by shared centers and store their memberships."
+    keywords: ["quantization only", "cluster pretrained weights", "shared values", "compress without pruning"]
+    source_terms: ["Gong et al.", "scalar clustering", "fully connected weights"]
+    operation: "Fit a scalar codebook to pretrained fully connected weights and encode each weight with its nearest learned center."
+    condition: "The original dense weight coordinates remain. The earlier Gong comparison does not establish Deep Compression's separate sparse supervised recovery result."
+    evidence: "Gong et al., cited in the stage comparison, already studied scalar clustering and product quantization of pretrained fully connected layers."
+    section: "which-change-belongs-to-which-stage"
+  - id: product-quantization
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can groups of pretrained weights share short codes instead of assigning every scalar separately?"
+    purpose: "Encode subvectors of a trained matrix using separate learned codebooks."
+    keywords: ["subvector codebooks", "group weights", "vector quantization", "compress dense layers"]
+    source_terms: ["Gong et al.", "product quantization"]
+    operation: "Partition vectors of pretrained fully connected weights into subvectors, learn codewords for each partition and represent each subvector by its codeword index."
+    condition: "Choose compatible partitions and retain the associated tables. The Deep Compression layerwise scalar experiments do not measure this option."
+    evidence: "Gong et al., cited in the stage comparison, describes product quantization as a separate method on pretrained fully connected weights."
+    section: "which-change-belongs-to-which-stage"
+  - id: hashed-weight-sharing
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can connection positions share trainable values without a stored membership array or sign table?"
+    purpose: "Generate memberships from position identifiers before training."
+    keywords: ["no index array", "parameter sharing", "tie weights before training", "hash buckets"]
+    source_terms: ["HashedNets", "hash buckets", "unsigned sharing"]
+    operation: "Hash each coordinate into a parameter bucket before training, use its bucket value directly in the forward and sum all member gradients into that bucket. Regenerate the same membership at prediction."
+    condition: "The mapping is fixed before fitting. It cannot exploit clusters found in the trained pruned weights. Reproduce the hash and sign consistently."
+    evidence: "Chen et al., HashedNets §§3–4, unsigned sharing before introducing a second hash for signs. The report contrasts fixed buckets with learned memberships."
+    section: "which-change-belongs-to-which-stage"
+  - id: layer-scalar-codebook
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a layer use fewer distinct scalar values while keeping the trained connections in place?"
+    purpose: "Replace freely varying weights by indices into a layer-specific table."
+    keywords: ["weight sharing", "learned codebook", "cluster surviving weights", "nearest center", "reduce unique values"]
+    source_terms: ["trained quantization", "k-means", "scalar clustering"]
+    operation: "Take surviving weights in one layer, fit nearest centers by alternating assignments and means of assigned original values, and store the sparse positions, assignments and resulting values separately."
+    condition: "Exclude structurally absent positions and fillers. The original fitting objective is squared weight distortion. Accuracy requires task evaluation. Centers and IDs are layer-specific."
+    evidence: "Paper §3 and Figs. 3–4. The report's tie, stopping and empty-cluster policies are reproducible choices beyond the paper."
+    section: "cluster-the-surviving-values-then-train-the-codebook"
+  - id: train-shared-centroids
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How do task gradients update the shared value at many fixed weight positions?"
+    purpose: "Recover task quality after enforcing a codebook without independently updating or reclustering each position."
+    keywords: ["fine tune shared weights", "sum gradients", "tied parameters", "train shared scalars"]
+    source_terms: ["centroid fine-tuning", "weight sharing", "fixed assignments"]
+    operation: "Freeze support and integer memberships, gather the centroid at each active position in the task forward, and sum its member weight derivatives into a single update per centroid. Return the trained values and unchanged lookup mapping."
+    condition: "Convolution derivatives already sum spatial uses. Structural zeros and padding are excluded, but a genuine zero-valued centroid can learn. Do not replace the gradient sum with a cluster mean."
+    evidence: "Paper §3.3 and Fig. 3: four derivatives sum to 0.04, moving a shared value from 2.00 to 1.96 at unit step. Its pedagogical zero-valued cluster also moves."
+    section: "cluster-the-surviving-values-then-train-the-codebook"
+  - id: linear-codebook-start
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can rare extreme weight values have a chance to receive their own quantization levels?"
+    purpose: "Space the starting centers evenly over the range of surviving values."
+    keywords: ["rare tails", "uniform spacing", "quantizer initialization", "range coverage"]
+    source_terms: ["linear initialization", "AlexNet conv3"]
+    operation: "For more than one center, space initial values linearly from the layer minimum to maximum. Then assign weights to their nearest center, refit the centers, and fine-tune for the task."
+    condition: "Initial spacing need not survive fitting. Sparse tails are the motivation. Evaluate alternative starts at the required precision."
+    evidence: "Figs. 4 and 8 compare linear, density and Forgy starts. Linear generally led in the reported AlexNet sweep with a three-bit exception."
+    section: "cluster-the-surviving-values-then-train-the-codebook"
+  - id: quantile-codebook-start
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the starting levels of a weight quantizer follow the observed weight distribution?"
+    purpose: "Spend more initial levels in high-density regions."
+    keywords: ["quantile initialization", "weight distribution", "density initialization", "cluster centers"]
+    source_terms: ["density-based initialization", "empirical CDF"]
+    operation: "Choose evenly spaced cumulative probabilities for surviving weights in one layer and initialize centers at their empirical quantiles before the same clustering and task training."
+    condition: "Common values get more levels and rare tails may get fewer. Compare at matched bit width and fitting budget."
+    evidence: "Figs. 4 and 8 show the density initialization comparator against uniform weight-space and random-example starts."
+    section: "cluster-the-surviving-values-then-train-the-codebook"
+  - id: sampled-codebook-start
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a weight quantizer start at randomly sampled training values?"
+    purpose: "Use observed values to initialize centers as a simple comparison."
+    keywords: ["random center initialization", "sample weights", "clustering baseline"]
+    source_terms: ["Forgy initialization", "random initialization"]
+    operation: "Randomly choose layer weight observations for center locations and then use the same nearest-center fitting and downstream training."
+    condition: "Frequent modes are more likely to supply starting values. Repeated starts may affect outcomes, and the paper's conclusions concern its measured layers and precisions."
+    evidence: "Figs. 4 and 8 include the Forgy control alongside density and linear starts."
+    section: "cluster-the-surviving-values-then-train-the-codebook"
+  - id: quantization-without-pruning
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How small can a trained network become if every connection must stay present?"
+    purpose: "Test codebook sharing alone as a control against pruning and then quantizing."
+    keywords: ["quantization only", "keep all connections", "no prior pruning", "dense shared weights"]
+    source_terms: ["quantized only", "dashed curves", "Figure 7"]
+    operation: "Quantize the selected fully connected, convolutional or combined layers without an earlier pruning stage. Compare accuracy and storage with the same eligible family quantized after pruning."
+    condition: "Dense memberships still cost bits. Figure 7 shows precision-specific compatibility for these AlexNet experiments. The curves do not isolate fewer clustering samples as the cause."
+    evidence: "§6.1, Figs. 6–7, dashed quantized-only versus solid previously pruned curves. Use the plot axes for layer identity. The prose reverses the two individual panels."
+    section: "what-was-measured"
+  - id: layer-specific-precision
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should the value-index precision vary across sensitive and tolerant layer types?"
+    purpose: "Allocate more distinct levels where coarser weights damage prediction."
+    keywords: ["layerwise precision", "weight index bits", "different bit widths", "precision budget"]
+    source_terms: ["8/5-bit", "8/4-bit", "4/2-bit", "convolution", "fully connected"]
+    operation: "Choose separate index widths for convolutional and fully connected weights, fit and train those per-layer codebooks, and evaluate the resulting classifier. Single-family sweeps change which layer types are quantized."
+    condition: "Index width determines available symbols, not multiply precision or location-gap width. This experiment concerns AlexNet."
+    evidence: "Table 6: 8/5, 8/4 and 4/2 give 42.78/19.70, 42.79/19.73 and 44.77/22.33 percent top-1/top-5 error. Figure 7's axes locate fully connected left, convolution center and all layers right."
+    section: "what-was-measured"
+  - id: dense-float-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What task accuracy and parameter size does an unmodified trained classifier provide as a compression baseline?"
+    purpose: "Compare the lossy conversions with the original full-precision predictor."
+    keywords: ["dense baseline", "uncompressed model", "full-precision reference", "no pruning", "no quantization", "accuracy after compression"]
+    source_terms: ["Caffe reference", "dense AlexNet", "dense VGG-16"]
+    operation: "Keep all trained dense weights, unchanged class mapping and baseline graph. Evaluate the same examples with identical preprocessing and record full-precision storage and top-1/top-5 errors alongside each compression stage."
+    condition: "Whole-classifier accuracy and storage alone do not establish operator or end-to-end speed. Preserve parameter coverage, precision and evaluation conditions."
+    evidence: "Tables 1–7 give original AlexNet at 240 MB and 42.78/19.73 percent error and original VGG-16 at 552 MB and 31.50/11.32 percent. The report also lists the two MNIST controls."
+    section: "what-was-measured"
+  - id: bounded-relative-gaps
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can sparse positions use short fixed-width fields when a few nonzeros are far apart?"
+    purpose: "Encode a sequence of positions by relative distances with zero fillers for long gaps."
+    keywords: ["sparse index compression", "relative positions", "long gaps", "fixed-width index"]
+    source_terms: ["relative index", "zero padding", "Fig. 2"]
+    operation: "Traverse ordered positions, encode each advance relative to the previous entry, and insert zero-value fillers when a gap exceeds the field range. Recover positions by accumulating advances."
+    condition: "Set a traversal origin and specify zero-run versus positive-distance convention. Account for physical fillers. The release traverses a flattened layer, while row-based formats reset at row starts."
+    evidence: "Paper §2 and Fig. 2 illustrate a long gap broken by a filler; Tables 4–5 give four-bit AlexNet and five-bit VGG gaps. The report supplies an explicit jump-minus-one convention."
+    section: "encode-positions-and-values-without-changing-a-single-retained-weight"
+  - id: separate-huffman-streams
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a frozen model download use fewer bits without changing the trained parameters?"
+    purpose: "Losslessly encode two symbol streams with different frequency distributions."
+    keywords: ["lossless compression", "smaller archive", "entropy coding", "exact reconstruction", "weight identifiers", "position gaps", "smaller model file", "reduce file size for delivery"]
+    source_terms: ["Huffman coding", "weight indices", "index differences"]
+    operation: "After training and quantization, count value identifiers and relative-position symbols separately and encode each sequence with a binary prefix code for its own distribution. Decode to the same symbol sequences and value tables."
+    condition: "Include padding and tables in size. A random-access operator needs decoded data or suitable block offsets. The published historical file envelope is unspecified."
+    evidence: "Paper §4 and Fig. 5 apply Huffman's earlier algorithm to two different skewed distributions. Table 7 gives 8.9 to 6.9 MB for AlexNet after adding coding. The released demo uses fixed-width fields."
+    section: "encode-positions-and-values-without-changing-a-single-retained-weight"
+  - id: fixed-width-dense-decoder
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a device with only dense kernels load a smaller downloaded model?"
+    purpose: "Pack sparse values and gaps compactly and expand once into the receiver's dense weights."
+    keywords: ["smaller download", "dense kernels only", "no sparse runtime", "no entropy decoder", "decode once", "load a smaller model file into a dense runtime"]
+    source_terms: ["AlexNet decoder", "fixed width", "nibble packing", "dense Caffe checkpoint"]
+    operation: "Decode the pinned file's per-layer counts, float tables and biases, unpack low nibble first, accumulate gap plus one across the flattened layer, and scatter looked-up weights to a dense Caffe tensor. Preserve grouped convolutions."
+    condition: "Demo uses 8/4-bit conv/FC value IDs and four-bit gaps, with zero at table entry zero. An odd physical count requires truncating the last high nibble. Runtime memory becomes dense."
+    evidence: "Pinned author decoder and binary at a4ab685. Static inspection found 9,037,369 bytes. Demo accuracy is author-reported. This artifact has no Huffman decoder or packed-kernel benchmark."
+    section: "the-authors-released-file-is-a-different-inspectable-format"
+  - id: sparse-float-inference
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a receiver exploit zero weights using a standard sparse matrix library?"
+    purpose: "Decode retained connections to absolute indices and ordinary numerical values for sparse inference."
+    keywords: ["sparse matrix multiplication", "supported sparse kernels", "batch size", "skip zero weights", "pruning only"]
+    source_terms: ["compressed sparse row", "CSR", "MKL", "sparse matrix-vector"]
+    operation: "Store each retained float weight and its column in a row interval, gather the corresponding input, and accumulate contributions per output. Compare this kernel to the dense operator at the same batch."
+    condition: "The measured kernels use ordinary compressed sparse row values, not packed centroid IDs or coded gaps. Actual library, layer and batching can reverse the ranking."
+    evidence: "Receiver 2 and §6.3/Appendix A use floating CSR, not the Huffman file. On Titan X VGG fc6 fell from 1467.8 to 167.0 microseconds at batch one but rose from 53.6 to 121.5 per sample at 64. Speed/energy summaries cover FC6–8 operators on three processors."
+    section: "account-for-archive-bytes-working-memory-and-arithmetic-separately"
+  - id: sparse-lookup-inference
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Which sparse receiver can multiply by codebook values and skip whole columns when inputs are zero?"
+    purpose: "Exploit both sparse weights and sparse activations while preserving compressed weight identifiers in the operator."
+    keywords: ["lookup kernel", "skip zero activations", "sparse input columns", "compressed inference", "resident codebook"]
+    source_terms: ["Efficient Inference Engine", "EIE", "interleaved CSC", "codebook"]
+    operation: "Visit interleaved sparse columns for nonzero input activations, decode four-bit position and value symbols, look up trained values and accumulate contributions to output rows."
+    condition: "Requires a compatible sparse layout, accessible codebooks and dedicated kernel. The EIE implementation additionally converts arithmetic to fixed point."
+    evidence: "Han et al., Efficient Inference Engine §§III–VI, used cycle-accurate simulation and 45 nm hardware estimates. Its results are distinct from the Deep Compression ordinary CSR timings."
+    section: "account-for-archive-bytes-working-memory-and-arithmetic-separately"
+  - id: fixed-point-arithmetic
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "What happens if the actual multiplication precision is reduced after assigning compact weight IDs?"
+    purpose: "Choose a numeric precision independently of codebook index width."
+    keywords: ["arithmetic precision", "fixed point multiplication", "eight-bit arithmetic", "numerical conversion"]
+    source_terms: ["Efficient Inference Engine", "16-bit fixed point", "8-bit fixed point"]
+    operation: "Convert the inference arithmetic to fixed point at the selected width, reconstruct each weight through its codebook and compare classification accuracy with floating point."
+    condition: "This is a numerical conversion. An ordinal table ID is not a numeric quantized weight. The evidence concerns EIE's AlexNet comparison."
+    evidence: "Efficient Inference Engine §§III–VI: ImageNet accuracy reported as 80.3% at float32, 79.8% at fixed16 and 53% at fixed8, separate from the choice of value-ID width."
+    section: "account-for-archive-bytes-working-memory-and-arithmetic-separately"
+  - id: learning-rate-rewinding
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a severely pruned model retrain without discarding the surviving final weight values?"
+    purpose: "Replay the earlier learning-rate trajectory on a fixed mask."
+    keywords: ["recover after pruning", "replay learning rate", "keep trained weights", "retrain survivors"]
+    source_terms: ["learning-rate rewinding", "Renda, Frankle and Carbin"]
+    operation: "Keep final survivor values, apply the new fixed mask and replay the original schedule over its last T updates. Deliver the recovered sparse weights."
+    condition: "Requires the original rate sequence and the recovery budget. Validation selected retraining lengths in the studied one-shot comparisons. Transfer to tied centroids needs separate testing."
+    evidence: "Renda et al., Fig. 1, in the aggressive-pruning paragraph. Rewinding methods outperformed small-rate fine-tuning more clearly at severe pruning than at mild compression."
+    section: "adapting-the-method-when-the-model-or-the-deployment-target-changes"
+  - id: weight-rewinding
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Should sparse recovery start from survivors earlier in training?"
+    purpose: "Test a different initialization for retraining a known mask."
+    keywords: ["recover after pruning", "rewind weights", "earlier checkpoint", "restart survivors"]
+    source_terms: ["weight rewinding", "Renda, Frankle and Carbin"]
+    operation: "Apply the selected mask, reload its surviving values from an earlier dense checkpoint, then retrain over the corresponding remaining schedule."
+    condition: "Requires earlier weight values as well as training data. Predictions immediately after rewinding may differ from those with final survivor values."
+    evidence: "Renda et al. one-shot pruning comparisons in the aggressive-pruning paragraph distinguish weight rewinding from keeping final survivors and rewinding just their rates."
+    section: "adapting-the-method-when-the-model-or-the-deployment-target-changes"
+  - id: quantizer-split-by-distortion
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a quantizer grow its codebook before task fine-tuning?"
+    purpose: "Increase representation capacity by splitting existing codewords and refitting to distortion."
+    keywords: ["expand codebook", "split a centroid", "quantizer growth"]
+    source_terms: ["Linde, Buzo and Gray", "codeword splitting"]
+    operation: "Perturb existing codewords to initialize a larger set, then refit the quantizer against its distortion objective."
+    condition: "Requires source observations and capacity for additional symbols. This prior algorithm does not select splits by opposing task gradients."
+    evidence: "Linde, Buzo and Gray in the coarse-codebook paragraph. The report separately proposes exact duplication and task-guided subgroup selection."
+    section: "adapting-the-method-when-the-model-or-the-deployment-target-changes"
+  - id: low-rank-dense-receiver
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a large linear layer use fewer parameters on a receiver that accelerates only dense products?"
+    purpose: "Replace one matrix with two thinner dense linear maps."
+    keywords: ["dense kernels only", "factorize weights", "low rank", "compress a trained model"]
+    source_terms: ["singular value decomposition", "SVD", "Denton et al.", "Gong et al."]
+    operation: "Keep the leading r singular directions of the trained matrix and evaluate the two factors in sequence with the original final bias and no intervening nonlinearity."
+    condition: "Storage falls only if the reduced factors are smaller than the original matrix. Dropped nonzero singular values change predictions. The exact square-root split and adaptation protocol are the report's construction."
+    evidence: "Gong et al. §3.1 and Denton et al. supply factorization precedents. Deep Compression Table 7 lists a 47.6 MB SVD comparator at 44.02% top-1 error versus 42.78% dense. No target-receiver latency comparison."
+    section: "adapting-the-method-when-the-model-or-the-deployment-target-changes"
+  - id: compact-model-then-compress
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can training a smaller architecture and compressing its parameters address different parts of the file budget?"
+    purpose: "Combine a compact trained graph with pruning and weight sharing."
+    keywords: ["small architecture", "compress compact model", "storage budget", "post-training compression"]
+    source_terms: ["SqueezeNet", "Deep Compression", "six-bit compression"]
+    operation: "Train the compact SqueezeNet graph, then prune and quantize its parameters. Preserve the matching graph at deployment."
+    condition: "The small graph is independently trained. It cannot be obtained by decoding an AlexNet checkpoint. Compare against its own starting file when attributing compression."
+    evidence: "SqueezeNet §4 Tables 1–2: 4.8 MB float to 0.66 MB at eight bits or 0.47 MB at six, with reported 57.5/80.3% top-1/top-5 accuracy. The 510-fold figure uses 240 MB AlexNet as denominator."
+    section: "adapting-the-method-when-the-model-or-the-deployment-target-changes"
+  - id: pruned-codebook-fixed-width
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I store a pruned trained model with shared weights if the reader has no variable-length entropy decoder?"
+    purpose: "Keep the recovered sparse codebook representation as a deliverable before entropy coding."
+    keywords: ["fixed-width model", "no entropy decoder", "compress a trained model", "shared values", "pruning plus quantization", "smaller model file", "reduce file size for delivery"]
+    source_terms: ["pruning plus quantization", "Table 7", "8.9 MB"]
+    operation: "Prune and retrain survivors, cluster their values per layer, then fix memberships and retrain centroids. Store short weight IDs and sparse positions with the learned tables. Omit the final Huffman stage."
+    condition: "Both changes to the model require recovery data. Table 7's 8.9 MB stage and the released fixed-width decoder's binary are separate artifacts with different field widths."
+    evidence: "Han et al., Table 7, pruned and quantized AlexNet at 8.9 MB and 42.78/19.70 percent error. Subsequent coding reduced storage to 6.9 MB without changing these predictions."
+    section: "what-was-measured"
+  - id: fc-only-quantization
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can I reduce the precision of large projection layers while leaving convolution kernels at their existing precision?"
+    purpose: "Quantize only the fully connected layers to see how much precision those weights need."
+    keywords: ["fully connected layers only", "compress projection layers", "selective quantization", "layer sensitivity"]
+    source_terms: ["FC-only", "Figure 7 left", "quantization bits"]
+    operation: "Fit codebooks to AlexNet's fully connected weights only while varying their value-ID precision. Compare top-1/top-5 accuracy at each width with and without previous pruning. Leave convolutional weights outside the quantization intervention."
+    condition: "Pruning and quantization scopes are separate. The individual layer-family curves suggest FC-only tolerates roughly two to three bits in this experiment. No matched receiver latency is implied."
+    evidence: "Fig. 7 left axis, FC-only: dashed unpruned versus solid pruned. The report explains the reversal in §6.1's panel labels."
+    section: "what-was-measured"
+  - id: conv-only-quantization
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What precision do convolution weights need if I leave the final projections outside quantization?"
+    purpose: "Test only convolutional codebooks while keeping the other layer family at its existing precision."
+    keywords: ["convolution layers only", "kernel precision", "selective quantization", "layer sensitivity"]
+    source_terms: ["CONV-only", "Figure 7 middle", "quantization bits"]
+    operation: "Vary the bit widths of learned codebook indices for AlexNet's convolutional layers alone, leaving fully connected layers outside quantization. Compare top-1/top-5 outcomes for unpruned and previously pruned variants."
+    condition: "The middle-panel curve reaches its near-baseline region around four to five bits. First-layer and individual kernel sensitivity need separate evidence."
+    evidence: "Fig. 7 middle axis and report's axis reconciliation. Curves are scoped to the convolution-only intervention."
+    section: "what-was-measured"
+  - id: all-layer-quantization
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How sensitive is the full predictor when both convolutional and projection weights share a restricted precision?"
+    purpose: "Quantize both eligible layer families together to reveal their joint effect."
+    keywords: ["quantize every layer family", "joint weight precision", "all layers", "shared-value compression"]
+    source_terms: ["all layers", "Figure 7 right", "AlexNet"]
+    operation: "Apply layer-specific codebooks to both convolutional and fully connected weights at the tested precision, comparing the complete AlexNet classifier across widths with or without prior pruning."
+    condition: "Accuracy belongs to the joint intervention. The deficit cannot be allocated to one family. The Table 6 mixed-width experiment is a different decision."
+    evidence: "Fig. 7 right axis, all layers versus family-specific panels. Fig. 6 compares the combined and individual compression stages."
+    section: "what-was-measured"
+  - id: dense-fc-runtime
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which runtime baseline tells me whether sparse inference helps at the serving batch size?"
+    purpose: "Measure the same dense matrix operator with its batch-appropriate kernel."
+    keywords: ["dense matrix multiplication", "batch size", "serving latency", "single example", "large batch", "sparse kernel comparison"]
+    source_terms: ["dense matrix-vector", "dense matrix-matrix", "FC6–8", "Appendix A"]
+    operation: "Execute original dense fully connected layers using matrix-vector routines for one input, and dense matrix-matrix kernels for batched inputs. Compare matched sparse operators on the same hardware and batch, including per-sample time and measured energy boundaries."
+    condition: "Six AlexNet/VGG FC6–8 operators, not whole-network or compressed-archive inference. Appendix A excludes allocation and host/device copies. Batch 64 can reverse a single-input result."
+    evidence: "Han et al., Figs. 9–10 and Appendix Tables 8–9. Report contrasts VGG fc6 on Titan X at batches one and 64."
+    section: "what-was-measured"
+  - id: per-layer-pruning-budget
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should small early layers and large final layers keep the same fraction of trained connections?"
+    purpose: "Set deletion thresholds separately by layer to preserve sensitive layers while saving more in redundant ones."
+    keywords: ["per-layer sparsity", "protect small layers", "unequal density", "retain first layer", "pruning budget"]
+    source_terms: ["layer sensitivity", "conv1", "FC6 and FC7", "Table 4"]
+    operation: "Choose layer-specific magnitude cutoffs for the trained classifier, keep the corresponding supports and jointly recover surviving weights. Report how many original connections remain in each layer."
+    condition: "The achieved fractions are outcomes of selected thresholds, not a preset universal allocation. Equal total active counts can give different predictions and byte costs."
+    evidence: "Han et al., Tables 4–5. AlexNet retained 84% in conv1, 9% in fc6/fc7 and 25% in fc8. VGG retained 4% in fc6/fc7 and 23% in fc8."
+    section: "what-was-measured"
+  - id: prune-without-recovery
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "What does a trained model predict immediately after weak connections are removed if no recovery data are available?"
+    purpose: "Measure the removal damage before any compensating updates."
+    keywords: ["prune without retraining", "no labels for recovery", "immediate pruning impact", "post-training compression"]
+    source_terms: ["before retraining", "Han et al.", "immediate accuracy"]
+    operation: "Apply the magnitude threshold to the trained weights, mask deleted connections, and evaluate immediately using surviving values unchanged. Compare against the same mask after supervised recovery."
+    condition: "A usable frozen predictor results without post-prune training. Gains from supervised recovery cannot be claimed in this arm."
+    evidence: "Han et al., Learning Both Weights and Connections §§3–5, L1/L2 comparison before and after recovery, directly discussed in the report."
+    section: "prune-weights-and-recover-the-sparse-network"
+  - id: reinitialize-survivors
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I tell whether the trained values of surviving weights matter beyond their selected locations?"
+    purpose: "Reset the surviving weights in the pruned layers before training the fixed sparse topology."
+    keywords: ["reset surviving weights", "sparse reinitialization", "learned values versus layout", "recover after pruning"]
+    source_terms: ["re-initialize pruned layers", "parameter co-adaptation"]
+    operation: "Keep the selected connections and randomize/reinitialize surviving parameters of the pruned layers before retraining on the original task. Compare with carrying the learned survivor values instead."
+    condition: "This changes the starting function as well as optimizer history. The predecessor favors keeping co-adapted weights and does not specify every initialization detail or a matched complete accuracy table here."
+    evidence: "Han, Pool, Tran and Dally §3.3, linked from the pruning/recovery section. Distinct from the earlier-checkpoint weight rewinding of Renda et al."
+    section: "prune-weights-and-recover-the-sparse-network"
+  - id: remove-dead-units
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "When is a structurally disconnected unit removable after weight pruning?"
+    purpose: "Remove a unit and its incident parameters when its output no longer contributes to any prediction."
+    keywords: ["remove dead neurons", "disconnected outputs", "prune whole unit", "structural sparsity"]
+    source_terms: ["Han et al.", "pruning neurons", "zero output connections"]
+    operation: "After edge removal locate units with no live outgoing use, remove those units and incident entries, and propagate newly dead connections if valid. Trace all outgoing consumers when applying the rule."
+    condition: "An all-zero input row alone may still produce bias or normalization output. Aliases and residual paths can preserve an observable use. The paper's simplified argument relies on its architecture."
+    evidence: "Han et al. §3.5, with the report's warning about bias and other consumers. No standalone hardware speedup is attached."
+    section: "prune-weights-and-recover-the-sparse-network"
+  - id: compensated-hessian-pruning
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a pruning rule account for other weights compensating when one weight is deleted?"
+    purpose: "Use inverse curvature to select and compensate the removal."
+    keywords: ["correlated weights", "loss-aware pruning", "second-order pruning", "compensate deletion"]
+    source_terms: ["Optimal Brain Surgeon", "inverse Hessian", "Hassibi and Stork"]
+    operation: "Near a fitted solution, score removing coordinate q by w_q²/(2 times the q-th inverse-Hessian diagonal). Delete the lowest-cost coordinate and adjust the whole vector along the corresponding inverse-Hessian column to compensate."
+    condition: "Requires an invertible or appropriately regularized curvature approximation and a local quadratic model. Does not reduce to a magnitude ranking or the diagonal-only deletion rule."
+    evidence: "Han et al. §7 identifies Optimal Brain Surgeon separately from Optimal Brain Damage; Hassibi and Stork, Second Order Derivatives for Network Pruning, derivation. The report locates both under earlier Hessian-based pruning."
+    section: "which-change-belongs-to-which-stage"
+  - id: signed-hash-sharing
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can predetermined parameter sharing reduce systematic collisions between unrelated weight coordinates?"
+    purpose: "Attach a reproducible random sign to each hashed connection."
+    keywords: ["signed parameter sharing", "hash collision bias", "no membership array", "opposing contributions"]
+    source_terms: ["HashedNets", "signed hash", "xi"]
+    operation: "Generate a bucket ID and a sign from each connection coordinate. Use the signed bucket value in the forward graph, multiply its derivative by that sign when summing into the bucket and regenerate both at prediction."
+    condition: "Store/reproduce hash parameters consistently. Signs change the effective scalar and updates relative to unsigned ties. These mappings are fixed before learning."
+    evidence: "Chen et al., HashedNets §§3–4, linked in the report's stage comparison. Independent of Deep Compression's data-dependent scalar assignments."
+    section: "which-change-belongs-to-which-stage"
+  - id: adaptive-fastfood
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a model replace dense projection layers with a structured transform learned jointly with the feature extractor?"
+    purpose: "Use a product of cheap transforms in place of independent projection weights."
+    keywords: ["structured dense transform", "compress projection layers", "fewer independent weights", "train compact architecture"]
+    source_terms: ["Adaptive Fastfood", "Fastfood-16-AD", "Fastfood-32-AD"]
+    operation: "Replace the hidden fully connected stack with an adaptive Fastfood feature layer using Hadamard transforms, permutation and trainable diagonals, followed by a dense classifier. Set its output feature count and train the network jointly."
+    condition: "This is a new trained architecture. The 16,384 and 32,768 feature widths change both the projection and final classifier size. Other fixed-feature experiments are not these rows."
+    evidence: "Han et al., linked Table 7, imports Yang et al., Deep Fried Convnets Table 3. The rows list 64/131 MB and 42.90/41.93% top-1 error for 16/32 thousand features."
+    section: "what-was-measured"
+  - id: memory-bounded-projection
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I train weights under an explicit limit on nonzeros per layer instead of fitting a codebook?"
+    purpose: "Project each layer onto a sparsity budget during task optimization."
+    keywords: ["hard nonzero count", "train under memory budget", "per-layer sparsity", "top magnitude projection"]
+    source_terms: ["Collins and Kohli", "L0 constraint", "memory bounded convolutional networks"]
+    operation: "After gradient updates periodically retain only the specified number of largest-magnitude weights in each constrained layer. Continue supervised fitting and store the sparse final predictor. The earlier study also selected layer budgets with validation."
+    condition: "The count excludes index overhead unless charged. Do not infer the exact regularization schedule or byte layout behind the row solely from the summary size."
+    evidence: "Han et al., linked Table 7, Collins and Kohli comparator at 61 MB and 44.40% top-1 error. Collins and Kohli §§3–4 describe the hard budget and layerwise validation procedure."
+    section: "what-was-measured"
+  - id: index-field-width
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should I trade larger sparse-position fields against extra filler records for long jumps?"
+    purpose: "Select the location width independently of the codebook precision."
+    keywords: ["location index width", "sparse positions", "gap bits", "filler overhead", "sparse storage"]
+    source_terms: ["relative indices", "4-bit gap", "5-bit gap"]
+    operation: "Choose the number of bits for the relative position field, traverse sorted positions and split excessive jumps with zero fillers. Count all physical records, then decode against the agreed origin and field convention."
+    condition: "Four/five location bits select a range of jumps, not a number of weight values. Geometry and spacing determine filler cost. Compare total emitted bytes."
+    evidence: "Report's encoding and release sections reconcile §2 and Tables 4–5: four-bit AlexNet and five-bit VGG gaps in the tables, four in the pinned AlexNet file."
+    section: "encode-positions-and-values-without-changing-a-single-retained-weight"
+  - id: sparse-column-traversal
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can sparse inference process one input feature and its outgoing connections together?"
+    purpose: "Store weights by input column rather than gathering inputs separately for each output row."
+    keywords: ["column-oriented sparse layout", "iterate one input feature", "sparse position storage", "skip zero input"]
+    source_terms: ["compressed sparse column", "CSC", "column pointers"]
+    operation: "Group retained coefficients by their input column, store pointers delimiting each column and row locations for the retained entries, and traverse outgoing entries for each input activation. Choosing row orientation exchanges these roles."
+    condition: "Requires the matching orientation on decode and execution. Skipping a zero-input column is useful only when implemented by the receiver. The original desktop benchmarks use CSR. The later EIE uses interleaved CSC."
+    evidence: "Han et al., §2 describes CSR or CSC choices. The report's traversal and receiver sections distinguish storage orientation and the later EIE implementation."
+    section: "encode-positions-and-values-without-changing-a-single-retained-weight"
+report_notes:
+  - id: pruning-error-bound
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "When can removing or quantizing weights change a model's top prediction?"
+    purpose: "Distinguish local distortion from an example-level decision margin."
+    keywords: ["prediction margin", "unchanged class", "weight distortion"]
+    source_terms: ["preactivation bound", "top-two margin"]
+    operation: "Bound a row's change by summed absolute weight changes times actual input magnitudes, and compare a known bound on every final logit change to half the original top-two margin."
+    condition: "The layer bound is input-specific and does not by itself yield an end-to-end bound. An unchanged average score cannot certify every prediction."
+    evidence: "The report derives the local bound and the top-two margin condition from the fixed affine map."
+    section: "prune-weights-and-recover-the-sparse-network"
+  - id: exact-mask-recovery
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a port enforce an exact removal count and keep removed weights from reappearing?"
+    purpose: "Handle threshold ties and inactive optimizer history during recovery."
+    keywords: ["exact sparsity", "mask invariants", "stale momentum", "ties"]
+    source_terms: ["cardinality budget", "optimizer slots", "active zero"]
+    operation: "Sort eligible coordinates by absolute value and stable coordinate for an exact budget. Mask gradients and candidate values and clear inactive slots through each recovery step."
+    condition: "An explicit mask is needed to preserve intentionally active zeros. Fix the scope and verify the delivered predictions separately."
+    evidence: "The report's deterministic alternative, slot handling and restart procedure extend Han et al.'s threshold-and-recover method."
+    section: "prune-weights-and-recover-the-sparse-network"
+  - id: shared-penalty
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Should a weight penalty be applied once per shared parameter or once per expanded connection?"
+    purpose: "Preserve the intended regularization objective when parameters are tied."
+    keywords: ["weight decay on tied parameters", "occupancy", "regularize codebook"]
+    source_terms: ["expanded weight penalty", "centroid penalty"]
+    operation: "A squared penalty on expanded weights adds a gradient proportional to occupancy times each centroid. Applying it once per centroid removes this occupancy factor."
+    condition: "Use the former to match an expanded-weight baseline. Gradient cancellation within a cluster and different effective update sizes require separate inspection."
+    evidence: "The report differentiates the two penalties in the paragraph after the Figure 3 calculation."
+    section: "cluster-the-surviving-values-then-train-the-codebook"
+  - id: portable-entropy-envelope
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a new compressed-format reader reconstruct and validate the exact stream?"
+    purpose: "Specify all fields that a frozen-model archive needs for independent decoding."
+    keywords: ["portable codec", "round trip", "long gaps", "padding", "byte overhead"]
+    source_terms: ["canonical codes", "physical record count", "row pointers", "sentinel"]
+    operation: "Define row resets, filler symbol, code lengths and bit order per stream, counts, end padding and table/graph metadata. Choose raw or prefix packing by total emitted size. Validate positions, decoded counts and values."
+    condition: "Reserve distinct IDs for live zero centroids and fillers. A compliant reader must handle empty and one-symbol streams. This layout is not the historical byte specification."
+    evidence: "The report's canonical archive and worked two-row example fully specify this proposal. The published Huffman file layout remains unavailable."
+    section: "encode-positions-and-values-without-changing-a-single-retained-weight"
+  - id: storage-cost
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How much memory does a small sparse archive save after it is loaded?"
+    purpose: "Account for state that a weight-count ratio omits."
+    keywords: ["resident memory", "archive versus runtime", "metadata overhead", "actual bytes", "download size", "complete model file size"]
+    source_terms: ["physical records", "fillers", "pointers", "codebook"]
+    operation: "Count gaps and weight IDs on physical records including fillers, row pointers, tables, headers, padding and untouched tensors. For execution, count the receiver's expanded storage, activations and workspace separately."
+    condition: "Use a common numerator and unit. A deployed dense decoder loses the sparse working-set reduction. Batch and operator support affect latency."
+    evidence: "The report's byte formula extends paper Eq. 1 and distinguishes the three receivers. Appendix timings cover individual operators."
+    section: "account-for-archive-bytes-working-memory-and-arithmetic-separately"
+  - id: budget-per-layer
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Which layers should remain dense when a smaller file must still meet a task-quality threshold?"
+    purpose: "Choose a feasible joint compression plan against actual emitted bytes and receiver cost."
+    keywords: ["sensitive layer", "compression budget", "leave a layer dense", "held-out accuracy"]
+    source_terms: ["per-layer threshold", "codebook width", "reference checkpoint"]
+    operation: "Sweep thresholds per major layer from one reference, recover equally, sweep feasible codebook widths, combine candidates and test the complete model on the target receiver."
+    condition: "Interactions can invalidate independent layer results. Predetermine tolerance and keep model selection data separate from final reporting."
+    evidence: "The report's layer-budget proposal uses the published unequal layer sensitivities and position overhead. No new model result."
+    section: "adapting-the-method-when-the-model-or-the-deployment-target-changes"
+  - id: split-by-task-gradient
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a shared-value bucket be split without changing the initial predictions?"
+    purpose: "Give disagreeing connection groups independent learning capacity under a codebook limit."
+    keywords: ["opposing gradients", "split a centroid", "preserve logits", "expand codebook"]
+    source_terms: ["residual split", "gradient disagreement", "centroid duplication"]
+    operation: "Partition true members by sorted residual from the original survivor values. Compare the groups' task-gradient sums, duplicate the chosen centroid exactly, remap the second group and train the two values separately."
+    condition: "Requires aligned pre-quantization values, at least two true members, task gradients and a spare encodable symbol. Crossing a bit-width boundary can increase every record's cost."
+    evidence: "The report proposes the residual split and task selection. Linde et al.'s distortion-based codeword splitting is the published precedent, not validation of this procedure."
+    section: "adapting-the-method-when-the-model-or-the-deployment-target-changes"
+  - id: remap-output-head
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a compressed encoder serve new labels or a reordered feature vector?"
+    purpose: "Preserve compatible class logits and fit new outputs under a verified feature mapping."
+    keywords: ["transfer classifier", "new labels", "reorder features", "reuse head weights"]
+    source_terms: ["class rows", "feature permutation", "centroid adaptation"]
+    operation: "Transfer matching class rows and biases, explicitly undo a known feature permutation, initialize other rows, then train the head on labeled target data with the encoder frozen before considering unfreezing its centroids."
+    condition: "Requires matching feature meanings or a known mapping. New softmax rows alter probabilities. Matching widths or names alone cannot justify reuse."
+    evidence: "The report's new-feature receiver and output vocabulary example supplies the transfer rule and limits. The classification compression experiments did not test it."
+    section: "adapting-the-method-when-the-model-or-the-deployment-target-changes"
+  - id: preserve-cross-layer-tying
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How should compression handle one weight matrix used in both an embedding and an output projection?"
+    purpose: "Preserve the shared parameter and its indexing contract across uses."
+    keywords: ["shared embedding weights", "tied output matrix", "avoid duplicate storage"]
+    source_terms: ["token-to-row map", "transpose contract", "multiple-use gradients"]
+    operation: "Keep one physical mask and codebook, preserve row order and the output transpose, and aggregate gradients through every use before updating shared values."
+    condition: "Requires matching token and feature order and receiver support for both operators. Target memory and decoding latency require measurement."
+    evidence: "The report proposes transfer to tied language-model weights. The cited classifier evidence does not measure it."
+    section: "adapting-the-method-when-the-model-or-the-deployment-target-changes"

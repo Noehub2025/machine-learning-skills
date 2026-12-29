@@ -1,0 +1,1399 @@
+report: ../vicreg-2022-variance-invariance-covariance.md
+choices:
+- id: raw-pair-alignment
+  pass: full-report
+  problem: How can I make two observations of one object agree in a common embedding?
+  purpose: Supervise matching coordinates without removing batch-level offsets before comparison.
+  keywords:
+  - paired views
+  - raw embedding agreement
+  - coordinate-mean squared error
+  - image augmentations
+  - cross-modal positives
+  source_terms:
+  - VICReg invariance
+  - Eq. 5
+  - MSE
+  operation: Compare matched raw expander coordinates by squared distance. The release averages across both rows and coordinates
+    and sends gradients into each branch. Apply additional per-branch penalties for diversity.
+  condition: Pairs must describe the same object and have the same output width. The main equation averages squared vector
+    norms over examples. Appendix A and the release also divide by width.
+  origin: paper-or-release
+  evidence: The two-row example gives release alignment 0.5 versus main-equation 1 and zero for incorrectly centered alignment.
+  section: 2-combine-both-views-without-losing-a-gradient
+- id: per-coordinate-std-floor
+  pass: full-report
+  problem: How can I discourage constant embeddings while allowing features to have any spread above a minimum?
+  purpose: Apply a one-sided variation penalty to every coordinate independently.
+  keywords:
+  - collapse prevention
+  - standard deviation floor
+  - variance regularization
+  - per-feature hinge
+  - minibatch statistics
+  source_terms:
+  - VICReg variance
+  - BRANCH
+  - Eq. 1
+  operation: Within each branch, center features across samples, estimate sample variance, add epsilon and take its square
+    root. Penalize the shortfall below a positive standard-deviation threshold and average coordinates.
+  condition: Requires at least two observations and varied objects per estimate. At perfectly constant embeddings the loss
+    is positive, but its instantaneous feature gradient can still be zero.
+  origin: paper-or-release
+  evidence: The branch implementation and derivative trace show why a standard-deviation hinge amplifies small nonconstant
+    perturbations and why it does not guarantee escape from exact symmetry.
+  section: 1-compute-branch-statistics-on-actual-objects
+- id: raw-feature-decorrelation
+  pass: full-report
+  problem: How can I discourage an embedding from copying useful variation across multiple coordinates?
+  purpose: Penalize off-diagonal covariance within each branch while leaving variances under a separate control.
+  keywords:
+  - feature decorrelation
+  - off-diagonal covariance
+  - redundant coordinates
+  - raw unstandardized features
+  source_terms:
+  - VICReg covariance
+  - sample covariance
+  - Eq. 4
+  operation: Center each branch by its feature means, form its sample covariance, square and sum the ordered off-diagonal
+    terms, and divide by embedding width. Add each branch penalty to the training loss.
+  condition: Needs at least two rows. Exact zero covariance and positive variance across every coordinate can be incompatible
+    when width exceeds batch rank. No guarantee of nonlinear independence follows.
+  origin: paper-or-release
+  evidence: The BRANCH block and duplicated-coordinate trace specify the denominator and treatment of feature diagonal and
+    ordered pairs.
+  section: 1-compute-branch-statistics-on-actual-objects
+- id: two-term-alignment-variance
+  pass: full-report
+  problem: Can paired view agreement and a variance floor train useful features without paying for decorrelation?
+  purpose: Compare a simpler collapse-control objective with the complete three-term recipe.
+  keywords:
+  - skip covariance
+  - two-term self-supervised loss
+  - variance floor only
+  - redundancy ablation
+  source_terms:
+  - VICReg Table 7
+  - alignment plus variance
+  operation: Train on paired alignment and per-coordinate variance penalties only, omitting off-diagonal covariance penalties.
+    Evaluate the frozen pre-expander encoder.
+  condition: The outcome is from 100 ImageNet epochs. Differences from the best three-term row also involve coefficient
+    changes.
+  origin: paper-or-release
+  evidence: Table 7 reports 57.5% frozen top-1. The complete (25,25,1) recipe reaches 68.6%.
+  section: construction-and-evidence
+- id: two-term-alignment-covariance
+  pass: full-report
+  problem: Can within-branch decorrelation replace a variance floor in a view-matching objective?
+  purpose: Test whether off-diagonal covariance alone prevents constant features.
+  keywords:
+  - omit variance floor
+  - alignment plus covariance
+  - collapse control
+  - redundancy penalty alone
+  source_terms:
+  - VICReg Table 7
+  - variance ablation
+  operation: Train on paired feature agreement and off-diagonal covariance while omitting the variance term.
+  condition: Constant aligned outputs satisfy both terms. The removal is a published negative control under the 100-epoch
+    ImageNet protocol.
+  origin: paper-or-release
+  evidence: Table 7 reports collapse with alignment plus covariance. Alignment alone also collapses.
+  section: construction-and-evidence
+- id: alignment-only-control
+  pass: full-report
+  problem: What happens when I train paired views to agree and provide no diversity signal?
+  purpose: Use an alignment-only control for collapse diagnostics.
+  keywords:
+  - remove variance and covariance
+  - paired agreement alone
+  - collapse baseline
+  source_terms:
+  - VICReg Table 7
+  - invariance-only objective
+  operation: Train the paired-view model using only raw coordinate agreement. Evaluate the frozen encoder or monitor batch
+    spread.
+  condition: An encoder mapping every example to the same output is a valid optimum. The reported collapse is scoped to
+    the tested protocol.
+  origin: paper-or-release
+  evidence: Table 7 reports collapse for alignment alone at 100 ImageNet epochs.
+  section: construction-and-evidence
+- id: balance-three-terms
+  pass: full-report
+  problem: Is activating all three embedding penalties enough, or do their relative strengths matter?
+  purpose: Choose loss coefficients with the implemented reductions and evaluation budget fixed.
+  keywords:
+  - loss coefficients
+  - invariance variance covariance balance
+  - relative weights
+  - collapse control
+  source_terms:
+  - VICReg Table 7
+  - (25,25,1)
+  - (1,1,1)
+  operation: Weight alignment, variation and covariance separately in the joint loss and compare their settings under the
+    same 100-epoch protocol.
+  condition: Paper and release use different coordinate and branch reductions. Translate coefficient units before reproducing
+    a run. Three positive coefficients can still give collapse.
+  origin: paper-or-release
+  evidence: Table 7 reports collapse at (1,1,1) and 68.6% at (25,25,1). Block 2 attributes divergence between appendix and
+    release variance normalization.
+  section: construction-and-evidence
+- id: distributed-gather-gradients
+  pass: full-report
+  problem: How can feature variance and covariance see the whole training batch while keeping local pair alignment correct?
+  purpose: Gather embeddings across workers with a backward sum that preserves each regularizer's gradient scale.
+  keywords:
+  - global batch statistics
+  - differentiable all-gather
+  - global covariance
+  - distributed gradient averaging
+  source_terms:
+  - GATHER.forward
+  - GATHER.backward
+  - VICReg FullGatherLayer
+  operation: Keep coordinate-mean alignment local. Gather every worker's embedding rows on every rank for branch statistics.
+    Sum gathered-output gradients across ranks before returning the local slice, then average each parameter gradient across
+    workers once.
+  condition: Requires synchronized equal-length shards and row-aligned pairs. A detached gather loses the regularizer update.
+    Omitting the backward sum weakens it by the worker count.
+  origin: paper-or-release
+  evidence: The pinned training loss and gather adjoint show both releases' gradient operations. The one-row-per-worker
+    example shows how the two reductions interact.
+  section: 2-combine-both-views-without-losing-a-gradient
+- id: release-branch-reductions
+  pass: full-report
+  problem: How do I reproduce the release's loss scale when replaying a short final batch?
+  purpose: Retain source-specific coordinate and branch reductions and the covariance denominator.
+  keywords:
+  - configured versus observed batch count
+  - incomplete batch
+  - variance averaging
+  - exact release replay
+  source_terms:
+  - VICReg main_vicreg.py
+  - Appendix A
+  - Eqs. 5–6
+  operation: Use coordinate-mean paired error, average the two branch standard-deviation penalties and sum their covariance
+    penalties. Use observed counts for the variance and the configured global size minus one for covariance.
+  condition: The loader does not drop an incomplete final batch. Full batches remove the denominator difference, but appendix
+    and release variance reductions still differ.
+  origin: paper-or-release
+  evidence: The two-row example with configured size four gives combined covariance 8/9 rather than 8. The pinned loader
+    and loss show where the configured global count enters.
+  section: 2-combine-both-views-without-losing-a-gradient
+- id: tied-siamese-branches
+  pass: full-report
+  problem: Can both views train and later reuse the same encoder when their input formats match?
+  purpose: Share parameters and normalization state across paired views.
+  keywords:
+  - shared encoder
+  - tied branches
+  - sequential normalization calls
+  - symmetric view training
+  source_terms:
+  - VICReg tied weights
+  - Siamese branches
+  - Table 5
+  operation: Use one encoder and expander for both views, call the same model separately on two crops, and differentiate
+    pair alignment and both branch regularizers into that shared state.
+  condition: The views must be compatible with one encoder. Combining the calls into one normalization batch can change
+    outputs or buffers. Export one pre-expander encoder for single-view transfer.
+  origin: paper-or-release
+  evidence: Block 3 describes state sharing. The 100-epoch ResNet-50 comparison gives 68.6% tied and 66.5% independent.
+  section: 3-train-the-shared-or-independent-branches-and-evaluate-the-encoder
+- id: independent-and-asymmetric-branches
+  pass: full-report
+  problem: Can I give paired observations separate encoder architectures while aligning their final embedding coordinates?
+  purpose: Use differently sized encoders for distinct input types or capacities.
+  keywords:
+  - untied branches
+  - different backbones
+  - multimodal pairs
+  - independent normalization
+  - common embedding
+  source_terms:
+  - VICReg Table 5
+  - ResNet-50/101
+  - asymmetric branches
+  operation: Use a ResNet-50 for one image branch and a ResNet-101 for the other in the published capacity comparison. Project
+    their outputs into equally wide embedding coordinates and train with paired alignment and separate branch penalties.
+  condition: Matching pair identity and output coordinates remain necessary. This changes encoder capacity as well as removing
+    parameter tying. The equal-architecture untied control is distinct.
+  origin: paper-or-release
+  evidence: Table 5 reports 68.1% with mixed ResNet-50/101 in VICReg at 100 epochs. The Barlow Twins and independently trained
+    ResNet-50 arms are separate choices.
+  section: construction-and-evidence
+- id: paired-image-text-retrieval
+  pass: full-report
+  problem: How can I train two modalities on known pairs and retrieve matching items in either direction?
+  purpose: Preserve both learned common-space maps for query and gallery use.
+  keywords:
+  - cross-modal retrieval
+  - image caption pairs
+  - bidirectional recall
+  - common space
+  - independent branches
+  source_terms:
+  - VICReg Table 3
+  - ResNet-152
+  - gated recurrent unit
+  - VSE++
+  operation: Map each known image-caption pair through its own image or text encoder and common-width expander. Use shared
+    positive alignment and branch-specific regularization. Retain both maps to score image-to-text and text-to-image queries.
+  condition: Pair the records before batching. Keep gallery IDs separate from training pair IDs. The original scorer and
+    exact branch coefficients are unspecified by the inspected release; squared Euclidean distance in the report is a proposed
+    caller.
+  origin: paper-or-release
+  evidence: Paper §5.3 and Table 3 give image-to-text/text-to-image recall at one of 33.6%/45.2% in the Microsoft COCO 5K
+    setting.
+  section: 4-train-paired-modalities-and-return-ranked-gallery-ids
+- id: waveform-spectrogram-pairs
+  pass: full-report
+  problem: Can an encoder learn by matching two representations of the same recording and deploy with only one of them?
+  purpose: Use a raw waveform as one training view and a spectrogram as the other.
+  keywords:
+  - paired audio representations
+  - mel spectrogram
+  - waveform encoder
+  - one modality at inference
+  source_terms:
+  - VICReg ESC-50
+  - Table 6
+  - Appendix D.2
+  operation: Pair each recording's waveform and its normalized mel spectrogram. Use separate residual encoders and project
+    different encoder output widths to a common embedding for training. Retain the needed encoder for a downstream linear
+    classifier.
+  condition: Same recording identity matters. The pinned release does not specify the audio head width. The published audio
+    training uses AdamW for 100 epochs.
+  origin: paper-or-release
+  evidence: Appendix D.2 specifies 384- and 512-wide backbone outputs. Table 6 reports 78.4% frozen accuracy on the 1,600/400
+    split.
+  section: 4-train-paired-modalities-and-return-ranked-gallery-ids
+- id: pre-expander-frozen-probe
+  pass: full-report
+  problem: Which representation should I give a labeled linear probe after joint-embedding training?
+  purpose: Use a frozen pre-expander encoder and train only the classifier.
+  keywords:
+  - discard expander
+  - frozen linear probe
+  - preserve normalization buffers
+  - low supplementary labels
+  source_terms:
+  - VICReg FIT_AND_SCORE
+  - Appendix C.2
+  - 2048-dimensional input
+  operation: Use the pre-expander representation as classifier input. Put the encoder in evaluation mode, leave its buffers
+    fixed and optimize a new linear classifier on labeled fitting examples.
+  condition: This is the single-view classification route. Retrieval instead retains both expander maps. Hold the probe
+    protocol fixed across comparisons.
+  origin: paper-or-release
+  evidence: The release exports backbone weights. The report contrasts 2,048 classifier inputs with the 8,192 training expander
+    outputs and states the published frozen probe settings.
+  section: 3-train-the-shared-or-independent-branches-and-evaluate-the-encoder
+- id: low-label-finetuning
+  pass: full-report
+  problem: Can I update a pretrained encoder when I have few labels and want a faster rate in the classifier?
+  purpose: Adapt both the backbone and new task head with separate learning-rate groups.
+  keywords:
+  - low-label fine-tuning
+  - backbone and classifier rates
+  - supervised cross-entropy
+  source_terms:
+  - VICReg Appendix C.2
+  - 1% and 10% labels
+  - semi-supervised evaluation
+  operation: Attach a new classifier before the expander and fine-tune the backbone and classifier jointly on cross-entropy
+    with separate prescribed rates. Use evaluation mode for held-out scoring.
+  condition: The reported variants use 20 supervised epochs and different backbone/head rates for 1% and 10% labels. Results
+    separate fine-tuned and frozen protocols.
+  origin: paper-or-release
+  evidence: The paper reports 54.8% and 69.5% for 1% and 10% labels. Appendix C.2 gives respective learning-rate pairs 0.03/0.08
+    and 0.01/0.1.
+  section: 3-train-the-shared-or-independent-branches-and-evaluate-the-encoder
+- id: expander-width-control
+  pass: full-report
+  problem: How much projector capacity should I allocate to a covariance-regularized representation?
+  purpose: Compare training expander capacity while clarifying the exported encoder width.
+  keywords:
+  - projector dimension
+  - hidden and output width
+  - covariance cost
+  - nonlinear expander
+  source_terms:
+  - VICReg Table 12
+  - Garrido Table S5
+  - 8192 units
+  operation: Vary both hidden and output width of the training expander in the published study, then fit the same pre-expander
+    readout. A later comparison separately holds output width fixed while enlarging the projector.
+  condition: Width changes parameter count, covariance cost and representation capacity. This published width sweep changes
+    hidden and output dimensions together.
+  origin: paper-or-release
+  evidence: Table 12 reports 55.9% at width 256 and 68.6% at 8,192. Garrido et al. provide the later fixed-output comparison.
+  section: construction-and-evidence
+- id: retuned-batch-size-control
+  pass: full-report
+  problem: How does batch size affect covariance-based pretraining when the learning rate also needs retuning?
+  purpose: Compare sample counts under individually tuned optimization settings.
+  keywords:
+  - batch size
+  - covariance rank
+  - retuned learning rate
+  - positive pair counts
+  source_terms:
+  - VICReg Table 13
+  - n−1
+  - LARS
+  operation: Run the paired-view training at several batch sizes with base learning rate retuned for each setting. Compare
+    fixed-budget frozen accuracy.
+  condition: Changing batch size changes both statistical rank and optimization. This sweep jointly varies count and retuned
+    rate.
+  origin: paper-or-release
+  evidence: Table 13 reports 67.3%, 68.2%, 68.6%, and 67.8% at counts 128, 512, 2,048 and 4,096.
+  section: construction-and-evidence
+- id: lars-parameter-treatment
+  pass: full-report
+  problem: How can I scale large-batch updates per layer while keeping one-dimensional parameters out of that treatment?
+  purpose: Apply trust-ratio scaling and weight decay where the published optimizer uses them.
+  keywords:
+  - large-batch training
+  - layer-wise learning rate
+  - momentum
+  - exclude normalization parameters
+  source_terms:
+  - Layer-wise Adaptive Rate Scaling
+  - LARS
+  - trust coefficient
+  operation: For parameters with gradients, add coupled decay and apply the norm-based trust ratio to parameters other than
+    one-dimensional tensors when their norms permit it. Update each distinct parameter with a momentum buffer and the scheduled
+    rate.
+  condition: One-dimensional parameters retain raw gradients before momentum. The release starts with a zero learning rate,
+    which can still change momentum and training buffers.
+  origin: paper-or-release
+  evidence: The pinned LARS implementation and TRAIN block specify the trust coefficient, weighted update and first-step
+    state behavior.
+  section: 3-train-the-shared-or-independent-branches-and-evaluate-the-encoder
+- id: crop-policy-variants
+  pass: full-report
+  problem: How can I use asymmetric blur and solarization for two same-image views?
+  purpose: Reproduce the released asymmetric augmentation recipe.
+  keywords:
+  - symmetric augmentations
+  - asymmetric augmentation
+  - positive pairs
+  - Gaussian blur
+  - solarization
+  source_terms:
+  - VICReg Appendix C.1
+  - released transformations
+  operation: Draw independent paired crops and apply the common resize, flip, jitter, gray and normalization family. The
+    first and second crops respectively use blur probabilities 1.0 and 0.1 and solarization 0.0 and 0.2.
+  condition: This follows the pinned image release. Both crops must retain task-relevant content. The symmetric supplement
+    probabilities are a separate option.
+  origin: paper-or-release
+  evidence: The pinned transformations and Appendix C comparison distinguish the exact released probabilities and the use
+    of the standard random resized crop default.
+  section: 3-train-the-shared-or-independent-branches-and-evaluate-the-encoder
+- id: cross-correlation-identity
+  pass: full-report
+  problem: How can I combine view agreement and decorrelation in one cross-view statistic?
+  purpose: Drive the cross-correlation between paired standardized embeddings toward identity.
+  keywords:
+  - paired standardization
+  - cross-correlation identity
+  - Barlow Twins
+  - redundancy reduction
+  source_terms:
+  - Barlow Twins
+  - cross-correlation
+  - Figure 2
+  operation: Standardize each output coordinate across the minibatch, compute cross-correlation between two views, then
+    pull diagonal entries toward one and off-diagonal entries toward zero.
+  condition: Require paired views and batch statistics. This compares across branches; VICReg measures unstandardized covariance
+    within each branch.
+  origin: other-publication
+  evidence: The report's construction and Figure 2 discussion attribute this preceding design to Barlow Twins and explain
+    where standardization enters.
+  section: construction-and-evidence
+- id: whiten-before-matching
+  pass: full-report
+  problem: Can I decorrelate embeddings by transforming them before measuring pair agreement?
+  purpose: Compare loss on whitened features with direct raw alignment plus a covariance penalty.
+  keywords:
+  - whitening before matching
+  - transformed paired targets
+  - covariance control
+  source_terms:
+  - Whitening-MSE
+  - Figure 2
+  operation: Whiten the features before computing agreement on matched outputs.
+  condition: The transformation requires enough samples and a usable covariance estimate. The report specifies the stage
+    difference without a full whitening algorithm.
+  origin: other-publication
+  evidence: The construction section and Figure 2 identify Whitening-MSE as the pre-matching transformation alternative.
+  section: construction-and-evidence
+- id: variance-on-byol-and-simsiam
+  pass: full-report
+  problem: Can a per-coordinate variance floor complement Bootstrap Your Own Latent while keeping its teacher?
+  purpose: Test variance as an addition to the existing moving target architecture.
+  keywords:
+  - BYOL variance penalty
+  - existing asymmetric target
+  - teacher retention
+  - expander features
+  source_terms:
+  - VICReg Table 4
+  - Appendix C.4
+  - predictor input
+  operation: Add variance penalty weight one to Bootstrap Your Own Latent's expander output before its predictor, while
+    retaining the host teacher and gradient routing.
+  condition: Applies to the authors' reimplementation. This addition does not test deleting or replacing the teacher. An
+    incremental covariance addition is a separate arm.
+  origin: paper-or-release
+  evidence: Table 4 reports 69.3% baseline and 70.2% with the variance penalty. Figure 3's advantage shrinks with duration,
+    and Appendix C.4 gives the penalty placement and weight.
+  section: construction-and-evidence
+- id: covariance-on-asymmetric-host
+  pass: full-report
+  problem: Does adding off-diagonal covariance help Bootstrap Your Own Latent after introducing a variance floor?
+  purpose: Measure the extra covariance constraint in one moving-target architecture independently.
+  keywords:
+  - add covariance to BYOL
+  - incremental decorrelation
+  - same predictor
+  - retain moving teacher
+  source_terms:
+  - VICReg Table 4
+  - Appendix C.4
+  - covariance weight 0.01
+  operation: Retain the reimplemented host recipe and its upstream variance penalty, then add a covariance penalty of weight
+    0.01 on the same expander features.
+  condition: The previous penalty stays at weight one. Preserve the host predictor and teacher. Results do not isolate effects
+    of deleting those components.
+  origin: paper-or-release
+  evidence: Table 4 reports 69.5% with both penalties for Bootstrap Your Own Latent, compared with 70.2% with variance alone.
+    Appendix C.4 specifies loss placement and weights.
+  section: construction-and-evidence
+- id: local-and-global-matching
+  pass: full-report
+  problem: How can I train features for localization when global agreement alone may discard spatial details?
+  purpose: Add spatial feature matching to global view alignment.
+  keywords:
+  - local feature matching
+  - dense prediction
+  - spatial features
+  - global agreement
+  source_terms:
+  - VICRegL
+  - local features
+  - later extension
+  operation: Match local spatial features as well as global image embeddings during pretraining.
+  condition: Requires spatial correspondence or a defined local matching rule. The original VICReg recipe and its global
+    classification results do not establish localization effects.
+  origin: other-publication
+  evidence: The report cites VICRegL as a later extension. It describes changes to supervision and evaluation as separate
+    from its own global image recipe.
+  section: limits-cost-and-a-practical-modification
+- id: contrastive-matched-capacity
+  pass: full-report
+  problem: Can a contrastive objective match joint-embedding performance when both methods have comparable projector capacity?
+  purpose: Test different-example contrast with a matched wide projector and a tuned temperature.
+  keywords:
+  - negative examples
+  - contrastive loss
+  - widened projector
+  - matched capacity
+  - temperature tuning
+  source_terms:
+  - SimCLR
+  - Garrido et al. §5
+  - Table S5
+  operation: Train the contrastive alternative with a wide projector and tune its temperature and learning rate before comparing
+    fixed-budget frozen features.
+  condition: Uses distinct examples as contrasting samples. Published and later tuned baseline settings differ; projector
+    output and hidden width matter to the comparison.
+  origin: other-publication
+  evidence: Garrido et al. report 68.6% with the wide projector, temperature 0.15 and base rate 0.5 after 100 epochs.
+  section: construction-and-evidence
+- id: untie-same-architecture
+  pass: full-report
+  problem: Do matching views need to share weights when both use the same encoder architecture?
+  purpose: Compare tied and independently parameterized branches without changing encoder design.
+  keywords:
+  - independent same architecture
+  - untie weights
+  - separate batch normalization
+  - paired view architecture control
+  source_terms:
+  - VICReg Table 5
+  - two ResNet-50 branches
+  - independent weights
+  operation: Instantiate two independent copies of the same architecture and update each copy and expander through symmetric
+    alignment and within-branch spread and redundancy losses.
+  condition: Both still yield a compatible common embedding. Shape equivalence does not mean sharing normalization or optimizer
+    state. This control differs from using two different architectures.
+  origin: paper-or-release
+  evidence: At 100 epochs Table 5 gives 68.6% tied and 66.5% independently trained for VICReg.
+  section: construction-and-evidence
+- id: symmetric-appendix-view-policy
+  pass: full-report
+  problem: Can I draw independent views with the same augmentation probabilities in both branches?
+  purpose: Follow the symmetric probabilities stated in the paper appendix.
+  keywords:
+  - symmetric crop augmentations
+  - same blur probability
+  - same solarization probability
+  - paired crops
+  source_terms:
+  - VICReg Appendix C.1
+  - two image views
+  operation: Independently crop and transform both views under the same blur probability 0.5 and solarization probability
+    0.1. Use the other stated image transformations in the same pair pipeline.
+  condition: The appendix is ambiguous on its exact crop area range. The inspected release uses asymmetric blur and solarization
+    instead.
+  origin: paper-or-release
+  evidence: The Appendix C.1 paragraph identifies both symmetric probabilities and distinguishes them from the released
+    recipe.
+  section: 3-train-the-shared-or-independent-branches-and-evaluate-the-encoder
+- id: simsiam-variance-floor
+  pass: full-report
+  problem: Can I add variance to SimSiam while preserving its stopped target?
+  purpose: Improve feature spread under the original stopped target training protocol.
+  keywords:
+  - SimSiam variance augmentation
+  - stop-gradient retention
+  - expander variance penalty
+  - predictor input
+  source_terms:
+  - VICReg Table 4
+  - Appendix C.4
+  - SimSiam
+  operation: Add a variance penalty of weight one on expander outputs upstream of SimSiam's predictor and keep its original
+    stop-gradient routing.
+  condition: The experiment adds a penalty to the existing recipe. It does not test removal of the stop-gradient mechanism.
+  origin: paper-or-release
+  evidence: Table 4 reports 67.9% baseline and 68.1% with variance. Appendix C.4 gives its placement and strength.
+  section: construction-and-evidence
+- id: simsiam-variance-and-covariance
+  pass: full-report
+  problem: What happens if I add covariance to a variance-regularized SimSiam recipe?
+  purpose: Test the incremental redundancy penalty in a stopped-target host.
+  keywords:
+  - SimSiam covariance addition
+  - variance control
+  - stop-gradient host
+  - redundancy reduction
+  source_terms:
+  - VICReg Table 4
+  - Appendix C.4
+  - covariance weight 0.01
+  operation: Retain SimSiam's stopped-target training and its variance penalty of weight one, then add covariance penalty
+    weight 0.01 to pre-predictor expander outputs.
+  condition: This keeps the host's predictor and stopped-gradient path. The tested incremental comparison does not establish
+    whether other weights or placements help.
+  origin: paper-or-release
+  evidence: Table 4 gives 67.6% with both penalties compared with 68.1% with variance alone in the stated reimplementation.
+  section: construction-and-evidence
+- id: main-equation-loss-units
+  pass: full-report
+  problem: How should I interpret the main publication's view alignment and branch spread coefficients?
+  purpose: Use the equation's per-example vector units and sum the branch penalties.
+  keywords:
+  - loss scale
+  - squared vector norm
+  - sum both variance terms
+  - main paper convention
+  source_terms:
+  - VICReg Eq. 5
+  - Eq. 6
+  - variance and invariance weights
+  operation: Compute each pair's squared feature-vector norm and average it over examples. Sum both branch standard-deviation
+    penalties and both branch covariance penalties in their weighted terms.
+  condition: The main equation does not divide the invariance term by feature width. Appendix A and the release do, and
+    the release also averages the variance penalties.
+  origin: paper-or-release
+  evidence: The three-conventions comparison gives one for printed vector-norm alignment versus one-half for release coordinate-mean
+    alignment on the same rows.
+  section: 2-combine-both-views-without-losing-a-gradient
+- id: appendix-coordinate-mean-loss
+  pass: full-report
+  problem: Can I use coordinate-mean view alignment while keeping the sum of both branch spread penalties?
+  purpose: Reproduce the appendix normalization separately from the pinned release.
+  keywords:
+  - coordinate mean squared error
+  - sum variance branches
+  - loss coefficients
+  - appendix formula
+  source_terms:
+  - VICReg Appendix A
+  - normalizations
+  - branch sum
+  operation: Average alignment across coordinates and examples while adding both branch variance values and both covariance
+    values with their original coefficients.
+  condition: The release uses the same alignment reduction but halves the combined variance through averaging. Transplanting
+    the same coefficient changes its influence.
+  origin: paper-or-release
+  evidence: In the two-view example both variance values are 0.495, giving a contribution of 24.75 under appendix weight
+    25 versus 12.375 in the release.
+  section: 2-combine-both-views-without-losing-a-gradient
+- id: unit-loss-weights-control
+  pass: full-report
+  problem: What happens if I give alignment, variance and covariance equal unit weights?
+  purpose: Test whether positive regularization coefficients alone prevent collapse.
+  keywords:
+  - equal loss weights
+  - unit coefficients
+  - collapse despite variance term
+  - three-term negative control
+  source_terms:
+  - VICReg Table 7
+  - (1,1,1)
+  - 100-epoch ablation
+  operation: Train the complete three-term objective using coefficient one for each displayed loss and compare frozen feature
+    quality with the published tuned weights.
+  condition: The conclusion is scoped to the stated 100-epoch ImageNet experiment and its loss units. Matching the mathematical
+    names alone does not preserve coefficient scale across implementations.
+  origin: paper-or-release
+  evidence: Table 7 reports collapse at (1,1,1) and 68.6% at (25,25,1).
+  section: construction-and-evidence
+- id: coco-detection-segmentation-transfer
+  pass: full-report
+  problem: Can image embeddings prelearned with variance and covariance regularization then initialize a detector and instance
+    segmenter?
+  purpose: Evaluate spatial downstream fine-tuning in addition to a frozen image classifier.
+  keywords:
+  - detector fine-tuning
+  - instance segmentation
+  - representation transfer
+  - COCO average precision
+  source_terms:
+  - VICReg Table 2
+  - detection AP
+  - mask AP
+  operation: Initialize the downstream scene detector and segmenter from the pretrained image encoder and fine-tune the
+    supervised output system. Evaluate bounding box and mask measures independently.
+  condition: The original self-supervision is on global image embeddings. The report provides result scope without a complete
+    downstream historical training manifest, and notes a later local matching alternative.
+  origin: paper-or-release
+  evidence: Table 2 reports 39.4 detector and 36.4 segmenter average precision versus Barlow Twins at 40.0 and 36.7.
+  section: construction-and-evidence
+- id: grow-projector-at-fixed-output
+  pass: full-report
+  problem: Can I improve representation quality by enlarging a projector while holding its output width fixed?
+  purpose: Separate interior capacity from the embedding dimension used in the covariance loss.
+  keywords:
+  - wider hidden projector
+  - fixed embedding width
+  - matched output coordinates
+  - disentangle capacity
+  source_terms:
+  - Garrido et al. Table S5
+  - 256-dimensional VICReg
+  - wide projector
+  operation: Keep the output embedding at 256 coordinates and compare a larger projector with the reported tuned 256-dimensional
+    baseline.
+  condition: These are later online linear evaluation figures under that study's optimization protocol. The original VICReg
+    sweep increases both hidden and output widths together.
+  origin: other-publication
+  evidence: Garrido et al. Table S5 reports 61.36% for tuned 256-dimensional VICReg and 65.01% with a larger projector and
+    the same output width.
+  section: construction-and-evidence
+- id: barlow-twins-tied-control
+  pass: full-report
+  problem: What is the tied reference for comparing VICReg's branch sharing with Barlow Twins?
+  purpose: Measure Barlow Twins with its common branch parameters.
+  keywords:
+  - Barlow Twins tied baseline
+  - shared parameters
+  - normalized cross-correlation
+  source_terms:
+  - VICReg Table 5
+  - Barlow Twins
+  - shared weights
+  operation: Use the same encoder and expander parameter objects in both Barlow Twins branches and keep the cross-view correlation
+    objective.
+  condition: Use the reported 100-epoch setup. Keep the host loss distinct from VICReg.
+  origin: paper-or-release
+  evidence: Table 5 reports 68.7% linear-probe top-1 for tied Barlow Twins.
+  section: construction-and-evidence
+- id: barlow-twins-untied-control
+  pass: full-report
+  problem: What changes when Barlow Twins uses separately trained copies of the same branch architecture?
+  purpose: Measure the ability of Barlow Twins to tolerate unshared branch parameters.
+  keywords:
+  - Barlow Twins untied
+  - independent weights
+  - tied control
+  source_terms:
+  - VICReg Table 5
+  - Barlow Twins
+  - independent weights
+  operation: Instantiate independent copies of the same encoder and expander architecture. Train both with the host cross-correlation
+    loss.
+  condition: Use the Table 5 setup. This does not change encoder architectures or test VICReg's loss.
+  origin: paper-or-release
+  evidence: Table 5 reports 64.2% top-1 for untied Barlow Twins, versus the separate tied Barlow Twins arm.
+  section: construction-and-evidence
+- id: vicreg-predictor-hidden-bn
+  pass: full-report
+  problem: Can I add a predictor to VICReg while retaining hidden batch normalization?
+  purpose: Test the predictor without removing hidden normalization.
+  keywords:
+  - VICReg predictor
+  - hidden batch normalization
+  - predictor present
+  source_terms:
+  - VICReg Table 4
+  - predictor
+  - MLP normalization
+  operation: Enable the predictor and hidden batch normalization. Retain the two variance and covariance terms along with
+    alignment. The alignment loss compares each expander output with the other view's prediction. Apply variance and covariance
+    before the predictor.
+  condition: Keep the authors' 100-epoch VICReg setup and gradient routing. Hidden normalization is distinct from normalization
+    of output coordinates before the loss.
+  origin: paper-or-release
+  evidence: Table 4 reports 68.7% linear-probe top-1 for this exact combination.
+  section: construction-and-evidence
+- id: vicreg-predictor-no-hidden-bn
+  pass: full-report
+  problem: How does a VICReg predictor perform without hidden batch normalization?
+  purpose: Test a predictor with the hidden normalization switch off.
+  keywords:
+  - VICReg predictor
+  - remove hidden batch normalization
+  - output still raw
+  source_terms:
+  - VICReg Table 4
+  - predictor
+  - MLP normalization
+  operation: Enable the predictor, omit batch-normalization layers inside the ablated multilayer perceptrons, and keep both
+    regularizers. The alignment loss compares each expander output with the other view's prediction. Apply variance and
+    covariance before the predictor.
+  condition: Compare against another VICReg arm at the same 100-epoch horizon. Do not apply normalization to the loss inputs
+    based on this switch. Omit normalization inside the predictor too.
+  origin: paper-or-release
+  evidence: Table 4 reports 67.3% for predictor present and hidden normalization absent.
+  section: construction-and-evidence
+- id: vicreg-no-predictor-hidden-bn
+  pass: full-report
+  problem: What is the VICReg reference with hidden batch normalization and no predictor?
+  purpose: Keep a separate reference for changing either switch.
+  keywords:
+  - VICReg baseline
+  - no predictor
+  - hidden batch normalization
+  source_terms:
+  - VICReg Table 4
+  - predictor absent
+  - MLP normalization
+  operation: Omit the predictor, retain hidden batch normalization and apply alignment, variance and covariance to expander
+    outputs.
+  condition: Use the reported 100-epoch setup. Output normalization is a separate choice.
+  origin: paper-or-release
+  evidence: Table 4 reports 68.6% linear-probe top-1 for this exact baseline.
+  section: construction-and-evidence
+- id: vicreg-no-predictor-no-hidden-bn
+  pass: full-report
+  problem: Can VICReg train with neither a predictor nor hidden batch normalization?
+  purpose: Test simultaneous omission while retaining both regularizers.
+  keywords:
+  - VICReg no predictor
+  - no hidden normalization
+  - full regularization
+  source_terms:
+  - VICReg Table 4
+  - MLP normalization
+  - variance and covariance
+  operation: Omit both the predictor and hidden MLP batch normalization. Retain all three VICReg loss terms.
+  condition: Use the reported 100-epoch setup. This is the measured combination of two omissions.
+  origin: paper-or-release
+  evidence: Table 4 reports 67.4% top-1 for this exact combination.
+  section: construction-and-evidence
+- id: raw-output-hidden-normalization-control
+  pass: full-report
+  problem: Which VICReg reference keeps hidden MLP normalization while leaving outputs raw?
+  purpose: Make a matched reference for output standardization.
+  keywords:
+  - raw embeddings
+  - hidden batch normalization
+  - no output normalization
+  source_terms:
+  - VICReg Appendix D.5
+  - Table 8
+  - no normalization on the embeddings
+  operation: Use hidden MLP normalization. Send unnormalized expander outputs into the loss.
+  condition: Hold the paper's setup and penalty weights fixed when comparing output preprocessing.
+  origin: paper-or-release
+  evidence: Appendix D.5 and Table 8 report 68.6% top-1 with hidden MLP normalization and no embedding normalization.
+  section: construction-and-evidence
+- id: standardize-output-hidden-normalization-control
+  pass: full-report
+  problem: What happens if I standardize the final embedding across the batch while retaining hidden normalization?
+  purpose: Test embedding standardization while holding hidden MLP normalization fixed.
+  keywords:
+  - embedding standardization
+  - output batch normalization
+  - hidden normalization retained
+  source_terms:
+  - VICReg Appendix D.5
+  - Table 8
+  - standardize embeddings
+  operation: Keep hidden MLP normalization and apply the paper's output batch standardization before the objective.
+  condition: Treat this as changing the loss inputs. Do not treat it as removing hidden layers or as unit-length normalization.
+  origin: paper-or-release
+  evidence: Appendix D.5 and Table 8 give 68.4% for output normalization with hidden MLP normalization retained.
+  section: construction-and-evidence
+- id: normalize-output-without-hidden-normalization
+  pass: full-report
+  problem: Can batch-standardized outputs substitute for hidden MLP normalization?
+  purpose: Test the published output-normalized and hidden-unnormalized combination.
+  keywords:
+  - batch-standardized embedding
+  - no hidden normalization
+  - output normalization
+  source_terms:
+  - VICReg Appendix D.5
+  - Table 8
+  - no normalization in the MLPs
+  operation: Omit hidden MLP normalization and standardize final embedding coordinates by their means and standard deviations
+    across the batch before the loss.
+  condition: Hold the other reported VICReg settings fixed. This differs from normalizing each embedding to unit length.
+  origin: paper-or-release
+  evidence: Table 8 reports 67.4% top-1 for no hidden normalization with batch-standardized embeddings.
+  section: construction-and-evidence
+- id: unit-sphere-embedding-control
+  pass: full-report
+  problem: Can VICReg use unit-length embeddings when the loss also adjusts its variance target?
+  purpose: Test per-example unit normalization and a compatible variance target as one measured configuration.
+  keywords:
+  - unit sphere
+  - L2 output normalization
+  - coordinate variance floor
+  source_terms:
+  - VICReg Appendix D.4
+  - normalization on the hypersphere
+  - unit sphere
+  operation: Omit hidden expander normalization, normalize each embedding over its feature axis and compute the invariance
+    mean square error on these vectors. Set the variance standard-deviation target to one divided by the square root of
+    the embedding dimension.
+  condition: Both changes are part of the published variant. Unit length constrains total spread, so this result cannot
+    be assigned to the normalizer alone or to an unchanged variance target.
+  origin: paper-or-release
+  evidence: Table 8 reports 65.1% top-1 for no hidden normalization and unit-length embeddings. Appendix D.5 specifies the
+    corresponding variance target and alignment calculation.
+  section: construction-and-evidence
+- id: audio-cross-correlation-control
+  pass: full-report
+  problem: Can Barlow Twins pretrain on paired audio waveform and spectrogram views?
+  purpose: Recreate the waveform and spectrogram baseline independently of VICReg.
+  keywords:
+  - waveform spectrogram
+  - Barlow Twins
+  - audio transfer
+  source_terms:
+  - VICReg Table 6
+  - Appendix D.2
+  - ESC-50
+  - Barlow Twins
+  operation: Train the waveform and mel spectrogram branches using the Barlow Twins cross-correlation loss. Freeze the representations
+    and train a linear classifier for the audio labels.
+  condition: Use the authors' ESC-50 split and matched audio views. The supervised spectrogram comparator is a separate
+    intervention.
+  origin: paper-or-release
+  evidence: VICReg Table 6 reports 75.4% validation top-1 for the Barlow Twins audio arm.
+  section: 4-train-paired-modalities-and-return-ranked-gallery-ids
+- id: image-text-cross-correlation-control
+  pass: full-report
+  problem: What is the cross-correlation baseline for paired image–text retrieval?
+  purpose: Compare loss choice under the same visual and textual encoders.
+  keywords:
+  - image text retrieval
+  - Barlow Twins
+  - asymmetric encoders
+  source_terms:
+  - VICReg Table 3
+  - Barlow Twins
+  - MS-COCO 5K
+  operation: Maintain the paired records and distinct image and text encoders, and train on Barlow Twins cross-correlation
+    loss.
+  condition: Use the original retrieval protocols and branch outputs. This differs from a paired-versus-unpaired data control.
+  origin: paper-or-release
+  evidence: Table 3 reports recall at one of 31.4% for image-to-text and 42.9% for text-to-image in the Barlow Twins arm.
+  section: 4-train-paired-modalities-and-return-ranked-gallery-ids
+- id: simsiam-predictor-no-bn-no-regularizer
+  pass: full-report
+  problem: How does SimSiam behave without hidden normalization if I keep its predictor and stopped target?
+  purpose: Measure the specific hidden-normalization removal before adding penalties.
+  keywords:
+  - SimSiam remove hidden BN
+  - predictor on
+  - no regularizers
+  source_terms:
+  - VICReg Table 4
+  - SimSiam
+  - hidden normalization absent
+  operation: Keep the SimSiam predictor and stop-gradient target, remove hidden MLP normalization and add neither variance
+    nor covariance.
+  condition: Use the reimplemented recipe and evaluation. This is distinct from the SimSiam baseline with hidden normalization.
+    Omit the predictor's normalization as well as the expander's.
+  origin: paper-or-release
+  evidence: Table 4 reports 35.1% top-1 for this exact configuration.
+  section: construction-and-evidence
+- id: simsiam-predictor-no-bn-variance
+  pass: full-report
+  problem: Can a variance penalty recover a SimSiam predictor arm without hidden normalization?
+  purpose: Test adding spread independently of covariance.
+  keywords:
+  - SimSiam no hidden BN
+  - predictor on
+  - variance only
+  source_terms:
+  - VICReg Table 4
+  - Appendix C.4
+  - variance
+  operation: Keep the predictor and stopped target, omit hidden normalization and use variance alone on pre-predictor expander
+    features.
+  condition: Match the reimplementation. Adding covariance is a separate option. Omit the predictor's normalization as well
+    as the expander's.
+  origin: paper-or-release
+  evidence: Table 4 reports 67.3% for this exact combination.
+  section: construction-and-evidence
+- id: simsiam-predictor-no-bn-both-penalties
+  pass: full-report
+  problem: What happens if I also decorrelate features in SimSiam with a predictor but no hidden normalization?
+  purpose: Measure the covariance addition in this specific host.
+  keywords:
+  - SimSiam no hidden BN
+  - predictor on
+  - variance and covariance
+  source_terms:
+  - VICReg Table 4
+  - Appendix C.4
+  - covariance
+  operation: Retain the predictor and stopped target, omit hidden normalization and apply both penalties to pre-predictor
+    expander outputs.
+  condition: Use the published penalty weights and keep the host unchanged. Omit the predictor's normalization as well as
+    the expander's.
+  origin: paper-or-release
+  evidence: Table 4 reports 67.1% for this exact combination.
+  section: construction-and-evidence
+- id: simsiam-no-predictor-no-bn-no-regularizer
+  pass: full-report
+  problem: Does a stopped SimSiam target suffice when both predictor and hidden normalization are absent?
+  purpose: Trace collapse before adding the two regularizers.
+  keywords:
+  - SimSiam no predictor
+  - no hidden BN
+  - collapse control
+  source_terms:
+  - VICReg Table 4
+  - SimSiam
+  - no normalization or predictor
+  operation: Omit the predictor and hidden normalization, keep the stopped target and add neither variance nor covariance.
+  condition: The metric applies to this exact host and update rule.
+  origin: paper-or-release
+  evidence: Table 4 records collapse for this combined omission.
+  section: construction-and-evidence
+- id: simsiam-no-predictor-no-bn-variance
+  pass: full-report
+  problem: Can a variance penalty train a stopped SimSiam host without predictor or hidden normalization?
+  purpose: Separate the variance contribution from covariance.
+  keywords:
+  - SimSiam no predictor
+  - no hidden BN
+  - variance only
+  source_terms:
+  - VICReg Table 4
+  - Appendix C.4
+  - variance
+  operation: Omit the predictor and hidden normalization, keep the stopped target and add the variance penalty only.
+  condition: Do not infer the effect of removing the stop-gradient path.
+  origin: paper-or-release
+  evidence: Table 4 reports 56.8% for this combined arm.
+  section: construction-and-evidence
+- id: simsiam-no-predictor-no-bn-both-penalties
+  pass: full-report
+  problem: Does covariance help a variance-regularized stopped SimSiam host with no predictor or hidden normalization?
+  purpose: Test the extra redundancy penalty in this exact host.
+  keywords:
+  - SimSiam no predictor
+  - no hidden BN
+  - variance and covariance
+  source_terms:
+  - VICReg Table 4
+  - Appendix C.4
+  - covariance
+  operation: Omit the predictor and hidden normalization, keep the stopped target and apply both variance and covariance.
+  condition: This tests the published combined arm. The separate VICReg ablations do not use this host's stopped target.
+  origin: paper-or-release
+  evidence: Table 4 reports 66.1% for this combined arm.
+  section: construction-and-evidence
+- id: barlow-twins-mixed-resnets-control
+  pass: full-report
+  problem: What is the Barlow Twins reference for ResNet-50/101?
+  purpose: Record the observed effect of this architecture and sharing combination in its own host recipe.
+  keywords:
+  - Barlow Twins
+  - ResNet-50/101
+  - branch sharing
+  - frozen linear probe
+  source_terms:
+  - VICReg Table 5
+  - Section 6
+  - ResNet-50/101
+  operation: Use separate ResNet-50 and ResNet-101 encoders, with compatible expander outputs. Keep the Barlow Twins loss.
+  condition: Use the paper's 100-epoch training protocol and its linear evaluation. Changing the architecture also changes
+    branch capacity.
+  origin: paper-or-release
+  evidence: Table 5 reports 65.3% top-1 for this Barlow Twins configuration.
+  section: construction-and-evidence
+- id: barlow-twins-resnet-vit-control
+  pass: full-report
+  problem: What is the Barlow Twins reference for ResNet-50/ViT-S?
+  purpose: Record the observed effect of this architecture and sharing combination in its own host recipe.
+  keywords:
+  - Barlow Twins
+  - ResNet-50/ViT-S
+  - branch sharing
+  - frozen linear probe
+  source_terms:
+  - VICReg Table 5
+  - Section 6
+  - ResNet-50/ViT-S
+  operation: Use separate ResNet-50 and ViT-S encoders, with compatible expander outputs. Keep the Barlow Twins loss.
+  condition: Use the paper's 100-epoch training protocol and its linear evaluation. Changing the architecture also changes
+    branch capacity.
+  origin: paper-or-release
+  evidence: Table 5 reports 63.9% top-1 for this Barlow Twins configuration.
+  section: construction-and-evidence
+- id: vicreg-resnet-vit-control
+  pass: full-report
+  problem: What is the VICReg reference for ResNet-50/ViT-S?
+  purpose: Record the observed effect of this architecture and sharing combination in its own host recipe.
+  keywords:
+  - VICReg
+  - ResNet-50/ViT-S
+  - branch sharing
+  - frozen linear probe
+  source_terms:
+  - VICReg Table 5
+  - Section 6
+  - ResNet-50/ViT-S
+  operation: Use separate ResNet-50 and ViT-S encoders, with compatible expander outputs. Keep the VICReg loss.
+  condition: Use the paper's 100-epoch training protocol and its linear evaluation. Changing the architecture also changes
+    branch capacity.
+  origin: paper-or-release
+  evidence: Table 5 reports 66.2% top-1 for this VICReg configuration.
+  section: construction-and-evidence
+- id: simclr-mixed-resnets-control
+  pass: full-report
+  problem: What is the SimCLR reference for ResNet-50/101?
+  purpose: Record the observed effect of this architecture and sharing combination in its own host recipe.
+  keywords:
+  - SimCLR
+  - ResNet-50/101
+  - branch sharing
+  - frozen linear probe
+  source_terms:
+  - VICReg Table 5
+  - Section 6
+  - ResNet-50/101
+  operation: Use separate ResNet-50 and ResNet-101 encoders, with compatible expander outputs. Keep the SimCLR loss.
+  condition: Use the paper's 100-epoch training protocol and its linear evaluation. Changing the architecture also changes
+    branch capacity.
+  origin: paper-or-release
+  evidence: Table 5 reports 63.9% top-1 for this SimCLR configuration.
+  section: construction-and-evidence
+- id: simclr-resnet-vit-control
+  pass: full-report
+  problem: What is the SimCLR reference for ResNet-50/ViT-S?
+  purpose: Record the observed effect of this architecture and sharing combination in its own host recipe.
+  keywords:
+  - SimCLR
+  - ResNet-50/ViT-S
+  - branch sharing
+  - frozen linear probe
+  source_terms:
+  - VICReg Table 5
+  - Section 6
+  - ResNet-50/ViT-S
+  operation: Use separate ResNet-50 and ViT-S encoders, with compatible expander outputs. Keep the SimCLR loss.
+  condition: Use the paper's 100-epoch training protocol and its linear evaluation. Changing the architecture also changes
+    branch capacity.
+  origin: paper-or-release
+  evidence: Table 5 reports 63.5% top-1 for this SimCLR configuration.
+  section: construction-and-evidence
+- id: simclr-tied-branches-control
+  pass: full-report
+  problem: What is the SimCLR reference for tied ResNet-50s?
+  purpose: Record the observed effect of this architecture and sharing combination in its own host recipe.
+  keywords:
+  - SimCLR
+  - tied ResNet-50s
+  - branch sharing
+  - frozen linear probe
+  source_terms:
+  - VICReg Table 5
+  - Section 6
+  - tied ResNet-50s
+  operation: Share the ResNet-50 and expander parameters between two views while applying the same contrastive objective.
+  condition: Use the paper's 100-epoch protocol and linear evaluation. Compare to the untied arm with the same ResNet-50
+    architecture in each branch; sharing changes the number of distinct owned parameters.
+  origin: paper-or-release
+  evidence: Table 5 reports 64.4% top-1 for this SimCLR configuration.
+  section: construction-and-evidence
+- id: simclr-untied-branches-control
+  pass: full-report
+  problem: What is the SimCLR reference for independent ResNet-50s?
+  purpose: Record the observed effect of this architecture and sharing combination in its own host recipe.
+  keywords:
+  - SimCLR
+  - independent ResNet-50s
+  - branch sharing
+  - frozen linear probe
+  source_terms:
+  - VICReg Table 5
+  - Section 6
+  - independent ResNet-50s
+  operation: Use separate ResNet-50 and expander parameters for the two branches while applying the same contrastive objective.
+  condition: Use the paper's 100-epoch protocol and linear evaluation. Compare to identical per-branch ResNet-50 shapes
+    with shared parameters.
+  origin: paper-or-release
+  evidence: Table 5 reports 63.1% top-1 for this SimCLR configuration.
+  section: construction-and-evidence
+- id: audio-supervised-spectrogram-control
+  pass: full-report
+  problem: How does direct supervised spectrogram classification compare with paired-audio pretraining?
+  purpose: Keep a separate reference using the same validation protocol without paired pretraining.
+  keywords:
+  - ESC-50
+  - spectrogram
+  - supervised training
+  - ResNet-18
+  source_terms:
+  - VICReg Table 6
+  - Appendix D.2
+  - supervised baseline
+  operation: Train a ResNet-18 using labeled mel spectrograms and evaluate top-1 on the validation split.
+  condition: This arm uses labels for the encoder. It differs from a linear classifier on frozen paired-audio representations.
+  origin: paper-or-release
+  evidence: Table 6 reports 72.7% validation top-1.
+  section: 4-train-paired-modalities-and-return-ranked-gallery-ids
+- id: image-text-vse-contrastive-control
+  pass: full-report
+  problem: What is the reported contrastive comparator for paired image-text retrieval?
+  purpose: Retrieve the contrastive host independently from VICReg and Barlow Twins.
+  keywords:
+  - image text retrieval
+  - VSE++
+  - contrastive loss
+  - MS-COCO 5K
+  source_terms:
+  - VICReg Table 3
+  - Section 5.3
+  - Faghri et al.
+  operation: Keep the paper's ResNet-152 image encoder and word-embedding plus gated recurrent text encoder. Train on corresponding
+    image-caption records using the VSE++ contrastive loss.
+  condition: Use the same retrieval protocol and report directions separately.
+  origin: paper-or-release
+  evidence: Table 3 reports recall at one of 30.3% for image-to-text and 41.3% for text-to-image.
+  section: 4-train-paired-modalities-and-return-ranked-gallery-ids
+- id: predictor-with-hidden-bn-alignment-only
+  pass: full-report
+  problem: What happens when the predictor with hidden bn architecture uses only alignment?
+  purpose: Measure collapse when both statistics penalties are disabled in this architecture.
+  keywords:
+  - VICReg alignment-only collapse
+  - predictor with hidden bn
+  source_terms:
+  - VICReg Table 4
+  - architecture ablation
+  operation: Keep the predictor and hidden batch normalization in the expander and predictor. Compute symmetric cross-view
+    mean squared error from each predictor output to the opposite expander output. Disable the variance and covariance penalties.
+  condition: Pretrain for 100 epochs on ImageNet and evaluate with a frozen encoder and a linear classifier. This row uses
+    the stated architecture and loss together.
+  origin: paper-or-release
+  evidence: VICReg Table 4 reports collapse for this specific arm.
+  section: construction-and-evidence
+- id: predictor-with-hidden-bn-alignment-variance
+  pass: full-report
+  problem: How well does the predictor with hidden bn architecture fit when only the variance penalty joins alignment?
+  purpose: Keep the architecture-specific two-term objective searchable.
+  keywords:
+  - VICReg alignment plus variance
+  - predictor with hidden bn
+  - no covariance
+  source_terms:
+  - VICReg Table 4
+  - architecture ablation
+  operation: Keep the predictor and hidden batch normalization in the expander and predictor. Compute symmetric cross-view
+    mean squared error from each predictor output to the opposite expander output. Penalize low per-coordinate standard
+    deviation separately on each expander output before any predictor. Disable the covariance penalty.
+  condition: Pretrain for 100 epochs on ImageNet and evaluate with a frozen encoder and a linear classifier. This row uses
+    the stated architecture and loss together.
+  origin: paper-or-release
+  evidence: VICReg Table 4 reports 57.1% under this exact full configuration.
+  section: construction-and-evidence
+- id: predictor-without-hidden-bn-alignment-only
+  pass: full-report
+  problem: What happens when the predictor without hidden bn architecture uses only alignment?
+  purpose: Measure collapse when both statistics penalties are disabled in this architecture.
+  keywords:
+  - VICReg alignment-only collapse
+  - predictor without hidden bn
+  source_terms:
+  - VICReg Table 4
+  - architecture ablation
+  operation: Keep the predictor and remove hidden batch normalization from the expander and predictor. Compute symmetric
+    cross-view mean squared error from each predictor output to the opposite expander output. Disable the variance and covariance
+    penalties.
+  condition: Pretrain for 100 epochs on ImageNet and evaluate with a frozen encoder and a linear classifier. This row uses
+    the stated architecture and loss together.
+  origin: paper-or-release
+  evidence: VICReg Table 4 reports collapse for this specific arm.
+  section: construction-and-evidence
+- id: predictor-without-hidden-bn-alignment-variance
+  pass: full-report
+  problem: How well does the predictor without hidden bn architecture fit when only the variance penalty joins alignment?
+  purpose: Keep the architecture-specific two-term objective searchable.
+  keywords:
+  - VICReg alignment plus variance
+  - predictor without hidden bn
+  - no covariance
+  source_terms:
+  - VICReg Table 4
+  - architecture ablation
+  operation: Keep the predictor and remove hidden batch normalization from the expander and predictor. Compute symmetric
+    cross-view mean squared error from each predictor output to the opposite expander output. Penalize low per-coordinate
+    standard deviation separately on each expander output before any predictor. Disable the covariance penalty.
+  condition: Pretrain for 100 epochs on ImageNet and evaluate with a frozen encoder and a linear classifier. This row uses
+    the stated architecture and loss together.
+  origin: paper-or-release
+  evidence: VICReg Table 4 reports 56.2% under this exact full configuration.
+  section: construction-and-evidence
+- id: no-predictor-no-hidden-bn-alignment-only
+  pass: full-report
+  problem: What happens when the no predictor no hidden bn architecture uses only alignment?
+  purpose: Measure collapse when both statistics penalties are disabled in this architecture.
+  keywords:
+  - VICReg alignment-only collapse
+  - no predictor no hidden bn
+  source_terms:
+  - VICReg Table 4
+  - architecture ablation
+  operation: Remove the predictor and hidden batch normalization from the expander. Compute mean squared error directly
+    between the two expander outputs. Disable the variance and covariance penalties.
+  condition: Pretrain for 100 epochs on ImageNet and evaluate with a frozen encoder and a linear classifier. This row uses
+    the stated architecture and loss together.
+  origin: paper-or-release
+  evidence: VICReg Table 4 reports collapse for this specific arm.
+  section: construction-and-evidence
+- id: no-predictor-no-hidden-bn-alignment-variance
+  pass: full-report
+  problem: How well does the no predictor no hidden bn architecture fit when only the variance penalty joins alignment?
+  purpose: Keep the architecture-specific two-term objective searchable.
+  keywords:
+  - VICReg alignment plus variance
+  - no predictor no hidden bn
+  - no covariance
+  source_terms:
+  - VICReg Table 4
+  - architecture ablation
+  operation: Remove the predictor and hidden batch normalization from the expander. Compute mean squared error directly
+    between the two expander outputs. Penalize low per-coordinate standard deviation separately on each expander output
+    before any predictor. Disable the covariance penalty.
+  condition: Pretrain for 100 epochs on ImageNet and evaluate with a frozen encoder and a linear classifier. This row uses
+    the stated architecture and loss together.
+  origin: paper-or-release
+  evidence: VICReg Table 4 reports 56.5% under this exact full configuration.
+  section: construction-and-evidence
+report_notes:
+- id: sample-gram-covariance
+  pass: full-report
+  problem: How can I compute the original feature covariance penalty without allocating a large square feature matrix?
+  purpose: Use sample-space computation when the batch is much smaller than the embedding width.
+  keywords:
+  - sample Gram matrix
+  - exact covariance penalty
+  - d much larger than n
+  - memory saving
+  - off-diagonal covariance
+  source_terms:
+  - SAMPLE_COVARIANCE_COST
+  - Garrido feature-sample duality
+  - Gram matrix
+  operation: Compute the squared Frobenius norm of the full sample Gram, including its diagonal. Subtract the squared feature
+    diagonal norms, divide by the original factors, and differentiate through all operations. Fall back to masked feature
+    tiles around cancellation.
+  condition: The report adapts Garrido et al.'s duality to the original within-branch penalty. Test both values and gradients
+    under matched settings before benchmarking. Timing remains unmeasured.
+  origin: report-proposal
+  evidence: Block 5's fixture gives 8/3 by either path. Omitting the sample Gram diagonal gives the wrong answer.
+  section: 5-use-a-smaller-covariance-calculation-when-the-expander-is-wide
+- id: retrieval-ranked-id-caller
+  pass: full-report
+  problem: How can I turn common-space embeddings into consistent bidirectional recall when several gallery items are correct?
+  purpose: Return stable ranked IDs and keep incomplete galleries from silently improving recall.
+  keywords:
+  - squared distance retrieval
+  - stable tie-break
+  - multiple positives
+  - query and gallery
+  - recall at k
+  source_terms:
+  - PAIRED_RETRIEVAL
+  - gallery ID
+  - positive coverage
+  operation: Embed queries and gallery rows with the applicable branch. Sort by squared distance then stable ID. Count each
+    query as a hit if at least one of the top k IDs belongs to its labeled positives. Return unavailable for a direction
+    with missing positives.
+  condition: Fix the metric before evaluation. The report's caller is proposed. The original retrieval scorer and precise
+    coefficients remain unspecified.
+  origin: report-proposal
+  evidence: The image/caption trace gives recall at one zero and at two one under a stated tie break, and reverses the positive
+    map for the opposite direction.
+  section: 4-train-paired-modalities-and-return-ranked-gallery-ids
+- id: finite-distributed-update
+  pass: full-report
+  problem: How can I keep distributed parameter, optimizer and normalization state consistent if one worker finds a nonfinite
+    update?
+  purpose: Validate staged changes globally before committing or exposing candidates.
+  keywords:
+  - collective finite check
+  - restore running buffers
+  - rollback normalization
+  - synchronized overflow
+  source_terms:
+  - VICReg TRAIN
+  - ANY_WORKER
+  - candidate momentum
+  operation: Save normalization buffers before the forward, compute losses and gradients, stage candidate parameter and
+    momentum changes and commit only after every worker reports finite state. On failure restore buffers and clear partial
+    updates.
+  condition: The released loss scaler can skip parameters while attempted forwards have already changed buffers. The staged
+    rollback is a proposed portable control with extra memory costs.
+  origin: report-proposal
+  evidence: The TRAIN block sets the failure contract. The release caller discussion attributes the different overflow and
+    resume behavior.
+  section: 3-train-the-shared-or-independent-branches-and-evaluate-the-encoder
+- id: observed-count-short-batches
+  pass: full-report
+  problem: How do I keep short final batches from changing the intended covariance scaling?
+  purpose: Use the observed global count and skip unsupported batches before any stateful forward.
+  keywords:
+  - actual global count
+  - short final batch
+  - preserve covariance denominator
+  - skip one example
+  source_terms:
+  - VICReg portable BRANCH
+  - observed n
+  - n minus one
+  operation: Use actual globally gathered row count for both variance and covariance denominators, with aligned equal-size
+    worker shards, and skip if fewer than two examples are present before the model's training forward.
+  condition: This is a portable implementation of intended statistics. The pinned release divides covariance by configured
+    global size minus one even on an incomplete batch. A replay of that release should use its own rule.
+  origin: report-proposal
+  evidence: The configured-four versus observed-two example in Block 2 gives combined covariance 8/9 versus 8.
+  section: 2-combine-both-views-without-losing-a-gradient

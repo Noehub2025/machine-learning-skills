@@ -1,0 +1,454 @@
+report: ../gat-2018-graph-attention.md
+choices:
+  - id: local-attention
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a node learn how much to use each adjacent node’s current features?"
+    purpose: "Weight incoming messages by endpoint features while restricting interaction to known links."
+    keywords: ["learned neighbor weights", "neighbor importance", "edge weighting", "masked attention", "adjacent nodes", "unordered neighbors", "unequal contributions", "unequal neighbor reliability", "sender reliability"]
+    source_terms: ["masked self-attentional layer","Graph Attention Networks","LeakyReLU"]
+    operation: "At each head, linearly project node states. For each permitted sender, add scalar receiver and sender terms from these projections, apply a leaky rectifier, then normalize scores across that receiver’s neighbors including self. Sum the projected sender values with these weights. Node-label gradients update both the scorer and value map."
+    condition: "Use available edges and compute each layer from the previous layer. In one original head different receivers cannot change the ordering of shared senders with fixed states, although coefficients may differ. The paper tested the complete classifier."
+    evidence: "P1 Equations 1–4. Section 4.2 gives the score and reduction, §6.1 the ranking limit from Brody et al., and §3 the constant-weight comparison."
+    section: 42-one-head-then-several-heads
+  - id: constant-attention
+    origin: paper-or-release
+    pass: full-report
+    problem: "Do learned edge weights help if the graph, messages and rest of the classifier stay the same?"
+    purpose: "Use a uniform full-neighborhood mean as a control for learned attention."
+    keywords: ["uniform neighbor weights","equal neighbor weights","constant attention","ablation","no learned edge weights","full neighborhood"]
+    source_terms: ["Const-GAT","constant attention mechanism"]
+    operation: "Set the score function to the same value for all eligible senders. Receiver-wise softmax then assigns equal weight to every neighbor including self. Train the remaining value projections, heads and classifier with the same protein graph architecture and labels."
+    condition: "Uses the full available neighborhood and retains the three-layer, multihead model and intermediate skip connection. Uniform row weights differ from symmetric normalization using both endpoint degrees."
+    evidence: "P1 §§3.3–3.4 and Table 3. On held-out protein graphs the ten-run micro-F1 was 0.934 ± 0.006 versus 0.973 ± 0.002 with learned attention."
+    section: 3-evidence-and-competing-explanations
+  - id: degree-weights
+    origin: other-publication
+    pass: full-report
+    problem: "How can a node classifier combine neighbors using only their connectivity to set edge weights?"
+    purpose: "Give the same graph a baseline with fixed endpoint-degree weights and trainable feature projections."
+    keywords: ["fixed edge weights","degree normalization","hub neighbors","learned weights control","both endpoint degrees", "weight neighbors by both endpoint degrees"]
+    source_terms: ["graph convolutional network","GCN-64"]
+    operation: "Use self-inclusive adjacency normalized by the inverse square roots of sender and receiver degrees. Apply the same learned transformation at all nodes and fit node labels. The GAT paper retested 64 hidden features and chose the better of rectified or exponential linear activations."
+    condition: "Citation evaluation allowed the known graph and all features, with loss on training labels. The 64-feature comparison tied GAT at 79.0% mean accuracy on Pubmed. Uniform attention generally gives different coefficients."
+    evidence: "Kipf and Welling’s graph convolutional rule under 'The nearest graph baseline'. P1 §3.4 and Table 2 give the GAT authors’ retest. The reported estimates are across runs."
+    section: 1-coverage-and-development
+  - id: alignment-predecessor
+    origin: other-publication
+    pass: full-report
+    problem: "How can a decoder choose different source positions as it generates each element of a sequence?"
+    purpose: "Let the current decoding state change which encoded positions receive high weight."
+    keywords: ["query-dependent ranking","soft alignment","source sequence","relative relevance","weighted context"]
+    source_terms: ["Bahdanau attention","alignment network"]
+    operation: "Combine the decoder state and each encoder annotation in a learned vector, apply a nonlinearity elementwise and project to a scalar compatibility score. Normalize across source positions and sum the annotations with these weights for the current decoder step."
+    condition: "This is the sequence alignment predecessor. Candidate positions and task supervision come from the sequence model. The original graph head applies its nonlinearity after producing a scalar."
+    evidence: "Bahdanau et al., §3 and Appendix A.1.2, cited in 'The inherited attention idea'. The report explicitly distinguishes scalar and vector nonlinearity placement."
+    section: 1-coverage-and-development
+  - id: hidden-head-concatenation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can several learned views of a neighborhood survive as separate hidden features?"
+    purpose: "Preserve each head’s output for the next graph layer."
+    keywords: ["parallel neighborhood summaries","independent heads","keep separate features","intermediate representation","multiple rankings"]
+    source_terms: ["multi-head attention","concatenation","ELU"]
+    operation: "Compute several heads with independent parameters on the same previous node states and permitted edges. Apply the hidden activation to each result and concatenate along the feature dimension. Train all heads through the node objective."
+    condition: "Hidden width is head count times value width. Additional heads give several rankings but do not make any original head’s sender ranking query-dependent."
+    evidence: "P1 §2.1, Figure 1 and Equation 5. Report §4.2 and the hidden-width examples in §4.5."
+    section: 42-one-head-then-several-heads
+  - id: output-head-mean
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can several node predictors give one score per class while keeping the final label vocabulary fixed?"
+    purpose: "Combine class evidence from output heads before turning it into probabilities."
+    keywords: ["average logits","multiple prediction heads","fixed class width","combine class scores","overlapping labels"]
+    source_terms: ["multi-head averaging","output attention heads"]
+    operation: "Produce one full class-logit vector per independent final head. Average corresponding logits, then apply softmax for an exclusive class or a separate sigmoid for each binary label."
+    condition: "Requires matching class order across heads. The Pubmed model used eight output heads and the protein model used six for 121 overlapping labels. Averaging post-activation probabilities changes the predictor."
+    evidence: "P1 Equation 6 and §3.3. Sections 4.2 and 4.5 identify hidden concatenation versus final averaging."
+    section: 42-one-head-then-several-heads
+  - id: full-neighborhood-support
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can prediction on an unseen graph use every available neighbor without fitting new identifier-specific weights?"
+    purpose: "Deploy a shared local encoder with complete graph neighborhoods at every layer."
+    keywords: ["unseen graphs","all neighbors","full neighborhood","new site","no per-node training","inductive inference"]
+    source_terms: ["inductive GAT","full-neighborhood aggregation","PPI"]
+    operation: "Fit shared attention and value maps plus output heads on labeled training graphs. For a held-out graph project compatible attributes and aggregate over all permitted neighbors at each layer, including self. Apply the saved heads with dropout off."
+    condition: "Needs the relevant neighborhoods and compatible input and label schemas. The PPI study kept entire test graphs unseen. Accuracy and runtime comparisons with sampled GraphSAGE also change architecture and training."
+    evidence: "Sections 1 and 3, inductive comparison. P1 §§2.2 and 3.1–3.4 and Tables 1 and 3 identify the visibility contract and evaluated system."
+    section: 1-coverage-and-development
+  - id: masked-citation-labels
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can features from unlabeled neighbors help when the training loss uses only labeled nodes?"
+    purpose: "Train a transductive node classifier using full graph features and a masked label loss."
+    keywords: ["few labels","partially labeled graph","available unlabeled features","known graph","node classification", "partially labeled positions"]
+    source_terms: ["transductive learning","masked_softmax_cross_entropy"]
+    operation: "Run message passing on all nodes and observed edges, optimize softmax cross-entropy only at labeled training nodes, and use the resulting node scores for exclusive citation classes."
+    condition: "Requires access to the unlabeled covariates and graph during training. The citation experiments used 20 training labels per class. Their visibility differs from an unseen graph or a future graph snapshot."
+    evidence: "P1 §§3.1–3.3, Table 1 and report §§3 and 4.4. The pinned loss uses a node mask."
+    section: 3-evidence-and-competing-explanations
+  - id: held-out-graph-multilabel
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can one node receive several labels on a graph wholly absent during training?"
+    purpose: "Fit a transferable per-node multilabel classifier on a collection of separate graphs."
+    keywords: ["unseen graphs","overlapping labels","multiple functions per node","inductive node classification"]
+    source_terms: ["PPI","multilabel classification","sigmoid cross-entropy"]
+    operation: "Train graph attention and its class heads jointly using independent binary label losses on nodes of training tissue graphs. For a held-out tissue, average the six heads’ logits and apply a sigmoid for each of 121 functions."
+    condition: "Requires aligned protein attributes, relation meanings and label meanings. P1 trained on 20 tissue graphs and held out two for validation and two for testing. Its complete three-layer model used two graphs per training batch, skips and no dropout or squared-weight penalty."
+    evidence: "Sections 5.1, Unseen tissue graphs, and 4.5, PPI row. P1 §§3.1–3.4 and Table 3 report micro-F1. The report’s pooled evaluation policy is separately specified."
+    section: 51-where-the-mapping-works
+  - id: input-dropout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can graph training regularize the features used to compute both scores and transmitted values?"
+    purpose: "Perturb a head’s input before computing its projections for a small-label task."
+    keywords: ["feature dropout","few labels","regularize inputs","attention scores and values"]
+    source_terms: ["input dropout","in_drop"]
+    operation: "During training drop input feature elements and scale retained values before projecting. Use the dropped input within the head and disable dropout at evaluation."
+    condition: "Citation models used input and coefficient dropout together, each with probability 0.6. Protein experiments omitted both. These configurations do not isolate the benefit of input dropout alone."
+    evidence: "P1 §3.3. Sections 4.3 and 4.5 give the placement, historical settings and distinction from the release’s later value dropout."
+    section: 43-dropout-initialization-and-the-released-variant
+  - id: coefficient-dropout
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a graph node learn when some of its usual incoming contributions disappear during training?"
+    purpose: "Randomly suppress neighbor contributions after computing normalized weights."
+    keywords: ["drop neighbors during training","attention dropout","no renormalization","edge regularization","sampled neighborhood"]
+    source_terms: ["normalized attention coefficient dropout","coef_drop"]
+    operation: "After the per-receiver softmax, independently zero attention coefficients and scale survivors by inverse keep probability. Aggregate with those coefficients without renormalizing. Disable dropout at evaluation."
+    condition: "A row may lose all messages. This computes full scores before dropout, so it does not impose a hard fanout budget. P1 paired this with feature dropout on citation graphs."
+    evidence: "P1 §3.3 and C1 utils/layers.py. Section 4.3 and §4.5’s dropout trace specify placement and the difference from sampling a support before softmax."
+    section: 43-dropout-initialization-and-the-released-variant
+  - id: release-value-dropout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the messages be randomly perturbed without recomputing the attention weights from the perturbed values?"
+    purpose: "Separate noise on transmitted features from the features that determined their coefficients."
+    keywords: ["message dropout","value dropout","fixed scores","regularize transmitted values"]
+    source_terms: ["attn_head","additional projected-value dropout"]
+    operation: "In the pinned implementation, compute attention using the projected input. Apply a further dropout draw to projected values and aggregate those with the already computed coefficients. Disable the draws at inference."
+    condition: "This is in addition to input and coefficient dropout. The published compact formula omits the extra value path. The release is a Cora example, and no isolated gain is reported."
+    evidence: "Section 4.3, released head paragraph. C1 utils/layers.py at 5af87e7."
+    section: 43-dropout-initialization-and-the-released-variant
+  - id: score-biases
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can score offsets and an output bias be included when reconstructing a released attention head?"
+    purpose: "Match which additions occur before the scoring nonlinearity and after summing messages."
+    keywords: ["score bias","output bias","released attention head","scalar score offsets"]
+    source_terms: ["attn_head","score-projection biases"]
+    operation: "Use biased scalar projections for the receiving and sending score terms, sum them before the leaky rectifier, normalize scores over senders, and add a featurewise output bias after aggregation."
+    condition: "P1’s compact equations omit these biases. The report’s sparse tutorial uses the output bias but omits the scalar score biases. The paper provides no separate bias ablation."
+    evidence: "Section 4.3, released head paragraph, and §4.2’s output-bias paragraph. C1 utils/layers.py."
+    section: 43-dropout-initialization-and-the-released-variant
+  - id: hidden-residual
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a deeper graph attention layer retain a direct route from each node’s previous representation?"
+    purpose: "Add a shortcut at the intermediate head before its activation."
+    keywords: ["intermediate skip connection","different widths","projected residual","deeper neighborhood propagation"]
+    source_terms: ["PPI skip connections","residual","attn_head"]
+    operation: "Add the hidden layer input to each head’s pre-activation output, projecting it when widths differ, then activate and concatenate. The released residual reads the input after input dropout. The PPI recipe used a skip across its intermediate layer."
+    condition: "P1 used four 256-wide heads there with a 1,024-wide input and no dropout. The report specifies four projections consistent with the release; an exact historical PPI training checkpoint was unavailable."
+    evidence: "P1 §3.3 for intermediate skips. C1 models/gat.py and utils/layers.py for the released residual. Section 4.5 distinguishes the reconstructed layout."
+    section: 45-historical-configuration-and-error-revealing-traces
+  - id: sparse-support
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I compute full-neighborhood attention without storing scores for every pair of nodes?"
+    purpose: "Keep projections per node and normalized coefficients only for valid edges."
+    keywords: ["sparse graph","memory limit","avoid all pairs","edge list","full neighborhood"]
+    source_terms: ["sparse masked attention","sp_attn_head"]
+    operation: "Compute shared projections and scalar endpoint terms, score only permitted edges, normalize per receiver and aggregate projected sender values over those edges. The release includes an experimental sparse helper."
+    condition: "Edge-linear scoring still leaves projection and edge-message costs. Materializing per-edge vectors can use substantial memory. The release helper assumes batch size one; the paper’s complexity assumes a sparse path."
+    evidence: "P1 §2.2 and C1 utils/layers.py. Section 5.2 contrasts sparse storage and the actual dense Cora script."
+    section: 52-count-the-entire-computation
+  - id: dense-mask
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does the released dense graph classifier enforce which pairs may interact?"
+    purpose: "Run graph-restricted attention with ordinary dense pairwise operations on a small graph."
+    keywords: ["dense adjacency mask","all-pairs scores","small graph","full batch","quadratic memory"]
+    source_terms: ["execute_cora.py","dense attention mask"]
+    operation: "Form node-pair scores in a dense matrix, apply the adjacency mask including self before row-wise softmax, and multiply the resulting weights by projected node values."
+    condition: "Needs sufficient memory for node-pair matrices for each head. The released Cora code’s quadratic score storage is not the paper’s edge-linear sparse storage estimate."
+    evidence: "Section 5.2, dense Cora path, and §4.2’s dense masking paragraph. C1 execute_cora.py and utils/layers.py."
+    section: 52-count-the-entire-computation
+  - id: row-normalize-input
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I make nonnegative feature counts comparable across nodes with different totals?"
+    purpose: "Give each document a normalized feature row before neighborhood propagation."
+    keywords: ["bag of words","row normalization","sparse document features","unequal document lengths", "normalize feature counts by their total", "graph classifier input"]
+    source_terms: ["preprocess_features","row-normalize"]
+    operation: "Divide each nonzero bag-of-words row by its sum and retain an all-zero row as zeros. Align reordered feature and label rows, including the release’s Citeseer test-index repair."
+    condition: "Appropriate for nonnegative word features with meaningful row sums. Signed sensor measurements call for a different preprocessing contract."
+    evidence: "Section 4.1, citation paragraph. C1 utils/process.py implements the normalization and alignment."
+    section: 41-define-the-graph-and-feature-contract-first
+  - id: checkpoint-both-metrics
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which classifier checkpoint should I save when validation accuracy and validation loss favor different epochs?"
+    purpose: "Reconstruct the release’s two-criterion stopping and saving rule."
+    keywords: ["two validation metrics","early stopping","checkpoint selection","accuracy and loss","patience", "graph classifier checkpoint"]
+    source_terms: ["execute_cora.py","validation accuracy","validation loss"]
+    operation: "Reset patience when either validation accuracy matches or exceeds its best or loss matches or improves its minimum. Save only when both comparisons hold on the same epoch. Update the two records separately, counting ties."
+    condition: "A saved model can predate either metric’s individual best. The Cora script sets patience to 100 and uses explicit dropout probabilities for evaluation."
+    evidence: "Section 4.4, deterministic selection versus the pinned Cora script. P1’s broader dual-metric description alone does not specify this exact tie and save behavior."
+    section: 44-objectives-updates-and-final-model
+  - id: coupled-penalty
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which penalty does the released classifier apply when regularizing a model trained on a few labels?"
+    purpose: "Reconstruct the weight penalty and identify the actual tensors it affects."
+    keywords: ["coupled L2","weight decay","small labeled set","which parameters are regularized"]
+    source_terms: ["BaseGAttN.training","L2 regularization"]
+    operation: "Add the squared norm of selected trainable tensors to the task loss before computing the adaptive optimizer update. The release selects parameters through exact-name exclusions. P1 used this regularization on citation tasks and omitted it on protein graphs."
+    condition: "Check the actual scoped names: an intended bias exclusion can miss. The tutorial instead gives an explicit matrix-and-score-vector list. Decoupled weight decay is a different update."
+    evidence: "Sections 4.4, regularization paragraph, and 4.5, historical configurations. C1 models/base_gattn.py and P1 §3.3."
+    section: 44-objectives-updates-and-final-model
+  - id: feature-only
+    origin: paper-or-release
+    pass: full-report
+    problem: "Will node features predict the labels without seeing any edges?"
+    purpose: "Fit a nonlinear attribute-only baseline for deciding whether graph propagation adds value."
+    keywords: ["feature-only baseline","ignore edges","no graph at inference","shared node classifier","are edges useful", "predict from node features alone"]
+    source_terms: ["per-node shared multilayer perceptron","MLP"]
+    operation: "Apply one shared multilayer perceptron to each node’s feature row and train a label classifier without exchanging messages. At prediction it needs only the individual feature row."
+    condition: "The GAT study reports this control on single-label citation tasks and the held-out protein graph task. It does not give a complete architecture or matched tuning history for every row."
+    evidence: "The report §3 discusses the tables’ implementation differences. P1 §3.2 specifies the per-node baseline and Tables 2–3 give its scores, including 0.422 micro-F1 on PPI."
+    section: 3-evidence-and-competing-explanations
+  - id: sampled-self-inclusive
+    origin: other-publication
+    pass: full-report
+    problem: "Can a new graph use a fixed number of neighbors with equal weights and one shared transform?"
+    purpose: "Supply a low-cost supervised comparator for full-neighborhood attention."
+    keywords: ["fixed fanout","uniform neighbor weights","sampled neighbor mean","self-inclusive mean","unseen graphs", "average sampled neighbor features"]
+    source_terms: ["GraphSAGE-GCN","sampled convolutional aggregator"]
+    operation: "Train a feature-based neighborhood encoder and node classifier on the training protein graphs. Average the center with the sampled neighbor states at each layer and apply a shared transform. Predict multiple functions on held-out graphs."
+    condition: "A fixed per-layer sample changes which senders can contribute. Its historical score 0.500 is the earlier supervised result reproduced in the GAT comparison table, not an ablation of attention alone."
+    evidence: "Hamilton et al., summarized in the linked GraphSAGE report in §1. GAT P1 §§3.2–3.4 and Table 3 identify this inherited comparator, training task and score."
+    section: 1-coverage-and-development
+  - id: sampled-separate-mean
+    origin: other-publication
+    pass: full-report
+    problem: "Can a node’s own attributes have a different effect from the average of a bounded set of neighbors?"
+    purpose: "Combine a sampled mean and a separate center branch on previously unseen graphs."
+    keywords: ["fixed fanout","separate self and neighbor","bounded neighborhood","node mean","unseen graphs", "average sampled neighbor features"]
+    source_terms: ["GraphSAGE-mean","sampled neighborhood aggregation"]
+    operation: "Take a fixed-size neighbor sample, average its previous states, and combine it with the distinct center input in a learned update. Train jointly with the supervised node head and apply it to held-out protein graphs."
+    condition: "P1 cites the earlier supervised protein micro-F1 of 0.598. Different support, capacity and training prevent attributing its gap to full-neighborhood GAT solely to edge weighting."
+    evidence: "Hamilton et al., linked GraphSAGE construction in §1. GAT P1 §§3.2–3.4 and Table 3 describe the published comparison."
+    section: 1-coverage-and-development
+  - id: sampled-max-pool
+    origin: other-publication
+    pass: full-report
+    problem: "Can an unordered sample of neighbors expose its strongest learned feature to a center node?"
+    purpose: "Find a featurewise maximum under a fixed neighborhood budget."
+    keywords: ["fixed fanout","unordered neighbors","strongest neighbor","feature presence","max pooling", "largest feature among sampled neighbors"]
+    source_terms: ["GraphSAGE-pool","sampled neighborhood aggregation"]
+    operation: "Apply one learned nonlinear transform to each sampled neighbor, take coordinatewise maxima, and combine with the center. Train the encoder and multilabel classifier on training tissues and evaluate unseen graphs."
+    condition: "Only sampled neighbors can supply a maximum. The 0.600 protein micro-F1 row in the GAT paper comes from the earlier supervised GraphSAGE comparison."
+    evidence: "Hamilton et al., §3.3, linked in report §1. GAT P1 §§3.2–3.4 and Table 3 document the inherited instance and its role."
+    section: 1-coverage-and-development
+  - id: sampled-recurrent
+    origin: other-publication
+    pass: full-report
+    problem: "Can a fixed-size sample of neighbors be combined by a learned sequence model?"
+    purpose: "Provide a recurrent alternative to uniform or featurewise maximum aggregation on new graphs."
+    keywords: ["order-sensitive neighbors","sequence aggregation","fixed fanout","random neighbor order","unseen graphs"]
+    source_terms: ["GraphSAGE-LSTM","sampled neighborhood aggregation"]
+    operation: "Randomly order the sampled neighbors of each center, process their states with a long short-term memory network and combine its final state with the center. Train the node classifier and encoder jointly on protein graphs."
+    condition: "Each evaluation depends on order. The original supervised protein micro-F1 was 0.612. GAT also retested a larger three-layer recurrent model as a separate comparator."
+    evidence: "Hamilton et al., construction linked under 'Induction and sampling'. GAT P1 §§3.2–3.4 and Table 3 distinguish the inherited row from the authors’ modified model."
+    section: 1-coverage-and-development
+  - id: retuned-sampled-encoder
+    origin: paper-or-release
+    pass: full-report
+    problem: "Could a wider, deeper sampled encoder account for part of the apparent gain from full-neighborhood attention?"
+    purpose: "Recheck the strongest sampled recurrent comparator before attributing an entire system gain to attention."
+    keywords: ["capacity-matched comparator","retuned baseline","sampled neighborhoods","deeper recurrent graph","unseen graphs"]
+    source_terms: ["GraphSAGE*","three-layer GraphSAGE-LSTM"]
+    operation: "Train a three-layer sampled recurrent GraphSAGE node classifier with layer widths 512, 512 and 726 and neighborhood aggregation width 128 on the protein task. Predict overlapping labels on the held-out graphs."
+    condition: "The GAT authors obtained micro-F1 of 0.768. This changes capacity and differs from GAT in support, aggregation and architecture. It does not isolate the contribution of seeing all neighbors."
+    evidence: "Report §3 discusses the 0.768 comparator. GAT P1 §3.4 and the Table 3 paragraph specify the architectural changes and distinguish the authors’ retest."
+    section: 3-evidence-and-competing-explanations
+  - id: dynamic-ranking
+    origin: other-publication
+    pass: full-report
+    problem: "Can different receivers reverse their preference between the same two candidate neighbors?"
+    purpose: "Make the ranking depend on the current receiving node’s features inside one attention head."
+    keywords: ["query-dependent ranking","receiver-specific order","reverse neighbor preference","dynamic attention","shared candidates"]
+    source_terms: ["GATv2","dynamic graph attention","vector nonlinearity"]
+    operation: "Apply learned linear maps to the receiver and sender, add the vectors, pass through an elementwise leaky rectifier, then apply a learned vector to obtain an edge score. Normalize over the receiver’s allowed senders and aggregate."
+    condition: "The original scalar-then-nonlinearity scorer has one sender ordering per head for fixed embeddings. GATv2’s main setup ties the projection blocks. The Pubmed search included both sharing choices without identifying the winner. Dynamic scoring alone does not retain multiplicity."
+    evidence: "Brody et al., GATv2 §§3–4 and Appendix D.3, summarized in §6.1, first two paragraphs. The report’s separate value map and gradual conversion are extensions."
+    section: 61-a-query-cannot-reorder-common-neighbors-within-an-original-head
+  - id: cardinality-add
+    origin: other-publication
+    pass: full-report
+    problem: "How can an attention layer distinguish one contributing neighbor from several identical copies?"
+    purpose: "Preserve a route for absolute multiplicity alongside normalized attention."
+    keywords: ["repeated neighbors","absolute counts","neighbor counts","identical messages","multiplicity","unnormalized sum"]
+    source_terms: ["Cardinality Preserved Attention","additive aggregation","CPA"]
+    operation: "Compute the usual normalized attention summary and add an unnormalized sum of transformed neighbor features as a second contribution. Repeating a sender now adds another contribution on the sum route."
+    condition: "Uses actual neighborhood occurrences and requires a suitable feature map. No guarantee applies to arbitrary finite learned networks. Changing only attention scores cannot distinguish different counts of identical values."
+    evidence: "Zhang and Xie, Cardinality Preserved Attention, §§3–4, cited in report §§3 and 6.2. This is the additive construction from that work."
+    section: 62-normalization-can-erase-how-many-neighbors-exist
+  - id: cardinality-scale
+    origin: other-publication
+    pass: full-report
+    problem: "Can an attention summary carry neighborhood size without constructing a second unweighted sum?"
+    purpose: "Scale the normalized result according to the number of participating neighbors."
+    keywords: ["neighbor counts","absolute counts","same proportions","count scaling","identical neighbors"]
+    source_terms: ["Cardinality Preserved Attention","scaled aggregation","cardinality scaling"]
+    operation: "Multiply the normalized attention summary by a function of neighborhood cardinality so that repeated neighborhoods can produce different scales."
+    condition: "Needs the actual relevant neighborhood size and a size-sensitive scaling function. Guarantees in the cited work have conditions on that function and the feature representation. This operation is separate from adding a degree term at the logits."
+    evidence: "Zhang and Xie, Cardinality Preserved Attention, §§3–4, cited in report §§3 and 6.2. This is the published scaled alternative."
+    section: 62-normalization-can-erase-how-many-neighbors-exist
+  - id: edge-conditioned-message
+    origin: other-publication
+    pass: full-report
+    problem: "How can the features of a link change the message its neighbor sends?"
+    purpose: "Allow message content to depend on the specific edge linking sender and receiver."
+    keywords: ["edge type", "edge attributes", "typed neighbors", "message content", "relation-aware value", "edge labels", "pair node features with edge features", "sender and edge together"]
+    source_terms: ["Message Passing Neural Networks","edge-conditioned message"]
+    operation: "Construct a message for each edge from sender state and the corresponding relation information. Aggregate the individual edge messages at the receiver and update its representation. Learn the maps from task supervision."
+    condition: "Requires the appropriate relation data on each eligible edge at prediction. The original GAT uses adjacency as support. The GAT report’s zero-initialized correction is its own specialization."
+    evidence: "Gilmer et al., Neural Message Passing for Quantum Chemistry, linked in §6.3. That section separates the published message concept from proposed score and value adapters."
+    section: 63-important-relations-may-have-information-absent-from-node-features
+  - id: "inherited-polynomial-comparator"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a graph classifier mix information several hops away without learning neighbor attention scores?"
+    purpose: "Compare a radius-controlled polynomial filter on the same citation benchmarks."
+    keywords: ["graph filter order","multi-hop neighborhood","citation classification","non-attention baseline"]
+    source_terms: ["Chebyshev filter","ChebNet"]
+    operation: "Compute a learned polynomial of the normalized graph Laplacian on node attributes. The highest polynomial degree sets the maximum reach of one layer."
+    condition: "For each citation dataset GAT reported the better published result for orders two and three. No common-run estimate isolates attention from order selection or training differences."
+    evidence: "The report's citation comparison links Table 2. Veličković et al. §3.4 identifies the aggregation of reported results; Defferrard et al. introduced the polynomial filter and Kipf and Welling supplied these comparison runs."
+    section: "3-evidence-and-competing-explanations"
+  - id: "inherited-iterative-label-control"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can the predicted classes of linked records help revise each record’s own classification?"
+    purpose: "Compare feature attention with an earlier relational classifier on the same benchmark."
+    keywords: ["collective classification","neighbor class votes","provisional labels", "use predicted labels from neighbors", "citation graph"]
+    source_terms: ["ICA","iterative classification","Lu and Getoor"]
+    operation: "Initialize unlabeled records using a local logistic predictor, then revise their classes from local features and neighbor label counts or proportions in successive random-order sweeps."
+    condition: "GAT cites the citation scores obtained by earlier investigators. The selection of count vs proportion, ten sweeps and averaging over orderings belong to the prior implementation."
+    evidence: "The citation comparison in the report links GAT §3.4/Table 2. Kipf and Welling §§5.3 and 6.1 document their implementation of Lu and Getoor's iterative classifier."
+    section: "3-evidence-and-competing-explanations"
+report_notes:
+  - id: score-order-limit
+    origin: report-analysis
+    pass: full-report
+    problem: "When do different queries fail to change the ranking or even the weights on shared neighbors?"
+    purpose: "Identify a restriction without relying on the outcome of a training experiment."
+    keywords: ["static attention","common senders","query cancellation","fixed ranking"]
+    source_terms: ["additive scalar scorer","LeakyReLU"]
+    operation: "For fixed sender states compare the monotone scores at two receivers. The receiver adds the same scalar to each sender before the increasing nonlinearity. If all its inputs lie on one linear branch, its common shift also cancels in softmax."
+    condition: "A ranking statement holds for shared candidates within one head. Different receivers may still have different coefficient magnitudes, supports and later representations."
+    evidence: "Report §6.1’s equation-based analysis and its citation of Brody et al. §3."
+    section: 61-a-query-cannot-reorder-common-neighbors-within-an-original-head
+  - id: sensor-inputs
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a graph node classifier carry missing measurements from training to a new site?"
+    purpose: "Give a sensor model a consistent feature schema for both observed and absent inputs."
+    keywords: ["missing sensor readings","new site","inductive transfer","feature alignment","missing indicator"]
+    source_terms: ["training-only standardization","observed-value indicator"]
+    operation: "Fit column statistics on observed training entries, drop never-observed columns, impute training means and standardize. Append observed-value indicators and persist selected columns, units and order. Train the classifier on eligible links and labels."
+    condition: "Requires compatible measurement and relation meanings at the new site and edges available at the prediction cutoff. A graph with no retained feature columns cannot use this proposed input pipeline."
+    evidence: "Section 4.1’s continuous-feature transfer and §5.1’s sensor example. The report does not claim this preprocessing for the original PPI model."
+    section: 41-define-the-graph-and-feature-contract-first
+  - id: graph-output
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a node classifier instead predict one class for a whole graph?"
+    purpose: "Train a label head on a permutation-invariant summary of hidden node features."
+    keywords: ["whole graph","graph readout","graph-level label","whole sample prediction"]
+    source_terms: ["sum readout","graph head"]
+    operation: "Remove the node-output layer. Sum the last hidden vectors within each graph, train an affine class head on graph labels and return probabilities per graph. A first phase can freeze the encoder with dropout off."
+    condition: "Requires graph labels and boundaries. Sums expose graph size. Test a mean plus a separate size feature if size is a nuisance. No such graph-classification result is reported by P1."
+    evidence: "Report §5.1, paragraph following the scenario table."
+    section: 51-where-the-mapping-works
+  - id: duplicate-heads
+    origin: report-analysis
+    pass: full-report
+    problem: "How can a graph attention layer gain more heads while preserving its current prediction at conversion?"
+    purpose: "Increase width by making equal copies whose downstream contributions still sum to the old one."
+    keywords: ["widen layer","duplicate heads","preserve predictions","change head count"]
+    source_terms: ["equal head duplication"]
+    operation: "Duplicate every hidden head the same number of times and divide matching input columns in every downstream projection among the copies. Equal duplication of final heads leaves their logit average unchanged."
+    condition: "Exact at evaluation when all consumers, including residual projections, are adjusted. Independent dropout and optimizer rescaling break training-path equivalence."
+    evidence: "Section 5.3, Number and width of heads. The report derives the conversion."
+    section: 53-modify-structure-with-an-explicit-transition
+  - id: gated-depth
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I insert another stage of message passing without immediately changing the network prediction?"
+    purpose: "Start a new hidden attention branch with a learnable identity-preserving shortcut."
+    keywords: ["add depth","preserve predictions","zero gate","new graph layer"]
+    source_terms: ["gated residual insertion"]
+    operation: "Add a width-matched attention branch multiplied by an initially zero scalar to the old hidden state. Initialize branch weights independently and nonzero. Do not activate or normalize after the addition."
+    condition: "The gate may receive a gradient initially. The branch receives task gradients after the gate moves. Watch for a zero gate gradient, and account for decay and optimizer state of inactive parameters."
+    evidence: "Section 5.3, Depth and insertion position, specifies this proposed conversion."
+    section: 53-modify-structure-with-an-explicit-transition
+  - id: sampled-support
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I train attention under a hard neighbor budget when full neighborhoods are too large?"
+    purpose: "Define what happens to attention weights and predictions after sampling instead of processing every edge."
+    keywords: ["fixed fanout","sample before softmax","sampled attention","hard neighbor budget","inference variance"]
+    source_terms: ["sampled-attention variant"]
+    operation: "Draw non-self neighbors without replacement up to the layer fanout, always retain self, and share each receiver/layer draw across heads and roots. Compute a new softmax on that support. Evaluate full neighborhoods if feasible, otherwise compare saved-seed probability averages."
+    condition: "This changes the softmax denominator and generally biases the result relative to full attention. Use validation and an edge-processing budget to choose fanout. P1 used full neighborhoods."
+    evidence: "Section 5.3, Graph support and sampling. Its training and prediction policy is a report proposal."
+    section: 53-modify-structure-with-an-explicit-transition
+  - id: score-transition
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a trained attention model adopt a receiver-sensitive scorer without a jump on the first forward pass?"
+    purpose: "Start a controlled transition while retaining the value map used by both paths."
+    keywords: ["replace attention scorer","preserve predictions","gradual transition","shared value map"]
+    source_terms: ["score interpolation","transition fraction"]
+    operation: "Mix old and new scalar scores before the same softmax, with the new fraction starting at zero and increasing on a schedule. Retain the original value tensor, accumulate both gradient paths once, and remove only old score-specific parameters when the transition finishes."
+    condition: "Exact preservation holds at zero for the same masks. New score parameters have no task gradient then. Compare direct replacement and transition under equal budgets. Extra per-edge computation is required."
+    evidence: "Report §6.1, gradual conversion and pseudocode. Brody et al. supply the dynamic scoring form, not this transition."
+    section: 61-a-query-cannot-reorder-common-neighbors-within-an-original-head
+  - id: degree-logits
+    origin: report-proposal
+    pass: full-report
+    problem: "Can node predictions use degree without changing the current encoder or its initial class scores?"
+    purpose: "Expose neighborhood size directly to a trained classifier."
+    keywords: ["neighbor counts","degree channel","preserve predictions","identical messages"]
+    source_terms: ["degree-logit adapter"]
+    operation: "Count distinct permitted non-self neighbors. Add log(1 + degree) times a learned coefficient per class to the final logits, initializing coefficients to zero."
+    condition: "Preserves initial predictions and leaves the encoder unchanged at conversion. A graph-specific degree–label correlation can fail on new graphs. It does not give the hidden representation general count sensitivity."
+    evidence: "Report §6.2, lightweight proposal. Zhang and Xie’s published additive and scaled hidden aggregators are separate choices."
+    section: 62-normalization-can-erase-how-many-neighbors-exist
+  - id: edge-score-adapter
+    origin: report-proposal
+    pass: full-report
+    problem: "Can typed links change the relative weight of a neighbor without rewriting the old graph classifier?"
+    purpose: "Supply relation features to the attention score separately from node attributes."
+    keywords: ["edge type","edge attributes","relation-dependent attention","distance or capacity","preserve predictions"]
+    source_terms: ["relation-encoded score correction"]
+    operation: "Encode each edge’s available attributes with a learned nonlinear map. Add their scalar projection to the original preactivation before the leaky rectifier. Initialize only the final score vector to zero."
+    condition: "Retain direction and define self-edge attributes. Initial attention matches the old model while the final vector can begin learning. This route changes weights rather than message content."
+    evidence: "Report §6.3, first paragraph. Relation features and the classifier outcome need validation on the intended task."
+    section: 63-important-relations-may-have-information-absent-from-node-features
+  - id: edge-value-adapter
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a typed link change the message itself while the old classifier initially gives the same scores?"
+    purpose: "Attach a trainable edge-dependent vector to the transmitted node value."
+    keywords: ["edge type","message content","edge-conditioned value","relation correction","preserve predictions"]
+    source_terms: ["value correction","shared relation encoder"]
+    operation: "Project nonlinear edge features with a zero-initialized matrix and add the result to the transmitted value. If also changing scores, share that head’s relation encoder, accumulate both gradients and update it once."
+    condition: "Requires per-edge attributes and memory or recomputation for vectors. Initialize the upstream relation map nonzero. Compare value-only, score-only and combined training under the same inputs."
+    evidence: "Report §6.3, second paragraph. The linked published message-passing framework supplies precedent for edge-dependent messages, not this conversion."
+    section: 63-important-relations-may-have-information-absent-from-node-features

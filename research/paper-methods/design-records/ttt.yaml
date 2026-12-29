@@ -1,0 +1,1368 @@
+report: ../ttt-2025-expressive-hidden-states.md
+choices:
+  - id: "sequence-local-reconstruction"
+    pass: "full-report"
+    problem: "How can a causal predictor learn what to store from each observation before the next target is available?"
+    purpose: "Train a separate memory inside each sequence layer using supervision available at the current position."
+    keywords: ["unlabeled stream","current observation","self-supervised memory","causal online adaptation","next-token prediction"]
+    source_terms: ["Test-Time Training","TTT layer","training view","label view","test view"]
+    operation: "Project the consumed token's hidden representation into a training key, reconstruction value and read query. Use the key-to-value prediction error to update the sequence's private fast parameters, then read with the query. Feed that feature to the decoder predicting the next token."
+    condition: "Each layer, head and sequence has its own fast state. The shared projections and starting function receive the outer task gradient during training. The write uses no future label and the private memory may be discarded at sequence end."
+    origin: "paper-or-release"
+    evidence: "Opening paragraph, Figures 2–3 and the A, B, C training example distinguish the observed token from the shifted outer label."
+    section: "what-changes-inside-a-language-model"
+  - id: "additive-outer-product-memory"
+    pass: "full-report"
+    problem: "How can a stream accumulate associations in a fixed matrix without reading the old value before writing?"
+    purpose: "Compress observed keys and values into a fast associative memory."
+    keywords: ["fixed-size memory","additive writes","repeated key interference","streaming association"]
+    source_terms: ["additive fast weights","outer product","fast-weight programmer"]
+    operation: "Add the outer product of each key and its observed value to the matrix. Read the updated matrix with the current query."
+    condition: "Repeated keys add and nonorthogonal keys can interfere. There is no explicit per-key correction or normalizing denominator in this rule."
+    origin: "other-publication"
+    evidence: "Historical account in How the method developed, with Schlag, Irie and Schmidhuber (2021), §4. The two-token demonstration in Two narrower equivalences illustrates additive accumulation."
+    section: "how-the-method-developed"
+  - id: "delta-rule-fast-weight-memory"
+    pass: "full-report"
+    problem: "How can an online associative memory replace an obsolete value for a repeated key?"
+    purpose: "Use the prediction error to limit what the next write changes."
+    keywords: ["error correction","overwrite repeated keys","online memory","learned write rate"]
+    source_terms: ["Schlag, Irie and Schmidhuber","delta-rule fast-weight programmer"]
+    operation: "Retrieve the value for the incoming key, subtract it from the supplied value, and add the outer product of the key and that error scaled by a learned rate. Read the newly updated matrix with a query."
+    condition: "The elementary gradient interpretation requires a bias-free linear function and squared loss with a consistent rate. Evaluate each new single-token gradient at the carried state from the immediately preceding token. The practical normalized learner changes the map."
+    origin: "other-publication"
+    evidence: "How the method developed cites Schlag, Irie and Schmidhuber (2021), §4 equations 23–25. The repeated-unit-key example in Two narrower equivalences obtains 3 at unit rate under the half-squared convention."
+    section: "how-the-method-developed"
+  - id: "affine-fast-learner"
+    pass: "full-report"
+    problem: "How can each head store a sequence in a single learned affine map?"
+    purpose: "Use a small parameter state with a normalized residual readout."
+    keywords: ["fixed-size recurrent memory","small per-stream state","affine learner","low state traffic","carry state in a fixed memory allowance"]
+    source_terms: ["TTT-Linear","fast affine weights and bias","layer normalization"]
+    operation: "Update the head's square weight matrix and bias from its key reconstruction error. At the current query q return q plus layer normalization of qW+c. The decoder consumes that feature after the write."
+    condition: "The fast parameters belong to the live stream. Normalization gain and shift belong to outer training. Each of H heads of width d stores d²+d fast scalars, plus equally shaped accumulators mid-block. The practical readout is nonlinear."
+    origin: "paper-or-release"
+    evidence: "What goes into a write and a read defines the two learners and release convention. The final adaptation section counts stored scalars."
+    section: "what-goes-into-a-write-and-a-read"
+  - id: "mlp-fast-learner"
+    pass: "full-report"
+    problem: "How can a sequence store nonlinear associations in a fixed-size recurrent state?"
+    purpose: "Give each head a two-layer function whose weights and biases change while reading a sequence."
+    keywords: ["nonlinear recurrent memory","fixed-size state","two fast layers","expressive online learner","carry state in a fixed memory allowance"]
+    source_terms: ["TTT-MLP","GELU","hidden width 4d"]
+    operation: "Apply an affine expansion from d to 4d, a Gaussian error linear unit and an affine contraction back to d. Update both matrices and both biases on the key reconstruction. Read the updated network at the query and add the normalized response to the query."
+    condition: "Normalization gain and shift stay shared. H heads use H(8d²+5d) fast scalars, plus the same number for partial-block sums. Whole-model quality or timing depends on the backbone and comparison budget."
+    origin: "paper-or-release"
+    evidence: "What goes into a write and a read, FACTORS and READ describe the two fast layers. Other regimes and limits gives the scalar count."
+    section: "what-goes-into-a-write-and-a-read"
+  - id: "block-entrance-gradients"
+    pass: "full-report"
+    problem: "How can several observations supply writes in parallel without exposing a reader to later values?"
+    purpose: "Reuse one entrance state for all write directions in a block and read a causal prefix of those directions."
+    keywords: ["parallel online learning","stale gradients","causal prefix","block size"]
+    source_terms: ["mini-batch TTT","preceding boundary","b"]
+    operation: "Compute every key gradient against the same entrance. For position i subtract the weighted sum through i from the entrance and read at its query. Commit only the state for the last token as the next block's entrance."
+    condition: "Keep the final token of a block anchored at its own block entrance. Changing b changes the learner and possibly rotary positions and rates. Figure 4 varies b for length 2048. The paper selected 16 as a quality and time tradeoff."
+    origin: "paper-or-release"
+    evidence: "Parallel reads, BLOCK and its hand calculation specify prefix states. What the comparisons support, Figure 4, separates boundary time and read time."
+    section: "parallel-reads-with-the-same-state-as-the-explicit-updates"
+  - id: "explicit-state-primal"
+    pass: "full-report"
+    problem: "How can a reference implementation expose the exact parameters used at each causal read?"
+    purpose: "Compute the partial updates explicitly so every intermediate state can be inspected."
+    keywords: ["explicit prefix states","serial read","numerical reference","memory update"]
+    source_terms: ["primal form","BLOCK primal","Rw","Rc"]
+    operation: "At fixed entrance collect each key's factored gradients into running source-weighted sums for every weight and bias. Subtract those sums times the current reader coefficient from the entrance. Use the resulting parameters for that query and return the last state and all reads."
+    condition: "All directions come from the entrance, even though each read sees a different prefix. Compare forms using identical tokens, masks, rates, functions and entrance. A fresh gradient at every prefix is a different algorithm for b>1."
+    origin: "paper-or-release"
+    evidence: "BLOCK primal and the scalar hand calculation give the explicit computation. Section 2.5's JAX timing is an implementation comparison."
+    section: "parallel-reads-with-the-same-state-as-the-explicit-updates"
+  - id: "masked-dual-block"
+    pass: "full-report"
+    problem: "How can all causal reads in a block be computed without forming a full updated matrix for each token?"
+    purpose: "Use matrix products and a triangle mask while keeping the exact block-boundary update."
+    keywords: ["parallel prefix reads","gradient memory","causal mask","matrix products","avoid per-token weights"]
+    source_terms: ["dual form","masked similarity","last-row update","Appendix A"]
+    operation: "At each affine layer form query-path inputs times transposed entrance key-path inputs. Add one for the bias, multiply elementwise by the lower-triangular rate matrix and apply to entrance key errors. Subtract from the entrance affine outputs. For the MLP feed updated query activations to layer two, retaining entrance key activations. Commit weights and biases using the final rate row."
+    condition: "Exact-arithmetic equivalence to primal requires identical tokens, block divisions, mask, rates, entrance and numerical functions. The practical normalized read adds the query skip connection. Floating-point order may differ. For a linear head the dense dual uses O(bd²+b²d) operations."
+    origin: "paper-or-release"
+    evidence: "BLOCK dual and Why the dual works justify the bias term, different paths and equality. Other regimes and limits compares arithmetic and state."
+    section: "parallel-reads-with-the-same-state-as-the-explicit-updates"
+  - id: "linear-attention-equivalence"
+    pass: "full-report"
+    problem: "When does an update-based memory reproduce unnormalized causal dot-product attention exactly?"
+    purpose: "Recognize a linear-attention numerator as a special whole-sequence update rule."
+    keywords: ["attention equivalence","additive keys and values","fixed-state numerator","zero initialization"]
+    source_terms: ["Theorem 1","unnormalized dot-product linear attention","whole-sequence anchor"]
+    operation: "Start a strictly linear, bias-free learner at zero. Evaluate all key gradients of the full squared loss at that one entrance for the entire sequence. At rate one half each read is the sum of (query dot past key) times past value including the present pair."
+    condition: "Use identical views and no residual, normalization, extra denominator or feature transform. Refreshing the entrance later introduces error correction. A half-squared loss would require a corresponding rate change."
+    origin: "paper-or-release"
+    evidence: "Two narrower equivalences, Theorem 1 and Appendix B, with streaming-matrix pseudocode and duplicate-key example."
+    section: "two-narrower-equivalences"
+  - id: "kernel-regression-softmax"
+    pass: "full-report"
+    problem: "How can a learner reproduce normalized causal softmax attention over stored observations?"
+    purpose: "Represent attention as a nonparametric local regression read."
+    keywords: ["exact attention","normalized exponential weights","store every key and value","causal recall"]
+    source_terms: ["Theorem 2","Nadaraya–Watson regression","softmax attention"]
+    operation: "Append each observed key and value to a growing prefix. Score stored keys with the current query, exponentiate the scaled scores and return the weighted sum of their values divided by total weight."
+    condition: "The theorem uses unit temperature. Match scaling and operand order with the causal attention comparator, which includes the current pair. Storage grows with prefix length. Fixed-size practical TTT has no such identity."
+    origin: "paper-or-release"
+    evidence: "Two narrower equivalences, Theorem 2 and Appendix B. The report's asymmetric projection example resolves operand order in printed equations 8–9."
+    section: "two-narrower-equivalences"
+  - id: "outer-gradient-through-writes"
+    pass: "full-report"
+    problem: "How can a later prediction loss teach a recurrent layer which signals to record earlier in the sequence?"
+    purpose: "Propagate next-token supervision through the differentiable inner update and its later reads."
+    keywords: ["learn what to store","differentiable memory update","long-range credit","meta-learning"]
+    source_terms: ["outer cross-entropy","outer differentiation","learned initialization"]
+    operation: "Teacher-force inputs up to the current token and score the shifted successor with vocabulary cross-entropy. Differentiate through the analytic write gradient and block boundaries to the shared initialization, views, rates, normalization and decoder. At inference keep shared parameters fixed and still evaluate the inner derivatives."
+    condition: "Preserve gradient connectivity when copying the initialization or passing fast state across blocks. Detaching removes the relevant credit path. Use only features available at the current token in the write label."
+    origin: "paper-or-release"
+    evidence: "Train the shared parameters, OUTER_STEP and A, B, C example, with release train.py. The release and tutorial weight variable-length sequences differently."
+    section: "train-the-shared-parameters-and-use-the-resulting-decoder"
+  - id: "unfinished-block-cache"
+    pass: "full-report"
+    problem: "How can decoding continue from a prompt that ends between recurrent update boundaries?"
+    purpose: "Retain the block entrance and pending gradients needed for the next token's read."
+    keywords: ["partial prompt","streaming decode","unfinished block","prefill handoff","resume generation"]
+    source_terms: ["TTTCache","source-weighted sums","P0","fractional updates"]
+    operation: "Cache the entrance, unscaled-by-reader running sums for every weight and bias, and the consumed count. On the next observed token add its source-weighted entrance gradient, read at the temporary state and commit and clear the sums only at the true boundary. Use full aligned dual blocks where available."
+    condition: "Carry each sequence, layer and head separately and preserve convolution histories when enabled. All layers use the same incoming count. PyTorch restricts some fractional multi-token continuations. The arbitrary-slice caller is supplied by the report."
+    origin: "paper-or-release"
+    evidence: "Hand off an unfinished block, TTTCache and prompt splitting citations, STREAM_HEAD and the 1.5 boundary-state example."
+    section: "hand-off-an-unfinished-block-from-prompt-to-generation"
+  - id: "mamba-backbone"
+    pass: "full-report"
+    problem: "How can an adaptive memory also use local temporal features and a gated output?"
+    purpose: "Combine the private learner with a convolutional sequence block."
+    keywords: ["local context","causal filter","tied projection","gated sequence output","decoder backbone"]
+    source_terms: ["Mamba-style backbone","Figure 9","depthwise causal convolution"]
+    operation: "Project normalized layer input once and pass the shared rows through distinct key and query causal depthwise filters. Project values directly. Rotate keys and queries, run the learner and multiply the normalized concatenated features by GELU of a separate input projection before the output projection, residual and feed-forward sublayer."
+    condition: "The release can enable a separate residual pre-convolution. Keep each filter's actual history across calls and match checkpoint settings. A TTT layer in this backbone and the Mamba recurrent baseline are different measured systems."
+    origin: "paper-or-release"
+    evidence: "Carry causal convolutions, MAMBA_STYLE_BLOCK, Figure 9 and linked release paths distinguish three possible histories and gate placement."
+    section: "carry-causal-convolutions-in-the-mamba-style-backbone"
+  - id: "later-end-to-end-window-writes"
+    pass: "full-report"
+    problem: "How can a local-attention decoder adapt some of its own layers when the next observed token reveals a prediction error?"
+    purpose: "Use language-prediction supervision to update selected feed-forward weights during context processing."
+    keywords: ["online next-token error","adapt existing network","sliding window","feed-forward adaptation"]
+    source_terms: ["End-to-End Test-Time Training for Long Context","end-to-end TTT"]
+    operation: "Use sliding-window attention to keep local history available throughout an inner mini-batch. At the boundary average available next-token loss gradients evaluated at its entrance and take one step on selected feed-forward weights. In the main configuration one feed-forward path in the last quarter of decoder blocks is adaptive; a second feed-forward path stays static. The outer objective prepares the shared starting weights for adaptation."
+    condition: "Require the local window to span at least the inner mini-batch. The main 128k-context experiment used an 8k sliding window and 1k-token updates. Decoding takes another gradient step once the next mini-batch is full. Supervision, write timing, updated components and cost differ from a local current-token reconstruction learner. No result from this later method evaluates the proposed conversion."
+    origin: "other-publication"
+    evidence: "Final comparison cites End-to-End Test-Time Training for Long Context, §§2.3–2.4, as a subsequently published formulation. The later paper's §2.3, equations 5–6, and §§2.3.1–2.3.2 specify update timing and the adaptive subset."
+    section: "adapt-a-pretrained-decoder-with-local-attention"
+  - id: "learned-fast-initialization"
+    pass: "full-report"
+    problem: "How can each new sequence start with a useful learned memory while keeping its subsequent writes private?"
+    purpose: "Share a head-specific starting function across streams and learn it from the outer prediction task."
+    keywords: ["learn initial state","sequence reset","private recurrent memory"]
+    source_terms: ["learnable W0","shared outer initialization","TTTCache"]
+    operation: "Keep each head's starting fast parameters in the outer collection. Make a private differentiable copy at sequence start and train the original by backpropagating through writes and reads. At prediction start from the saved trained value and discard the adapted copy at reset."
+    condition: "The contribution depends on the surrounding learner. In Table 1 the initialization-only row slightly worsens perplexity and the authors report later rows needed the learned starting point for stability."
+    origin: "paper-or-release"
+    evidence: "What goes into a write and a read and OUTER_STEP give the state ownership. Table 1 supplies the cumulative comparison."
+    section: "what-goes-into-a-write-and-a-read"
+  - id: "token-write-rate"
+    pass: "full-report"
+    problem: "How can a recurrent layer decide which observations should change its memory most?"
+    purpose: "Learn a separate write strength for each source token and head."
+    keywords: ["selective write","input-dependent learning rate","learned update gate"]
+    source_terms: ["learnable eta","source gate","base_lr"]
+    operation: "Apply a learned sigmoid gate to the full-width current layer input. In the release multiply by the base inner rate and divide by head width. Use this scalar on that source's gradient in every eligible future prefix."
+    condition: "The release additionally scales the entire prefix by the reader's position coefficient. These indices serve different roles. During outer training the vocabulary loss learns gate parameters. Inference computes the gate at the consumed source."
+    origin: "paper-or-release"
+    evidence: "Parallel reads gives the full C matrix and gate definition; Table 1 reports the cumulative learnable-rate configuration."
+    section: "parallel-reads-with-the-same-state-as-the-explicit-updates"
+  - id: "jax-masked-sequence-mean"
+    pass: "full-report"
+    problem: "How should a language-model objective weight examples when each has a different number of valid shifted labels?"
+    purpose: "Give each sequence a single contribution to the batch mean."
+    keywords: ["masked sequence loss","unequal token counts","loss normalization","per-example weighting"]
+    source_terms: ["JAX loss helper","shifted target identifier 1","denominator floor"]
+    operation: "Pair each token with its successor and mask target identifier 1 on the release's Llama 2 path. Divide each sequence's total valid loss by its own valid count using a small denominator floor, then average sequences. An all-masked row contributes zero."
+    condition: "This is release behavior. It agrees with pooled-token weighting for equal positive counts. With valid counts 1 and 3 and mean losses 2 and 0, the released batch loss is 1."
+    origin: "paper-or-release"
+    evidence: "Train the shared parameters, JAX data loader and loss helper paragraph and linked release functions."
+    section: "train-the-shared-parameters-and-use-the-resulting-decoder"
+  - id: "table1-final-mamba"
+    pass: "full-report"
+    problem: "Which complete linear-memory configuration finished the cumulative 125M short-context ablation?"
+    purpose: "Locate the measured endpoint including all of its preceding changes."
+    keywords: ["cumulative ablation","short-context language modeling","hybrid recurrent backbone","measured recipe"]
+    source_terms: ["Table 1","TTT-Linear (M)","Mamba backbone","perplexity 11.09"]
+    operation: "Use the linear TTT equivalent of the improved linear-attention starting model, learn its entrance, add layer normalization and a residual to the learner, refresh at 16-token boundaries, learn the write rate, then switch the surrounding Transformer-style block to the Mamba-style backbone. Train and score next-token prediction."
+    condition: "125M parameters, the Pile, 2k context, approximately 2.5B training tokens, Table 2 recipe. The full row scores 11.09 perplexity, lower is better, versus 11.99 for the preceding Transformer-style row. Other factors interact."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Table 1 measured cumulative path and training recipe paragraph."
+    section: "what-the-comparisons-support"
+  - id: "books-long-finetuned-transformer"
+    pass: "full-report"
+    problem: "How can full attention serve as a long-document comparison after short-context pretraining?"
+    purpose: "Continue training an attention decoder at the target context length."
+    keywords: ["long-context fine-tuning","full-attention baseline","extra tokens","short to long context"]
+    source_terms: ["TF finetune","Books3 2k to 32k","Figure 1 right"]
+    operation: "Start from a Transformer pretrained on Books3 at 2k. At 32k spend another 20% of the original training tokens and select a fine-tuning peak rate from three candidates. Use the resulting full-attention decoder for long-text next-token predictions. In this position panel the model uses 19 Transformer blocks to meet the training compute budget. Appendix C gives fine-tuning peak rates 1e−5, 1e−4 and 1e−3."
+    condition: "Figure 1 right measures perplexity by position at training compute matched to Mamba 1.4B. Its fine-tuned Transformer uses 2.8 times the inference operations. Retain this asymmetry when comparing the later-position curves. For Books3 contexts of 4k and above the authors tried rotary bases 10,000 and 500,000 and used the one yielding lower perplexity. The best fine-tuning peak rate was 1e−4 at 125M and 1e−5 at 350M and larger after trying 1e−5, 1e−4 and 1e−3. Its perplexity also continues to fall late in the 32k sequence."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1 and 7, and the final sentence of the Table 2 paragraph, with Appendix C. Figure 1 right and Appendix C specify the block adjustment; Figures 11–12 present the separate context-length comparison. Appendix C, Architectures and Transformer finetuning, documents this long-context rotary choice."
+    section: "what-the-comparisons-support"
+  - id: "per-example-test-time-training"
+    pass: "full-report"
+    problem: "How can an unlabeled test input provide a training signal before prediction?"
+    purpose: "Adapt a predictor using supervision derived from the test example itself."
+    keywords: ["unlabeled test example","sample-specific adaptation","self-supervised test-time training"]
+    source_terms: ["earlier test-time training","Sun et al. (2020)"]
+    operation: "Derive a self-supervised objective from the available test example, take an adaptation step and then evaluate the prediction task with the adapted model."
+    condition: "This is the earlier family of methods identified in the report. The signed account does not prescribe a particular auxiliary task, persistent per-head memory or a long-context benchmark for this predecessor."
+    origin: "other-publication"
+    evidence: "How the method developed, earlier test-time training. Sun et al. discuss this predecessor in the linked paper's §4.1.1."
+    section: "how-the-method-developed"
+  - id: "causal-softmax-key-value-attention"
+    pass: "full-report"
+    problem: "How can a decoder keep every preceding observation individually addressable and weight its value for each new query?"
+    purpose: "Retain explicit keys and values for a normalized attention read."
+    keywords: ["growing prefix store","normalized dot products","addressable sequence history","causal attention"]
+    source_terms: ["self-attention","causal softmax","current query","stored keys"]
+    operation: "Append each observed key and value, score the current query against all stored keys including its own, apply the same temperature to every score and return the softmax-weighted average of the stored values."
+    condition: "Retaining all pairs costs memory increasing with prefix length. Exact computation of attention does not guarantee exact recall of an arbitrary fact. The theorem's exponential-kernel comparator uses the same features and scaling."
+    origin: "paper-or-release"
+    evidence: "Two narrower equivalences, Theorem 2, equations 8–9 and softmax_feature computation. Conventional attention is the comparator."
+    section: "two-narrower-equivalences"
+  - id: "online-fresh-gradient-descent"
+    pass: "full-report"
+    problem: "When is one new observation enough to evaluate and commit a fresh memory update?"
+    purpose: "Let later writes respond to all previous updates during streaming."
+    keywords: ["online gradient descent","sequential update","fresh residual","one token per update"]
+    source_terms: ["b=1","online model","pre-write state"]
+    operation: "Evaluate the current key reconstruction gradient at the state left by the preceding token, update the fast weights and biases and read the resulting function with the current query. Continue from that newly committed state."
+    condition: "This is block size one. For blocks longer than one it generally changes predictions to recompute every gradient this way. Figure 10's 125M online Pile model is a specific instance, not the standard b=16 training model."
+    origin: "paper-or-release"
+    evidence: "Parallel reads, hand calculation, Figure 4's b=1 endpoint and the Figure 10 comparison."
+    section: "parallel-reads-with-the-same-state-as-the-explicit-updates"
+  - id: "normalized-residual-inner-readout"
+    pass: "full-report"
+    problem: "How should a fast predictor normalize and train a reconstruction while retaining the input feature at read time?"
+    purpose: "Train the normalized function to predict the part of the value left after a skip connection."
+    keywords: ["residual target","tokenwise normalization","normalized readout","bias gradient"]
+    source_terms: ["f(w)=w+LN(F(w))","value minus key","half-squared error","READ"]
+    operation: "For each key compute the affine or MLP response and normalize over that token's head features. Subtract v−k to form the error. Differentiate through normalization to update the fast affine parameters and biases. At read time return q plus the normalized updated response."
+    condition: "The normalization gain and offset belong to shared outer parameters. The release uses half-squared error summed over features. The proceedings use the full norm in equation 3 and a half in Appendix A, so match the rate to the loss convention."
+    origin: "paper-or-release"
+    evidence: "FACTORS, NORMALIZE and READ, together with the loss just above this heading. The adjacent Table 1 row toggled normalization and residual jointly."
+    section: "compute-the-write-direction-at-the-block-entrance"
+  - id: "factored-affine-write-gradient"
+    pass: "full-report"
+    problem: "How can a system update a multi-layer fast state without constructing a dense loss Jacobian per observation?"
+    purpose: "Retain each key-path affine input and its local output derivative as factors."
+    keywords: ["analytic gradient","avoid Jacobian","fast weight and bias","backpropagate through layer normalization"]
+    source_terms: ["FACTORS","fused normalization pullback","GELU derivative","A and E"]
+    operation: "At the block entrance compute key-path affine inputs and activations. Pull the normalized reconstruction residual back through the shared gain and centered normalization derivative. In the MLP multiply by entrance W2 transpose and the matching GELU derivative. Each layer contributes input-transpose times error for its weight, and the error itself for its bias."
+    condition: "The release uses epsilon 1e−6 and a matching tanh GELU forward and derivative. A zero reconstruction residual makes the write zero. Normalizing a single feature cannot exercise a practical write."
+    origin: "paper-or-release"
+    evidence: "Compute the write direction, FACTORS and the two-feature static check, linked to the released fused derivative."
+    section: "compute-the-write-direction-at-the-block-entrance"
+  - id: "fixed-source-write-rate"
+    pass: "full-report"
+    problem: "How can a decoder use a constant step size for every source in a causal memory prefix?"
+    purpose: "Define a rate baseline free of learned input or read-position gates."
+    keywords: ["constant learning rate","uniform write weights","ungated update","fixed-rate control"]
+    source_terms: ["paper fixed-rate example","p_i=1","a_s=eta"]
+    operation: "Set every source rate to the same eta and every reader factor to one. Subtract eta times the sum of prefix gradients from the block entrance. Read at the resulting state."
+    condition: "Choose eta consistently with the full- or half-squared loss convention and fixed block schedule. This is the paper's simple rule, not the rate code for the released checkpoints."
+    origin: "paper-or-release"
+    evidence: "Parallel reads, paragraph after the coefficient equation, and Table 1 comparison before learning eta."
+    section: "parallel-reads-with-the-same-state-as-the-explicit-updates"
+  - id: "read-position-rate"
+    pass: "full-report"
+    problem: "How can the current read position control the total strength of the writes already collected in its block?"
+    purpose: "Apply a reader-dependent coefficient to a whole prefix of source-weighted gradients."
+    keywords: ["prefix normalization","read-position scaling","cumulative gradient sum","within-block position"]
+    source_terms: ["p_i=max(0,1/i+delta_i)","learned positional correction","get_eta"]
+    operation: "In the release learn a correction per one-based block position initialized to zero. Clamp 1/i plus that correction below at zero. Multiply the whole causal prefix of source-weighted gradients by this same reader coefficient; the final reader's factor determines the committed state."
+    condition: "Keep the source's sigmoid rate in the accumulator and apply the reader coefficient only when forming the read state. Reset the position at actual block boundaries and use the saved offset on continuation."
+    origin: "paper-or-release"
+    evidence: "Parallel reads, rate equation, column-versus-row explanation and linked JAX functions. This implementation detail has no isolated score."
+    section: "parallel-reads-with-the-same-state-as-the-explicit-updates"
+  - id: "block-local-rotary-views"
+    pass: "full-report"
+    problem: "How can position enter the training key and read query without changing the reconstruction value?"
+    purpose: "Rotate paired features by the token's position within its inner block."
+    keywords: ["rotary features","position within block","continuation offset","unrotated target"]
+    source_terms: ["RoPE","q and k","offset modulo b"]
+    operation: "Rotate key and query head features in pairs with the release's frequencies and position modulo block length. Leave the value unrotated. Supply the consumed offset when processing a continuation."
+    condition: "Requires an even head width and checkpoint-matched rotary pairing. Block regrouping can change model inputs even when the same tokens are supplied. The rate gate uses the full-width layer input before rotations."
+    origin: "paper-or-release"
+    evidence: "What goes into a write and a read and FEATURES in Train the shared parameters specify positions, roles and bypasses."
+    section: "what-goes-into-a-write-and-a-read"
+  - id: "transformer-backbone"
+    pass: "full-report"
+    problem: "How can a recurrent sequence mixer replace attention in an otherwise conventional decoder block?"
+    purpose: "Connect learnable memory to independent dense views and preserve the decoder's residual feed-forward path."
+    keywords: ["attention replacement","decoder backbone","separate views","recurrent sequence mixer"]
+    source_terms: ["Transformer-style backbone","TTT-Linear (T)","TTT-MLP (T)"]
+    operation: "From normalized input compute separate key, query and value projections, apply the configured rotary positions and write rates, then run each head. Normalize and project the concatenated head reads into the residual. Add a feed-forward residual after normalization and use the decoder's final norm and vocabulary weights."
+    condition: "Match the trained checkpoint and its mixing block. The outer objective trains the language decoder. This is a TTT layer inside the Transformer-style backbone, distinct from the full-attention Transformer control."
+    origin: "paper-or-release"
+    evidence: "Train the shared parameters, FEATURES, OUTER_STEP and Figure 9 comparison with the Mamba-style branch."
+    section: "train-the-shared-parameters-and-use-the-resulting-decoder"
+  - id: "causal-key-query-filters"
+    pass: "full-report"
+    problem: "How can a shared input projection yield distinct causal training keys and read queries?"
+    purpose: "Apply two independently learned local filters after one projection."
+    keywords: ["shared projection","separate temporal filters","local causal features","history across chunks"]
+    source_terms: ["depthwise causal convolutions","shared QK projection","CAUSAL_FILTER"]
+    operation: "Project the normalized layer input once. For each feature convolve its recent values with its own taps separately on the key and query paths. Use zero left context at sequence start and retain the previous L−1 projected rows as required by each filter. Project the value directly and rotate only the filtered key and query."
+    condition: "The Mamba-style checkpoint uses causal filters. Preserve sequence positions and histories across all calls. A shared projection does not force the post-filter views to match."
+    origin: "paper-or-release"
+    evidence: "Carry causal convolutions, MAMBA_STYLE_BLOCK and the width-two filter example 2,7 versus 2,3."
+    section: "carry-causal-convolutions-in-the-mamba-style-backbone"
+  - id: "mamba-output-gate"
+    pass: "full-report"
+    problem: "How can the input control which recurrent head outputs reach the surrounding decoder?"
+    purpose: "Gate the normalized sequence-mixing result before projecting it back to model width."
+    keywords: ["output gate","multiplicative feature selection","recurrent readout","decoder residual"]
+    source_terms: ["GELU(x @ W_gate)","LN_post","Figure 9"]
+    operation: "Concatenate the head outputs and apply post-normalization. Multiply by GELU of a separate projection of the normalized layer input and then project into the residual. Finish with the feed-forward residual."
+    condition: "This gate modulates the read feature in the Mamba-style backbone. The per-source sigmoid gate separately controls writes. No dedicated gate-only result is given."
+    origin: "paper-or-release"
+    evidence: "Carry causal convolutions, mixed and residual lines of MAMBA_STYLE_BLOCK, linked official JAX projection implementation."
+    section: "carry-causal-convolutions-in-the-mamba-style-backbone"
+  - id: "residual-pre-convolution"
+    pass: "full-report"
+    problem: "How can a decoder mix short-range history before computing any of its sequence-layer views?"
+    purpose: "Add an optional causal convolutional residual before sequence normalization."
+    keywords: ["local preprocessing","optional residual branch","finite history","causal convolution"]
+    source_terms: ["config.pre_conv","RMSNorm_pre","JAX causal pre-convolution"]
+    operation: "Normalize residual inputs, run a causal featurewise filter, add the result back to the original residual and then normalize for the sequence sublayer. Carry its own left history when enabled."
+    condition: "Match the checkpoint flag and filter length. The pre-filter acts before the shared projection and requires an additional history beyond the key and query paths. No isolated improvement is reported."
+    origin: "paper-or-release"
+    evidence: "Carry causal convolutions, optional branch in MAMBA_STYLE_BLOCK and linked JAX pre-convolution."
+    section: "carry-causal-convolutions-in-the-mamba-style-backbone"
+  - id: "checkpoint-block-boundaries"
+    pass: "full-report"
+    problem: "How can training reduce activation storage without truncating credit through a changing memory?"
+    purpose: "Trade backward recomputation for saved boundary states."
+    keywords: ["activation memory","long-range gradient","recompute recurrent state","checkpoint through time"]
+    source_terms: ["gradient checkpointing through time","entrance states","Appendix C"]
+    operation: "Save selected differentiable block-boundary states and recompute intermediate blocks from the exact original entrances during backward. Differentiate the outer prediction loss through the reconstructed operations."
+    condition: "Preserve data, positions, rates and boundary state so recomputation reproduces the forward path. Keep this training calculation independent of mutable live inference caches."
+    origin: "paper-or-release"
+    evidence: "Train the shared parameters, paragraph after the released loss helper and Other regimes and limits; the linked paper describes checkpointing through time in Appendix C."
+    section: "train-the-shared-parameters-and-use-the-resulting-decoder"
+  - id: "generation-latest-token"
+    pass: "full-report"
+    problem: "How should a causal decoder turn a prompt's final read into the first generated token and advance its memory?"
+    purpose: "Consume every observed token exactly once across prefill and decoding."
+    keywords: ["prompt logits","next-token generation","avoid double counting","feed latest token"]
+    source_terms: ["prepare_inputs_for_generation","last prompt logits","one-token continuation"]
+    operation: "Use the trained decoder's final prompt logits to choose the first continuation token. If another prediction is needed, feed that emitted token once as the new input and update the cache before predicting again. The release advances the global offset once after all layers."
+    condition: "A prompt must supply a final scored position. Choice of lowest-index greedy decoding and the report's arbitrary-slice caller are tutorial conventions. The release's fractional multi-token restrictions still apply."
+    origin: "paper-or-release"
+    evidence: "Hand off an unfinished block, GENERATE, the following cache example and linked release generation caller."
+    section: "hand-off-an-unfinished-block-from-prompt-to-generation"
+  - id: "table1-original-linear-attention"
+    pass: "full-report"
+    problem: "How does the original linear-attention baseline perform as a complete short-context language-model configuration?"
+    purpose: "Recover the specific tested arm and its place in the cumulative ablation."
+    keywords: ["cumulative ablation","Pile 2k","short-context perplexity","the original linear-attention baseline","normalized feature-map attention"]
+    source_terms: ["Table 1","Linear attention (Katharopoulos et al., 2020)","perplexity 15.91"]
+    operation: "Use the causal linear-attention baseline attributed to Katharopoulos et al. (2020). Transform the features, accumulate prefix key–value products and transformed keys, and divide the query-weighted value sum by the query's total key weight. Train and evaluate the resulting next-token decoder."
+    condition: "125M parameters, Pile, 2k context and approximately 2.5B training tokens. This configuration with both feature expansion and a normalizer scores 15.91 perplexity. Removing both in the next row yields 15.23. This joint comparison supplies no independent score for either change."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, opening Table 1 row and linked proceedings Table 1, Linear attention (Katharopoulos et al., 2020). The number belongs to this whole configuration. The authors' expanded edition, §2.6 footnote 8, identifies both components: https://arxiv.org/html/2407.04620v4#S2.SS6."
+    section: "what-the-comparisons-support"
+  - id: "table1-improved-linear-attention"
+    pass: "full-report"
+    problem: "How does improved linear attention perform as a complete short-context language-model configuration?"
+    purpose: "Recover the specific tested arm and its place in the cumulative ablation."
+    keywords: ["cumulative ablation","Pile 2k","short-context perplexity","improved linear attention","unnormalized linear attention"]
+    source_terms: ["Table 1","Linear attn. improved","perplexity 15.23"]
+    operation: "Remove both the original feature expansion and normalizing divisor. Accumulate unnormalized key–value outer products over the causal prefix and apply the current query to this sum to obtain the readout. Train and evaluate this next-token decoder."
+    condition: "125M parameters, Pile, 2k context and approximately 2.5B training tokens. Removing both components changes perplexity from 15.91 to 15.23. The TTT re-expression also gives 15.23. No separate score identifies the effect of removing just the divisor or just the feature expansion."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, opening Table 1 row and linked proceedings Table 1, Linear attn. improved. The number belongs to this whole configuration. The authors' expanded edition, §2.6 footnote 8, identifies the joint omission: https://arxiv.org/html/2407.04620v4#S2.SS6."
+    section: "what-the-comparisons-support"
+  - id: "table1-ttt-equivalent"
+    pass: "full-report"
+    problem: "How does the TTT re-expression of improved linear attention perform as a complete short-context language-model configuration?"
+    purpose: "Recover the specific tested arm and its place in the cumulative ablation."
+    keywords: ["cumulative ablation","Pile 2k","short-context perplexity","the TTT re-expression of improved linear attention"]
+    source_terms: ["Table 1","TTT equivalence","perplexity 15.23"]
+    operation: "Use a strictly linear, bias-free state. Initialize at zero, compute full-squared-error gradients at that single entrance over all 2048 positions and use rate 1/2 to read the causal sum of key–value contributions. Use matching features and scaling. Train and evaluate causal next-token prediction with this configuration."
+    condition: "125M parameters, the Pile, 2k context, approximately 2.5B training tokens under the paper's shared recipe. Perplexity 15.23, lower is better. The authors' improved linear-attention control also scores 15.23. No later normalization, residual, block refresh or learned rate is present."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, opening Table 1 row and linked proceedings Table 1, TTT equivalence. The number belongs to this whole configuration."
+    section: "what-the-comparisons-support"
+  - id: "table1-learned-entrance"
+    pass: "full-report"
+    problem: "How does learning only the starting memory on the cumulative path perform as a complete short-context language-model configuration?"
+    purpose: "Recover the specific tested arm and its place in the cumulative ablation."
+    keywords: ["cumulative ablation","Pile 2k","short-context perplexity","learning only the starting memory on the cumulative path"]
+    source_terms: ["Table 1","+ learnable W0","perplexity 15.27"]
+    operation: "Starting with the TTT equivalent's whole-sequence linear update, learn its initialization from the outer prediction loss. Use that shared starting point for new sequences. Retain the previous fixed rate and Transformer-style backbone. Train and evaluate causal next-token prediction with this configuration."
+    condition: "125M parameters, the Pile, 2k context, approximately 2.5B training tokens under the paper's shared recipe. Perplexity 15.27, lower is better. The preceding zero-initialized equivalent scores 15.23. This row is slightly worse; authors report the later configurations required a learned entrance for stable training."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, opening Table 1 row and linked proceedings Table 1, + learnable W0. The number belongs to this whole configuration."
+    section: "what-the-comparisons-support"
+  - id: "table1-normalized-residual"
+    pass: "full-report"
+    problem: "How does a normalized residual learner before more frequent updates perform as a complete short-context language-model configuration?"
+    purpose: "Recover the specific tested arm and its place in the cumulative ablation."
+    keywords: ["cumulative ablation","Pile 2k","short-context perplexity","a normalized residual learner before more frequent updates"]
+    source_terms: ["Table 1","+ LN and residual in f","perplexity 14.05"]
+    operation: "Keep the learned entrance, whole-context gradient anchor, fixed rate and Transformer-style backbone. Add normalization and the input skip to the linear learner's response. Train the normalized residual reconstruction. Train and evaluate causal next-token prediction with this configuration."
+    condition: "125M parameters, the Pile, 2k context, approximately 2.5B training tokens under the paper's shared recipe. Perplexity 14.05, lower is better. The preceding learned-entrance row scores 15.27. Normalization and skip connection changed together."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, opening Table 1 row and linked proceedings Table 1, + LN and residual in f. The number belongs to this whole configuration."
+    section: "what-the-comparisons-support"
+  - id: "table1-block16-fixed-rate"
+    pass: "full-report"
+    problem: "How do 16-token refreshes perform at the fixed-rate stage of the short-context language-model ablation?"
+    purpose: "Recover the specific tested arm and its place in the cumulative ablation."
+    keywords: ["cumulative ablation","Pile 2k","short-context perplexity","16-token refreshes at the fixed-rate ablation stage"]
+    source_terms: ["Table 1","+ mini-batch TTT","perplexity 12.35"]
+    operation: "Keep the learned linear entrance, normalized residual inner function, fixed rate and Transformer-style backbone. Change the write-gradient anchor from one per 2048 tokens to one per 16 tokens. Each read uses only its observed prefix. Train and evaluate causal next-token prediction with this configuration."
+    condition: "125M parameters, the Pile, 2k context, approximately 2.5B training tokens under the paper's shared recipe. Perplexity 12.35, lower is better. The preceding whole-sequence configuration scores 14.05. The drop of 1.70 points is conditional on this stage of the ablation."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, opening Table 1 row and linked proceedings Table 1, + mini-batch TTT. The number belongs to this whole configuration."
+    section: "what-the-comparisons-support"
+  - id: "table1-token-rate"
+    pass: "full-report"
+    problem: "How does adding a token-dependent write rate in the Transformer-style backbone perform as a complete short-context language-model configuration?"
+    purpose: "Recover the specific tested arm and its place in the cumulative ablation."
+    keywords: ["cumulative ablation","Pile 2k","short-context perplexity","adding a token-dependent write rate in the Transformer-style backbone"]
+    source_terms: ["Table 1","+ learnable eta","perplexity 11.99"]
+    operation: "Use the learned entrance and normalized residual linear learner with 16-token blocks in the Transformer-style backbone. Let the current input control the inner rate through an outer-learned gate. Train and evaluate causal next-token prediction with this configuration."
+    condition: "125M parameters, the Pile, 2k context, approximately 2.5B training tokens under the paper's shared recipe. Perplexity 11.99, lower is better. The prior fixed-rate row scores 12.35. The next Mamba-style-backbone row scores 11.09. Neither comparison isolates this gate in every architecture."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, opening Table 1 row and linked proceedings Table 1, + learnable eta. The number belongs to this whole configuration."
+    section: "what-the-comparisons-support"
+  - id: "outer-language-training-schedule"
+    pass: "full-report"
+    problem: "How were model size and training budget coupled in the published next-token comparisons?"
+    purpose: "Recover the complete outer training schedule used with the paper's parameter scales."
+    keywords: ["language modeling budget","tokens per update","outer learning rate","scale matched training"]
+    source_terms: ["Table 2","AdamW","cosine decay","Pile and Books3"]
+    operation: "Use 0.5M tokens per outer batch. For 125M, 350M, 760M and 1.3B models use approximately 2.5B, 7B, 15B and 26B training tokens and peak rates 0.003, 0.0015, 0.00125 and 0.001 respectively. Use AdamW with moments 0.9 and 0.95, weight decay 0.1, global gradient clipping at 1, a 10% warmup and cosine decay to 1e−5. Use mixed precision and no dropout, as specified in Appendix C."
+    condition: "The table gives TTT and Transformer scales. The Mamba baseline uses its own model sizes. Outer rates update shared model parameters. Inner step sizes and extra tokens for long-context fine-tuning have separate roles."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Table 2 recipe paragraph and linked Appendix C, Training configurations. OUTER_STEP shows gradient clipping."
+    section: "what-the-comparisons-support"
+  - id: "inner-rate-stability-search"
+    pass: "full-report"
+    problem: "How can the scale of private memory updates be selected separately from the shared optimizer's learning rate?"
+    purpose: "Search the base inner rate for stable training of each state family."
+    keywords: ["inner-step stability","base learning rate","gradient step magnitude","linear versus nonlinear memory"]
+    source_terms: ["eta_base","0.01, 0.1, 1, 10","TTT-Linear","TTT-MLP"]
+    operation: "Try inner base rates 0.01, 0.1, 1 and 10. Select the largest stable choice under the authors' recipe. The resulting base rates were 1 for Linear and 0.1 for MLP, alongside the learned token gate where enabled."
+    condition: "These values are for the paper's learners and hyperparameters. The base rate changes forward-pass state updates, whereas the outer rate changes shared parameters. The 125M MLP release additionally warms up the base inner rate. Appendix C reports linear MLP inner-rate warmup over 10% of training steps and a TTT-Linear warmup trial with no observed difference. It does not give enough timing detail to assign the Linear trial the release's MLP outer-step schedule."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Table 2 paragraph and linked Appendix C, Learning rate for TTT."
+    section: "what-the-comparisons-support"
+  - id: "release-mlp-inner-rate-warmup"
+    pass: "full-report"
+    problem: "How can training gradually activate stronger memory writes in a nonlinear recurrent learner?"
+    purpose: "Schedule the base inner step using progress through outer training."
+    keywords: ["warm up fast weights","adaptive memory stability","write rate schedule","outer step count"]
+    source_terms: ["125M TTT-MLP","JAX training script","480 outer steps"]
+    operation: "In the released 125M MLP script raise the inner base rate linearly from 0.01 to 0.1 over 480 outer optimizer updates. Use the resulting base value inside the forward pass's token-dependent write coefficient."
+    condition: "The schedule is indexed by outer training step. It is separate from the model-wide learning-rate schedule and from token position within an inner block. The report supplies no isolated schedule benefit."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, 125M MLP script cited in the recipe paragraph and its released multiplier."
+    section: "what-the-comparisons-support"
+  - id: "block-size-perplexity-sweep"
+    pass: "full-report"
+    problem: "How frequently should a trained recurrent memory refresh its gradient anchor to predict the next token?"
+    purpose: "Measure the quality effect of the inner token-block size with the model recipe held fixed."
+    keywords: ["block size","update frequency","quality versus time","held-out perplexity"]
+    source_terms: ["Figure 4 left","b=1 online","b=2048 batch","TTT-Linear"]
+    operation: "Train and evaluate 125M TTT-Linear at different inner block lengths on Pile sequences of 2048 tokens. Smaller blocks refresh gradients more frequently. Compare held-out next-token perplexity for those configurations."
+    condition: "Figure 4's quality panel favors smaller b. The chosen b=16 trades quality against compute and scores 11.09 in the final model. Changing tiling while preserving b is a different intervention."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 4 row and linked Figure 4 left caption. The Table 1 12.35 block-size row has different companions."
+    section: "what-the-comparisons-support"
+  - id: "dual-boundary-time"
+    pass: "full-report"
+    problem: "How much of a parallel recurrent forward pass is needed just to produce the next block entrances?"
+    purpose: "Measure the state-propagation part of latency separately from all query reads."
+    keywords: ["boundary states","recurrent latency","block length","forward timing"]
+    source_terms: ["Figure 4 right","blue curve","dual form","end-of-mini-batch weights"]
+    operation: "For 2048-token inputs, sweep inner block size in the authors' dual implementation and time producing end states without charging all per-token read features. State-propagation time falls as the tested block length grows."
+    condition: "This is a diagnostic component of the forward pass. Token prediction still needs all required read features. Accelerator and implementation determine wall-clock cost."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 4 row; Figure 4 right and caption distinguish boundary-only and full forward time."
+    section: "what-the-comparisons-support"
+  - id: "dual-all-reads-time"
+    pass: "full-report"
+    problem: "How does a parallel recurrent layer's full forward latency change when every per-token output is required?"
+    purpose: "Include all hidden-state advances and query reads in the timing."
+    keywords: ["all token outputs","block-size latency","parallel query reads","forward pass"]
+    source_terms: ["Figure 4 right","orange curve","dual form","all z"]
+    operation: "On the 2048-token setup sweep block size and time both block-boundary state computation and all token features. The cost of larger within-block products eventually offsets faster boundary propagation."
+    condition: "The relevant readout is total dual forward time, separate from the boundary-only curve, training-step time or a serving decoder benchmark. The authors chose b=16 across their practical models."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 4 row, linked Figure 4 right and its orange total-time curve."
+    section: "what-the-comparisons-support"
+  - id: "scaling-pile-2k-linear-m"
+    pass: "full-report"
+    problem: "How does TTT-Linear (M) perform when trained from scratch on Pile at 2k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["fixed-size associative memory","linear fast state","causal convolutions","training compute","Pile 2k","next-token perplexity"]
+    source_terms: ["TTT-Linear (M)","Figure 6 left","Pile","2k"]
+    operation: "Use a private affine learner per head with normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. Train from scratch on Pile at 2k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. On training compute, the linear Mamba-style curve broadly overlaps Mamba and Transformer."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 6 left identifies the TTT-Linear (M) curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-pile-2k-mlp-m"
+    pass: "full-report"
+    problem: "How does TTT-MLP (M) perform when trained from scratch on Pile at 2k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["nonlinear associative memory","fixed-size memory","causal convolutions","training compute","Pile 2k","next-token perplexity"]
+    source_terms: ["TTT-MLP (M)","Figure 6 left","Pile","2k"]
+    operation: "Use a private two-affine-layer learner with 4d hidden width, GELU and normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. Train from scratch on Pile at 2k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. At a given model size MLP can improve perplexity, but extra operations erase the advantage at comparable training compute."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 6 left identifies the TTT-MLP (M) curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-pile-2k-linear-t"
+    pass: "full-report"
+    problem: "How does TTT-Linear (T) perform when trained from scratch on Pile at 2k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["linear fast state","independent token projections","Transformer backbone","training compute","Pile 2k","next-token perplexity"]
+    source_terms: ["TTT-Linear (T)","Figure 6 left","Pile","2k"]
+    operation: "Use the affine fast learner with normalized residual reads, learned entrance and token rates, per-token writes and reads with the gradient anchor refreshed every 16 tokens and independent projected views in the Transformer-style residual backbone. Train from scratch on Pile at 2k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The comparison concerns the complete architectures. With the Transformer-style backbone the authors find better perplexity for the MLP than the linear fast state in the Pile comparisons; they report that the broad pattern persists on Books3 at 2k."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 6 left identifies the TTT-Linear (T) curve and Appendix C gives the training budgets. The accompanying §§3.1–3.2 describe the backbone comparison."
+    section: "what-the-comparisons-support"
+  - id: "scaling-pile-2k-mlp-t"
+    pass: "full-report"
+    problem: "How does TTT-MLP (T) perform when trained from scratch on Pile at 2k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["nonlinear fast state","independent token projections","Transformer backbone","training compute","Pile 2k","next-token perplexity"]
+    source_terms: ["TTT-MLP (T)","Figure 6 left","Pile","2k"]
+    operation: "Use the two-affine-layer fast learner with a 4d hidden layer, GELU, normalized residual reads, learned entrance and token rates in 16-token blocks inside the Transformer-style backbone. Train from scratch on Pile at 2k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The comparison concerns the complete architectures. With the Transformer-style backbone the authors find better perplexity for the MLP than the linear fast state in the Pile comparisons; they report that the broad pattern persists on Books3 at 2k."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 6 left identifies the TTT-MLP (T) curve and Appendix C gives the training budgets. The accompanying §§3.1–3.2 describe the backbone comparison."
+    section: "what-the-comparisons-support"
+  - id: "scaling-pile-2k-mamba"
+    pass: "full-report"
+    problem: "How does Mamba perform when trained from scratch on Pile at 2k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["selective state-space model","recurrent baseline","fixed-size memory","training compute","Pile 2k","next-token perplexity"]
+    source_terms: ["Mamba","Figure 6 left","Pile","2k"]
+    operation: "Use the original authors' public Mamba selective state-space model as the causal recurrent sequence mixer. Carry its recurrent state and train the language decoder on shifted tokens. Train from scratch on Pile at 2k; plot language-model perplexity against training operations across model scales."
+    condition: "Mamba scales are about 130M, 370M, 790M and 1.4B and use the corresponding study token budgets. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. Its compute–perplexity curve broadly overlaps the linear Mamba-style TTT and Transformer baselines."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 6 left identifies the Mamba curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-pile-2k-transformer"
+    pass: "full-report"
+    problem: "How does Transformer perform when trained from scratch on Pile at 2k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["full causal attention","key-value cache","attention baseline","training compute","Pile 2k","next-token perplexity"]
+    source_terms: ["Transformer","Figure 6 left","Pile","2k"]
+    operation: "Use the full causal attention Transformer++ baseline with rotary encoding, gated feed-forward blocks and root mean square normalization. Predict the next token from the decoder's vocabulary readout. Train from scratch on Pile at 2k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. Its compute–perplexity curve broadly overlaps Mamba and the linear Mamba-style TTT baseline."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 6 left identifies the Transformer curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-pile-8k-linear-m"
+    pass: "full-report"
+    problem: "How does TTT-Linear (M) perform when trained from scratch on Pile at 8k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["fixed-size associative memory","linear fast state","causal convolutions","training compute","Pile 8k","next-token perplexity"]
+    source_terms: ["TTT-Linear (M)","Figure 6 right","Pile","8k"]
+    operation: "Use a private affine learner per head with normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. Train from scratch on Pile at 8k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The compute curves improve relative to Mamba compared with the 2k setting. Figure 1 left zooms in on the larger scales; the magnitude varies with scale."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 6 right identifies the TTT-Linear (M) curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-pile-8k-mlp-m"
+    pass: "full-report"
+    problem: "How does TTT-MLP (M) perform when trained from scratch on Pile at 8k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["nonlinear associative memory","fixed-size memory","causal convolutions","training compute","Pile 8k","next-token perplexity"]
+    source_terms: ["TTT-MLP (M)","Figure 6 right","Pile","8k"]
+    operation: "Use a private two-affine-layer learner with 4d hidden width, GELU and normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. Train from scratch on Pile at 8k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The compute curves improve relative to Mamba compared with the 2k setting; exact point values are not tabulated here."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 6 right identifies the TTT-MLP (M) curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-pile-8k-linear-t"
+    pass: "full-report"
+    problem: "How does TTT-Linear (T) perform when trained from scratch on Pile at 8k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["linear fast state","independent token projections","Transformer backbone","training compute","Pile 8k","next-token perplexity"]
+    source_terms: ["TTT-Linear (T)","Figure 6 right","Pile","8k"]
+    operation: "Use the affine fast learner with normalized residual reads, learned entrance and token rates, per-token writes and reads with the gradient anchor refreshed every 16 tokens and independent projected views in the Transformer-style residual backbone. Train from scratch on Pile at 8k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The comparison concerns the complete architectures. With the Transformer-style backbone the authors find better perplexity for the MLP than the linear fast state in the Pile comparisons; they report that the broad pattern persists on Books3 at 2k."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 6 right identifies the TTT-Linear (T) curve and Appendix C gives the training budgets. The accompanying §§3.1–3.2 describe the backbone comparison."
+    section: "what-the-comparisons-support"
+  - id: "scaling-pile-8k-mlp-t"
+    pass: "full-report"
+    problem: "How does TTT-MLP (T) perform when trained from scratch on Pile at 8k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["nonlinear fast state","independent token projections","Transformer backbone","training compute","Pile 8k","next-token perplexity"]
+    source_terms: ["TTT-MLP (T)","Figure 6 right","Pile","8k"]
+    operation: "Use the two-affine-layer fast learner with a 4d hidden layer, GELU, normalized residual reads, learned entrance and token rates in 16-token blocks inside the Transformer-style backbone. Train from scratch on Pile at 8k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The comparison concerns the complete architectures. At Pile 8k the Transformer-backbone MLP is slightly ahead of Mamba around the 1.3B scale. With the Transformer-style backbone the authors find better perplexity for the MLP than the linear fast state in the Pile comparisons; they report that the broad pattern persists on Books3 at 2k."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 6 right identifies the TTT-MLP (T) curve and Appendix C gives the training budgets. The accompanying §§3.1–3.2 describe the backbone comparison."
+    section: "what-the-comparisons-support"
+  - id: "scaling-pile-8k-mamba"
+    pass: "full-report"
+    problem: "How does Mamba perform when trained from scratch on Pile at 8k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["selective state-space model","recurrent baseline","fixed-size memory","training compute","Pile 8k","next-token perplexity"]
+    source_terms: ["Mamba","Figure 6 right","Pile","8k"]
+    operation: "Use the original authors' public Mamba selective state-space model as the causal recurrent sequence mixer. Carry its recurrent state and train the language decoder on shifted tokens. Train from scratch on Pile at 8k; plot language-model perplexity against training operations across model scales."
+    condition: "Mamba scales are about 130M, 370M, 790M and 1.4B and use the corresponding study token budgets. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The practical TTT curves improve relative to this recurrent baseline as context increases from 2k to 8k."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 6 right identifies the Mamba curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-pile-8k-transformer"
+    pass: "full-report"
+    problem: "How does Transformer perform when trained from scratch on Pile at 8k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["full causal attention","key-value cache","attention baseline","training compute","Pile 8k","next-token perplexity"]
+    source_terms: ["Transformer","Figure 6 right","Pile","8k"]
+    operation: "Use the full causal attention Transformer++ baseline with rotary encoding, gated feed-forward blocks and root mean square normalization. Predict the next token from the decoder's vocabulary readout. Train from scratch on Pile at 8k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. Full attention can have competitive perplexity at a fixed size while its growing arithmetic cost changes the compute comparison."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 6 right identifies the Transformer curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-books-2k-linear-m"
+    pass: "full-report"
+    problem: "How does TTT-Linear (M) perform when trained from scratch on Books3 at 2k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["fixed-size associative memory","linear fast state","causal convolutions","training compute","Books3 2k","next-token perplexity"]
+    source_terms: ["TTT-Linear (M)","Figure 7 left","Books3","2k"]
+    operation: "Use a private affine learner per head with normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. Train from scratch on Books3 at 2k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The authors describe a slight Mamba advantage over the practical linear TTT at this short Books3 context."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 7 left identifies the TTT-Linear (M) curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-books-2k-mlp-m"
+    pass: "full-report"
+    problem: "How does TTT-MLP (M) perform when trained from scratch on Books3 at 2k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["nonlinear associative memory","fixed-size memory","causal convolutions","training compute","Books3 2k","next-token perplexity"]
+    source_terms: ["TTT-MLP (M)","Figure 7 left","Books3","2k"]
+    operation: "Use a private two-affine-layer learner with 4d hidden width, GELU and normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. Train from scratch on Books3 at 2k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The plotted points describe the entire architecture. No isolated component effect or exact point value is claimed here."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 7 left identifies the TTT-MLP (M) curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-books-2k-linear-t"
+    pass: "full-report"
+    problem: "How does TTT-Linear (T) perform when trained from scratch on Books3 at 2k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["linear fast state","independent token projections","Transformer backbone","training compute","Books3 2k","next-token perplexity"]
+    source_terms: ["TTT-Linear (T)","Figure 7 left","Books3","2k"]
+    operation: "Use the affine fast learner with normalized residual reads, learned entrance and token rates, per-token writes and reads with the gradient anchor refreshed every 16 tokens and independent projected views in the Transformer-style residual backbone. Train from scratch on Books3 at 2k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The comparison concerns the complete architectures. With the Transformer-style backbone the authors find better perplexity for the MLP than the linear fast state in the Pile comparisons; they report that the broad pattern persists on Books3 at 2k."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 7 left identifies the TTT-Linear (T) curve and Appendix C gives the training budgets. The accompanying §§3.1–3.2 describe the backbone comparison."
+    section: "what-the-comparisons-support"
+  - id: "scaling-books-2k-mlp-t"
+    pass: "full-report"
+    problem: "How does TTT-MLP (T) perform when trained from scratch on Books3 at 2k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["nonlinear fast state","independent token projections","Transformer backbone","training compute","Books3 2k","next-token perplexity"]
+    source_terms: ["TTT-MLP (T)","Figure 7 left","Books3","2k"]
+    operation: "Use the two-affine-layer fast learner with a 4d hidden layer, GELU, normalized residual reads, learned entrance and token rates in 16-token blocks inside the Transformer-style backbone. Train from scratch on Books3 at 2k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The comparison concerns the complete architectures. With the Transformer-style backbone the authors find better perplexity for the MLP than the linear fast state in the Pile comparisons; they report that the broad pattern persists on Books3 at 2k."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 7 left identifies the TTT-MLP (T) curve and Appendix C gives the training budgets. The accompanying §§3.1–3.2 describe the backbone comparison."
+    section: "what-the-comparisons-support"
+  - id: "scaling-books-2k-mamba"
+    pass: "full-report"
+    problem: "How does Mamba perform when trained from scratch on Books3 at 2k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["selective state-space model","recurrent baseline","fixed-size memory","training compute","Books3 2k","next-token perplexity"]
+    source_terms: ["Mamba","Figure 7 left","Books3","2k"]
+    operation: "Use the original authors' public Mamba selective state-space model as the causal recurrent sequence mixer. Carry its recurrent state and train the language decoder on shifted tokens. Train from scratch on Books3 at 2k; plot language-model perplexity against training operations across model scales."
+    condition: "Mamba scales are about 130M, 370M, 790M and 1.4B and use the corresponding study token budgets. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The authors report a slight advantage over the practical linear TTT here, compared with broad overlap on the Pile at 2k."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 7 left identifies the Mamba curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-books-2k-transformer"
+    pass: "full-report"
+    problem: "How does Transformer perform when trained from scratch on Books3 at 2k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["full causal attention","key-value cache","attention baseline","training compute","Books3 2k","next-token perplexity"]
+    source_terms: ["Transformer","Figure 7 left","Books3","2k"]
+    operation: "Use the full causal attention Transformer++ baseline with rotary encoding, gated feed-forward blocks and root mean square normalization. Predict the next token from the decoder's vocabulary readout. Train from scratch on Books3 at 2k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The plotted points describe the entire architecture. No isolated component effect or exact point value is claimed here."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 7 left identifies the Transformer curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-books-32k-linear-m"
+    pass: "full-report"
+    problem: "How does TTT-Linear (M) perform when trained from scratch on Books3 at 32k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["fixed-size associative memory","linear fast state","causal convolutions","training compute","Books3 32k","next-token perplexity"]
+    source_terms: ["TTT-Linear (M)","Figure 7 right","Books3","32k"]
+    operation: "Use a private affine learner per head with normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. Train from scratch on Books3 at 32k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. Both Mamba-backbone TTT variants compare favorably with Mamba on the training-compute curves."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 7 right identifies the TTT-Linear (M) curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-books-32k-mlp-m"
+    pass: "full-report"
+    problem: "How does TTT-MLP (M) perform when trained from scratch on Books3 at 32k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["nonlinear associative memory","fixed-size memory","causal convolutions","training compute","Books3 32k","next-token perplexity"]
+    source_terms: ["TTT-MLP (M)","Figure 7 right","Books3","32k"]
+    operation: "Use a private two-affine-layer learner with 4d hidden width, GELU and normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. Train from scratch on Books3 at 32k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. Both Mamba-backbone TTT variants compare favorably with Mamba on the training-compute curves. At 1.3B the Transformer-backbone MLP is close to, but slightly worse than, the Mamba-backbone MLP."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 7 right identifies the TTT-MLP (M) curve and Appendix C gives the training budgets. The accompanying §§3.1–3.2 describe the backbone comparison."
+    section: "what-the-comparisons-support"
+  - id: "scaling-books-32k-linear-t"
+    pass: "full-report"
+    problem: "How does TTT-Linear (T) perform when trained from scratch on Books3 at 32k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["linear fast state","independent token projections","Transformer backbone","training compute","Books3 32k","next-token perplexity"]
+    source_terms: ["TTT-Linear (T)","Figure 7 right","Books3","32k"]
+    operation: "Use the affine fast learner with normalized residual reads, learned entrance and token rates, per-token writes and reads with the gradient anchor refreshed every 16 tokens and independent projected views in the Transformer-style residual backbone. Train from scratch on Books3 at 32k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The plotted points describe the entire architecture. No isolated component effect or exact point value is claimed here."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 7 right identifies the TTT-Linear (T) curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-books-32k-mlp-t"
+    pass: "full-report"
+    problem: "How does TTT-MLP (T) perform when trained from scratch on Books3 at 32k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["nonlinear fast state","independent token projections","Transformer backbone","training compute","Books3 32k","next-token perplexity"]
+    source_terms: ["TTT-MLP (T)","Figure 7 right","Books3","32k"]
+    operation: "Use the two-affine-layer fast learner with a 4d hidden layer, GELU, normalized residual reads, learned entrance and token rates in 16-token blocks inside the Transformer-style backbone. Train from scratch on Books3 at 32k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The authors describe a slight advantage over Mamba at long context in the reported experiment. At 1.3B the Transformer-backbone MLP is close to, but slightly worse than, the Mamba-backbone MLP."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 7 right identifies the TTT-MLP (T) curve and Appendix C gives the training budgets. The accompanying §§3.1–3.2 describe the backbone comparison."
+    section: "what-the-comparisons-support"
+  - id: "scaling-books-32k-mamba"
+    pass: "full-report"
+    problem: "How does Mamba perform when trained from scratch on Books3 at 32k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["selective state-space model","recurrent baseline","fixed-size memory","training compute","Books3 32k","next-token perplexity"]
+    source_terms: ["Mamba","Figure 7 right","Books3","32k"]
+    operation: "Use the original authors' public Mamba selective state-space model as the causal recurrent sequence mixer. Carry its recurrent state and train the language decoder on shifted tokens. Train from scratch on Books3 at 32k; plot language-model perplexity against training operations across model scales."
+    condition: "Mamba scales are about 130M, 370M, 790M and 1.4B and use the corresponding study token budgets. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. Both Mamba-backbone TTT variants compare favorably with this baseline."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 7 right identifies the Mamba curve and Appendix C gives the training budgets."
+    section: "what-the-comparisons-support"
+  - id: "scaling-books-32k-transformer"
+    pass: "full-report"
+    problem: "How does Transformer perform when trained from scratch on Books3 at 32k context under different compute budgets?"
+    purpose: "Compare a complete decoder recipe at fixed corpus and context using held-out next-token perplexity."
+    keywords: ["full causal attention","key-value cache","attention baseline","training compute","Books3 32k","next-token perplexity"]
+    source_terms: ["Transformer","Figure 7 right","Books3","32k"]
+    operation: "Use the full causal attention Transformer++ baseline with rotary encoding, gated feed-forward blocks and root mean square normalization. Predict the next token from the decoder's vocabulary readout. Train from scratch on Books3 at 32k; plot language-model perplexity against training operations across model scales."
+    condition: "The study's 125M, 350M, 760M and 1.3B schedule uses about 2.5B, 7B, 15B and 26B training tokens. Use the 0.5M-token outer batch and paper's optimization recipe. Lower perplexity is better. The plotted points describe the entire architecture. No isolated component effect or exact point value is claimed here. For Books3 contexts of 4k and above the authors tried rotary bases 10,000 and 500,000 and used the one yielding lower perplexity."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figures 1, 6–7 and 11–12 row. Linked proceedings Figure 7 right identifies the Transformer curve and Appendix C gives the training budgets. Appendix C, Architectures and Transformer finetuning, documents this long-context rotary choice."
+    section: "what-the-comparisons-support"
+  - id: "position-books-32k-linear-m"
+    pass: "full-report"
+    problem: "Can TTT-Linear (M) use later positions in a 32k book context to improve next-token predictions under matched training compute?"
+    purpose: "Measure loss by position within the same long evaluation sequence."
+    keywords: ["fixed-size associative memory","linear fast state","causal convolutions","late-position loss","language modeling","matched training compute"]
+    source_terms: ["Figure 1 right","TTT-Linear (M)","Books3 32k","token index"]
+    operation: "Use a private affine learner per head with normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. Keep the Mamba-style backbone but adjust the surrounding feed-forward hidden width to 5808 to match Mamba 1.4B training operations. Evaluate held-out text by plotting next-token perplexity against the number of tokens seen within a 32k sequence."
+    condition: "The panel matches the training operations of Mamba 1.4B, using the largest-size recipe. Perplexity continues to fall at late positions. The linear and MLP TTT recipes also approximately match Mamba's inference operations in this panel. The fine-tuned Transformer in this panel uses 2.8 times the inference operations. At matched training compute the MLP is worse than the linear model early in the context and better late."
+    origin: "paper-or-release"
+    evidence: "What changes inside a language model and What the comparisons support, Figures 1, 7, 11–12 row. Appendix C, Experiments in Figure 1 (right), identifies compute adjustments."
+    section: "what-the-comparisons-support"
+  - id: "position-books-32k-mlp-m"
+    pass: "full-report"
+    problem: "Can TTT-MLP (M) use later positions in a 32k book context to improve next-token predictions under matched training compute?"
+    purpose: "Measure loss by position within the same long evaluation sequence."
+    keywords: ["nonlinear associative memory","fixed-size memory","causal convolutions","late-position loss","language modeling","matched training compute"]
+    source_terms: ["Figure 1 right","TTT-MLP (M)","Books3 32k","token index"]
+    operation: "Use a private two-affine-layer learner with 4d hidden width, GELU and normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. Keep the Mamba-style backbone but adjust the surrounding feed-forward hidden width to 5248 to match Mamba 1.4B training operations. Evaluate held-out text by plotting next-token perplexity against the number of tokens seen within a 32k sequence."
+    condition: "The panel matches the training operations of Mamba 1.4B, using the largest-size recipe. Perplexity continues to fall late in the book. Its comparison with the linear learner depends on token position, and neither a storage effect nor exact recall was isolated. The fine-tuned Transformer in this panel uses 2.8 times the inference operations. At matched training compute the MLP is worse than the linear model early in the context and better late."
+    origin: "paper-or-release"
+    evidence: "What changes inside a language model and What the comparisons support, Figures 1, 7, 11–12 row. Appendix C, Experiments in Figure 1 (right), identifies compute adjustments."
+    section: "what-the-comparisons-support"
+  - id: "position-books-32k-mamba"
+    pass: "full-report"
+    problem: "Can Mamba use later positions in a 32k book context to improve next-token predictions under matched training compute?"
+    purpose: "Measure loss by position within the same long evaluation sequence."
+    keywords: ["selective state-space model","recurrent baseline","fixed-size memory","late-position loss","language modeling","matched training compute"]
+    source_terms: ["Figure 1 right","Mamba","Books3 32k","token index"]
+    operation: "Use the original authors' public Mamba selective state-space model as the causal recurrent sequence mixer. Carry its recurrent state and train the language decoder on shifted tokens. Use the Mamba 1.4B training recipe as the reference compute budget. Evaluate held-out text by plotting next-token perplexity against the number of tokens seen within a 32k sequence."
+    condition: "The panel matches the training operations of Mamba 1.4B, using the largest-size recipe. Its position curve flattens after roughly 16k consumed tokens in this Books3 experiment. The fine-tuned Transformer in this panel uses 2.8 times the inference operations."
+    origin: "paper-or-release"
+    evidence: "What changes inside a language model and What the comparisons support, Figures 1, 7, 11–12 row. Appendix C, Experiments in Figure 1 (right), identifies compute adjustments."
+    section: "what-the-comparisons-support"
+  - id: "training-length-books-linear-m"
+    pass: "full-report"
+    problem: "How does the training context chosen for TTT-Linear (M) affect held-out perplexity at a fixed model scale on long documents?"
+    purpose: "Compare independently trained context-length settings for the same model family and size."
+    keywords: ["fixed-size associative memory","linear fast state","causal convolutions","training context sweep","fixed parameter count","long documents"]
+    source_terms: ["Figure 12","Figure 11","TTT-Linear (M)","Books3 1k to 32k"]
+    operation: "Use a private affine learner per head with normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. Train separately from scratch on Books3 at successive context lengths of 1k, 2k, 4k, 8k, 16k and 32k. Within each model scale compare held-out next-token perplexities across these trained configurations."
+    condition: "The corresponding corpus and size-specific training budgets follow the paper's recipe. At fixed size, the from-scratch curves eventually worsen with excessively long training context. This varies the training condition, whereas Figure 1 right varies the scored position in a 32k context."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 12 fixed-size, training-context observation. Figure 11 groups these points by length and Figure 12 by model size."
+    section: "what-the-comparisons-support"
+  - id: "training-length-books-mlp-m"
+    pass: "full-report"
+    problem: "How does the training context chosen for TTT-MLP (M) affect held-out perplexity at a fixed model scale on long documents?"
+    purpose: "Compare independently trained context-length settings for the same model family and size."
+    keywords: ["nonlinear associative memory","fixed-size memory","causal convolutions","training context sweep","fixed parameter count","long documents"]
+    source_terms: ["Figure 12","Figure 11","TTT-MLP (M)","Books3 1k to 32k"]
+    operation: "Use a private two-affine-layer learner with 4d hidden width, GELU and normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. Train separately from scratch on Books3 at successive context lengths of 1k, 2k, 4k, 8k, 16k and 32k. Within each model scale compare held-out next-token perplexities across these trained configurations."
+    condition: "The corresponding corpus and size-specific training budgets follow the paper's recipe. At fixed size, the from-scratch curves eventually worsen with excessively long training context. This varies the training condition, whereas Figure 1 right varies the scored position in a 32k context."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 12 fixed-size, training-context observation. Figure 11 groups these points by length and Figure 12 by model size."
+    section: "what-the-comparisons-support"
+  - id: "training-length-books-mamba"
+    pass: "full-report"
+    problem: "How does the training context chosen for Mamba affect held-out perplexity at a fixed model scale on long documents?"
+    purpose: "Compare independently trained context-length settings for the same model family and size."
+    keywords: ["selective state-space model","recurrent baseline","fixed-size memory","training context sweep","fixed parameter count","long documents"]
+    source_terms: ["Figure 12","Figure 11","Mamba","Books3 1k to 32k"]
+    operation: "Use the original authors' public Mamba selective state-space model as the causal recurrent sequence mixer. Carry its recurrent state and train the language decoder on shifted tokens. Train separately from scratch on Books3 at successive context lengths of 1k, 2k, 4k, 8k, 16k and 32k. Within each model scale compare held-out next-token perplexities across these trained configurations."
+    condition: "The corresponding corpus and size-specific training budgets follow the paper's recipe. At fixed size, the from-scratch curves eventually worsen with excessively long training context. This varies the training condition, whereas Figure 1 right varies the scored position in a 32k context."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 12 fixed-size, training-context observation. Figure 11 groups these points by length and Figure 12 by model size."
+    section: "what-the-comparisons-support"
+  - id: "training-length-books-transformer"
+    pass: "full-report"
+    problem: "How does the training context chosen for Transformer affect held-out perplexity at a fixed model scale on long documents?"
+    purpose: "Compare independently trained context-length settings for the same model family and size."
+    keywords: ["full causal attention","key-value cache","attention baseline","training context sweep","fixed parameter count","long documents"]
+    source_terms: ["Figure 12","Figure 11","Transformer","Books3 1k to 32k"]
+    operation: "Use the full causal attention Transformer++ baseline with rotary encoding, gated feed-forward blocks and root mean square normalization. Predict the next token from the decoder's vocabulary readout. Train separately from scratch on Books3 at successive context lengths of 1k, 2k, 4k, 8k, 16k and 32k. Within each model scale compare held-out next-token perplexities across these trained configurations."
+    condition: "The corresponding corpus and size-specific training budgets follow the paper's recipe. At fixed size, the from-scratch curves eventually worsen with excessively long training context. This varies the training condition, whereas Figure 1 right varies the scored position in a 32k context. For Books3 contexts of 4k and above the authors tried rotary bases 10,000 and 500,000 and used the one yielding lower perplexity."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 12 fixed-size, training-context observation. Figure 11 groups these points by length and Figure 12 by model size. Appendix C, Architectures and Transformer finetuning, documents this long-context rotary choice."
+    section: "what-the-comparisons-support"
+  - id: "training-length-books-transformer-finetune"
+    pass: "full-report"
+    problem: "How does continuing short-context pretraining at different longer context lengths compare with long-context training from scratch?"
+    purpose: "Compare full-attention continuation recipes at fixed model size on book text."
+    keywords: ["long-context fine-tuning","fixed model size","extra adaptation tokens","varied training length"]
+    source_terms: ["TF finetune","Figure 11","Figure 12","Books3"]
+    operation: "Start with the Books3 2k full-attention Transformer checkpoint at each scale. Continue separately at 4k, 8k, 16k or 32k using 20% extra training tokens, a new cosine schedule and the best of three candidate peak rates. Score perplexity on the corresponding evaluation context."
+    condition: "Use the published 125M through 1.3B settings. Figure 12's worsening at excessive training lengths generally concerns from-scratch methods; the fine-tuned curve has a reported exception at the 125M scale. These points spend additional tokens and do not measure position within one book. For Books3 contexts of 4k and above the authors tried rotary bases 10,000 and 500,000 and used the one yielding lower perplexity. The best fine-tuning peak rate was 1e−4 at 125M and 1e−5 at 350M and larger after trying 1e−5, 1e−4 and 1e−3."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 12 discussion and 32k fine-tuning paragraph. Linked §§3.2 and Appendix C, Figures 11–12, give the other lengths, rate selection and exception. Appendix C, Architectures and Transformer finetuning, documents this long-context rotary choice."
+    section: "what-the-comparisons-support"
+  - id: "reconstruction-initial-read"
+    pass: "full-report"
+    problem: "How well does the learned initial state reconstruct the current observation at different positions and layers?"
+    purpose: "Separate one diagnostic reconstruction readout from the next-token evaluation."
+    keywords: ["current-token reconstruction","initial loss","layer-wise diagnostic","within-sequence adaptation"]
+    source_terms: ["Figure 10","b=1","125M online model","initial weights"]
+    operation: "Evaluate the current token's reconstructed value at the same learned initial weights for every position, without applying its stream updates to this diagnostic. For every layer and position compare mean current-token reconstruction error across held-out Pile sequences of 2048 tokens."
+    condition: "One online b=1, 125M model, 12 layers. This supplies a common starting-function control. In several middle layers all three losses rise while the gap from initialization grows. This is a reconstruction diagnostic, not a separately trained language-model arm."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 10 row and linked Figure 10 caption. Keep the token, fitted model and comparison state explicit."
+    section: "what-the-comparisons-support"
+  - id: "reconstruction-pre-write-read"
+    pass: "full-report"
+    problem: "How well does the state before the current write reconstruct the current observation at different positions and layers?"
+    purpose: "Separate one diagnostic reconstruction readout from the next-token evaluation."
+    keywords: ["current-token reconstruction","pre-write loss","layer-wise diagnostic","within-sequence adaptation"]
+    source_terms: ["Figure 10","b=1","125M online model","pre-write weights"]
+    operation: "After processing the preceding tokens, evaluate the current token's reconstruction at the online state before updating it with that token. For every layer and position compare mean current-token reconstruction error across held-out Pile sequences of 2048 tokens."
+    condition: "One online b=1, 125M model, 12 layers. This shows what prior adaptation predicts before the present example can correct the state. In several middle layers all three losses rise while the gap from initialization grows. This is a reconstruction diagnostic, not a separately trained language-model arm."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 10 row and linked Figure 10 caption. Keep the token, fitted model and comparison state explicit."
+    section: "what-the-comparisons-support"
+  - id: "reconstruction-post-write-read"
+    pass: "full-report"
+    problem: "How well does the state after the current write reconstruct the current observation at different positions and layers?"
+    purpose: "Separate one diagnostic reconstruction readout from the next-token evaluation."
+    keywords: ["current-token reconstruction","post-write loss","layer-wise diagnostic","within-sequence adaptation"]
+    source_terms: ["Figure 10","b=1","125M online model","post-write weights"]
+    operation: "Take the current token's online reconstruction step and evaluate that same token's reconstruction at the newly updated weights. For every layer and position compare mean current-token reconstruction error across held-out Pile sequences of 2048 tokens."
+    condition: "One online b=1, 125M model, 12 layers. The measurement includes adaptation to the very example being scored. In several middle layers all three losses rise while the gap from initialization grows. This is a reconstruction diagnostic, not a separately trained language-model arm."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 10 row and linked Figure 10 caption. Keep the token, fitted model and comparison state explicit."
+    section: "what-the-comparisons-support"
+  - id: "a100-prefill-linear-m"
+    pass: "full-report"
+    problem: "How costly is processing a prompt for TTT-Linear (M) as context grows on one accelerator?"
+    purpose: "Retrieve the measured prefill latency for one specific decoder and workload."
+    keywords: ["fixed-size associative memory","linear fast state","causal convolutions","prefill latency","seconds per token","batch 16"]
+    source_terms: ["Figure 8","TTT-Linear (M)","prefill","A100 PCIe","ThunderKittens dual kernel"]
+    operation: "Use a private affine learner per head with normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. During inference consume aligned, equal-length prompts and measure forward seconds per prompt token for the 2k–32k plotted context range. The measured TTT implementation uses ThunderKittens for the blockwise dual prompt computation."
+    condition: "One 80 GB PCIe A100, 1.3B model, batch 16. Its measured time per token is roughly flat across the plotted lengths. The release benchmark uses half precision, aligned prompts and random token identifiers; exact deployment latency is unmeasured."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 8 row, linked §3.3 and kernel benchmark limitations. This is the prefill panel for TTT-Linear (M), separate from training-step timing."
+    section: "what-the-comparisons-support"
+  - id: "a100-decode-linear-m"
+    pass: "full-report"
+    problem: "How costly is generating with a populated cache for TTT-Linear (M) as context grows on one accelerator?"
+    purpose: "Retrieve the measured decode latency for one specific decoder and workload."
+    keywords: ["fixed-size associative memory","linear fast state","causal convolutions","decode latency","seconds per token","batch 512"]
+    source_terms: ["Figure 8","TTT-Linear (M)","decode","A100 PCIe","Triton primal kernel"]
+    operation: "Use a private affine learner per head with normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. During inference advance cached sequences and measure generation seconds per token for the 512–8k plotted context range. The measured TTT implementation uses Triton for primal token-at-a-time updates from the saved cache."
+    condition: "One 80 GB PCIe A100, 1.3B model, batch 512. Its measured time per token is roughly flat across the plotted lengths. The release benchmark uses half precision, aligned prompts and random token identifiers; exact deployment latency is unmeasured."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 8 row, linked §3.3 and kernel benchmark limitations. This is the decode panel for TTT-Linear (M), separate from training-step timing."
+    section: "what-the-comparisons-support"
+  - id: "a100-prefill-mlp-m"
+    pass: "full-report"
+    problem: "How costly is processing a prompt for TTT-MLP (M) as context grows on one accelerator?"
+    purpose: "Retrieve the measured prefill latency for one specific decoder and workload."
+    keywords: ["nonlinear associative memory","fixed-size memory","causal convolutions","prefill latency","seconds per token","batch 16"]
+    source_terms: ["Figure 8","TTT-MLP (M)","prefill","A100 PCIe","ThunderKittens dual kernel"]
+    operation: "Use a private two-affine-layer learner with 4d hidden width, GELU and normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. During inference consume aligned, equal-length prompts and measure forward seconds per prompt token for the 2k–32k plotted context range. The measured TTT implementation uses ThunderKittens for the blockwise dual prompt computation."
+    condition: "One 80 GB PCIe A100, 1.3B model, batch 16. The more expensive MLP state costs more time per token than the affine TTT in these curves. The release benchmark uses half precision, aligned prompts and random token identifiers; exact deployment latency is unmeasured."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 8 row, linked §3.3 and kernel benchmark limitations. This is the prefill panel for TTT-MLP (M), separate from training-step timing."
+    section: "what-the-comparisons-support"
+  - id: "a100-decode-mlp-m"
+    pass: "full-report"
+    problem: "How costly is generating with a populated cache for TTT-MLP (M) as context grows on one accelerator?"
+    purpose: "Retrieve the measured decode latency for one specific decoder and workload."
+    keywords: ["nonlinear associative memory","fixed-size memory","causal convolutions","decode latency","seconds per token","batch 512"]
+    source_terms: ["Figure 8","TTT-MLP (M)","decode","A100 PCIe","Triton primal kernel"]
+    operation: "Use a private two-affine-layer learner with 4d hidden width, GELU and normalized residual reads, learned entrance and source rate, per-token writes and reads with the gradient anchor refreshed every 16 tokens and the convolutional, output-gated Mamba-style backbone. During inference advance cached sequences and measure generation seconds per token for the 512–8k plotted context range. The measured TTT implementation uses Triton for primal token-at-a-time updates from the saved cache."
+    condition: "One 80 GB PCIe A100, 1.3B model, batch 512. The more expensive MLP state costs more time per token than the affine TTT in these curves. The release benchmark uses half precision, aligned prompts and random token identifiers; exact deployment latency is unmeasured."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 8 row, linked §3.3 and kernel benchmark limitations. This is the decode panel for TTT-MLP (M), separate from training-step timing."
+    section: "what-the-comparisons-support"
+  - id: "a100-prefill-mamba"
+    pass: "full-report"
+    problem: "How costly is processing a prompt for Mamba as context grows on one accelerator?"
+    purpose: "Retrieve the measured prefill latency for one specific decoder and workload."
+    keywords: ["selective state-space model","recurrent baseline","fixed-size memory","prefill latency","seconds per token","batch 16"]
+    source_terms: ["Figure 8","Mamba","prefill","A100 PCIe"]
+    operation: "Use the original authors' public Mamba selective state-space model as the causal recurrent sequence mixer. During inference consume aligned, equal-length prompts and measure forward seconds per prompt token for the 2k–32k plotted context range. The comparison runs the Mamba implementation from its authors."
+    condition: "One 80 GB PCIe A100, Mamba 1.4B, batch 16. The recurrent baseline's time per token stays roughly flat with context in the authors' setup. The release benchmark uses half precision, aligned prompts and random token identifiers; exact deployment latency is unmeasured."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 8 row, linked §3.3 and kernel benchmark limitations. This is the prefill panel for Mamba, separate from training-step timing."
+    section: "what-the-comparisons-support"
+  - id: "a100-decode-mamba"
+    pass: "full-report"
+    problem: "How costly is generating with a populated cache for Mamba as context grows on one accelerator?"
+    purpose: "Retrieve the measured decode latency for one specific decoder and workload."
+    keywords: ["selective state-space model","recurrent baseline","fixed-size memory","decode latency","seconds per token","batch 512"]
+    source_terms: ["Figure 8","Mamba","decode","A100 PCIe"]
+    operation: "Use the original authors' public Mamba selective state-space model as the causal recurrent sequence mixer. During inference advance cached sequences and measure generation seconds per token for the 512–8k plotted context range. The comparison runs the Mamba implementation from its authors."
+    condition: "One 80 GB PCIe A100, Mamba 1.4B, batch 512. The recurrent baseline's time per token stays roughly flat with context in the authors' setup. The release benchmark uses half precision, aligned prompts and random token identifiers; exact deployment latency is unmeasured."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 8 row, linked §3.3 and kernel benchmark limitations. This is the decode panel for Mamba, separate from training-step timing."
+    section: "what-the-comparisons-support"
+  - id: "a100-prefill-transformer"
+    pass: "full-report"
+    problem: "How costly is processing a prompt for Transformer as context grows on one accelerator?"
+    purpose: "Retrieve the measured prefill latency for one specific decoder and workload."
+    keywords: ["full causal attention","key-value cache","attention baseline","prefill latency","seconds per token","batch 16"]
+    source_terms: ["Figure 8","Transformer","prefill","A100 PCIe"]
+    operation: "Use the full causal attention Transformer++ baseline with rotary encoding, gated feed-forward blocks and root mean square normalization. During inference consume aligned, equal-length prompts and measure forward seconds per prompt token for the 2k–32k plotted context range. The authors used vLLM to serve this Transformer baseline, replacing the Hugging Face Transformer used in the earlier Mamba comparison."
+    condition: "One 80 GB PCIe A100, 1.3B model, batch 16. The full-attention baseline's time per token grows as context increases in these plots. The release benchmark uses half precision, aligned prompts and random token identifiers; exact deployment latency is unmeasured. The measured latency applies to this serving implementation."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 8 row, linked §3.3 and kernel benchmark limitations. This is the prefill panel for Transformer, separate from training-step timing."
+    section: "what-the-comparisons-support"
+  - id: "a100-decode-transformer"
+    pass: "full-report"
+    problem: "How costly is generating with a populated cache for Transformer as context grows on one accelerator?"
+    purpose: "Retrieve the measured decode latency for one specific decoder and workload."
+    keywords: ["full causal attention","key-value cache","attention baseline","decode latency","seconds per token","batch 512"]
+    source_terms: ["Figure 8","Transformer","decode","A100 PCIe"]
+    operation: "Use the full causal attention Transformer++ baseline with rotary encoding, gated feed-forward blocks and root mean square normalization. During inference advance cached sequences and measure generation seconds per token for the 512–8k plotted context range. The authors used vLLM to serve this Transformer baseline, replacing the Hugging Face Transformer used in the earlier Mamba comparison."
+    condition: "One 80 GB PCIe A100, 1.3B model, batch 512. The full-attention baseline's time per token grows as context increases in these plots. The release benchmark uses half precision, aligned prompts and random token identifiers; exact deployment latency is unmeasured. The measured latency applies to this serving implementation."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 8 row, linked §3.3 and kernel benchmark limitations. This is the decode panel for Transformer, separate from training-step timing."
+    section: "what-the-comparisons-support"
+  - id: "v5e-train-step-linear"
+    pass: "full-report"
+    problem: "How long did a shared-parameter training update take for TTT-Linear on the paper's TPU setup?"
+    purpose: "Keep training throughput attached to the actual decoder, context and accelerator."
+    keywords: ["training throughput","wall-clock optimizer step","2k context","training latency"]
+    source_terms: ["TTT-Linear","v5e-256","0.27 seconds per step","section 3.3"]
+    operation: "Train the practical TTT-Linear causal decoder with its per-head private affine learner, normalized residual reads, 16-token mini-batch updates and the Mamba-style backbone. Measure wall-clock time for an outer training iteration."
+    condition: "At 2k context on a v5e-256 pod the paper reports 0.27 seconds per training step. The published shared recipe uses 0.5M tokens per outer batch. This is a JAX training benchmark, distinct from A100 prefill or decode. The signed timing sentence does not specify a model size."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 8 row's separate §3.3 TPU comparison and the training schedule paragraph."
+    section: "what-the-comparisons-support"
+  - id: "v5e-train-step-transformer"
+    pass: "full-report"
+    problem: "How long did a shared-parameter training update take for Transformer on the paper's TPU setup?"
+    purpose: "Keep training throughput attached to the actual decoder, context and accelerator."
+    keywords: ["training throughput","wall-clock optimizer step","2k context","training latency"]
+    source_terms: ["Transformer","v5e-256","0.30 seconds per step","section 3.3"]
+    operation: "Train the authors' full-attention Transformer baseline on the same context-length setup. Measure wall-clock time for an outer training iteration."
+    condition: "At 2k context on a v5e-256 pod the paper reports 0.30 seconds per training step. The published shared recipe uses 0.5M tokens per outer batch. This is a JAX training benchmark, distinct from A100 prefill or decode. The signed timing sentence does not specify a model size."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 8 row's separate §3.3 TPU comparison and the training schedule paragraph."
+    section: "what-the-comparisons-support"
+  - id: "jax-training-primal"
+    pass: "full-report"
+    problem: "What training-speed comparison supports using the primal computation of block updates?"
+    purpose: "Distinguish implementation throughput from changes in the modeled sequence."
+    keywords: ["training throughput","block implementation","matched algorithm","accelerator utilization"]
+    source_terms: ["section 2.5","primal form","JAX","over fivefold"]
+    operation: "Compute the causal prefix states and their query reads explicitly, using the same mini-batch gradient anchor as the dual. Run the authors' training implementation and compare it with the other form on the same mathematical update."
+    condition: "The authors report that dual training was more than five times faster than primal in their JAX setup. The signed report gives no standalone absolute timing, batch size or accelerator for this relative result. Mathematical equality assumes matched tokens, boundaries, masks, functions and rates."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, §2.5 speed statement in the Figure 8 row; Parallel reads gives the shared algorithm and finite-precision qualification."
+    section: "what-the-comparisons-support"
+  - id: "jax-training-dual"
+    pass: "full-report"
+    problem: "What training-speed comparison supports using the dual computation of block updates?"
+    purpose: "Distinguish implementation throughput from changes in the modeled sequence."
+    keywords: ["training throughput","block implementation","matched algorithm","accelerator utilization"]
+    source_terms: ["section 2.5","dual form","JAX","over fivefold"]
+    operation: "Compute reads from masked query–key-path similarities and each block's final parameter state from the last row using matrix products. Run the authors' training implementation and compare it with the other form on the same mathematical update."
+    condition: "The authors report that dual training was more than five times faster than primal in their JAX setup. The signed report gives no standalone absolute timing, batch size or accelerator for this relative result. Mathematical equality assumes matched tokens, boundaries, masks, functions and rates."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, §2.5 speed statement in the Figure 8 row; Parallel reads gives the shared algorithm and finite-precision qualification."
+    section: "what-the-comparisons-support"
+  - id: "kernel-prediction-agreement"
+    pass: "full-report"
+    problem: "How can an optimized serving kernel be checked for changes in discrete model predictions?"
+    purpose: "Compare output-token choices with a trained reference implementation."
+    keywords: ["finite precision","numerical agreement","predicted token mismatch","accelerator kernel verification"]
+    source_terms: ["TTT GPU kernels","PyTorch reference","argmax disagreement"]
+    operation: "Load the same trained 1.3B weights in the optimized and reference PyTorch paths and compare argmax predictions. For prefill supply both with the same random token array of shape 32 by 512. For generation start both from the same 32 random one-token inputs and produce 512 positions."
+    condition: "The release reports about 3% mean argmax disagreement. This is a prediction-agreement measure for that kernel check, distinct from timing on random inputs, proof of primal/dual equivalence or a measured perplexity change. Its simulated inputs and batch of 32 are specific to the prediction check, independent of the batch-16 and batch-512 latency experiments."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, Figure 8 row and Kernel benchmark limits link identify the reference and measured quantity."
+    section: "what-the-comparisons-support"
+  - id: "current-token-learned-views"
+    pass: "full-report"
+    problem: "How can the outer prediction task choose distinct signals for writing a key, supervising its value and reading memory?"
+    purpose: "Learn the three views instead of handcrafting a reconstruction target or waiting for a later label."
+    keywords: ["learned supervision","self-supervised target","write view","read view","observed input"]
+    source_terms: ["theta_K","theta_V","theta_Q","training, label and test views"]
+    operation: "From the same current layer input produce one projected training key, one reconstruction value and one test query per head. Use the key and value on the write path and evaluate the updated function at the query on the read path. Let the outer next-token loss train these shared transformations through the operation."
+    condition: "The views must be computable when the input is consumed. The paper's general formulation uses learned linear views; its Mamba-style checkpoint ties the input projection for key and query and separates their filters. Values bypass those filters and rotary encoding."
+    origin: "paper-or-release"
+    evidence: "What goes into a write and a read, first paragraph, §2.3, Figure 9, and A, B, C example in the training section."
+    section: "what-goes-into-a-write-and-a-read"
+  - id: "deploy-inner-derivatives-only"
+    pass: "full-report"
+    problem: "How can a trained language decoder keep adapting to observed inputs after outer optimization has stopped?"
+    purpose: "Run the learned inner update at inference and keep global model parameters fixed."
+    keywords: ["test-time learning","inference-time gradient","fixed shared parameters","per-request adaptation"]
+    source_terms: ["analytic inner derivatives","fast state","next token"]
+    operation: "Load shared parameters including each head's learned entrance. For each live sequence compute the current-key reconstruction derivative, apply it only to the private affine parameters and read the updated function. The decoder vocabulary logits predict the next token from the consumed prefix. Finish the sequence without updating the shared optimizer."
+    condition: "The write requires no next-token label or global gradient during inference. Outer normalization gain and offset, views, rates and other decoder weights remain shared; pending source gradients are part of streaming state."
+    origin: "paper-or-release"
+    evidence: "Train the shared parameters, opening paragraph, OUTER_STEP, Hand off an unfinished block and its inference caller."
+    section: "train-the-shared-parameters-and-use-the-resulting-decoder"
+  - id: "linear-inner-rate-warmup-control"
+    pass: "full-report"
+    problem: "Would warming up the private affine learner's step size change the published result?"
+    purpose: "Locate the tested warmup control apart from the nonlinear learner's training schedule."
+    keywords: ["warmup control","affine memory","inner learning rate","optimization stability"]
+    source_terms: ["TTT-Linear","inner-loop warmup","Appendix C"]
+    operation: "The authors tried linearly warming up the TTT-Linear inner learning rate and report no observed difference relative to the usual Linear setting. Use the outer task to evaluate the trained configuration."
+    condition: "Appendix C gives no curve, uncertainty or effect size for this comparison. It does not establish that all warmups are interchangeable. The MLP release's 480-outer-update schedule is evidence for a different model."
+    origin: "paper-or-release"
+    evidence: "What the comparisons support, training-schedule paragraph linking the proceedings, Appendix C, Learning rate for TTT."
+    section: "what-the-comparisons-support"
+  - id: apply-query-key-feature-map
+    pass: full-report
+    problem: How can similarity in a streaming memory depend on a nonlinear function of the query and key?
+    purpose: Transform projected keys and queries before accumulating and reading their associations.
+    keywords:
+    - feature expansion
+    - nonlinear feature map
+    - query and key features
+    - kernel similarity
+    source_terms:
+    - linear attention
+    - kernel feature map
+    - original linear attention
+    operation: For each token form query and key features $\phi(q_t)$ and $\phi(k_t)$ with the same feature map. Accumulate
+      the outer products of mapped keys and original values. Read with the mapped query. When a key-sum normalizer
+      is enabled it uses the same mapped features.
+    condition: The feature space determines the similarity and the size of the stored matrix. Katharopoulos et al.
+      used $\operatorname{ELU}(x)+1$ in their own experiments. Sun et al. identify the expansion in their baseline
+      but do not specify that exact activation in their comparison footnote. No single-factor perplexity is reported
+      here.
+    origin: paper-or-release
+    evidence: Sun et al., expanded §2.6 footnote 8, identifies the inherited expansion. Katharopoulos et al., §§3.2–3.3,
+      Eqs. 7–12, define the mapped reads and writes. The report discusses the feature transform immediately after
+      Theorem 1.
+    section: two-narrower-equivalences
+  - id: use-projected-keys-directly
+    pass: full-report
+    problem: How can a sequence reader use the signed dot product of projected queries and keys?
+    purpose: Bypass the extra feature map in a linear attention read.
+    keywords:
+    - bypass feature expansion
+    - remove feature map
+    - signed dot product
+    - raw projected keys
+    source_terms:
+    - identity feature map
+    - improved linear attention
+    - Theorem 1
+    operation: Pass $q_t$ and $k_t$ directly from their learned projections to the read and outer-product write. Their
+      dot product supplies the similarity. Keep the choice about dividing the final read by a key sum explicit.
+    condition: Matching the published simplest TTT equivalence also requires the numerator read, zero initial state
+      and whole-sequence entrance described in the theorem. The reported improved arm also removed the divisor. The
+      effect of this bypass alone was not measured.
+    origin: paper-or-release
+    evidence: Theorem 1 in the report, and Sun et al., expanded §2.6 footnote 8 and Table 1, first two rows.
+    section: two-narrower-equivalences
+  - id: normalize-by-prefix-key-sum
+    pass: full-report
+    problem: How can a reader keep a prefix read on the scale of a weighted mean?
+    purpose: Divide the accumulated value read by its total query-key similarity.
+    keywords:
+    - normalization denominator
+    - key sum normalization
+    - prefix key sum
+    - normalize attention read
+    source_terms:
+    - linear attention normalizer
+    - causal kernel denominator
+    operation: Alongside the key-value matrix, accumulate $z_t=z_{t-1}+\phi(k_t)$ from zero. At a query, divide the
+      vector numerator by $\phi(q_t)^\top z_t$. This denominator is a scalar for the current query.
+    condition: The division needs nonzero mass. Positive feature similarities on a nonempty prefix support the weighted-mean
+      interpretation. Changing the map can alter the sign or size of the divisor. Sun et al. compare two joint settings,
+      so this entry has no separate measured score.
+    origin: paper-or-release
+    evidence: The report calls out a divisor after Theorem 1. Katharopoulos et al., §3.3, Eqs. 8–12, give the normalized
+      causal read. Sun et al., expanded §2.6 footnote 8, identify the normalizer in the original baseline.
+    section: two-narrower-equivalences
+  - id: return-prefix-numerator
+    pass: full-report
+    problem: How can a prefix prediction retain the summed strength of its retrieved associations?
+    purpose: Omit the scalar normalizer and return the unnormalized value sum.
+    keywords:
+    - omit normalization denominator
+    - unnormalized attention read
+    - sum instead of weighted mean
+    - numerator only
+    source_terms:
+    - linear attention numerator
+    - improved linear attention
+    - TTT equivalence
+    operation: Accumulate the outer products of the selected key features and values. Multiply the query features
+      by the resulting matrix and deliver that vector directly, without storing or dividing by a prefix key sum.
+    condition: The output magnitude can change with prefix length and repeated observations. The report proves equivalence
+      under the specific linear learner assumptions. Sun et al. removed both the divisor and feature expansion in
+      the measured improved arm. The isolated effect remains unknown.
+    origin: paper-or-release
+    evidence: Theorem 1 and its read equation in the report; Sun et al., expanded §2.6 footnote 8, identifies the
+      joint implementation change.
+    section: two-narrower-equivalences
+report_notes:
+  - id: "gated-local-attention-conversion"
+    pass: "full-report"
+    problem: "How could a frozen pretrained decoder gain a learned summary beyond its local attention window while preserving its initial predictions?"
+    purpose: "Add a parallel memory branch whose scalar contribution starts at zero."
+    keywords: ["pretrained conversion","preserve starting logits","frozen host","long document","local window"]
+    source_terms: ["proposed TTT-Linear branch","scalar gate g","selected block"]
+    operation: "Feed the same existing pre-normalized input to local attention and a new initialized TTT-Linear branch. Add g times its projected output to the original residual before the existing feed-forward sublayer. Train on shifted labels. During generation keep both window and TTT state per sequence."
+    condition: "Initialize g=0 and use a nonzero read projection and independent internal parameters. Finite branch outputs preserve original logits at insertion in exact arithmetic. The report proposes the conversion and supplies no training or latency result."
+    origin: "report-proposal"
+    evidence: "Adapt a pretrained decoder, Proposed use and selected-block pseudocode."
+    section: "adapt-a-pretrained-decoder-with-local-attention"
+  - id: "paired-old-state-reset"
+    pass: "full-report"
+    problem: "How could one isolate what older memory contributes to a particular next-token score?"
+    purpose: "Compare the original final read with a matched short replay on the same trained model."
+    keywords: ["older state contribution","paired intervention","hold inputs fixed","causal history"]
+    source_terms: ["full versus reset","boundary r=t-w","short_extra"]
+    operation: "At a genuine block boundary r=t−w reset only the scratch branch entrance to learned initialization and zero its sums. Replay identical upstream inputs with absolute offsets. At t replace only that branch read. Run both arms with copies of identical downstream pre-t caches and score the same token at t+1."
+    condition: "Require r=t−w>0 at a genuine inner-block boundary; a first window starting at zero has no older branch state to test. Requires logged real upstream inputs, residual, local attention output and pre-t caches. Positive reset-minus-full mean favors keeping old state for that last read only. Reset may be unfamiliar. Report document distribution and eligible position count."
+    origin: "report-proposal"
+    evidence: "Adapt a pretrained decoder, paired evaluation, scratch replay and single-position intervention. No measured result."
+    section: "adapt-a-pretrained-decoder-with-local-attention"
+  - id: "state-memory-budget"
+    pass: "full-report"
+    problem: "How much memory must a recurrent serving system reserve for active requests and partial blocks?"
+    purpose: "Count fast parameters, pending gradients and local buffers separately."
+    keywords: ["memory budget","active users","fixed-size state","per-sequence cache","arithmetic"]
+    source_terms: ["H(d²+d)","H(8d²+5d)","partial-block sums"]
+    operation: "For H heads of width d count H(d²+d) scalars per linear layer per stream or H(8d²+5d) for the MLP. Add equally shaped pending gradient sums mid-block and actual convolution histories. Multiply by the stored precision, layer count and concurrency to estimate deployment memory."
+    condition: "The count refers to fast state and sums. Model weights, local attention if present, training activations, runtime workspace and block products need their own budget. Algorithms are linear in length at fixed b and d."
+    origin: "report-analysis"
+    evidence: "Other regimes and limits derives storage and arithmetic; this is engineering accounting without a serving measurement."
+    section: "adapt-a-pretrained-decoder-with-local-attention"
+  - id: "frozen-writes-factorial"
+    pass: "full-report"
+    problem: "How could one test whether error correction or nonlinear memory explains long-context gains?"
+    purpose: "Vary memory updates and capacity under controlled training budgets."
+    keywords: ["causal attribution","frozen writes","additive versus corrective","matched state bytes"]
+    source_terms: ["frozen writes","error-correcting writes","matched arithmetic"]
+    operation: "Compare disabled, additive and corrective writes with identical projections and backbone. Compare linear and MLP states under both matched arithmetic and matched state storage. Keep data, token order, validation positions and training budget fixed and report uncertainty across runs or books."
+    condition: "The reported curves do not give a factorial estimate. More fast parameters also change state traffic; some tested backbones and surrounding feed-forward widths differ."
+    origin: "report-proposal"
+    evidence: "What the comparisons support, paragraph after the Table 2 schedule. This proposed experiment carries no outcomes."
+    section: "what-the-comparisons-support"
+  - id: "tutorial-pooled-token-loss"
+    pass: "full-report"
+    problem: "How does weighting all valid prediction targets equally change the objective when sequences have different valid lengths?"
+    purpose: "Make the scoring unit explicit when adapting the paper's decoder."
+    keywords: ["per-token weighting","masked tokens","pooled loss","uneven sequence lengths"]
+    source_terms: ["OUTER_STEP","pooled-token objective","zero valid positions"]
+    operation: "Sum all cross-entropy terms for valid successor tokens, divide by the total valid count and skip the tutorial optimizer step if the whole batch has zero scored positions. Backpropagate through the writes and reads as usual."
+    condition: "For scored counts 1 and 3 with mean losses 2 and 0, the pooled objective is 0.5; the released per-sequence mean is 1. Equal nonzero counts give the same weights. This pooling is the report's tutorial choice."
+    origin: "report-analysis"
+    evidence: "Train the shared parameters, OUTER_STEP and paragraph comparing the JAX loss helper."
+    section: "train-the-shared-parameters-and-use-the-resulting-decoder"
+  - id: "arbitrary-slice-serving"
+    pass: "full-report"
+    problem: "How could a server resume, split or regroup prompts at arbitrary token positions with consistent recurrent predictions?"
+    purpose: "Specify the serving state and when an emitted token has actually entered it."
+    keywords: ["request batching","pause and resume","arbitrary prompt fragments","permute sequence state"]
+    source_terms: ["STREAM_HEAD","CONSUME","cache.count_all_layers","unconsumed token"]
+    operation: "Use full dual blocks at true boundaries and explicit entrance-gradient steps for partial blocks. Keep entrance, every pending gradient sum, count and enabled filter histories per stream. Reorder the entire bundle together. Save either the unconsumed emitted token with the prefix cache or its once-advanced cache with the resulting logits."
+    condition: "Pass every layer its original incoming offset and advance the global count only once after all layers. Reset histories only for new streams. The generalized caller accepts arbitrary contiguous slices; the reference code restricts some fractional continuations and the kernel benchmarks aligned inputs."
+    origin: "report-proposal"
+    evidence: "Hand off an unfinished block, STREAM_HEAD, CONSUME, GENERATE and the paragraph after the algorithm. The report supplies a portable serving contract with no deployment result."
+    section: "hand-off-an-unfinished-block-from-prompt-to-generation"
+  - id: "gate-first-optimization"
+    pass: "full-report"
+    problem: "How could a new residual branch become trainable when its initial contribution is zero?"
+    purpose: "Let the scalar gate move before updating the branch's other tensors and optimizer states."
+    keywords: ["zero gate","first-step gradient","unchanged initial predictions","residual branch training"]
+    source_terms: ["g=0","gate derivative","nonzero read projection","zero decay"]
+    operation: "Keep the output projection nonzero and initialize the insertion gate to zero without weight decay. On the first outer update change only the gate and leave other new tensors and optimizer states untouched. Later train the gate and branch while the host stays frozen."
+    condition: "Finite branch outputs preserve initial logits; internal task gradients vanish on the first step. The gate derivative sums the inner products of host gradients and branch outputs and can also vanish. Check branch variance and alignment if it stays zero."
+    origin: "report-proposal"
+    evidence: "Adapt a pretrained decoder, first outer update pseudocode and first-step calculation. This is a proposed training schedule."
+    section: "adapt-a-pretrained-decoder-with-local-attention"
+  - id: "conversion-unchanged-host"
+    pass: "full-report"
+    problem: "What baseline would show the original long-document performance before inserting a recurrent branch?"
+    purpose: "Score the unchanged local-attention decoder in the proposed comparison."
+    keywords: ["unchanged host","local attention alone","pretrained baseline","short and long positions"]
+    source_terms: ["proposed unchanged host","local window w"]
+    operation: "Keep the local attention, embeddings, feed-forward blocks, normalization and vocabulary head as trained. Evaluate unchanged-host likelihood on the fixed document split, late positions beyond w and short-context positions, and measure prompt and generation latency."
+    condition: "Use the same tokenizer and validation slice across conversion arms. Retain the no-branch serving memory and compute. The report proposes this baseline and provides no measured outcome."
+    origin: "report-proposal"
+    evidence: "Adapt a pretrained decoder, small controlled trial and final local-window comparison."
+    section: "adapt-a-pretrained-decoder-with-local-attention"
+  - id: "conversion-no-writes"
+    pass: "full-report"
+    problem: "How could added parameters be controlled for when testing adaptive writes in a pretrained local-attention decoder?"
+    purpose: "Train an otherwise matched added branch whose state cannot change per token."
+    keywords: ["disable memory writes","frozen within-sequence state","extra capacity control","local attention"]
+    source_terms: ["a_s=0","trainable branch with writes disabled","conversion trial"]
+    operation: "Add the same gated linear branch as the active-write arm, set all inner source rates to zero and keep static per-sequence starting weights. Train its eligible outer parameters and gate on shifted labels with the host frozen. Use the same readout and local attention."
+    condition: "Match U outer updates, tokens per update, tokenizer, document split and rate-search allowance with the active branch. Branch parameters can learn across training examples. No perplexity or latency was measured for this arm."
+    origin: "report-proposal"
+    evidence: "Adapt a pretrained decoder, small controlled trial and write-disabled arm."
+    section: "adapt-a-pretrained-decoder-with-local-attention"
+  - id: "conversion-active-writes"
+    pass: "full-report"
+    problem: "How could a proposed parallel memory branch be trained and selected under a fixed adaptation and serving budget?"
+    purpose: "Evaluate the active-write conversion against both the unchanged host and its write-disabled branch."
+    keywords: ["trainable memory branch","fixed adaptation budget","latency constraint","held-out late-position loss"]
+    source_terms: ["trainable branch with writes","U outer updates","b=16","host peak adaptation rate"]
+    operation: "Train the gated active TTT-Linear branch on shifted-token loss with the host frozen. Start with the unchanged host schedule, then allow equal search for the trainable arms; suggested peak rates are 0.1 and 1 times the host adaptation rate with 10% warmup and cosine decay. Use the host AdamW moments; decay matrices, exclude biases, normalization, position coefficients and g. Start with b=16 and a fixed inner base rate."
+    condition: "Match U updates, token count, data and validation; charge rate trials, updates, validation and prefill/decode measurements. Reduce the inner rate tenfold within budget if active writes spike. Select held-out loss beyond w subject to short-context quality and latency. This is a proposed controlled trial with no results."
+    origin: "report-proposal"
+    evidence: "Adapt a pretrained decoder, first-step paragraph and small controlled trial including zero-step, unchanged-recipe and equal-search comparisons."
+    section: "adapt-a-pretrained-decoder-with-local-attention"
+  - id: "unrelated-prefix-state-control"
+    pass: "full-report"
+    problem: "How could a paired replay distinguish useful old content from a generic sensitivity to resetting memory?"
+    purpose: "Compare the true prefix with memory copied from an unrelated but equally long prefix."
+    keywords: ["content-specific memory","unrelated history","paired intervention","older evidence"]
+    source_terms: ["third arm","unrelated prefix","same boundary"]
+    operation: "At r=t−w, a true block boundary, substitute the entrance produced by an unrelated prefix of the same length. Replay identical last-w recorded inputs with the original coordinates. At t score the same t+1 target using the saved downstream pre-t caches and compare full, reset and substituted reads."
+    condition: "Require r=t−w>0 at a genuine inner-block boundary; a first window starting at zero has no older branch state to test. Keep the rest of the trained host and earlier downstream states fixed. Report uncertainty by document and eligible count. A benefit over both controls supports a direct content-specific effect at the chosen read. The study reports no such measurement."
+    origin: "report-proposal"
+    evidence: "Adapt a pretrained decoder, paragraph after the single-position replay pseudocode."
+    section: "adapt-a-pretrained-decoder-with-local-attention"
+  - id: "periodic-reset-training"
+    pass: "full-report"
+    problem: "How could a comparison test whether sensitivity to a cold reset reflects an unfamiliar inference condition?"
+    purpose: "Expose the branch to resets during training before repeating its evaluation."
+    keywords: ["reset distribution shift","recurrent state reset","sensitivity control"]
+    source_terms: ["periodic-reset training","reset sensitivity"]
+    operation: "Compare a separately trained branch that undergoes periodic resets with the original training regime. Evaluate held-out quality as well as the matched short-replay diagnostic."
+    condition: "The report suggests this follow-up if sensitivity to the reset changes the decision. It gives no reset schedule, trained model, quality or latency result."
+    origin: "report-proposal"
+    evidence: "Adapt a pretrained decoder, final sentence of the paired evaluation discussion."
+    section: "adapt-a-pretrained-decoder-with-local-attention"
+  - id: "causal-forecasting-transfer"
+    pass: "full-report"
+    problem: "When could a stream of measured features train a memory for forecasting?"
+    purpose: "Use observed measurements to adapt state while a later outcome supervises the outer task."
+    keywords: ["forecasting","online measured features","future target","reset unit","information leakage"]
+    source_terms: ["forecasting stream","measured features","later observation"]
+    operation: "Construct within-step reconstruction targets from measured features available at that timestamp. Apply causal memory updates within a deployment-matched sequence and train shared parameters against later observed outcomes."
+    condition: "Requires genuine temporal order, feature availability at the write and a valid reset unit. Independent customer rows lack that continuity; ordering by future outcomes leaks labels. The report proposes a regime and gives no forecasting result."
+    origin: "report-proposal"
+    evidence: "Adapt a pretrained decoder, Other regimes and limits."
+    section: "adapt-a-pretrained-decoder-with-local-attention"
+  - id: "exact-archive-access"
+    pass: "full-report"
+    problem: "When would a finite parameter memory be unsuitable for a retrieval requirement?"
+    purpose: "Check whether success requires effectively error-free access to arbitrary past records."
+    keywords: ["exact retrieval","archival storage","repeated key collisions","addressable memory"]
+    source_terms: ["exact archive lookup","repeated or similar keys","local window alone"]
+    operation: "Inspect the required retrieval range and allowable errors. Use addressable storage for an exact archive requirement, and compare the local window alone for exact recent access within the relevant budgets. Similar keys can mix or overwrite stored evidence."
+    condition: "Language-model perplexity and fixed-state cost cannot establish verbatim recall or lower production latency. The report provides a scope limit and proposed comparisons without a retrieval benchmark."
+    origin: "report-analysis"
+    evidence: "Other regimes and limits and final paragraph of Adapt a pretrained decoder."
+    section: "adapt-a-pretrained-decoder-with-local-attention"
+  - id: "equivalence-sanity-checks"
+    pass: "full-report"
+    problem: "How could a small numerical test distinguish three superficially similar memory reads and detect reversed attention operands?"
+    purpose: "Construct explicit examples before accepting an implementation identity."
+    keywords: ["asymmetric query and key","duplicate keys","unit tests for update rules","attention numerator"]
+    source_terms: ["Theorems 1 and 2","printed equations 8–9","repeated unit keys"]
+    operation: "With duplicate unit keys and values 1 and 3, inspect the final outputs: an additive unnormalized read is 4, normalized exponential attention is 2 and online error correction at unit step under half-squared loss gives 3. With the report's asymmetric query/key projections, check exp(1)/(1+exp(1)) against the reversed score's 1/2."
+    condition: "These are analytic examples with simplified operations. The scalar learners exclude practical normalization, residual and bias, and the asymmetric example uses unit temperature. They are not evaluation data."
+    origin: "report-analysis"
+    evidence: "Two narrower equivalences, printed-equation counterexample and the paragraph after the algorithm."
+    section: "two-narrower-equivalences"
+  - id: "full-history-paired-control"
+    pass: "full-report"
+    problem: "What reference read would make a short-history intervention interpretable for an individual prediction?"
+    purpose: "Keep the trained branch's original full-history output for the same token, ordinary decoder caches and target."
+    keywords: ["full history control","paired readout","one-position contribution","preserved downstream caches"]
+    source_terms: ["recorded_full_extra_at_t","full arm","score[full]"]
+    operation: "Teacher-force the intact model and record its actual branch read, upstream input, residual, attention output and pre-t downstream caches. At qualifying t rerun the unchanged downstream path for that token with this recorded full-history read and score the observed successor."
+    condition: "Require r=t−w>0 at a genuine inner-block boundary; a first window starting at zero has no older branch state to test. Use precisely the same earlier downstream caches and target for the reset or unrelated-prefix counterpart. This comparison estimates the effect of the last read, excluding accumulated effects on earlier states. No numerical outcome is reported."
+    origin: "report-proposal"
+    evidence: "Adapt a pretrained decoder, paired replay pseudocode's full arm and its single-position interpretation."
+    section: "adapt-a-pretrained-decoder-with-local-attention"
+  - id: "check-normalized-write-derivative"
+    pass: "full-report"
+    problem: "How can a small test detect a sign error or a missing normalization derivative in a fast-weight write?"
+    purpose: "Check the released pullback at a point where the feature variance is zero."
+    keywords: ["analytic gradient check","normalization derivative","bias update sign","zero-variance features"]
+    source_terms: ["FACTORS","epsilon 1e−6","two-feature derivative"]
+    operation: "Set the two affine outputs to (0,0), normalization gain to (1,1), shift to (0,0) and the residual target to (1,−1). Evaluate the half-squared reconstruction gradient. With epsilon 1e−6 it gives (−1000,1000), so a positive-rate descent step increases the first bias and decreases the second. Also check zero gradient for a perfectly reconstructed key."
+    condition: "Use at least two features; single-feature normalization hides dependence on the fast weights. This hand calculation checks signs and scaling under the stated loss and epsilon and makes no claim about training stability."
+    origin: "report-analysis"
+    evidence: "Compute the write direction at the block entrance, paragraph after READ with the signed report's worked example and released pullback reference."
+    section: "compute-the-write-direction-at-the-block-entrance"
+  - id: "check-partial-block-handoff"
+    pass: "full-report"
+    problem: "How can a small numerical example expose an early block commit or a look-ahead error during streaming?"
+    purpose: "Test that splitting a prompt inside a block preserves the per-token reads and next entrance."
+    keywords: ["prompt handoff test","early commit","causal prefix","block equivalence","gradient anchor"]
+    source_terms: ["scalar hand calculation","entrance 1","sum −2","read 1.5"]
+    operation: "Remove bias, normalization and residual. Use unit keys and queries, initial weight 1, values (3,0), unit source rates and reader coefficients (1,1/2). After the first token expect read 3, entrance 1, pending sum −2 and count 1. The second entrance-evaluated gradient is +1, so the second read and committed state are both 1.5, with a cleared sum."
+    condition: "Compare a complete dual block and a split explicit continuation with the identical block grid. Committing 3 early changes the second gradient; reading the block-end state at the first position introduces dependence on a future value. These are static checks of the stated scalar model."
+    origin: "report-analysis"
+    evidence: "Parallel reads, Hand calculation, and Hand off an unfinished block, example after GENERATE."
+    section: "hand-off-an-unfinished-block-from-prompt-to-generation"
+  - id: "select-on-held-out-prediction"
+    pass: "full-report"
+    problem: "How could evaluation distinguish useful sequence adaptation from a drop in its internal reconstruction error?"
+    purpose: "Check the task-level effect of writes before attributing predictive or retrieval ability to the memory."
+    keywords: ["surrogate loss","downstream validation","disable writes","current observation","exact retrieval"]
+    source_terms: ["Figure 10","held-out next-token prediction","writes disabled"]
+    operation: "Score held-out shifted next-token predictions for the practical learner and a matched backbone with writes disabled. Inspect initialization, pre-write and post-write reconstruction of identical current tokens as a separate diagnostic. If retrieval matters, evaluate the required retrieval task separately."
+    condition: "Keep the same backbone and data when interpreting write effects. Layer and position affect absolute reconstruction scale; reconstructing the observed target after updating on it does not quantify next-token loss or verbatim recall. The report proposes these additional controls and gives no measured outcomes for them."
+    origin: "report-proposal"
+    evidence: "What the comparisons support, Figure 10 row, its engineering interpretation and the full-factorial proposal below the table."
+    section: "what-the-comparisons-support"

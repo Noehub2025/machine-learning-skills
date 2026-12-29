@@ -1,0 +1,212 @@
+report: ../flashattention-2022-io-aware-attention.md
+choices:
+  - id: tile-size
+    origin: paper-or-release
+    pass: full-report
+    problem: "How big can an attention tile be on a particular device?"
+    purpose: "Keep score tiles and their working data in fast memory while leaving enough parallel work."
+    keywords: ["on-chip memory", "tile dimensions", "hardware workspace"]
+    source_terms: ["SRAM", "tile size", "head width"]
+    operation: "Algorithm 1 chooses key and query tile dimensions from head width and the fast-memory budget. Figure 2 varies tile size to measure traffic and runtime."
+    condition: "The paper's size formula counts elements. Actual forward and backward buffers, registers and occupancy constrain the legal sizes."
+    evidence: "Algorithm 1 and Figure 2. The byte-level and backward workspace checks are engineering conditions in the report."
+    section: 3-original-key-outer-forward-and-storage
+  - id: attention-weights
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a downstream consumer request every attention weight and still use this memory saving?"
+    purpose: "Check whether the layer can return attention weights for inspection, and whether a training loss can differentiate through them."
+    keywords: ["inspect weights", "full attention matrix", "attention probabilities", "attention map loss", "quadratic output"]
+    source_terms: ["debug return", "FlashMHA"]
+    operation: "The ordinary historical interface returns the attention output without the dense probability matrix. Its debug path allocates a square auxiliary buffer and ignores gradients into auxiliary returns."
+    condition: "For a sequence of length N, inspecting all pairs at once on the device requires space for N squared values per head. Inspection alone needs no gradients. A loss that needs gradients through the returned weights also needs a path that supports them."
+    evidence: "The pinned FlashMHA wrapper rejects requests for weights. Its underlying debug path allocates a square auxiliary buffer and ignores gradients into auxiliary outputs. The storage requirement follows from the requested output shape. The report's streamed penalty serves a different consumer."
+    section: 6-read-the-historical-interface-narrowly
+  - id: dense-tiles
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a longer sequence fit in training memory while keeping the same dense attention?"
+    purpose: "Avoid writing the full pairwise score and probability matrices to device memory."
+    keywords: ["longer sequence", "long sequences", "training memory", "attention memory", "all token pairs", "dense attention", "existing weights"]
+    source_terms: ["FlashAttention", "fused tiled attention"]
+    operation: "Process key/value tiles and query tiles in fast memory. Merge each tile into the row's running maximum, denominator and output so every eligible pair contributes to one softmax."
+    condition: "The same scale, masks, dropout convention and surrounding projections are required. Dense pair arithmetic remains quadratic and finite precision changes rounding."
+    evidence: "Algorithm 1 specifies the key-outer traversal. Figure 2 measures traffic and time on the tested hardware."
+    section: 3-original-key-outer-forward-and-storage
+  - id: reconstruct-backward
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can training recover the same gradients without keeping every attention probability?"
+    purpose: "Trade recomputation during differentiation for lower activation memory."
+    keywords: ["same gradients", "activation memory", "training memory", "dense attention"]
+    source_terms: ["recomputation", "log-sum-exp", "attention backward"]
+    operation: "Save outputs and row normalization statistics. Recompute tile scores and probabilities from queries and keys during backward, accumulating gradients over all eligible tiles."
+    condition: "The mask, scaling and dropout choices must agree across passes. Returning every pair to a downstream consumer still costs quadratic storage."
+    evidence: "Algorithms 2–4 and appendix B.5. A mathematical equivalence does not promise bitwise equality."
+    section: 4-reconstruct-backward-without-saving-probabilities
+  - id: dropout-replay
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can backward reuse random dropout without storing a mask for every pair?"
+    purpose: "Recover the sampled training operation during recomputation."
+    keywords: ["replay random mask", "dropout memory", "same gradients"]
+    source_terms: ["dropout replay", "random generator state"]
+    operation: "Apply dropout after normalizing attention over all eligible keys. Preserve enough random state and the same draw mapping to reproduce its multipliers in backward."
+    condition: "Changing traversal without preserving the draw mapping can silently produce different gradients for the same forward pass."
+    evidence: "Paper algorithms 2–4 include dropout and regeneration. The report distinguishes the particular portable RNG convention."
+    section: 4-reconstruct-backward-without-saving-probabilities
+  - id: online-normalizer
+    origin: other-publication
+    pass: full-report
+    problem: "Can a long row be normalized in blocks without reading it for each separate reduction?"
+    purpose: "Combine exact softmax statistics across blocks with different maxima."
+    keywords: ["stable normalization", "stream a long row"]
+    source_terms: ["online softmax", "running maximum"]
+    operation: "Rescale the running exponential sum to a common maximum before adding each block's sum."
+    condition: "The statistic normalizes a row. Producing attention outputs additionally requires consistently weighted values."
+    evidence: "Milakov and Gimelshein algorithm 3. The report distinguishes this predecessor from the subsequent fused attention design."
+    section: construction-and-development
+  - id: chunked-exact
+    origin: other-publication
+    pass: full-report
+    problem: "Can exact attention fit when pairwise scores exceed memory?"
+    purpose: "Accumulate local attention summaries in chunks."
+    keywords: ["dense attention", "training memory", "longer sequence"]
+    source_terms: ["Rabe and Staats", "memory-efficient attention"]
+    operation: "Compute partial normalization and value summaries for subsets of keys and combine them into each output."
+    condition: "Memory bounds in the cited construction exclude inputs and outputs. They do not establish latency on the target device."
+    evidence: "Rabe and Staats sections 2–5 as cited in the report."
+    section: construction-and-development
+  - id: saved-matrix
+    origin: other-publication
+    pass: full-report
+    problem: "Is recomputing attention faster for short sequences?"
+    purpose: "Compare recomputation against a fused implementation that retains the matrix."
+    keywords: ["short sequences", "training time", "attention baseline"]
+    source_terms: ["Apex fused attention", "stored attention"]
+    operation: "Use fused attention with the saved matrix for backward and measure combined forward and backward time against tiled recomputation."
+    condition: "The measured ordering changes with sequence length. Compare on the relevant hardware, head widths and mask."
+    evidence: "Appendix E.4 Table 7 includes Apex as a comparator."
+    section: evidence-and-possible-causes
+  - id: query-tiles
+    origin: other-publication
+    pass: full-report
+    problem: "How can attention run faster when a long sequence leaves parallel hardware underused?"
+    purpose: "Give query blocks independent output work and reduce repeated scaling."
+    keywords: ["longer sequence", "parallel occupancy", "memory traffic"]
+    source_terms: ["FlashAttention-2", "query parallelism"]
+    operation: "Assign work by query tiles and keep an unnormalized numerator until the final division. Partition work across warps to reduce exchanges."
+    condition: "The traversal changes work distribution. Backward still has shared gradient reductions and tile size affects occupancy."
+    evidence: "FlashAttention-2 sections 3.1–3.3 cited in the report. A runtime gain depends on the measured configuration."
+    section: b-change-tile-scheduling-and-precision
+  - id: pack-sequences
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can variable-length sequences share a buffer without doing attention on padding?"
+    purpose: "Compute only within each example's valid token interval."
+    keywords: ["padding overhead", "different sequence lengths", "packed batch"]
+    source_terms: ["packed self-attention", "cumulative offsets"]
+    operation: "The historical padded wrapper gathers valid rows, calls packed self-attention with cumulative sequence offsets, and scatters outputs back."
+    condition: "Preserve example boundaries. The report explains that holes or left padding may also require original position IDs."
+    evidence: "Pinned June 2022 Python interface and padded wrapper. General position remapping is discussed in the packing section."
+    section: 6-read-the-historical-interface-narrowly
+  - id: mask-interface
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can an existing model's custom attention mask be used with a faster kernel?"
+    purpose: "Check which eligible pairs the public entry point actually enforces."
+    keywords: ["custom mask", "future tokens", "existing weights"]
+    source_terms: ["attn_mask", "FlashMHA", "causal flag"]
+    operation: "Use the supported causal flag for the historical causal path. Verify mask forwarding at the actual wrapper when replacing a dense implementation."
+    condition: "The pinned inner wrapper rejects arbitrary masks. The high-level wrapper accepts the argument but ignores it. Inspecting the mathematical algorithm alone misses this difference."
+    evidence: "Historical Python wrappers at the revision identified by the report. These restrictions describe that revision."
+    section: 6-read-the-historical-interface-narrowly
+  - id: sparse-blocks
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I process a longer sequence by doing fewer pairwise comparisons?"
+    purpose: "Skip excluded blocks in forward and backward."
+    keywords: ["longer sequence", "training memory", "fewer comparisons"]
+    source_terms: ["block-sparse attention", "Algorithm 5"]
+    operation: "Specify a block graph, visit only allowed query/key blocks and normalize each row over all allowed keys."
+    condition: "Removing edges changes attention for an existing dense model. Runtime and memory also depend on block metadata."
+    evidence: "Algorithm 5 and sparse experiments. The report identifies unrecovered details of the benchmark butterfly layout."
+    section: d-increase-context-or-change-the-attention-graph
+  - id: positions
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a model with a learned position table take a longer sequence?"
+    purpose: "Initialize positions beyond a pretrained document model's original table."
+    keywords: ["longer sequence", "limited position table", "long document", "extend a learned position table"]
+    source_terms: ["RoBERTa", "repeated position embeddings"]
+    operation: "Repeat the pretrained position embeddings to initialize the extended document model and fit with longer inputs."
+    condition: "Additional keys change probabilities. Added positions initially alias old ones. Performance in the document experiment did not rise monotonically with length."
+    evidence: "Section 4.2 document transfer and the reported length comparisons. The report's optimizer policy for new rows is a proposal."
+    section: d-increase-context-or-change-the-attention-graph
+  - id: sparse-alternative
+    origin: other-publication
+    pass: full-report
+    problem: "Can a smaller interaction graph still give distant inputs a route to each other?"
+    purpose: "Keep paths between distant tokens while reducing the number of pairs computed at each layer."
+    keywords: ["longer sequence", "distant tokens", "fewer comparisons"]
+    source_terms: ["BigBird", "local random global attention"]
+    operation: "Combine local edges, random long-range edges and globally connected tokens."
+    condition: "Direct pair access changes. Connectivity alone cannot ensure the same result or the same required depth as dense attention."
+    evidence: "Report's cited BigBird alternative. No comparison here isolates its accuracy against a semantics-preserving kernel."
+    section: specific-limits-and-candidate-improvements
+  - id: approximation
+    origin: other-publication
+    pass: full-report
+    problem: "Can I reduce pairwise work if some attention approximation is acceptable?"
+    purpose: "Approximate the softmax kernel with finite features."
+    keywords: ["longer sequence", "fewer comparisons", "approximate attention", "approximate softmax"]
+    source_terms: ["Performer", "random features"]
+    operation: "Map queries and keys to random features and associate products to avoid a dense pairwise matrix."
+    condition: "Approximation changes outputs and gradients. Feature count trades approximation error against cost."
+    evidence: "The report cites the Performer alternative separately from its account of exact tiling."
+    section: specific-limits-and-candidate-improvements
+report_notes:
+  - id: bias
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a checkpoint learn a preference for pairwise distances without storing a dense bias?"
+    purpose: "Generate score adjustments within each tile."
+    keywords: ["relative position", "trainable bias"]
+    source_terms: ["tilewise pair features"]
+    operation: "Add a weighted combination of pair features to each eligible score and learn the added weights starting at zero."
+    condition: "Predictions initially agree with the host, but training changes the model. Constant offsets within a row cancel."
+    evidence: "Report proposal and derivative in the cross-attention section."
+    section: e-cross-attention-decoding-and-a-trainable-bias
+  - id: stream-penalty
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a loss depend on attention weights without returning a full matrix?"
+    purpose: "Stream the particular scalar reduction that the loss needs."
+    keywords: ["attention map loss", "activation memory"]
+    source_terms: ["probability penalty"]
+    operation: "Accumulate a squared-probability penalty by tile and add its gradient during backward."
+    condition: "This changes the objective. A consumer that needs every entry simultaneously still requires quadratic output space."
+    evidence: "Report derivation. The historical debug return ignores auxiliary gradients."
+    section: specific-limits-and-candidate-improvements
+  - id: local-global
+    origin: report-proposal
+    pass: full-report
+    problem: "Which exact local and global blocks should a sparse variant connect?"
+    purpose: "Define one reproducible sparse graph for comparison."
+    keywords: ["block graph", "local and global context"]
+    source_terms: ["block radius"]
+    operation: "Allow neighboring blocks and rows or columns belonging to a declared global set, then apply token validity masks."
+    condition: "The graph changes the model. The original benchmark's precise butterfly layout remains undocumented."
+    evidence: "Report proposal following Algorithm 5."
+    section: d-increase-context-or-change-the-attention-graph
+  - id: cached-decoding
+    origin: report-analysis
+    pass: full-report
+    problem: "Which earlier keys can the current query use during incremental decoding?"
+    purpose: "Match causal eligibility to absolute positions across unequal query and key lengths."
+    keywords: ["future tokens", "one query many keys", "decode cache"]
+    source_terms: ["cross-attention", "prefix cache"]
+    operation: "Compare query and key positions in the complete sequence and append each new key/value once at its own layer."
+    condition: "Earlier hidden states must remain causal for cache reuse. The June 2022 self-attention wrapper does not establish support for this interface."
+    evidence: "Report transfer analysis for decoding."
+    section: e-cross-attention-decoding-and-a-trainable-bias

@@ -1,0 +1,631 @@
+report: ../senet-2018-squeeze-and-excitation.md
+choices:
+  - id: channel-gate
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can each example decide which feature channels to emphasize while retaining their spatial locations?"
+    purpose: "Use whole-image context to predict a separate gain per channel without channel-weight labels."
+    keywords: ["channel attention", "per-image gain", "global context", "independent channel weights", "recalibrate features", "broadcast gate", "whole-sample context", "future context unavailable", "frame-level use of global statistics"]
+    source_terms: ["squeeze-and-excitation","global average pooling","sigmoid"]
+    operation: "Average each transformed feature map over spatial positions within its own sample. Project the channel vector to a hidden width, apply a rectified linear unit (ReLU), project back, and apply independent sigmoids. Multiply each original channel at every position by its own gain. Train both projections and upstream features from the host task loss."
+    condition: "Each sample retains its own descriptor and each block owns its matrices. A nonempty grid and stable channel identities are required. The gain is spatially constant within a channel and permits simultaneous high responses. The published global mean needs the whole feature map. Over time it would read future frames unless changed; the separate offline and prefix variants in this report are proposals."
+    evidence: "Hu et al., conference Eqs. 2–4 and Fig. 1. The paper prints matrices only. The public Caffe graph supplies both bias vectors. Descriptor and direct-map gradient paths are derived in the report."
+    section: follow-one-image-through-the-block
+    comparison: "when-to-adapt-the-squeeze"
+  - id: residual-before-add
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a residual classifier modulate its correction per image while leaving its shortcut available?"
+    purpose: "Gate the completed residual branch before addition."
+    keywords: ["residual branch only","unmodified shortcut","global channel gate","preserve identity path"]
+    source_terms: ["SE-ResNet","residual recalibration","Fig. 3"]
+    operation: "Let U be the final normalized branch output. Compute its per-sample global channel gate, multiply U by the gain, add the aligned shortcut, then apply the host's post-addition ReLU. At shape changes use the host shortcut projection. Train the gate and host with the usual classifier loss."
+    condition: "Take the descriptor and multiplier operand from U. Applying the gate to the residual sum also scales the carried representation. The release recomputes gates even in inference."
+    evidence: "Conference Fig. 3 and Table 1 plus the SE-ResNet-50 graph specify placement. Table 2's paired 50-layer models gave 24.80% plain and 23.29% SE ImageNet top-1 error."
+    section: follow-one-image-through-the-block
+  - id: inception-after-join
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can features from parallel spatial scales influence one another's channel gains?"
+    purpose: "Reweight the joined branches using a descriptor spanning every scale."
+    keywords: ["multiscale feature fusion","parallel branches","shared gate after concatenation","cross-branch channel attention"]
+    source_terms: ["SE-Inception","SE-BN-Inception","concat","Scale"]
+    operation: "Run the Inception paths on one input, concatenate their aligned outputs along channels, globally average the joined tensor, compute two channel projections with hidden ReLU and independent sigmoids, then rescale the original joined grid. Optimize branch and gate parameters through the image head."
+    condition: "All branches need matched sampling grids and a consistent channel order. A branch-local gate cannot read summaries of the other branches at that point."
+    evidence: "Conference Fig. 2 shows the gate on the Inception transformation. The released SE-BN-Inception graph identifies the four-way first join and reshape/scale. Paired backbone results are in Table 2."
+    section: follow-one-image-through-the-block
+  - id: bias-interface
+    origin: paper-or-release
+    pass: full-report
+    problem: "When should an imported channel gate preserve offsets in both of its projections?"
+    purpose: "Match the trained parameter interface of the released squeeze-and-excitation models."
+    keywords: ["checkpoint compatibility","projection bias","pooled pointwise convolution","gate conversion"]
+    source_terms: ["Caffe bias_term","excitation biases","two 1×1 convolutions"]
+    operation: "Use two learned 1×1 convolutions on the globally pooled spatial singleton. Add the first bias before the hidden ReLU and the second before sigmoid, then broadcast the resulting channel gains over the source map. Import both bias vectors with their matrices."
+    condition: "Applies to the pinned conference release graph using the Caffe default true. The printed matrix-only equation and later bias-free ablation protocol use a different interface."
+    evidence: "Report compares Hu et al., conference Eq. 3, the released SE-ResNet-50.prototxt and Caffe defaults. No bias-only gain follows from the conference comparison."
+    section: follow-one-image-through-the-block
+  - id: pool-for-classification
+    origin: other-publication
+    pass: full-report
+    problem: "How can a classifier turn local class scores into one score per class for the whole sample?"
+    purpose: "Average each class map across positions to get a class score directly, without fitting another classifier to the averages."
+    keywords: ["global average pooling","classifier head","one score per map","no spatial output","pool local features","equal weight per position"]
+    source_terms: ["Network in Network","global average pooling"]
+    operation: "In Lin et al.'s Network in Network, produce the final feature maps for the classes, average each over its full grid and feed the resulting class scores to softmax. Train the spatial feature extractor from the image classification objective."
+    condition: "This pooling is the final readout. It discards map locations at the class interface. The intermediate SE gate returns the scaled feature map."
+    evidence: "The historical section identifies Network in Network as the global-average classification precedent. It supplies no SENet ablation of that earlier head."
+    section: how-the-design-developed
+  - id: caption-state
+    origin: other-publication
+    pass: full-report
+    problem: "How can a caption decoder emphasize different visual feature channels for different words?"
+    purpose: "Condition channel selection on both the image and the decoder's previous state."
+    keywords: ["decoder state","caption generation","word-specific channel attention","competing channels","cross-modal conditioning"]
+    source_terms: ["SCA-CNN","channel-wise attention","softmax"]
+    operation: "Average each visual channel over spatial locations. Score channels with learned projections of that vector and the previous caption-decoder hidden state, normalize scores across channels with softmax, and rescale the original visual map for the next word prediction. Learn through caption supervision and recompute with the current decoder history."
+    condition: "Requires the decoder's previous state at use time. The channel weights compete. Using an image-conditioned independent sigmoid would change both the normalization and conditioning information."
+    evidence: "Chen et al., SCA-CNN, Eqs. 6–8, provide the captioning precedent cited by the report. The SENet image classifier does not evaluate this captioning procedure."
+    section: how-the-design-developed
+  - id: vector-context
+    origin: other-publication
+    pass: full-report
+    problem: "How can a pooled representation modulate its own coordinates without a remaining spatial axis?"
+    purpose: "Gate a vector directly from its other coordinates."
+    keywords: ["vector gating","video embedding","no spatial map","independent sigmoid","self modulation"]
+    source_terms: ["Context Gating","Miech et al."]
+    operation: "For a pooled video descriptor or prediction vector x, compute sigmoid(Wx+b) with a learned square matrix and multiply elementwise by x. Train the matrix with the host video prediction objective and apply the same computation to each new vector."
+    condition: "Input and output coordinates must correspond. This predecessor operates on a vector and supplies neither a spatial reduction nor a spatial feature return path."
+    evidence: "Miech et al., Context Gating, Eq. 1 and video pooling/classification instances, cited in the historical comparison."
+    section: how-the-design-developed
+  - id: spatial-residual-attention
+    origin: other-publication
+    pass: full-report
+    problem: "How can image features receive location-dependent gains while a zero mask preserves the trunk?"
+    purpose: "Learn a full spatial mask with a residual multiplier."
+    keywords: ["spatial attention","location-dependent gate","preserve trunk","amplify features","residual mask"]
+    source_terms: ["Residual Attention Network","bottom-up top-down mask","1+M"]
+    operation: "Compute a feature trunk T and a bottom-up/top-down mask M from the input. Align their channel and spatial coordinates, then return (1+M) times T at each position. Train both paths through the image classification objective and recompute the mask per image."
+    condition: "The mask branch needs spatial state, and a zero mask preserves the trunk. SE's descriptor yields one gain across each whole channel."
+    evidence: "Wang et al., Residual Attention Network for Image Classification, supply the mask and residual multiplier. Hu et al.'s conference comparisons do not isolate this alternative."
+    section: how-the-design-developed
+  - id: resnet-host
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should an ungrouped post-activation bottleneck downsample and map its shortcut in a gated classifier?"
+    purpose: "Preserve the published 50-layer residual host's sampling grid and channel interface."
+    keywords: ["residual bottleneck","downsampling stride","shortcut projection","ungrouped convolution"]
+    source_terms: ["SE-ResNet-50","stride on reduce","stage transition"]
+    operation: "After the 64-channel stem, stack 3,4,6,3 blocks at output widths 256,512,1024,2048. Reduce with a 1×1 convolution, apply an ordinary 3×3, then expand with 1×1. At later stage entries use stride two on the reduction and shortcut. Gate the final normalized residual, add and rectify."
+    condition: "The first two branch convolutions have normalization and ReLU, the last expansion supplies the gate. Fit from image labels. Moving the stride to another layer changes the sampled features of the released model."
+    evidence: "Pinned SE-ResNet-50 graph and conference Table 1. The paired ImageNet top-1 error for this complete gated host was 23.29% (Table 2)."
+    section: build-the-classifier
+  - id: grouped-host
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a grouped-convolution backbone still condition a channel on channels in other groups?"
+    purpose: "Restrict expensive spatial mixing by group, then compute the gate across the expanded channel descriptor."
+    keywords: ["grouped convolution","cross-group mixing","cardinality","channel attention across groups","middle-convolution downsampling"]
+    source_terms: ["SE-ResNeXt-50","32 groups","stride on 3×3"]
+    operation: "Use pointwise reduce, a 32-group 3×3 spatial convolution, then pointwise expansion. Put stage-entry stride two on the middle grouped convolution and the shortcut. Pool all expanded residual channels, mix them with dense excitation matrices, scale and add the shortcut."
+    condition: "Group divisibility applies to the middle operation. The release uses inner widths 128,256,512,1024. The gate can use summaries from any group."
+    evidence: "Pinned SE-ResNeXt-50 graph identifies widths, groups and stride. Conference Table 2 compares plain/gated ResNeXt-50 on ImageNet, 22.11/21.10% top-1 error."
+    section: build-the-classifier
+  - id: fixed-pool-head
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier reuse its trained output weights when a fixed pooling window covers the entire final grid?"
+    purpose: "Keep the fixed final pooling kernel and affine classifier matched to the published crop."
+    keywords: ["final class scores","fixed pooling kernel","checkpoint input resolution","classification head","pool local features","equal weight per position","average gated features before classification"]
+    source_terms: ["SE-ResNet-50","7×7 average pool"]
+    operation: "At 224×224 input, apply a fixed 7×7 mean pool to the final 7×7 feature grid, flatten channels and apply the trained class affine map. Rank logits or apply per-image softmax for probabilities."
+    condition: "Every internal SE squeeze is global. A larger grid can leave several head cells and invalidate the affine input width. Crop-level gains are not class scores."
+    evidence: "The pinned SE-ResNet-50 Caffe definition distinguishes per-block global pooling from the fixed kernel at the classifier."
+    section: build-the-classifier
+  - id: stem-pooling
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a port preserve the edge samples of a released classifier's downsampling stem?"
+    purpose: "Reproduce Caffe's ceiling-mode max-pool windows."
+    keywords: ["align pooling windows","boundary samples","stride rounding","pretrained stem"]
+    source_terms: ["Caffe pooling","ceil mode","SE-ResNet-50"]
+    operation: "On a 224-pixel input use a 7×7 stem convolution with stride two and pad three, normalization and ReLU, then a 3×3 max pool with stride two, no padding and upward rounding. The first window starts at zero and the last 112-axis window covers indices 110–111."
+    condition: "A length-56 output alone does not prove the same sample alignment. Preserve release preprocessing and weights for inference."
+    evidence: "The pinned prototxt gives the stem. Caffe pooling implementation determines rounding and clipping, as reconstructed in the report."
+    section: build-the-classifier
+  - id: supervised-gate
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a model learn channel gains without labels telling it which features to select?"
+    purpose: "Differentiate through both the rescaled features and the input-dependent descriptor."
+    keywords: ["no attention annotations","end-to-end training","cross-location gradients","task supervision"]
+    source_terms: ["excitation gradients","descriptor path","classification loss"]
+    operation: "Form the gain from the current feature map and multiply it into that same map. Differentiate the host's supervised loss through the multiply, sigmoid, projections and spatial mean. Add the direct scaled gradient and the pooled descriptor contribution at the original map, and update gate and backbone."
+    condition: "Classification uses mean per-image negative log-softmax; a detector keeps its classification and regression losses. Caching current gains for backward preserves gradients. Detaching the pooled descriptor removes its indirect gradient to the input but gate weights can still learn. Detaching the gains blocks their task gradient to the gate weights; reusing stale gains changes conditioning."
+    evidence: "Hu et al., conference §§3 and 5, give the task-trained construction. The Axpy backward implementation provides the direct multiply and shortcut contributions. The report derives the combined derivative including the descriptor branch."
+    section: what-learns-when-state-changes-and-how-to-restart
+  - id: fused-scale-add
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a residual classifier avoid writing a separate scaled activation map before adding its shortcut?"
+    purpose: "Fuse broadcast channel scaling and addition while sending gradients to all three inputs."
+    keywords: ["fused residual operation","activation memory traffic","broadcast multiplication","scale and add"]
+    source_terms: ["Caffe Axpy","sU+J"]
+    operation: "Given gains s, a spatial residual U and an aligned shortcut J, compute s·U+J in one pass. On backward sum the upstream derivative times U over spatial positions for s, multiply by s for U and copy the upstream derivative for J. Autodifferentiate the gain branch to add its indirect derivative back to U."
+    condition: "The fusion needs the unscaled residual for the gain derivative. The conference speed comparison includes other graph and kernel changes."
+    evidence: "The authors' Axpy CPU/GPU implementation and report's derivative passage specify the fused forward and backward. The paper's hardware timings do not isolate kernel speedup."
+    section: what-learns-when-state-changes-and-how-to-restart
+  - id: class-sampling
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can minibatch sampling give each class equal opportunities despite unequal image counts?"
+    purpose: "Cycle through classes before choosing the next example within each class."
+    keywords: ["class balance","rare classes","balanced minibatch sampling","oversample minority images"]
+    source_terms: ["class-aware sampling","Relay Backpropagation","per-class lists"]
+    operation: "Shuffle a class list and a separate image-ID list for each class. For each draw take the next class and then its next image. Reshuffle each exhausted list independently. Train the classifier and gates with the sampled images' class labels. Use the ordinary validation distribution at evaluation."
+    condition: "Minority-class images recur more frequently. Conference paired ImageNet models shared this sampler. Exact partitioning across distributed workers is unavailable."
+    evidence: "Hu et al., conference §5 reports class-aware sampling. The cited Relay Backpropagation, §5.1 supplies the list algorithm. No sampler-only effect is reported."
+    section: what-learns-when-state-changes-and-how-to-restart
+  - id: conference-sgd
+    origin: paper-or-release
+    pass: full-report
+    problem: "What training conditions define the original paired comparison between gated and plain classifiers?"
+    purpose: "Hold augmentation, supervision, global batch and learning-rate schedule comparable across the pair."
+    keywords: ["matched retraining","classifier training budget","synchronous optimization","class-aware minibatches"]
+    source_terms: ["SE-ResNet-50","synchronous stochastic gradient descent","conference training"]
+    operation: "Initialize from scratch, use random-size crops, flips and mean subtraction with class-aware sampling. Train with synchronous stochastic gradient descent, momentum 0.9, total batch 1024 and rate 0.6. Divide the rate by ten every 30 epochs over 100 epochs."
+    condition: "The ordinary 224-pixel validation crop follows a 256 short-side resize. Inception-ResNet-v2 uses 352/299. The private solver, warm-up and distributed sampler details are incomplete."
+    evidence: "Hu et al., conference §5 and Table 2 give paired baseline/gated ResNet-50 top-1 errors of 24.80/23.29%. This recipe differs from the public checkpoint's retraining."
+    section: what-learns-when-state-changes-and-how-to-restart
+  - id: release-retraining
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an evaluation distinguish the authors' public classifier weights from the original paired training runs?"
+    purpose: "Match the public retraining's augmentation and smaller global batch when interpreting its reported score."
+    keywords: ["public checkpoint","training recipe differences","smaller global batch","augmentation"]
+    source_terms: ["SENet release README","retraining","eight Titan X"]
+    operation: "The release describes random crop area 8–100%, aspect ratio 3/4–4/3, rotation and pixel jitter. Retrain on eight Titan X devices with batch 256, initial rate 0.1 and a longer schedule, or evaluate the released model with its own graph and preprocessing."
+    condition: "The private recipe is incomplete. The public score belongs to this full retrained system and cannot establish a gate-only or batch-only effect."
+    evidence: "The release README gives its revised conditions and SE-ResNet-50 top-1/top-5 errors 22.37/6.36%. Conference Table 2 reports 23.29/6.62%."
+    section: what-learns-when-state-changes-and-how-to-restart
+  - id: plain-residual-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier retain a residual backbone but omit all input-dependent channel gating?"
+    purpose: "Establish the ungated comparator for a backbone with a direct shortcut."
+    keywords: ["no gates","ungated baseline","no descriptor","residual classifier","remove attention"]
+    source_terms: ["plain ResNet-50","ResNeXt-50","backbone control"]
+    operation: "Compute the host residual branch and its aligned shortcut, add them directly and apply the post-addition activation. Train all backbone and classifier weights on the same supervised recipe as the gated arm. At prediction no squeeze, projection or channel multiplier is needed."
+    condition: "Conference classification compares separately trained networks, not deletion of a pretrained gate. The later journal control uses a different training protocol."
+    evidence: "Hu et al., conference Table 2, matched ResNet-50 plain/gated 24.80/23.29% top-1 and ResNeXt-50 22.11/21.10%. Journal Table XVI instead has 23.30/22.28% for its plain/SE pair."
+    section: cost-results-and-explanations
+  - id: gate-width
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a channel gate balance parameter storage against its ability to use cross-channel information?"
+    purpose: "Set the hidden dimension in the two projections with a reduction ratio."
+    keywords: ["channel bottleneck width","parameter budget","hidden dimension","gate capacity","reduction ratio"]
+    source_terms: ["r","excitation bottleneck","C/r"]
+    operation: "For C input/output channels choose the hidden width d=C/r at the paper's divisible widths. Learn two dense maps C→d→C with hidden ReLU and output sigmoid. Select among ratios using both validation metrics and storage, roughly 2Cd matrix weights per block."
+    condition: "Conference Table 7 compares ratios within SE-ResNet-50. The ratio affects both projections and gives no fixed optimal width across hosts. Imported checkpoints require their trained dimensions."
+    evidence: "Hu et al., conference Table 7: r=4,8,16,32 had top-1 error 23.21,23.19,23.29,23.40%. r=16 had the lowest listed top-5 error (6.62%). The parameter count follows Eq. 5."
+    section: cost-results-and-explanations
+  - id: omit-last-stage
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a gated classifier remove most of the extra parameter cost in its widest stage?"
+    purpose: "Keep channel gates in the earlier stages and omit them at the end."
+    keywords: ["remove late gates","final stage","save parameters","selective placement","omit attention"]
+    source_terms: ["SE stage 5","final-stage omission"]
+    operation: "Install the normal sample-conditioned gates in the earlier residual stages. In every block of the last stage add the ungated normalized residual to its shortcut and apply the usual activation. Train and evaluate the resulting classifier."
+    condition: "The three 2048-channel gates at reduction ratio 16 account for about 1.57M matrix weights. The paper gives limited detail on the omission protocol and no seed spread."
+    evidence: "Hu et al., conference §4 report less than 0.1 percentage-point top-1 cost from the omission and about a 4% parameter increase over plain ResNet-50. This differs from the journal's one-stage-at-a-time experiment."
+    section: cost-results-and-explanations
+  - id: mobile-host
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a lightweight convolutional classifier recalibrate channels with a small parameter increase?"
+    purpose: "Add channel gating to MobileNet and test against its own ungated backbone."
+    keywords: ["mobile classifier","lightweight backbone","depthwise separable convolution","channel gating"]
+    source_terms: ["SE-MobileNet","MobileNet 1.0","224-pixel"]
+    operation: "Apply the sample-conditioned squeeze, two projections and sigmoid scaling to the transformed convolutional features in the depthwise-separable host. Preserve its image classifier and train through its image-label objective. Recompute gains on each input crop."
+    condition: "Conference MobileNet width multiplier 1.0 and 224-pixel evaluation. Table 3 supplies a paired system comparison; the report does not identify every insertion site in a released mobile graph."
+    evidence: "Hu et al., conference Table 3: top-1 error 29.1% plain versus 25.3% gated, with 4.2M versus 4.7M parameters."
+    section: cost-results-and-explanations
+  - id: scene-backbone
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a scene classifier use image-level context inside its feature extractor?"
+    purpose: "Compare a gated residual scene backbone with a matched ungated model."
+    keywords: ["scene classification","global scene context","feature recalibration","Places365"]
+    source_terms: ["SE-ResNet-152","Places365-Challenge"]
+    operation: "Compute channel gains from each block's spatial maps, apply them to the residual before the shortcut addition and use the resulting final features for scene classification. Fit the model to scene labels and evaluate class ranks on a single image."
+    condition: "The reported Places365-Challenge comparison uses matched 152-layer backbones. It does not establish that individual gates encode identified scene concepts."
+    evidence: "Hu et al., conference Table 5, reports validation top-5 error 11.61% plain versus 11.01% gated for the paired 152-layer scene classifiers."
+    section: cost-results-and-explanations
+  - id: detector-backbone
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an object detector use whole-map context to choose feature channels without channel or object-specific attention labels?"
+    purpose: "Insert a gated backbone while retaining the detector's existing prediction targets and heads."
+    keywords: ["object detection","regional detection","global backbone context","class and box losses"]
+    source_terms: ["Faster R-CNN","SE-ResNet","COCO"]
+    operation: "Use its SE residual backbone to compute feature maps for Faster R-CNN, with per-image gains broadcast over each map. Train under the detector's classification and box-regression losses, and output detected classes/boxes. The gain itself is not an object location."
+    condition: "Whole-backbone substitution in COCO validation. Keep detector protocol fixed for comparison. The global map may be sensitive to object scale."
+    evidence: "Hu et al., conference Table 6: 50-layer plain/gated average precision 25.1/26.4 (at overlap 0.5: 45.2/46.8), 101-layer 27.2/27.9. These belong to complete detector comparisons."
+    section: cost-results-and-explanations
+  - id: gain-profile
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a researcher examine whether gates in different stages respond differently across classes?"
+    purpose: "Compare class-conditioned gain profiles using the same sampled channels and an all-class reference."
+    keywords: ["interpret channel gains","activation by class","early versus late stages","channel selectivity"]
+    source_terms: ["excitation activations","Fig. 5","SE_5_2"]
+    operation: "Collect per-example gains from selected blocks. At each block compare mean gain by channel across 50 validation examples per selected class for 50 sampled channels and against the all-class mean. Keep channel identities fixed within each comparison."
+    condition: "Fig. 5 uses goldfish, pug, plane and cliff. These curves average away within-class variation. Channel importance or safe deletion requires intervention."
+    evidence: "Hu et al., conference Fig. 5 and text provide the procedure and show relatively overlapping early curves and greater separation in some later blocks."
+    section: cost-results-and-explanations
+  - id: parallel-pooling
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the global spatial descriptor be computed without serially traversing all image positions for each channel?"
+    purpose: "Parallelize one spatial reduction per sample and channel."
+    keywords: ["global pooling performance","parallel reduction","channel average","memory traffic"]
+    source_terms: ["custom global pooling","GPU kernel"]
+    operation: "Assign threads to disjoint spatial positions of a sample/channel, sum their partial sums, then divide by the total spatial count. Feed one descriptor per sample to the original excitation matrices."
+    condition: "All positions of that sample/channel contribute exactly once. The gate and residual merge still incur their own cost."
+    evidence: "The authors' custom pooling_layer.cu supplies the spatial reduction. Conference §4 reports full-model timing and does not isolate the pooling kernel's contribution."
+    section: cost-results-and-explanations
+  - id: max-squeeze
+    origin: other-publication
+    pass: full-report
+    problem: "How can a channel descriptor reflect a single strong response even when it occupies very little of the image?"
+    purpose: "Replace the spatial mean with a global maximum before predicting per-channel gains."
+    keywords: ["rare localized activation","peak response","global max pooling","channel descriptor","salient feature"]
+    source_terms: ["max squeeze","Table XI"]
+    operation: "For each sample and each transformed channel take its maximum spatial value. Mix the descriptor with the two excitation projections and hidden ReLU, apply sigmoid, and broadcast each gain over that full channel. Train the host and gates on image labels."
+    condition: "Changes which location contributes to the descriptor. The five-author journal study uses its own bias-free ResNet-50 ablation recipe. A response from a noisy site can also dominate."
+    evidence: "Hu et al., expanded manuscript Table XI, linked in the report: ImageNet top-1 error 22.57% max versus 22.28% average. No small-object-specific outcome is reported."
+    section: what-later-comparisons-discriminate
+  - id: mean-squeeze-control
+    origin: other-publication
+    pass: full-report
+    problem: "How can each channel's typical response control the rest of its feature map?"
+    purpose: "Pool over every location before computing one sample-conditioned gain per channel."
+    keywords: ["spatial average","typical channel response","all positions","pooled gate","global context"]
+    source_terms: ["Avg squeeze","Table XI","NoSqueeze comparison"]
+    operation: "Average per spatial channel within each sample, apply the bias-free two-projection gate with hidden ReLU and independent sigmoid, then rescale the residual map before addition. Fit the whole classifier on ImageNet labels."
+    condition: "This is the expanded study's pooled control under its own protocol. An isolated small activation is diluted by the number of spatial positions."
+    evidence: "Hu et al., expanded Tables XI and XVI, linked in the report. Top-1 error 22.28% pooled, 22.57% max, 22.93% local with no pooling. These are separately fitted arms."
+    section: what-later-comparisons-discriminate
+  - id: local-gates
+    origin: other-publication
+    pass: full-report
+    problem: "How can channel gains vary by position without adding more learned projection weights?"
+    purpose: "Evaluate the same excitation projections on every local feature vector."
+    keywords: ["no global pooling","location dependent gain","position-specific channel weights","parameter-matched attention"]
+    source_terms: ["NoSqueeze","pointwise convolutions","Table XVI"]
+    operation: "At every position apply a C→d 1×1 convolution, ReLU and d→C 1×1 convolution with sigmoid to the local channel vector. Multiply each channel at that location by its own gain. Keep the residual merge and train the host and pointwise weights."
+    condition: "The matrices are shared spatially and have the pooled model's dimensions. This changes both access to global context and spatial computation."
+    evidence: "Hu et al., expanded Table XVI, parameter-matched 28.1M models: 22.93% local vs 22.28% pooled ImageNet top-1 error and 4.27 vs 3.87 billion reported operations. Plain baseline 23.30%."
+    section: what-later-comparisons-discriminate
+  - id: tanh-gate
+    origin: other-publication
+    pass: full-report
+    problem: "How can a channel gate learn bounded gains that can reverse a feature's sign?"
+    purpose: "Use a signed output nonlinearity in the excitation layer."
+    keywords: ["signed gain","negative channel weights","bounded scale","reverse sign"]
+    source_terms: ["tanh excitation","Table XII"]
+    operation: "Keep the global average, first projection, hidden ReLU and second projection. Apply hyperbolic tangent independently to each output and multiply the residual channel by that signed gain before addition. Train the resulting model end to end."
+    condition: "Use the expanded paper's ResNet-50 protocol. Signed gains change residual semantics and would change a pretrained sigmoid model's outputs."
+    evidence: "Hu et al., expanded Table XII, reports 23.00% ImageNet top-1 error for tanh versus 22.28% sigmoid and 23.47% ReLU."
+    section: what-later-comparisons-discriminate
+  - id: relu-gate
+    origin: other-publication
+    pass: full-report
+    problem: "How can a channel gate set responses exactly to zero or amplify them without a fixed upper bound?"
+    purpose: "Use an independent rectifier as the output gate."
+    keywords: ["unbounded gain","amplify channels","exact zero","output rectifier"]
+    source_terms: ["ReLU excitation","Table XII"]
+    operation: "Compute the same pooled two-projection descriptor as in the sigmoid model, but apply ReLU to each final logit and multiply the original channel by that nonnegative gain. Train the host and gate together."
+    condition: "This changes the output activation; the hidden ReLU remains in place. Zero gains and arbitrarily large positive gains are possible."
+    evidence: "Hu et al., expanded Table XII: ReLU 23.47% top-1 error versus sigmoid 22.28% and tanh 23.00%. The journal plain baseline was 23.30%."
+    section: what-later-comparisons-discriminate
+  - id: sigmoid-gate
+    origin: other-publication
+    pass: full-report
+    problem: "How can several feature channels stay independently active with bounded positive gains?"
+    purpose: "Use an independent logistic output for each channel after mixing its context."
+    keywords: ["noncompetitive weights","independent sigmoid","bounded positive gains","simultaneous activation"]
+    source_terms: ["sigmoid excitation","Table XII"]
+    operation: "Apply the elementwise logistic function to the final excitation projection. Multiply each channel of the original residual map by its own gain and train through the ordinary task objective. No normalization across output channels is needed."
+    condition: "Finite logits produce gains strictly between zero and one. A channel can be favored relative to the others while its fixed input magnitude decreases."
+    evidence: "Hu et al., expanded Table XII supplies the activation comparison: 22.28% top-1 error for sigmoid under the journal protocol. The conference construction is Eqs. 3–4."
+    section: what-later-comparisons-discriminate
+  - id: pre-transform
+    origin: other-publication
+    pass: full-report
+    problem: "How can the correction branch respond to sample-conditioned input features before its convolutions run?"
+    purpose: "Gate the branch input ahead of the residual transform."
+    keywords: ["gate before transform","branch input attention","ungated identity","input-conditioned residual"]
+    source_terms: ["SE-PRE","Fig. 5c","Table XIV"]
+    operation: "Compute a squeeze-and-excitation gate from the input to the residual branch, scale that input, and pass it into the residual transform. Add the separately carried shortcut and rectify. Train the redesigned classifier."
+    condition: "The descriptor width belongs to the branch input. The shortcut bypasses both the gate and the residual transform, as drawn in Fig. 5c."
+    evidence: "Hu et al., expanded Fig. 5c and Table XIV, specify the placement and report 22.23/6.00% ImageNet top-1/top-5 error versus standard 22.28/6.03%."
+    section: what-later-comparisons-discriminate
+  - id: post-sum
+    origin: other-publication
+    pass: full-report
+    problem: "How can a channel gate modulate both carried and newly computed features after a residual merge?"
+    purpose: "Make the post-addition activation the input and operand of the gate."
+    keywords: ["gate after addition","modulate entire output","post-activation gating","shortcut also scaled"]
+    source_terms: ["SE-POST","Fig. 5d","Table XIV"]
+    operation: "First compute the ordinary shortcut plus residual and apply ReLU. Globally average these post-activation channels, predict their gains and multiply the entire post-addition tensor. Pass that gated result to the next block."
+    condition: "The shortcut no longer bypasses the gate. This is a separately trained architecture with a different descriptor from the conference checkpoint."
+    evidence: "Hu et al., expanded Fig. 5d and Table XIV report 22.78/6.35% ImageNet top-1/top-5 error versus 22.28/6.03% for standard residual-branch gating."
+    section: what-later-comparisons-discriminate
+  - id: shortcut-gate
+    origin: other-publication
+    pass: full-report
+    problem: "How can a residual block recalibrate its carried reference while leaving its learned correction ungated?"
+    purpose: "Apply the sample-dependent scale on the shortcut path in parallel to the residual branch."
+    keywords: ["gate identity","modulate carried input","shortcut weighting","ungated residual branch"]
+    source_terms: ["SE-Identity","Fig. 5e","Table XIV"]
+    operation: "Run the residual transform from the block input as usual. On its shortcut path compute the channel descriptor, project it to gains and multiply the carried features. Sum the two aligned paths and apply the post-addition activation."
+    condition: "At the addition the two paths must have the same shape and sampling coordinates. A shortcut gate changes the reference even when the residual vanishes."
+    evidence: "Hu et al., expanded Fig. 5e and Table XIV give the parallel placement and 22.20/6.15% ImageNet top-1/top-5 error versus 22.28/6.03% standard."
+    section: what-later-comparisons-discriminate
+  - id: inner-placement
+    origin: other-publication
+    pass: full-report
+    problem: "How can a wide residual block use channel attention while storing fewer gate parameters?"
+    purpose: "Gate a narrow spatial transform before the final pointwise expansion."
+    keywords: ["narrow channels","lower gate parameter cost","before expansion","inner bottleneck"]
+    source_terms: ["SE_3×3","inner placement","Table XV"]
+    operation: "After the bottleneck's 3×3 stage, form the global descriptor from its narrower channels, compute matching gains and rescale them. Expand to the residual output width, then perform the ordinary shortcut addition. Train gate and host together."
+    condition: "Both matrices use the inner channel dimension. A gate trained on expanded channels cannot be copied by shape or meaning."
+    evidence: "Hu et al., expanded Table XV reports 25.8M parameters and 22.48/6.02% top-1/top-5 error for inner placement versus 28.1M and 22.28/6.03% for standard SE-ResNet-50."
+    section: what-later-comparisons-discriminate
+  - id: one-stage
+    origin: other-publication
+    pass: full-report
+    problem: "How can a designer allocate channel gates to only one intermediate stage under a parameter budget?"
+    purpose: "Compare separately trained early, middle or later stage-only gates with plain and all-stage classifiers."
+    keywords: ["selective gating","stage placement","limited storage","only gate one stage"]
+    source_terms: ["SE_Stage_2","SE_Stage_3","SE_Stage_4","Table XIII"]
+    operation: "Select one of residual stages 2, 3 or 4 and gate every completed residual there before its shortcut addition. Leave all other stages as ordinary residual blocks and train the resulting classifier."
+    condition: "The scanned stage is a discrete placement setting in the journal's bias-free ablation recipe. This differs from the conference model that omitted only the final stage."
+    evidence: "Hu et al., expanded Table XIII linked under later comparisons: top-1 errors 23.03/23.04/22.68% for stages 2/3/4, 23.30% for plain, 22.28% for all-stage. Stage-only networks used 25.6/25.7/26.4M parameters."
+    section: what-later-comparisons-discriminate
+  - id: bias-free-gate
+    origin: other-publication
+    pass: full-report
+    problem: "How can a channel gate mix a descriptor without learned additive offsets in either projection?"
+    purpose: "Use the matrix-only excitation block that underlies the later architecture ablations."
+    keywords: ["no learned offset","bias-free gate","two projections","reproduce later comparisons"]
+    source_terms: ["bias-free excitation","expanded manuscript §VI"]
+    operation: "Apply a bias-free C→d map to the per-channel means, ReLU, then a bias-free d→C map and sigmoid. Broadcast-multiply the features and optimize the projections and classifier under the journal protocol."
+    condition: "Hu et al. used this treatment for ResNet ablations with label smoothing and a validation-guided schedule. The released conference Caffe checkpoint contains biases."
+    evidence: "Hu et al., expanded §VI before Tables X–XVI, specifies bias removal. The report compares the conference equation to the biased release and distinguishes the later experiments. No bias-only benefit is quantified here."
+    section: what-later-comparisons-discriminate
+  - id: local-channel-mixing
+    origin: other-publication
+    pass: full-report
+    problem: "How can a per-example channel gate stay lightweight without reducing descriptor width?"
+    purpose: "Restrict interaction to neighboring channel indices using one shared short filter."
+    keywords: ["lightweight channel attention","no dimensionality reduction","local cross-channel interaction","few parameters","channel neighbors"]
+    source_terms: ["Efficient Channel Attention","ECA-Net","one-dimensional convolution"]
+    operation: "Globally average each channel per sample. Along the channel vector apply a shared bias-free odd-width 1D convolution with zero-padding to preserve width, take independent sigmoids, then broadcast-multiply the original map. Learn the kernel through the host objective. The authors' ResNet-50 training command uses stage widths 3,5,5,7."
+    condition: "Has k learned coefficients and about kC multiply-accumulates for mixing at width k. Channel order determines neighbors. Replacing the dense gate generally requires fresh gate parameters and training."
+    evidence: "Wang et al., ECA-Net, cited in the report; author eca_module.py provides padding, bias and multiplication, and the training command supplies the stage widths. This is a later replacement."
+    section: what-later-comparisons-discriminate
+  - id: senet-154
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a large grouped classifier combine channel recalibration with changes to its stem, bottlenecks and training?"
+    purpose: "Reconstruct the competition backbone as a complete single model."
+    keywords: ["large image classifier","grouped backbone","competition system","SENet training recipe"]
+    source_terms: ["SENet-154","64×4d ResNeXt-152","conference supplement"]
+    operation: "Start from the 64-group ResNeXt-152 template, halve each bottleneck's first pointwise width, use three 3×3 stem convolutions, use 3×3 stride-two shortcut projections, and add standard SE blocks. Train with classifier-input dropout 0.2, label smoothing, late freezing of normalization parameters, batch 2048 and initial rate 1.0."
+    condition: "Single-model validation depends on crop size. The 2.251% competition test error includes multicrop, multiscale model ensembling. Exact private training and score fusion remain incomplete."
+    evidence: "Hu et al., supplement on 154-layer changes and conference Table 4: 4.47% single-model top-5 validation error on a 224-pixel center crop, 3.79% on 320. These are whole-model results."
+    section: cost-results-and-explanations
+  - id: narrow-first-projection
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a grouped residual bottleneck reduce computation before its spatial convolution?"
+    purpose: "Halve the first pointwise output width in the large competition backbone."
+    keywords: ["less bottleneck computation","narrow first projection","inner width","grouped convolution","limit channels before spatial filtering"]
+    source_terms: ["SENet-154","first 1×1 convolution"]
+    operation: "Build the modified ResNeXt-152 bottleneck with half the original first 1×1 output channels. Adjust the following grouped 3×3 inputs to that narrower intermediate and retain the expansion/SE residual output interface. Train the complete classifier."
+    condition: "This change is separate from pooling an expanded descriptor or moving SE inside a bottleneck. Grouped weights and input widths must match the modified checkpoint."
+    evidence: "Conference supplement on SENet-154 modifications, summarized in the competition paragraph. It was one of several changes in the single-model results."
+    section: cost-results-and-explanations
+  - id: three-conv-stem
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier extract features using several small kernels at the image entrance?"
+    purpose: "Replace the competition backbone's single 7×7 stem convolution with three successive 3×3 convolutions."
+    keywords: ["small kernels","image stem","stack three convolutions","early feature extraction"]
+    source_terms: ["SENet-154","three 3×3 convolutions"]
+    operation: "In the modified 64-group backbone, pass the image through three 3×3 stem convolutions before its normal pooling and residual stages. Match stride, padding, normalization and widths to the published 154-layer graph when importing weights."
+    condition: "This is an alternative to the ordinary SE-ResNet-50 7×7 stem. Identical final grid size is insufficient for checkpoint compatibility."
+    evidence: "Hu et al., SENet-154 supplement and public graph. Table 4 scores the whole network with the other architectural and training changes."
+    section: cost-results-and-explanations
+  - id: spatial-shortcut
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a downsampling shortcut use a neighborhood when mapping to a lower-resolution residual grid?"
+    purpose: "Replace the strided pointwise shortcut projection by a spatial projection."
+    keywords: ["downsample shortcut","spatial support","preserve information","stride-two projection"]
+    source_terms: ["SENet-154","3×3 projection","modified ResNeXt-152"]
+    operation: "In downsampling residual blocks replace the 1×1 stride-two projection by a trained 3×3 stride-two convolution sized and padded to align with the residual output. Sum the resulting reference with the gated branch."
+    condition: "Applies to the modified SENet-154 transition, with compatible output coordinates required. It adds filters and changes the reference's receptive field."
+    evidence: "Hu et al., supplement, SENet-154 modifications. Preserving information was the authors' stated motivation, with no isolated shortcut result."
+    section: cost-results-and-explanations
+  - id: classifier-dropout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a large image classifier regularize the final prediction without randomly suppressing the internal channel gates?"
+    purpose: "Apply dropout to the pooled representation immediately before classification."
+    keywords: ["final feature regularization","dropout before classifier","overfitting","pooled features"]
+    source_terms: ["SENet-154","dropout ratio 0.2"]
+    operation: "During training randomly drop pooled classifier inputs with probability 0.2 and use the resulting representation for supervised classification. At prediction disable dropout and apply the trained class head."
+    condition: "Used with the 154-layer backbone, label smoothing, the large-batch schedule and late normalization freeze. This differs from changing the gain of every residual block."
+    evidence: "Hu et al., conference supplement, SENet-154 modification (d). The competition results concern the combined system."
+    section: cost-results-and-explanations
+  - id: smooth-target
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier train with less concentrated target probabilities while keeping its original classes?"
+    purpose: "Use label smoothing in the large gated classifier's classification objective."
+    keywords: ["soften labels","target probabilities","overconfidence regularization","classifier targets","soften hard labels"]
+    source_terms: ["label smoothing","SENet-154","Szegedy et al."]
+    operation: "During training mix the one-hot ground truth with a small uniform class distribution and minimize cross-entropy against that target. The classifier and gates receive gradients through the usual logit head. Return the ordinary class scores at prediction."
+    condition: "The conference supplement reports use in SENet-154 but does not specify a mixing coefficient there. Do not infer a gate benefit or calibration effect from the whole model's accuracy."
+    evidence: "Hu et al., supplement, modification (e), cites the label-smoothing method of Szegedy et al. The journal ablation training also used smoothing under its own protocol."
+    section: cost-results-and-explanations
+  - id: late-normalization-freeze
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier keep its normalization parameters fixed in the final part of training?"
+    purpose: "Stop updating them during the last epochs as used in the large competition system."
+    keywords: ["late training freeze","batch normalization","train-test consistency","frozen parameters"]
+    source_terms: ["SENet-154","freeze BN","last epochs"]
+    operation: "In the final few epochs freeze the batch-normalization parameters throughout the model while continuing the remaining classifier training. Export the resulting parameters and matching inference normalization state."
+    condition: "The supplement does not give the precise epoch boundary or full solver policy for moving-statistics buffers. Freezing affine gradients alone does not define a buffer policy in a port."
+    evidence: "Hu et al., conference supplement, SENet-154 modification (f). The claimed motivation was train/test consistency; no isolated freeze effect is reported."
+    section: cost-results-and-explanations
+  - id: single-crop-resolution
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can one classifier trade single-view inference cost for finer image detail?"
+    purpose: "Evaluate the individual model at different center-crop resolutions."
+    keywords: ["test-time resolution","larger center crop","single-view inference","train-test crop size"]
+    source_terms: ["SENet-154","224×224","320×320"]
+    operation: "Evaluate the same trained 154-layer classifier configuration on a single centered view using the specified 224- or 320-pixel evaluation setup. Recompute all SE gains for that view and use the class scores for image-level ranking. The post-challenge model also trained on 320-pixel images."
+    condition: "Use resolution-compatible pooling and classifier geometry. The 320-trained row changes training too. These are single-model validation numbers, distinct from the competition test ensemble."
+    evidence: "Hu et al., conference Table 4: top-5 validation error 4.47% at 224 vs 3.79% at 320, and 3.58% for the post-challenge 320-trained setting."
+    section: cost-results-and-explanations
+  - id: multi-model-views
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classification competition entry combine several image scales, crops and trained models?"
+    purpose: "Aggregate class predictions from several evaluated views and models at test time."
+    keywords: ["ensemble","multiple scales","multiple crops","competition inference","class-score fusion"]
+    source_terms: ["multicrop multiscale ensemble","ILSVRC 2017"]
+    operation: "Evaluate each participating classifier on its chosen scales and crops, recomputing input-specific gates on each view, and combine the class predictions for a final image ranking."
+    condition: "This is the published high-level design. Model weights in the fusion, the exact rule and all constituent views are unavailable. The report's probability-averaging reconstruction is a separate proposal."
+    evidence: "Hu et al., conference §6.1 and Table 4, attribute 2.251% top-5 error on the competition test set to the complete ensemble."
+    section: cost-results-and-explanations
+  - id: caffe-moments
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a port reproduce the normalization state of a trained gated Caffe classifier?"
+    purpose: "Convert raw three-blob BatchNorm statistics and preserve the following channel affine."
+    keywords: ["frozen inference normalization","checkpoint conversion","batch norm running variance","Caffe blobs"]
+    source_terms: ["BatchNorm","Scale","use_global_stats"]
+    operation: "For stored accumulated mean m, variance v and scale factor f use multiplier 1/f for f nonzero, otherwise zero. Multiply both moments by it, normalize using the graph's epsilon inside the square root, then apply the Scale layer's gain and offset. Restore gate weights/biases and evaluate using fixed statistics."
+    condition: "Apply the conversion only to raw accumulators. Already-converted moments require no extra division. The deploy graph explicitly selects global statistics, even in training phase if reused unchanged."
+    evidence: "Pinned deploy graph plus linked Caffe BatchNorm source and schema specify the storage, zero-factor rule and reader. The report's numeric example checks the conversion."
+    section: porting-an-existing-backbone-or-checkpoint
+  - id: "ungated-parallel-host"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should a concatenated multibranch feature map be passed forward unchanged or reweighted for each sample?"
+    purpose: "Compare a channel gate with the actual ungated host using the same branch outputs."
+    keywords: ["ungated concatenation", "parallel branches", "channel gate control"]
+    source_terms: ["BN-Inception", "ungated Inception"]
+    operation: "Compute same-input branches on an aligned grid and concatenate their channels. Send the joined map to the next block without a pooled descriptor or excitation gate. Compare with a gate directly after the join."
+    condition: "A plain residual addition is not this control. ImageNet single-crop top-1 error was 25.38% for the ungated host and 24.23% for its gated counterpart; the figure is error, not accuracy."
+    evidence: "Hu et al., conference Fig. 2 and Table 2: https://openaccess.thecvf.com/content_cvpr_2018/papers/Hu_Squeeze-and-Excitation_Networks_CVPR_2018_paper.pdf ."
+    section: "follow-one-image-through-the-block"
+report_notes:
+  - id: preserve-residual-start
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a new sample-dependent gate start from the predictions of a trained ungated residual block?"
+    purpose: "Compensate a constant initial gate in the residual branch's last affine transform."
+    keywords: ["function-preserving insertion","pretrained residual","constant gate","preserve predictions","no initial halving"]
+    source_terms: ["compensated BN affine","constant sigmoid"]
+    operation: "Choose 0<k<1. Initialize the first gate projection nontrivially, the second with zero weights and bias log(k/(1−k)). Divide both the last residual normalization gain and offset by k. Insert the gate immediately after that affine, preserve the shortcut and compare destination-precision features and logits."
+    condition: "Requires a controllable matching affine, unchanged normalization and no intervening nonlinearity. Check casts and intermediate overflow. The first gate projection cannot receive task gradient until the second moves."
+    evidence: "Report's algebraic construction and pseudocode, not a training experiment in Hu et al."
+    section: porting-an-existing-backbone-or-checkpoint
+  - id: fixed-gate
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a deployment test whether it can replace sample-dependent gains with a fixed channel scale?"
+    purpose: "Approximate the gate using one fixed gain per channel and fold the scale into an adjacent affine."
+    keywords: ["static channel scaling","fold gate","deployment simplification","near constant gain"]
+    source_terms: ["mean gate","fixed affine"]
+    operation: "Estimate a fixed per-channel gain from representative data, substitute it for the image-dependent vector and multiply the preceding channel affine's scale and offset by that gain when compatible. Compare held-out class outputs and target metrics across conditions."
+    condition: "This keeps the channel count and generally changes the function. Stable means do not establish small within-class or per-image changes."
+    evidence: "Report's checkpoint-porting analysis proposes a fixed-scale substitute. Figure 5 describes class averages and did not validate folding."
+    section: porting-an-existing-backbone-or-checkpoint
+  - id: unit-gain-alternative
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a new residual gate start at unit gain when no upstream affine can compensate it?"
+    purpose: "Change the multiplier's range to make zero logits yield exactly one."
+    keywords: ["identity initialization","no compensable affine","unit gate","2 sigmoid"]
+    source_terms: ["doubled sigmoid","alternative parameterization"]
+    operation: "Use 2·sigmoid(t) on the residual and initialize the output logits at zero, then train the gate and host under the target objective. Compare the resulting gradients and held-out behavior against the normal gate and baseline."
+    condition: "Gains can approach two, changing the function family and interpretation from Hu et al.'s bounded standard gate. Exact real-arithmetic initialization does not prove numerical parity in a port."
+    evidence: "Report proposal at the end of the compensated-insertion discussion."
+    section: porting-an-existing-backbone-or-checkpoint
+  - id: offline-frames
+    origin: report-proposal
+    pass: full-report
+    problem: "How can variable-length recordings receive one channel gain per clip without padded frames contaminating it?"
+    purpose: "Replace the image mean with a masked mean over valid post-encoder time steps."
+    keywords: ["audio channel attention","variable-length signals","masked pooling","valid frames"]
+    source_terms: ["offline clip descriptor","squeeze over time"]
+    operation: "Sum each channel over its valid feature frames and divide by the valid count. Predict the per-clip gain, multiply the original valid frames and train with the original clip/frame objective. Reject an all-padding sample before reduction and skip an empty batch."
+    condition: "Requires stable channel semantics and a valid mask after downsampling. Convolution and normalization must also exclude padding contamination. Full-clip averaging uses future frames."
+    evidence: "The report proposes this audio adaptation without a measured audio result."
+    section: when-to-adapt-the-squeeze
+  - id: causal-prefix
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a streaming feature channel respond to context available before an output deadline?"
+    purpose: "Compute a fresh channel gate from the prefix accumulated separately for each stream."
+    keywords: ["streaming channel attention","causal gate","zero lookahead","online audio","prefix mean"]
+    source_terms: ["prefix sum and count","causal squeeze"]
+    operation: "Carry a per-channel sum, valid count and causal encoder history across chunks. At each valid position update the sum and count, compute a gate from the running mean and multiply the current frame. Withhold output until a valid frame exists and reset state at stream boundaries."
+    condition: "Every upstream/downstream path must obey the same time constraint. Fix model version during the stream. Detaching between chunks changes gradients. Test invariance to future edits and target-stream accuracy/latency."
+    evidence: "Report's streaming adaptation and trace. Full-image or offline-classifier benchmarks do not test it."
+    section: when-to-adapt-the-squeeze
+  - id: tiled-global
+    origin: report-proposal
+    pass: full-report
+    problem: "How can tiled inference reproduce whole-image channel gating when a complete feature map will not fit in memory?"
+    purpose: "Reduce tile interiors into one descriptor per image and gated block."
+    keywords: ["tiled inference","whole image context","large image memory","distributed pooling","image tile boundaries"]
+    source_terms: ["global reduction barrier","disjoint tile interiors"]
+    operation: "Compute aligned pre-gate features with sufficient halos, sum their disjoint valid interiors and counts, then form one whole-image descriptor. Broadcast the resulting gain to stored or recomputed tiles before the next gated block. Use count-weighted final pooling."
+    condition: "Requires matching padding, alignment, fixed normalization and consistent upstream features. Each gated block creates a synchronization point. Local tile gates produce a different model."
+    evidence: "Report's tiled high-resolution proposal. The published multi-device timing measures batch parallelism instead."
+    section: when-to-adapt-the-squeeze
+  - id: probability-fusion
+    origin: report-proposal
+    pass: full-report
+    problem: "How can an evaluator specify a reproducible alternative when the competition fusion weights are unknown?"
+    purpose: "Fix an explicit probability aggregation rule and its unit of evaluation."
+    keywords: ["ensemble probabilities","aggregate crops","unknown fusion weights","class alignment"]
+    source_terms: ["per-crop probability mean","normalized model weights"]
+    operation: "Compute each crop's own gates and class probabilities. Align class IDs, average probabilities over that model's views, then combine model probability vectors with declared normalized weights and evaluate one rank per image."
+    condition: "This is one candidate fusion rule. The 2017 ensemble's exact rule is unpublished and its 2.251% top-5 error cannot be assigned to this proposal."
+    evidence: "Report's paragraph following the classifier pseudocode, explicitly distinguished from the conference result."
+    section: build-the-classifier
+  - id: descriptor-controls
+    origin: report-proposal
+    pass: full-report
+    problem: "How can an experiment test whether the gate needs the descriptor of the same example?"
+    purpose: "Separate the effect of a learned static scale, correct pairing and mismatched descriptors."
+    keywords: ["shuffled descriptors","input dependence","gate ablation","cross-image control"]
+    source_terms: ["static gain","descriptor permutation"]
+    operation: "Compare a fixed learned per-channel scale, the original sample-conditioned gate and a gate fed another image's descriptor. Match schedule and architecture, repeat runs, and measure validation metrics, latency and stage sensitivity. Distinguish retraining with shuffled descriptors from applying shuffles only at test time."
+    condition: "Test-only shuffling adds a distribution shift. Matching on projection count alone does not isolate the information in a global summary."
+    evidence: "Report's proposed controls after the published Efficient Channel Attention comparison. Neither the ECA experiment nor the journal NoSqueeze arm supplies these control results."
+    section: what-later-comparisons-discriminate

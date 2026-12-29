@@ -1,0 +1,957 @@
+report: ../simsiam-2021-simple-siamese-representation-learning.md
+choices:
+- id: independent-same-instance-views
+  pass: full-report
+  problem: How can unlabeled samples supply matching pairs for representation learning?
+  purpose: Use two independent label-preserving transformations of the same source.
+  keywords:
+  - two augmentations
+  - same instance
+  - positive views
+  - unlabeled pairs
+  source_terms:
+  - TwoCropsTransform
+  - SimSiam Appendix A
+  operation: Draw two image transforms independently for each original key and align their rows. The release includes crop,
+    color jitter, grayscale, blur, flip and normalization.
+  condition: The transformations must preserve information useful to downstream tasks. The CIFAR instance changes preprocessing
+    and must be treated separately.
+  origin: paper-or-release
+  evidence: Algorithm C augmentation and Figure D.1.
+  section: c-pairwise-loss-and-one-complete-optimizer-update
+- id: symmetric-stopped-target-objective
+  pass: full-report
+  problem: Can an encoder learn without a negative candidate pool or separate teacher?
+  purpose: Train both view paths with a predictor and selectively detached target.
+  keywords:
+  - stop gradient
+  - shared encoder
+  - symmetric prediction
+  - no negative samples
+  source_terms:
+  - SimSiam
+  - Eqs. 1–4
+  - Algorithm 1
+  operation: Encode/project the two views using one model, predict each projection from the other, stop gradients only on
+    each target projection and average the two negative cosine terms into one update.
+  condition: Each view has a live path as a prediction. No queue or momentum teacher is required by this recipe. Its success
+    is conditional.
+  origin: paper-or-release
+  evidence: Construction equations and Algorithm C.
+  section: construction-and-development
+- id: bottleneck-predictor
+  pass: full-report
+  problem: How can a trainable bottleneck reshape live predictions before target comparison?
+  purpose: Choose a predictor distinct from the reusable representation.
+  keywords:
+  - prediction head
+  - bottleneck MLP
+  - hidden normalization
+  - retained encoder
+  source_terms:
+  - NEW_HEADS
+  - PREDICT
+  - SimSiam.forward
+  operation: Use an input-to-hidden affine projection with normalization and ReLU, then a linear output back to projection
+    width. Fit predictor weights on both live paths.
+  condition: Default hidden width is 512 for projection width 2048. There is no predictor-output normalization or activation
+    by default. The predictor is discarded at deployment.
+  origin: paper-or-release
+  evidence: Algorithm A and conclusion.
+  section: a-construct-the-representation-and-prediction-paths
+- id: no-stop-gradient
+  pass: full-report
+  problem: Can both sides of a view similarity term receive gradients without losing useful features?
+  purpose: Keep the unstopped control separate from removing the predictor.
+  keywords:
+  - without stop gradient
+  - both-end gradients
+  - collapse ablation
+  source_terms:
+  - Figure 2
+  - remove stop-gradient only
+  operation: Use the same prediction paths and pair loss with gradients also flowing into the target side. Compare loss,
+    variation and probe accuracy.
+  condition: The reported 100-epoch ImageNet linear result is 0.1% with near-zero variation. This does not establish a universal
+    rule for other objectives.
+  origin: paper-or-release
+  evidence: Intervention table and Figure 2.
+  section: evidence-and-possible-causes
+- id: no-predictor
+  pass: full-report
+  problem: Can I directly compare the two projections instead of training a prediction head?
+  purpose: Test identity prediction independently of freezing a random predictor.
+  keywords:
+  - remove predictor
+  - identity head
+  - same-view gradient routes
+  source_terms:
+  - SimSiam remove predictor
+  - 0.1%
+  operation: Replace the predictor by identity, retain stopped target directions and optimize the symmetric direct comparison.
+  condition: The source gives 0.1%. Its gradient is half that of the unstopped direct symmetric comparison. This does not
+    equate it to freezing a nonidentity head.
+  origin: paper-or-release
+  evidence: Intervention table predictor-removal row.
+  section: evidence-and-possible-causes
+- id: frozen-random-predictor
+  pass: full-report
+  problem: Is an untrained fixed prediction transform sufficient for the stopped-target objective?
+  purpose: Separate fixed transform optimization from absence of a predictor.
+  keywords:
+  - freeze predictor
+  - random frozen head
+  - poor optimization
+  - high loss
+  source_terms:
+  - frozen randomly initialized predictor
+  - 1.5%
+  operation: Hold predictor parameters at their random start and continue training the live encoder path through its outputs.
+  condition: The reported 1.5% and high loss characterize this control. High loss differs from a collapsed minimum; precise
+    buffer treatment is not recovered.
+  origin: paper-or-release
+  evidence: Intervention table frozen-predictor row.
+  section: evidence-and-possible-causes
+- id: cosine-predictor-schedule
+  pass: full-report
+  problem: Can the predictor learning rate decay with the encoder learning rate?
+  purpose: Provide the shared-cosine-schedule control.
+  keywords:
+  - predictor cosine rate
+  - shared schedule
+  - decayed predictor
+  source_terms:
+  - Table 1
+  - PRETRAIN_RATES
+  - default flag
+  operation: Use the batch-scaled peak and cosine decay for both encoder and predictor parameter groups.
+  condition: The report contrasts 67.7 under this setting with 68.1 for a fixed predictor rate in the paper's comparison.
+  origin: paper-or-release
+  evidence: Table 1 row and Algorithm C schedule.
+  section: evidence-and-possible-causes
+- id: constant-predictor-schedule
+  pass: full-report
+  problem: Can a predictor keep adapting while encoder updates decay?
+  purpose: Use an independent constant rate for the prediction head.
+  keywords:
+  - constant predictor learning rate
+  - fixed head rate
+  - separate parameter groups
+  source_terms:
+  - Table 1
+  - fixed_predictor_rate
+  - README flag
+  operation: Keep predictor rate at the batch-scaled peak and decay backbone and projector rates with cosine.
+  condition: Paper reports 68.1 against 67.7. The release README enables it while its command-line flag defaults off.
+  origin: paper-or-release
+  evidence: Intervention table and PRETRAIN_RATES.
+  section: evidence-and-possible-causes
+- id: batch-size-study
+  pass: full-report
+  problem: How sensitive is paired-view learning to global batch size when no negatives are used?
+  purpose: Compare normalization and optimization population at several batch sizes.
+  keywords:
+  - global batch size
+  - linear learning-rate scaling
+  - large-batch warmup
+  source_terms:
+  - SimSiam batch ablation
+  - 64–4096
+  operation: Vary global batch size, scale the initial learning rate with it, and use the paper's warm-up on batches at
+    least 1024.
+  condition: Results 66.1 at 64, 68.1 at 256/512 and 64.0 at 4096 include these coupled settings. Accumulation does not
+    recreate the normalization group.
+  origin: paper-or-release
+  evidence: Intervention table and Use and adapt notes.
+  section: evidence-and-possible-causes
+- id: head-bn-none
+  pass: full-report
+  problem: Can the prediction and projection heads train with no batch normalization?
+  purpose: Test head normalization removal while retaining backbone normalization.
+  keywords:
+  - no MLP normalization
+  - no head batch norm
+  - backbone BN retained
+  source_terms:
+  - SimSiam normalization ablation
+  - '34.6'
+  operation: Remove all head normalization while retaining the original backbone normalization.
+  condition: This trial adds ten warm-up epochs. Its 34.6 accuracy does not isolate removal under the same schedule or support
+    removing backbone normalization.
+  origin: paper-or-release
+  evidence: Normalization intervention row and aftertext.
+  section: evidence-and-possible-causes
+- id: head-bn-hidden-only
+  pass: full-report
+  problem: Can normalization be limited to hidden layers in the prediction and projection heads?
+  purpose: Keep hidden normalization independently of final projector normalization.
+  keywords:
+  - hidden layer batch normalization
+  - hidden batch norm only
+  - no final projector norm
+  - head normalization control
+  source_terms:
+  - SimSiam normalization ablation
+  - '67.4'
+  operation: Retain hidden-layer normalization but omit normalization on projector and predictor outputs.
+  condition: The reported accuracy is 67.4 in this configuration.
+  origin: paper-or-release
+  evidence: Normalization intervention row and Algorithm A comparison.
+  section: evidence-and-possible-causes
+- id: projector-output-bn
+  pass: full-report
+  problem: Can normalizing the stopped target projection improve the pair-learning recipe?
+  purpose: Retain normalization at projector output while leaving predictor output linear.
+  keywords:
+  - projector output batch normalization
+  - projector-output normalization
+  - target centering
+  - non-affine batch norm
+  source_terms:
+  - SimSiam normalization ablation
+  - '68.1'
+  - BN3
+  operation: Keep hidden-layer normalization and add projector-output batch normalization. The release's final projector
+    norm has no affine transform.
+  condition: This configuration reports 68.1. Source keeps a frozen last-projector bias whose running mean must be preserved
+    at evaluation.
+  origin: paper-or-release
+  evidence: Normalization row and Algorithm A.
+  section: evidence-and-possible-causes
+- id: predictor-output-bn
+  pass: full-report
+  problem: Should I normalize the prediction outputs in addition to projected targets?
+  purpose: Test the final predictor normalization control explicitly.
+  keywords:
+  - predictor output batch normalization
+  - normalize predictor output
+  - added output batch norm
+  - unstable training
+  source_terms:
+  - SimSiam normalization ablation
+  - unstable
+  operation: Add normalization to the predictor output on top of the projector-output and hidden normalization configuration.
+  condition: This paper arm is unstable. That does not itself establish a collapsed representation.
+  origin: paper-or-release
+  evidence: Normalization intervention row.
+  section: evidence-and-possible-causes
+- id: cross-entropy-loss-control
+  pass: full-report
+  problem: Can a distribution matching loss replace cosine similarity between views?
+  purpose: Compare changing the loss separately from changing the number of training directions.
+  keywords:
+  - cross entropy instead of cosine
+  - objective replacement
+  - loss control
+  source_terms:
+  - SimSiam cross-entropy ablation
+  - '63.2'
+  operation: Use the tested cross-entropy comparison instead of negative cosine in the view-pair objective.
+  condition: Reports 63.2. Exact variant-specific normalization, targets and scaling are outside this report's implementable
+    contract.
+  origin: paper-or-release
+  evidence: Loss intervention row.
+  section: evidence-and-possible-causes
+- id: single-direction-objective
+  pass: full-report
+  problem: Can a stopped-target comparison use only one live view direction on each update?
+  purpose: Expose directional asymmetry separately from changing the loss or doubling image checks.
+  keywords:
+  - asymmetric loss
+  - single prediction direction
+  - one stopped target
+  source_terms:
+  - SimSiam asymmetric
+  - '64.8'
+  operation: Keep one directed prediction-to-stopped-target term instead of averaging both directions.
+  condition: Paper reports 64.8. Image exposure and gradient participation differ from symmetric training.
+  origin: paper-or-release
+  evidence: Loss intervention row and Construction equations.
+  section: evidence-and-possible-causes
+- id: double-asymmetric-sampling
+  pass: full-report
+  problem: Does a one-direction objective recover quality when its sampling is doubled?
+  purpose: Keep compensation by sample exposure distinct from ordinary single-direction training.
+  keywords:
+  - asymmetric versus symmetric objective
+  - doubled asymmetric sampling
+  - extra image exposure
+  - direction control
+  source_terms:
+  - SimSiam asymmetric 2x
+  - '67.3'
+  operation: Retain the single-direction objective and double asymmetric sampling as in the documented comparison.
+  condition: Paper reports 67.3. This changes data exposure, not the number of loss directions per pair.
+  origin: paper-or-release
+  evidence: Loss intervention row.
+  section: evidence-and-possible-causes
+- id: projection-width-with-fixed-ratio
+  pass: full-report
+  problem: How much projection capacity is useful when the predictor width scales with it?
+  purpose: Measure a joint width-ratio comparison.
+  keywords:
+  - projection width sweep
+  - embedding dimension
+  - one-quarter bottleneck
+  source_terms:
+  - SimSiam widths 256–2048
+  - 65.3–68.1
+  operation: Train at output widths 256, 512, 1024 and 2048 with predictor hidden width one quarter of output width.
+  condition: The reported 65.3, 67.2, 67.5 and 68.1 apply to changed projection and predictor matrices. It is not a fixed-predictor-width
+    comparison.
+  origin: paper-or-release
+  evidence: Output width row and Algorithm E.
+  section: evidence-and-possible-causes
+- id: multi-step-frozen-target-cache
+  pass: full-report
+  problem: How long can representation targets remain fixed before they must be recomputed?
+  purpose: Keep the paper's alternating optimization experiment distinct from per-image target averaging.
+  keywords:
+  - targets from previous updates
+  - cached targets
+  - frozen target interval
+  - alternating optimization
+  source_terms:
+  - SimSiam §5.2
+  - 1, 10, 100 steps
+  - one epoch
+  operation: Freeze targets across the chosen interval while updating network weights. Compare one, ten and 100 steps and
+    one-epoch cache refresh schedules.
+  condition: Reported values are 68.1, 68.7, 68.9 and 67.0. Initialization, exact caching and normalization behavior are
+    not recovered.
+  origin: paper-or-release
+  evidence: Proof-of-concept paragraph and specific explanatory limits.
+  section: evidence-and-possible-causes
+- id: per-image-moving-target-average
+  pass: full-report
+  problem: Can persistent averaged per-item targets replace a learned predictor?
+  purpose: Test a target attached to item identity instead of momentum-averaged model weights.
+  keywords:
+  - per-image target average
+  - memory table
+  - no predictor
+  - target smoothing
+  source_terms:
+  - SimSiam §5.2
+  - coefficient 0.8
+  - '55.0'
+  operation: Maintain an image-indexed representation target as a moving average, with 0.8 retention in the reported test,
+    and optimize without the predictor.
+  condition: This requires per-image storage and stable identities. The report does not recover exact first-visit or normalization
+    rules.
+  origin: paper-or-release
+  evidence: Proof-of-concept paragraph.
+  section: evidence-and-possible-causes
+- id: two-sequential-normalization-updates
+  pass: full-report
+  problem: Should paired views update running statistics together or in separate calls?
+  purpose: Preserve the source's shared normalization state and view order.
+  keywords:
+  - two forwards
+  - shared batch normalization
+  - running statistics
+  - synchronized statistics
+  source_terms:
+  - ENCODE
+  - BN_FORWARD
+  - Algorithm 1
+  operation: Run two encoder passes and then two predictor passes with shared parameters and buffers. Each branch call advances
+    its buffers. Synchronize statistics over participating workers in the release.
+  condition: Stop-gradient acts on a tensor after forward. Concatenating the two views changes sample statistics, derivatives
+    and buffer updates.
+  origin: paper-or-release
+  evidence: Algorithm B and Algorithm C call order.
+  section: b-normalization-is-shared-mutable-state
+- id: paper-normalize-cosine
+  pass: full-report
+  problem: How can I compute negative cosine by normalizing each row independently?
+  purpose: Match the paper sketch's arithmetic when choosing a portable numerical implementation.
+  keywords:
+  - normalize before dot product
+  - negative cosine
+  - independent norm floors
+  source_terms:
+  - paper_normalize
+  - PAIR_LOSS
+  - D(p,z)
+  operation: Normalize each prediction and stopped target row, then take the negative mean dot product.
+  condition: The report chooses a small separate norm floor. The release's product-floor arithmetic can differ near zero.
+  origin: paper-or-release
+  evidence: Algorithm C pair loss and numerical-mode paragraph.
+  section: c-pairwise-loss-and-one-complete-optimizer-update
+- id: historical-release-cosine
+  pass: full-report
+  problem: Which cosine arithmetic should reproduce the pinned framework implementation near zero?
+  purpose: Keep the product norm floor distinct from separate row normalization.
+  keywords:
+  - historical cosine
+  - clamped norm product
+  - near-zero representation
+  source_terms:
+  - release_1_7
+  - PAIR_LOSS
+  - PyTorch 1.7.0
+  operation: Use a dot product divided by the square root of a clamped product of squared norms, with the target stopped.
+  condition: This matches the inspected historical framework. It does not establish current library behavior or itself prevent
+    collapse.
+  origin: paper-or-release
+  evidence: Algorithm C and [S6].
+  section: c-pairwise-loss-and-one-complete-optimizer-update
+- id: export-backbone-before-projection
+  pass: full-report
+  problem: Which feature tensor should I deliver after paired-view pretraining?
+  purpose: Export the reusable pooled backbone and its evaluation state.
+  keywords:
+  - backbone features
+  - discard projector
+  - frozen representation
+  - pooled encoder
+  source_terms:
+  - EXPORT_BACKBONE
+  - SimSiam transfer
+  operation: Save the backbone weights and normalization buffers and use evaluation mode to extract pooled features before
+    the projector.
+  condition: The recorded preprocessing is applied by the caller once. Deployment of a classifier also requires a fitted
+    head and class mapping.
+  origin: paper-or-release
+  evidence: Algorithm D export and caller metadata paragraph.
+  section: d-monitor-information-export-the-correct-state-and-evaluate
+- id: frozen-linear-probe-sgd
+  pass: full-report
+  problem: Can labels assess already learned features without changing the encoder or its normalization buffers?
+  purpose: Fit a fresh linear classifier with the paper's stochastic gradient descent alternative.
+  keywords:
+  - frozen encoder
+  - freeze buffers
+  - linear probe
+  - new classifier
+  - SGD
+  source_terms:
+  - TRAIN_LINEAR_PROBE
+  - Appendix A alternative
+  operation: Use the frozen eval-mode encoder with random crop and flip for labeled fitting examples. Train only a fresh
+    affine head with mean cross entropy and stochastic gradient descent. Evaluate and classify using resize and center crop,
+    returning labels and probabilities.
+  condition: The alternative uses 90 epochs, batch 256, base rate 30 and zero decay. Results from Layer-wise Adaptive Rate
+    Scaling do not apply to this optimizer automatically.
+  origin: paper-or-release
+  evidence: Algorithm D and paper probe comparison.
+  section: d-monitor-information-export-the-correct-state-and-evaluate
+- id: paper-lars-linear-probe
+  pass: full-report
+  problem: How can I run the paper's large-batch frozen linear evaluation choice?
+  purpose: Keep the paper evaluation rate distinct from the release flag default.
+  keywords:
+  - large batch linear probe
+  - adaptive layer rate scaling
+  - frozen encoder
+  - LARS
+  source_terms:
+  - Appendix A LARS
+  - rate 0.02
+  - batch 4096
+  operation: Freeze the encoder and train a linear classifier with Layer-wise Adaptive Rate Scaling at the paper's base
+    rate 0.02 and batch 4096.
+  condition: The report does not implement the whole historical optimizer and cannot infer the published result from the
+    small-batch SGD caller.
+  origin: paper-or-release
+  evidence: Algorithm D probe paragraph and [S1] Appendix A.
+  section: d-monitor-information-export-the-correct-state-and-evaluate
+- id: release-larc-linear-probe
+  pass: full-report
+  problem: How does the released code configure layer-adaptive frozen linear evaluation?
+  purpose: Distinguish active release optimizer behavior from the paper's probe settings.
+  keywords:
+  - linear probe release
+  - Apex LARC
+  - adaptive layer rate
+  - frozen features
+  source_terms:
+  - main_lincls.py
+  - --lars
+  - trust 0.001
+  operation: Fit the frozen-feature linear head with SGD wrapped by Apex Layer-wise Adaptive Rate Control when selected,
+    using trust coefficient 0.001 and no clipping.
+  condition: The release default base rate is 0.1. The paper's 0.02 is a different recipe.
+  origin: paper-or-release
+  evidence: Algorithm D release probe paragraph.
+  section: d-monitor-information-export-the-correct-state-and-evaluate
+- id: knn-feature-monitor
+  pass: full-report
+  problem: How can I check during pretraining whether features retain label-relevant neighborhoods?
+  purpose: Use a downstream monitor to complement loss and variation.
+  keywords:
+  - nearest neighbor monitor
+  - representation useful rank
+  - evaluation labels
+  source_terms:
+  - Figure 2
+  - Figure D.1
+  - kNN
+  operation: Evaluate nearest-neighbor prediction on fixed features using labeled evaluation data separately from unsupervised
+    training.
+  condition: The maintained report uses the monitor evidence and does not recover every exact neighbor configuration.
+  origin: paper-or-release
+  evidence: Figures 2/D.1 and Algorithm D diagnostic aftertext.
+  section: what-the-diagrams-establish
+- id: cifar-small-image-port
+  pass: full-report
+  problem: How can paired-image pretraining adapt to smaller images while adjusting model and augmentation?
+  purpose: Index the observed CIFAR configuration at its whole-recipe scope.
+  keywords:
+  - small image port
+  - CIFAR-10
+  - two-layer projector
+  - no blur
+  source_terms:
+  - Figure D.1
+  - Appendix D
+  - ResNet-18
+  operation: Use a CIFAR ResNet-18 with a two-layer projector and omit Gaussian blur for the small-image dataset recipe.
+  condition: The 800-epoch curves and reported 91.8 versus 91.1 linear scores apply to this experiment. They do not isolate
+    individual changes.
+  origin: paper-or-release
+  evidence: Figure D.1 reading.
+  section: what-the-diagrams-establish
+- id: base-transfer-pretraining
+  pass: full-report
+  problem: Which pretraining setup should serve as the reference in transfer evaluation?
+  purpose: Retain the basic pretraining recipe independently of target-tuned transfer settings.
+  keywords:
+  - base transfer
+  - COCO box AP
+  - downstream task evaluation
+  source_terms:
+  - Table 5 base
+  - '37.9'
+  operation: Use the base SimSiam pretraining recipe, then fit the specified downstream tasks as in the comparison with
+    per-method learning-rate selection.
+  condition: The reported COCO box average precision is 37.9. Specific detector training implementation is outside the report.
+  origin: paper-or-release
+  evidence: Transfer paragraph and [S1] Table 5.
+  section: evidence-and-possible-causes
+- id: optimal-transfer-pretraining
+  pass: full-report
+  problem: Can a pretraining recipe with similar frozen linear accuracy transfer better?
+  purpose: Select the tested transfer-oriented pretraining combination separately.
+  keywords:
+  - transfer tuned pretraining
+  - learning rate 0.5
+  - low weight decay
+  source_terms:
+  - Table 5 optimal
+  - '39.2'
+  operation: Use pretraining rate 0.5 and weight decay $10^{-5}$, then evaluate downstream transfer with per-method downstream
+    rate selection.
+  condition: The combined recipe gives 39.2 COCO box average precision. No single rate or decay effect follows.
+  origin: paper-or-release
+  evidence: Transfer paragraph and [S1] Table 5.
+  section: evidence-and-possible-causes
+- id: simclr-live-candidate-contrasts
+  pass: full-report
+  problem: Can explicit negatives shape representation separation under two-view learning?
+  purpose: Retain a predecessor with both anchor and candidate gradient roles.
+  keywords:
+  - negative samples
+  - two-view softmax
+  - live candidate gradients
+  source_terms:
+  - SimCLR
+  - saved report
+  operation: Treat transformed views of each sample as positives, other samples as candidates, and train all representations
+    through their anchor and candidate contributions.
+  condition: This procedure uses the candidate denominator and batch population that SimSiam omits. Recipes differ beyond
+    loss.
+  origin: other-publication
+  evidence: Construction predecessor comparisons and [S3].
+  section: construction-and-development
+- id: byol-averaged-target-network
+  pass: full-report
+  problem: Can a separately updated target teacher stabilize view prediction?
+  purpose: Preserve momentum-averaged target parameters as a different state choice.
+  keywords:
+  - moving average teacher
+  - stopped targets
+  - no negatives
+  - target network
+  source_terms:
+  - BYOL
+  - saved report
+  operation: Train live predictor and encoder against stopped target encoder output. Update the separate target by averaging
+    model weights.
+  condition: This differs from averaging per-image representations and SimSiam's shared-weights target. The recipe includes
+    other optimization differences.
+  origin: other-publication
+  evidence: Construction predecessor comparisons and [S3].
+  section: construction-and-development
+- id: moco-momentum-keys-queue
+  pass: full-report
+  problem: How can a contrastive method hold many candidate keys without a simultaneous large batch?
+  purpose: Use a queue supplied by a slowly updated key encoder.
+  keywords:
+  - negative queue
+  - momentum key encoder
+  - contrastive denominator
+  source_terms:
+  - MoCo
+  - saved report
+  operation: Encode and enqueue keys from a momentum-updated encoder and train queries against paired positives and queued
+    candidates.
+  condition: The queue and key state change gradient ownership and candidate freshness. Recipe comparisons change additional
+    settings.
+  origin: other-publication
+  evidence: Construction predecessor comparisons and [S3].
+  section: construction-and-development
+- id: predictor-opposite-gradient-path
+  pass: full-report
+  problem: Does the forward value of a prediction transform fully explain its benefit?
+  purpose: Expose a later control that moves the predictor across gradient paths.
+  keywords:
+  - gradient asymmetry
+  - reverse predictor placement
+  - prediction head test
+  source_terms:
+  - Zhang et al. [S4]
+  - opposite path
+  operation: Put the predictor on the opposite gradient path in a matched mechanism experiment and compare the resulting
+    behavior.
+  condition: The cited failures are controlled evidence about placement. They do not specify the inverse of a bottleneck
+    map or a recommended substitute.
+  origin: other-publication
+  evidence: Mechanism explanations, [S4] §§2–3.
+  section: what-the-mechanism-explanations-establish
+- id: explicit-augmentation-target-average
+  pass: full-report
+  problem: Can averaging many augmented targets directly replace a learned predictor?
+  purpose: Test the augmentation-expectation hypothesis without parameter averaging.
+  keywords:
+  - explicit multiview average
+  - many augmentations
+  - expected target
+  source_terms:
+  - Zhang et al. [S4]
+  - target averaging
+  operation: Estimate a target by explicitly averaging representations over many augmentations and test it against the predictor-based
+    setup.
+  condition: The reported failure qualifies the expectation explanation. It is distinct from per-image persistent moving
+    state.
+  origin: other-publication
+  evidence: Mechanism explanations, [S4].
+  section: what-the-mechanism-explanations-establish
+- id: encoder-capacity-collapse-controls
+  pass: full-report
+  problem: How can I test whether partial collapse depends on model size and training data amount?
+  purpose: Vary encoder capacity and exposure with spectral measurements.
+  keywords:
+  - partial dimensional collapse
+  - capacity sweep
+  - width depth
+  - data scale
+  source_terms:
+  - Li, Efros and Pathak [S5]
+  - ImageNet subsets
+  operation: Compare smaller and larger encoders and data sizes using representation rank or spectral evidence even when
+    usual SimSiam ingredients stay in place.
+  condition: These controlled observations do not guarantee widening or adding data improves all runs.
+  origin: other-publication
+  evidence: Mechanism explanations and [S5] §§3–4.
+  section: what-the-mechanism-explanations-establish
+- id: data-order-control
+  pass: full-report
+  problem: Can presentation order affect which feature directions survive training?
+  purpose: Keep exposure order separate from changes to encoder architecture.
+  keywords:
+  - sample order
+  - data exposure ordering
+  - capacity control
+  source_terms:
+  - Li, Efros and Pathak [S5]
+  - data-order study
+  operation: Change how training samples are ordered and assess representation quality and spectral collapse in the later
+    study's setup.
+  condition: The maintained report does not give a complete data-order recipe. It motivates comparisons without asserting
+    a universally favorable ordering.
+  origin: other-publication
+  evidence: Mechanism explanations and [S5].
+  section: what-the-mechanism-explanations-establish
+- id: supervised-pretraining-transfer-comparator
+  pass: full-report
+  problem: How should self-supervised feature transfer compare against a classifier-trained backbone?
+  purpose: Retain supervised initialization as the paper's separate transfer baseline.
+  keywords:
+  - supervised pretraining
+  - downstream transfer
+  - labeled source classification
+  - COCO box AP
+  source_terms:
+  - Table 5 supervised
+  - '38.2'
+  operation: Initialize downstream transfer from the paper's supervised-pretrained model and select downstream learning
+    rates per method.
+  condition: COCO box average precision is 38.2 under this comparison, separate from SimSiam base/optimal. Exact detector
+    and baseline training recipes are outside the report.
+  origin: paper-or-release
+  evidence: Transfer paragraph and [S1] Table 5.
+  section: evidence-and-possible-causes
+report_notes:
+- id: feature-spectrum-and-rank
+  pass: full-report
+  problem: Can redundant features pass a per-coordinate collapse check?
+  purpose: Detect surviving independent directions in backbone and projection features.
+  keywords:
+  - representation effective rank
+  - feature covariance
+  - singular values
+  - partial collapse
+  source_terms:
+  - REPRESENTATION_DIAGNOSTICS
+  - feature spectrum
+  operation: On fixed unlabeled examples compute centered singular values for both feature stages and derive a covariance
+    spectrum and effective rank.
+  condition: Each coordinate can vary while overall rank is one. Fixed sample count limits observable centered rank. The
+    report's effective rank is a proposed monitor.
+  origin: report-analysis
+  evidence: Algorithm D trace and diagnostic caller.
+  section: d-monitor-information-export-the-correct-state-and-evaluate
+- id: monitor-coordinate-variation
+  pass: full-report
+  problem: How can I detect constant features before fitting a downstream probe?
+  purpose: Compare per-coordinate variability on a fixed unlabeled sample.
+  keywords:
+  - coordinate variance
+  - constant output
+  - collapse monitor
+  - normalized features
+  source_terms:
+  - REPRESENTATION_DIAGNOSTICS
+  - coordinate_std
+  operation: Evaluate normalized feature rows at fixed preprocessing, and measure per-coordinate standard deviation and
+    original norms.
+  condition: High coordinate variation can still hide redundant directions. Do not update batch-normalization buffers during
+    monitoring.
+  origin: report-analysis
+  evidence: Algorithm D and rank-one trace.
+  section: d-monitor-information-export-the-correct-state-and-evaluate
+- id: normalized-distance-equivalence
+  pass: full-report
+  problem: When can a normalized squared-distance loss replace negative cosine?
+  purpose: Keep true unit-norm equivalence and gradient scale explicit.
+  keywords:
+  - squared distance
+  - unit norm
+  - loss scale
+  - cosine equivalence
+  source_terms:
+  - D(p,z)
+  - two plus two negative cosine
+  operation: For genuine unit vectors compute squared distance as two plus twice negative cosine. Adjust the loss scale
+    if comparing gradients.
+  condition: Norm floors can break constant squared norms. Coordinatewise mean squared error also changes the reduction.
+  origin: report-analysis
+  evidence: Pair-loss equivalence paragraph.
+  section: c-pairwise-loss-and-one-complete-optimizer-update
+- id: resize-projection-and-dependent-heads
+  pass: full-report
+  problem: Which weights must change when I alter the output projection width?
+  purpose: Preserve compatible layers while reinitializing mismatched prediction matrices and state.
+  keywords:
+  - projection width adaptation
+  - head resizing
+  - backbone reuse
+  source_terms:
+  - CHANGE_HEADS_AND_CONTINUE
+  - new_d
+  operation: Copy backbone and compatible projector hidden layers and normalization state. Reinitialize the final projector
+    and its normalization plus both predictor matrices and output bias at the new dimensions. Continue with fresh optimizer
+    velocities.
+  condition: Backbone evaluation is preserved at conversion. New head values alter training behavior immediately.
+  origin: report-proposal
+  evidence: Algorithm E and adaptation table.
+  section: e-change-head-width-or-test-a-covariance-intervention
+- id: change-predictor-bottleneck-only
+  pass: full-report
+  problem: Can I vary predictor capacity without changing the projection width?
+  purpose: Keep an independent predictor-only width control.
+  keywords:
+  - predictor bottleneck width
+  - preserve projector
+  - fresh head
+  - fixed representation width
+  source_terms:
+  - CHANGE_HEADS_AND_CONTINUE
+  - new_b
+  operation: Keep the entire projector if projection size is unchanged and reinitialize the new predictor and normalization
+    state. Start an explicit continuation with fresh velocities.
+  condition: The changed predictor receives an immediate gradient while inference backbone features initially stay equal.
+    Run a matched recipe and tuning comparison.
+  origin: report-proposal
+  evidence: Algorithm E new_d equality branch and adaptation table.
+  section: e-change-head-width-or-test-a-covariance-intervention
+- id: reset-whole-head-control
+  pass: full-report
+  problem: How can I tell whether transfer after resizing depends on reused head weights?
+  purpose: Compare a full fresh head against selective compatible reuse.
+  keywords:
+  - reset all heads
+  - reinitialization control
+  - keep backbone
+  source_terms:
+  - NEW_HEADS
+  - whole-head reset
+  operation: Reinitialize both projector and predictor, keep the same backbone and use the same continuation budget as the
+    selective-reuse arm.
+  condition: The complete reset is distinct from copying hidden layers and their buffers. The report has no measured comparison.
+  origin: report-proposal
+  evidence: Algorithm E aftertext.
+  section: e-change-head-width-or-test-a-covariance-intervention
+- id: penalize-offdiagonal-backbone-covariance
+  pass: full-report
+  problem: Can I discourage redundant feature directions during paired-view learning?
+  purpose: Add a differentiable penalty on off-diagonal backbone covariance.
+  keywords:
+  - decorrelation
+  - covariance penalty
+  - both live view paths
+  - redundancy
+  source_terms:
+  - OFF_DIAGONAL_COVARIANCE
+  - covariance_weight
+  operation: Center each view's backbone features, form covariance, square off-diagonal entries and add the average weighted
+    penalty to the symmetric training loss.
+  condition: This proposal changes both live backbone gradients, adds quadratic width cost and also permits zero features.
+    Validate spectrum and downstream quality.
+  origin: report-proposal
+  evidence: Algorithm E and [S4] related construction.
+  section: e-change-head-width-or-test-a-covariance-intervention
+- id: preserve-task-semantics-in-augmentations
+  pass: full-report
+  problem: How can pair transformations avoid discarding a factor the downstream task needs?
+  purpose: Choose task-preserving pair generation and test it at fixed architecture.
+  keywords:
+  - augmentation semantics
+  - keep small objects
+  - preserve color
+  - invariance failure
+  source_terms:
+  - pair policy
+  - desired task factors
+  operation: Replace only transformations that remove required information, such as color or local objects, then compare
+    with the old policy at fixed loss/model.
+  condition: Requires domain-specific justified transformations. Shape compatibility alone does not justify cross-domain
+    pairing.
+  origin: report-proposal
+  evidence: Use and adapt first paragraph and paired invariance limit.
+  section: specific-limits-and-candidate-improvements
+- id: fixed-projector-width-for-backbone-tests
+  pass: full-report
+  problem: How can I isolate changing backbone capacity from a coupled change of projector size?
+  purpose: Hold projector hidden width fixed while switching backbone.
+  keywords:
+  - matched head width
+  - compare backbone depth
+  - disentangle capacity
+  source_terms:
+  - H coupling
+  - ResNet-50 versus ResNet-18
+  operation: Select a common projector hidden width across backbone models, initialize each compatible first matrix for
+    the new input width and compare at declared exposure/budget.
+  condition: The release normally ties hidden width to backbone output width. Leaving that coupling changes two components
+    at once.
+  origin: report-proposal
+  evidence: Backbone-width limit and Algorithm A.
+  section: specific-limits-and-candidate-improvements
+- id: partially-unfrozen-finetuning
+  pass: full-report
+  problem: Can a new task adapt selected encoder layers instead of fitting only a frozen probe?
+  purpose: Define task-head learning, encoder gradients and buffer policy separately.
+  keywords:
+  - partial fine tuning
+  - unfreeze backbone
+  - separate learning rates
+  - buffer policy
+  source_terms:
+  - end-to-end fine-tuning
+  - downstream head
+  operation: Initialize a task head and allow gradients into selected layers. Declare whether their normalization buffers
+    update and assign rates to distinct parameter groups.
+  condition: This is task-specific adaptation guidance. Detection or segmentation head, alignment and labels need a separately
+    defined contract.
+  origin: report-proposal
+  evidence: Use and adapt second paragraph.
+  section: use-and-adapt-the-method
+- id: batch-accumulation-versus-normalization
+  pass: full-report
+  problem: Does accumulating gradients simulate a larger normalization population?
+  purpose: Distinguish accepted optimizer batch and actual forward statistics.
+  keywords:
+  - gradient accumulation
+  - normalization group
+  - microbatch
+  - synchronized BN
+  source_terms:
+  - fewer images per update
+  - Algorithm B
+  operation: Keep microbatch and device statistics explicit when accumulating an optimizer update. Recalculate peak-rate
+    inputs and exposure from actual global update counts.
+  condition: Accumulation never merges separately evaluated microbatch normalization statistics. Local versus synchronized
+    statistics changes gradients and running buffers.
+  origin: report-analysis
+  evidence: Algorithm B and global batch adaptation.
+  section: use-and-adapt-the-method
+- id: resume-normalization-and-view-stream
+  pass: full-report
+  problem: What state is needed to continue paired-view training without changing augmentation draws and update times?
+  purpose: Save both optimizer and mutable forward state together with the next data position.
+  keywords:
+  - checkpoint resume
+  - random streams
+  - running normalization
+  - momentum velocity
+  source_terms:
+  - TRAIN_SIMSIAM
+  - next_batch
+  - failed_state
+  operation: Restore weights, buffers, frozen bias, velocities, permutation, cursor, random state and schedule horizon.
+    On detected nonfinite state restore buffers and stop without accepting parameters.
+  condition: The report's error branch does not rewind draws. The release's model/optimizer/epoch save does not include
+    complete random streams.
+  origin: report-analysis
+  evidence: Algorithm C training and resume discussion.
+  section: c-pairwise-loss-and-one-complete-optimizer-update
+- id: local-per-worker-normalization
+  pass: full-report
+  problem: Can each worker normalize paired-view features using only its own examples?
+  purpose: Expose normalization group size separately from whether the two views share one forward.
+  keywords:
+  - local batch norm
+  - per device statistics
+  - no synchronized statistics
+  - normalization population
+  source_terms:
+  - local statistics
+  - synchronized release BN
+  operation: Compute each current view's statistics within one worker and update its local normalization state. Keep the
+    two view forwards distinct for comparison against synchronizing those statistics.
+  condition: This changes the normalization population, its gradient coupling and running buffers. A deployment must define
+    which running state it exports. The report provides rationale, no measured improvement.
+  origin: report-proposal
+  evidence: Normalization-population limit and Algorithm B's synchronized group.
+  section: specific-limits-and-candidate-improvements
+- id: single-concatenated-view-normalization
+  pass: full-report
+  problem: Can two view sets pass through one normalization operation instead of two sequential updates?
+  purpose: Keep view packing separate from deciding which workers contribute statistics.
+  keywords:
+  - concatenate views
+  - one batch normalization update
+  - combined view batch
+  source_terms:
+  - BN_FORWARD
+  - two-forward mean trace
+  operation: Concatenate corresponding view tensors along the image dimension for the relevant shared network forward. Split
+    the results back into paired views for the same directional loss.
+  condition: This changes training statistics and reduces two running-buffer updates to one for each combined call. It can
+    be compared with either a synchronized or local group. The running-mean trace distinguishes the numbers.
+  origin: report-proposal
+  evidence: Algorithm B and example with view means two and four, with the normalization-population limit.
+  section: b-normalization-is-shared-mutable-state

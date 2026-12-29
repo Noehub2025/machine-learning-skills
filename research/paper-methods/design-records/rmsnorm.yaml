@@ -1,0 +1,1092 @@
+report: ../rmsnorm-2019-root-mean-square-normalization.md
+choices:
+- id: full-rms-feature-vector
+  pass: full-report
+  problem: How can I normalize each example's feature scale without removing a shared offset?
+  purpose: Use the root mean square of the raw feature vector.
+  keywords:
+  - batch-independent normalization
+  - preserve mean shifts
+  - feature scale
+  - no centering
+  - vector magnitude
+  - feature norm
+  source_terms:
+  - full RMSNorm
+  - Equation 4
+  operation: Divide every coordinate by the square root of the mean of its squared raw values. Multiply by the learned per-feature
+    gain, initially one, and apply an optional post-normalization offset. Use the same operation at training and inference.
+  condition: The ideal output before gain has Euclidean norm $\sqrt d$ for nonzero width-$d$ input. Fixed epsilon alters
+    exact scale invariance at small magnitudes. No running batch statistics are needed.
+  origin: paper-or-release
+  evidence: Equations 1–5 and the normalization group construction.
+  section: 1-select-and-normalize-one-group-of-coordinates
+- id: partial-fixed-prefix
+  pass: full-report
+  problem: How can a layer estimate activation scale from fewer coordinates while returning the whole vector?
+  purpose: Use a fixed prefix to estimate one shared denominator.
+  keywords:
+  - partial normalization
+  - subset of features
+  - fixed prefix
+  - reduce normalization cost
+  source_terms:
+  - pRMSNorm
+  - Section 5
+  operation: Compute the root mean square over the first $k$ coordinates, then divide every coordinate including those outside
+    the prefix by it and apply its usual gain and optional offset.
+  condition: The prefix should represent the rest of the group. Unsampled magnitudes are unbounded by a small prefix norm.
+    Drawing a new random subset each step changes the method.
+  origin: paper-or-release
+  evidence: Section 5 and the partial group construction; Figure 3 tested several fractions.
+  section: 1-select-and-normalize-one-group-of-coordinates
+- id: paper-ceil-prefix
+  pass: full-report
+  problem: How should a fractional coordinate count be rounded in the paper's partial normalization definition?
+  purpose: Keep the paper's ceiling convention for narrow groups.
+  keywords:
+  - partial fraction
+  - short group
+  - rounding rule
+  source_terms:
+  - paper count
+  - ceiling
+  operation: For a positive fraction $p$ and width $d$, use the first $\lceil pd\rceil$ coordinates for the denominator.
+  condition: At width eight and fraction one sixteenth this leaves one sampled coordinate. The public standalone snippets
+    truncate instead.
+  origin: paper-or-release
+  evidence: Paper Section 5 and the two worked rounding examples.
+  section: 1-select-and-normalize-one-group-of-coordinates
+- id: release-floor-prefix
+  pass: full-report
+  problem: How do I match the public partial normalization code when the desired prefix is not integral?
+  purpose: Use the standalone implementations' truncation rule.
+  keywords:
+  - partial fraction
+  - truncation
+  - empty prefix
+  - implementation compatibility
+  source_terms:
+  - PyTorch and TensorFlow snippets
+  - floor
+  operation: Use the first $\lfloor pd\rfloor$ coordinates in the selected partial mode. Their out-of-range sentinel selects
+    full normalization.
+  condition: A small fraction can yield zero elements and an undefined statistic. The report's explicit validation rejecting
+    that case is a portable safeguard.
+  origin: paper-or-release
+  evidence: Pinned rmsnorm_torch.py and rmsnorm_tensorflow.py.
+  section: 1-select-and-normalize-one-group-of-coordinates
+- id: ideal-no-stabilizer
+  pass: full-report
+  problem: When is activation normalization exactly invariant to positive uniform rescaling?
+  purpose: Use the mathematical RMS denominator without a stabilizer.
+  keywords:
+  - exact rescaling symmetry
+  - no epsilon
+  - ideal normalization
+  - rescaling a whole weight matrix
+  source_terms:
+  - Equation 4
+  - ideal denominator
+  operation: Take the square root of the mean square and divide directly. With a positive norm full RMSNorm removes radial
+    gradients and rescales tangential gradients.
+  condition: Undefined for a zero sampled norm. Adding a constant to every activation need not leave outputs unchanged.
+    The local gradient property is not an optimizer rate prescription.
+  origin: paper-or-release
+  evidence: Equation 4, Equations 8–10 and construction discussion.
+  section: 1-select-and-normalize-one-group-of-coordinates
+- id: epsilon-inside-root
+  pass: full-report
+  problem: How can I stabilize the normalization smoothly when the selected coordinates are zero?
+  purpose: Add positive epsilon to the mean square before taking the root.
+  keywords:
+  - zero norm
+  - numerical stability
+  - inside square root
+  - reproduce epsilon
+  source_terms:
+  - TensorFlow RMSNorm
+  - Nematus
+  - Lasagne
+  operation: Use $\sqrt{q+\epsilon}$ with mean square $q$. Standalone TensorFlow uses $10^{-8}$, Nematus TensorFlow and
+    Theano cells $10^{-5}$, and the Lasagne convolutional example $10^{-6}$.
+  condition: An outside-root epsilon at the same numeric value gives a different forward and backward map. Nematus TensorFlow
+    uses gain without offset; the Theano example permits an offset.
+  origin: paper-or-release
+  evidence: Pinned TensorFlow and host snippets, detailed below normalize.
+  section: 1-select-and-normalize-one-group-of-coordinates
+- id: epsilon-after-root
+  pass: full-report
+  problem: How can I reproduce the standalone PyTorch normalization denominator?
+  purpose: Apply the stabilizer to the already computed RMS.
+  keywords:
+  - outside root epsilon
+  - low-amplitude features
+  - zero-prefix behavior
+  source_terms:
+  - rmsnorm_torch.py
+  - after-root epsilon
+  operation: Compute $\sqrt q+\epsilon$ and use the standalone default $\epsilon=10^{-8}$ after the square root.
+  condition: At a zero prefix the denominator is finite, but with unsampled nonzero coordinates the map can be nondifferentiable
+    in the prefix. A zero norm-subgradient in the report is a portable convention.
+  origin: paper-or-release
+  evidence: Pinned standalone PyTorch snippet and the zero-prefix discussion.
+  section: 1-select-and-normalize-one-group-of-coordinates
+- id: centered-layernorm-control
+  pass: full-report
+  problem: How can a normalizer remove a common additive shift as well as rescale features?
+  purpose: Use the per-example centered variance comparator.
+  keywords:
+  - feature centering
+  - remove common offset
+  - no batch statistics
+  source_terms:
+  - LayerNorm
+  - population variance
+  operation: Subtract each group's mean, divide by its population standard deviation with the designated stabilizer, and
+    apply affine gain/offset.
+  condition: With zero group mean the full RMS and centered-standard-deviation transforms agree if epsilon and affine settings
+    match. The host-specific experimental rows distinguish axes and tasks.
+  origin: paper-or-release
+  evidence: Table 1 and Sections 4.1–4.2.
+  section: construction-and-development
+- id: unit-euclidean-control
+  pass: full-report
+  problem: Would dividing by a feature vector's Euclidean length have the same effect as RMS normalization?
+  purpose: Use the unit-length recurrent translation comparator.
+  keywords:
+  - unit norm
+  - embedding radius
+  - remove width factor
+  source_terms:
+  - unit-Euclidean-norm model
+  - WMT14
+  operation: Divide the vector by its Euclidean length so its ideal radius is one, unlike the full RMS radius of the square
+    root of width. The recurrent translation comparator scored 20.7 and 22.0 on the two test sets.
+  condition: The reported scores apply to the complete translation model. The common gain, epsilon and producer choices
+    still matter.
+  origin: paper-or-release
+  evidence: TensorFlow recurrent translation evidence row and construction, Equations 1–5.
+  section: evidence-and-possible-causes
+- id: weightnorm-translation-control
+  pass: full-report
+  problem: How did normalizing model weights compare with normalizing recurrent activations?
+  purpose: Use WeightNorm as a distinct published translation comparator.
+  keywords:
+  - weight normalization
+  - activation normalization alternative
+  - convergence
+  source_terms:
+  - WeightNorm
+  - publisher Appendix Figure 7
+  operation: Reparameterize learned weights by their lengths and directions rather than applying an activation statistic
+    to each example. Track recurrent translation validation scores over training.
+  condition: The appendix reports slower convergence in that setup. This plot does not compare isolated kernel times.
+  origin: paper-or-release
+  evidence: Publisher appendix Figure 7 and the diagrams discussion.
+  section: what-the-diagrams-establish
+- id: translation-initialization-shift
+  pass: full-report
+  problem: How does a nonzero weight-initialization mean affect the normalization comparison?
+  purpose: Alter the initial weights instead of adding offsets at inference.
+  keywords:
+  - initialization mean
+  - shifted weight distribution
+  - normalization robustness
+  source_terms:
+  - Figure 4
+  - mean 0.2
+  operation: Center the recurrent translation weight initializer at 0.2 and train the LayerNorm and RMSNorm models. Both
+    performed worse than under original settings, with RMSNorm ahead of LayerNorm in the altered run.
+  condition: This training intervention differs from the mathematical test of adding a constant to an activation. The curve
+    does not isolate other causes of the difference.
+  origin: paper-or-release
+  evidence: Figure 4 and the first diagrams paragraph.
+  section: what-the-diagrams-establish
+- id: recurrent-projection-norms
+  pass: full-report
+  problem: How can a gated sentence encoder normalize signals from the input and previous state separately?
+  purpose: Normalize each projected contribution before combining it in a gated recurrent unit.
+  keywords:
+  - recurrent normalization
+  - separate input and hidden projections
+  - recurrent gate
+  source_terms:
+  - order-embedding GRU
+  - layers.py
+  operation: Use separate gains for input and recurrent gate vectors and for both proposal contributions. Normalize each
+    projection, then add for gates or combine with reset for the proposal. Preserve the previous hidden state on padding.
+  condition: The released Theano path uses inside-root epsilon $10^{-5}$ and reuses gains across time; no batch statistics
+    enter the recurrence.
+  origin: paper-or-release
+  evidence: Released layers.py, gru_step and host integration.
+  section: 3-put-the-layer-inside-a-model
+- id: reader-cell-norms
+  pass: full-report
+  problem: How can I normalize a recurrent reader's output gate without changing its stored memory?
+  purpose: Normalize gate projections and a separate view of the carried cell.
+  keywords:
+  - LSTM normalization
+  - preserve recurrent memory
+  - normalized output
+  - attentive reader
+  source_terms:
+  - layers.py
+  - attentive reader LSTM
+  operation: Normalize input and recurrent gate vectors independently, combine with the host bias, compute and carry the
+    raw next cell, and normalize a view of that cell only for the gated hidden output. Match the source's input bias before
+    normalization and again after combining projections.
+  condition: Separate gains for the two gate vectors and cell output. Preserve hidden and cell states on masked steps. Overwriting
+    the carried cell changes subsequent time steps.
+  origin: paper-or-release
+  evidence: Released recurrent cell and lstm_step in the model-integration section.
+  section: 3-put-the-layer-inside-a-model
+- id: spatial-per-channel-normalization
+  pass: full-report
+  problem: Which activation axes should a convolutional model normalize when examples have spatial feature maps?
+  purpose: Compute a separate spatial statistic for each example and output channel.
+  keywords:
+  - spatial normalization
+  - per-channel feature maps
+  - example independent
+  - convolution
+  source_terms:
+  - Lasagne wrapper
+  - Appendix A.4
+  operation: For each example and channel compute RMS across height and width, divide the entire map and broadcast the channel's
+    affine parameters. Disable the preceding layer bias and apply its nonlinearity after normalization as in the source
+    wrapper.
+  condition: A last-axis helper applied directly would normalize scanlines. The snippet documents full spatial normalization
+    but leaves partial historical spatial ordering unresolved.
+  origin: paper-or-release
+  evidence: Publisher Appendix A.4 and released convolution wrapper cited after the reader example.
+  section: 3-put-the-layer-inside-a-model
+- id: raw-no-normalization-recurrent
+  pass: full-report
+  problem: How can I compare a faster unnormalized recurrent update fairly against a normalized training trajectory?
+  purpose: Plot quality by both fixed update count and elapsed time.
+  keywords:
+  - no normalization
+  - optimization speed
+  - matched wall time and steps
+  source_terms:
+  - Figure 1
+  - recurrent translation
+  operation: Train the unnormalized translation host with no activation normalizer and plot loss against both steps and
+    time. When its loss was 7.0, centered LayerNorm reached 5.4 at equal steps and 5.9 at equal time.
+  condition: These are LayerNorm versus unnormalized curves over the first 10,000 updates, not RMSNorm results. The unnormalized
+    TensorFlow host took 399 seconds per 1,000 updates.
+  origin: paper-or-release
+  evidence: Figure 1 and recurrent translation evidence row.
+  section: what-the-diagrams-establish
+- id: unnormalized-transformer-control
+  pass: full-report
+  problem: Can this translation Transformer train after all normalization is removed?
+  purpose: Use the stated no-normalization training control.
+  keywords:
+  - no normalization
+  - failed training
+  - Transformer translation
+  source_terms:
+  - Transformer baseline
+  - V100
+  operation: Train the Transformer translation recipe without normalization and evaluate its ability to train; it failed
+    in the reported setup.
+  condition: This is a recipe-specific failure. Full, partial and centered methods have separate trained configurations
+    and measurement rows.
+  origin: paper-or-release
+  evidence: Transformer translation row in the evidence table.
+  section: evidence-and-possible-causes
+- id: batchnorm-cifar-control
+  pass: full-report
+  problem: How did minibatch normalization compare with sample-local spatial normalization in the convolutional classifier?
+  purpose: Use the reported batch-statistic control.
+  keywords:
+  - batch normalization
+  - convolutional classifier
+  - CIFAR-10
+  - test error
+  source_terms:
+  - BatchNorm
+  - Table 10
+  operation: Use batch normalization in the CIFAR-10 convolutional classifier. Its published test error was 8.25% and its
+    training time was 38 seconds per epoch on the GeForce RTX 2080 Ti.
+  condition: Compare with sample-local normalization, WeightNorm and unnormalized configurations on the same task. The actual
+    kernel affects elapsed time.
+  origin: paper-or-release
+  evidence: Table 10 and CIFAR-10 evidence row.
+  section: evidence-and-possible-causes
+- id: unnormalized-cifar-control
+  pass: full-report
+  problem: Does a convolutional classifier in this comparison need a normalization layer to fit?
+  purpose: Retain the CIFAR no-normalization baseline.
+  keywords:
+  - no normalization
+  - convolutional baseline
+  - test error
+  source_terms:
+  - CIFAR-10
+  - Table 10
+  operation: Train the unnormalized CIFAR-10 convolutional classifier. Test error was 8.96% and training took 21 seconds
+    per epoch on the GeForce RTX 2080 Ti.
+  condition: No activation statistic is gathered. This is a complete trained comparator for the same dataset and hardware.
+  origin: paper-or-release
+  evidence: Table 10 and the CIFAR evidence row.
+  section: evidence-and-possible-causes
+- id: center-exclusive-affine-producer
+  pass: full-report
+  problem: When can I remove explicit activation centering from inference while preserving a trained LayerNorm output?
+  purpose: Move centering to the exclusive preceding affine producer.
+  keywords:
+  - function-preserving normalization replacement
+  - fold centering
+  - affine producer
+  source_terms:
+  - upstream centering
+  - full RMSNorm
+  operation: Subtract the mean output row from the producer weight matrix and center its bias across outputs. Retain old
+    gain, offset, feature grouping and inside-root stabilizer. Full RMS of this centered vector equals the original population
+    standard deviation.
+  condition: The affine must be untied and its raw output cannot serve any other consumer. Residual bypasses, partial statistics
+    and many-input residual streams violate this simple construction.
+  origin: other-publication
+  evidence: Guo et al. (2026), Enjoy Your Layer Normalization with the Computational Efficiency of RMSNorm, cited under
+    Use and adapt the method; the report applies the exclusive-affine case.
+  section: use-and-adapt-the-method
+- id: center-residual-stream
+  pass: full-report
+  problem: Can normalization be converted in a pre-normalized Transformer with several incoming residual paths?
+  purpose: Consider the later residual-stream-wide construction rather than treating one projection as exclusive.
+  keywords:
+  - pre-normalized Transformer
+  - residual-stream constraints
+  - LayerNorm conversion
+  source_terms:
+  - Jiang et al.
+  - upstream centering
+  operation: Center the initial residual stream and the output weight and bias of each residual branch so every residual
+    addition preserves a zero feature mean. Replace pre-branch and terminal LayerNorm operations with full RMSNorm, retaining
+    or folding the original affine transforms at their consuming maps.
+  condition: All paths contributing to the stream must respect centering. Coordinatewise dropout after the centered projection
+    can break it; place an explicit recentering after such dropout when required.
+  origin: other-publication
+  evidence: Jiang et al. (2023), Section 3.1 and the Section 4.1 dropout example, linked from Use and adapt the method.
+  section: use-and-adapt-the-method
+- id: tf-recurrent-layernorm
+  pass: full-report
+  problem: How did centered LayerNorm perform in the TensorFlow recurrent translation workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - TensorFlow recurrent translation
+  - centered LayerNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - centered LayerNorm
+  - TensorFlow recurrent translation
+  - Tables 2–8 and 10
+  operation: Subtract the group mean and divide by its population standard deviation before the affine transform. The TensorFlow
+    recurrent translation configuration took 665 seconds per 1,000 updates. Test 2014 and 2017 SacreBLEU scores were 22.6
+    and 23.6.
+  condition: WMT14 English–German, width 1,024, batch 80, Adam at 0.0001. The unnormalized model was faster per update but
+    required more updates to converge. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, TensorFlow recurrent translation row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: tf-recurrent-full
+  pass: full-report
+  problem: How did full RMSNorm perform in the TensorFlow recurrent translation workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - TensorFlow recurrent translation
+  - full RMSNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - full RMSNorm
+  - TensorFlow recurrent translation
+  - Tables 2–8 and 10
+  operation: Divide every feature by the root mean square of the whole raw group and apply the learned gain. The TensorFlow
+    recurrent translation configuration took 501 seconds per 1,000 updates. Test 2014 and 2017 SacreBLEU scores were 22.4
+    and 23.7.
+  condition: WMT14 English–German, width 1,024, batch 80, Adam at 0.0001. The unnormalized model was faster per update but
+    required more updates to converge. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, TensorFlow recurrent translation row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: tf-recurrent-partial
+  pass: full-report
+  problem: How did partial RMSNorm perform in the TensorFlow recurrent translation workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - TensorFlow recurrent translation
+  - partial RMSNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - partial RMSNorm
+  - TensorFlow recurrent translation
+  - Tables 2–8 and 10
+  operation: Estimate the raw quadratic mean from the first 6.25% of the group's coordinates, then scale every feature and
+    apply the learned gain. The TensorFlow recurrent translation configuration took 493 seconds per 1,000 updates. Test
+    2014 and 2017 SacreBLEU scores were 22.6 and 23.1.
+  condition: WMT14 English–German, width 1,024, batch 80, Adam at 0.0001. The unnormalized model was faster per update but
+    required more updates to converge. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, TensorFlow recurrent translation row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: theano-recurrent-layernorm
+  pass: full-report
+  problem: How did centered LayerNorm perform in the Theano recurrent translation workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - Theano recurrent translation
+  - centered LayerNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - centered LayerNorm
+  - Theano recurrent translation
+  - Tables 2–8 and 10
+  operation: Subtract the group mean and divide by its population standard deviation before the affine transform. The Theano
+    recurrent translation configuration took 988 seconds per 1,000 updates.
+  condition: Same translation task. Partial was slower than full even though it reduced the number of squared terms. Times
+    are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, Theano recurrent translation row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: theano-recurrent-full
+  pass: full-report
+  problem: How did full RMSNorm perform in the Theano recurrent translation workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - Theano recurrent translation
+  - full RMSNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - full RMSNorm
+  - Theano recurrent translation
+  - Tables 2–8 and 10
+  operation: Divide every feature by the root mean square of the whole raw group and apply the learned gain. The Theano
+    recurrent translation configuration took 652 seconds per 1,000 updates.
+  condition: Same translation task. Partial was slower than full even though it reduced the number of squared terms. Times
+    are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, Theano recurrent translation row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: theano-recurrent-partial
+  pass: full-report
+  problem: How did partial RMSNorm perform in the Theano recurrent translation workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - Theano recurrent translation
+  - partial RMSNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - partial RMSNorm
+  - Theano recurrent translation
+  - Tables 2–8 and 10
+  operation: Estimate the raw quadratic mean from the first 6.25% of the group's coordinates, then scale every feature and
+    apply the learned gain. The Theano recurrent translation configuration took 658 seconds per 1,000 updates.
+  condition: Same translation task. Partial was slower than full even though it reduced the number of squared terms. Times
+    are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, Theano recurrent translation row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: pytorch-recurrent-layernorm
+  pass: full-report
+  problem: How did centered LayerNorm perform in the PyTorch recurrent translation workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - PyTorch recurrent translation
+  - centered LayerNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - centered LayerNorm
+  - PyTorch recurrent translation
+  - Tables 2–8 and 10
+  operation: Subtract the group mean and divide by its population standard deviation before the affine transform. The PyTorch
+    recurrent translation configuration took 857 seconds per 1,000 updates.
+  condition: The same method's time depends on framework, kernel and host. Do not transfer the other implementation's speed
+    ratio. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, PyTorch recurrent translation row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: pytorch-recurrent-full
+  pass: full-report
+  problem: How did full RMSNorm perform in the PyTorch recurrent translation workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - PyTorch recurrent translation
+  - full RMSNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - full RMSNorm
+  - PyTorch recurrent translation
+  - Tables 2–8 and 10
+  operation: Divide every feature by the root mean square of the whole raw group and apply the learned gain. The PyTorch
+    recurrent translation configuration took 763 seconds per 1,000 updates.
+  condition: The same method's time depends on framework, kernel and host. Do not transfer the other implementation's speed
+    ratio. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, PyTorch recurrent translation row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: pytorch-recurrent-partial
+  pass: full-report
+  problem: How did partial RMSNorm perform in the PyTorch recurrent translation workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - PyTorch recurrent translation
+  - partial RMSNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - partial RMSNorm
+  - PyTorch recurrent translation
+  - Tables 2–8 and 10
+  operation: Estimate the raw quadratic mean from the first 6.25% of the group's coordinates, then scale every feature and
+    apply the learned gain. The PyTorch recurrent translation configuration took 754 seconds per 1,000 updates.
+  condition: The same method's time depends on framework, kernel and host. Do not transfer the other implementation's speed
+    ratio. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, PyTorch recurrent translation row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: transformer-layernorm
+  pass: full-report
+  problem: How did centered LayerNorm perform in the Transformer translation workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - Transformer translation
+  - centered LayerNorm
+  - measured training time
+  - fixed work
+  - translation warmup
+  - 4,000-step warmup
+  source_terms:
+  - centered LayerNorm
+  - Transformer translation
+  - Tables 2–8 and 10
+  operation: Subtract the group mean and divide by its population standard deviation before the affine transform. The Transformer
+    translation configuration took 248 seconds per 1,000 updates. Test 2014 and 2017 SacreBLEU scores were 26.6 and 27.7.
+  condition: Tesla V100, width 512, eight heads, 25,000-token batches, 4,000 warmup steps and inverse-square-root decay.
+    No-normalization training failed in this recipe. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, Transformer translation row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: transformer-full
+  pass: full-report
+  problem: How did full RMSNorm perform in the Transformer translation workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - Transformer translation
+  - full RMSNorm
+  - measured training time
+  - fixed work
+  - translation warmup
+  - 4,000-step warmup
+  source_terms:
+  - full RMSNorm
+  - Transformer translation
+  - Tables 2–8 and 10
+  operation: Divide every feature by the root mean square of the whole raw group and apply the learned gain. The Transformer
+    translation configuration took 231 seconds per 1,000 updates. Test 2014 and 2017 SacreBLEU scores were 26.8 and 27.7.
+  condition: Tesla V100, width 512, eight heads, 25,000-token batches, 4,000 warmup steps and inverse-square-root decay.
+    No-normalization training failed in this recipe. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, Transformer translation row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: transformer-partial
+  pass: full-report
+  problem: How did partial RMSNorm perform in the Transformer translation workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - Transformer translation
+  - partial RMSNorm
+  - measured training time
+  - fixed work
+  - translation warmup
+  - 4,000-step warmup
+  source_terms:
+  - partial RMSNorm
+  - Transformer translation
+  - Tables 2–8 and 10
+  operation: Estimate the raw quadratic mean from the first 6.25% of the group's coordinates, then scale every feature and
+    apply the learned gain. The Transformer translation configuration took 225 seconds per 1,000 updates. Test 2014 and
+    2017 SacreBLEU scores were 26.5 and 27.8.
+  condition: Tesla V100, width 512, eight heads, 25,000-token batches, 4,000 warmup steps and inverse-square-root decay.
+    No-normalization training failed in this recipe. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, Transformer translation row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: reader-layernorm
+  pass: full-report
+  problem: How did centered LayerNorm perform in the attentive news reader workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - attentive news reader
+  - centered LayerNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - centered LayerNorm
+  - attentive news reader
+  - Tables 2–8 and 10
+  operation: Subtract the group mean and divide by its population standard deviation before the affine transform. The attentive
+    news reader configuration took 392 seconds per 100 updates.
+  condition: Theano recurrent reader. The batch-normalized comparator used cuDNN. These are training-update times, not normalizer-kernel
+    measurements. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, attentive news reader row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: reader-full
+  pass: full-report
+  problem: How did full RMSNorm perform in the attentive news reader workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - attentive news reader
+  - full RMSNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - full RMSNorm
+  - attentive news reader
+  - Tables 2–8 and 10
+  operation: Divide every feature by the root mean square of the whole raw group and apply the learned gain. The attentive
+    news reader configuration took 333 seconds per 100 updates.
+  condition: Theano recurrent reader. The batch-normalized comparator used cuDNN. These are training-update times, not normalizer-kernel
+    measurements. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, attentive news reader row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: reader-partial
+  pass: full-report
+  problem: How did partial RMSNorm perform in the attentive news reader workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - attentive news reader
+  - partial RMSNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - partial RMSNorm
+  - attentive news reader
+  - Tables 2–8 and 10
+  operation: Estimate the raw quadratic mean from the first 6.25% of the group's coordinates, then scale every feature and
+    apply the learned gain. The attentive news reader configuration took 330 seconds per 100 updates.
+  condition: Theano recurrent reader. The batch-normalized comparator used cuDNN. These are training-update times, not normalizer-kernel
+    measurements. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, attentive news reader row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: retrieval-layernorm
+  pass: full-report
+  problem: How did centered LayerNorm perform in the COCO image–caption retrieval workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - COCO image–caption retrieval
+  - centered LayerNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - centered LayerNorm
+  - COCO image–caption retrieval
+  - Tables 2–8 and 10
+  operation: Subtract the group mean and divide by its population standard deviation before the affine transform. The COCO
+    image–caption retrieval configuration took 12.02 seconds per 100 updates. Caption recall at rank one was 47.9.
+  condition: The unnormalized comparator took 2.11 seconds per 100 updates. The reported 63.9% reduction is partial against
+    centered LayerNorm for this fixed work. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, COCO image–caption retrieval row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: retrieval-full
+  pass: full-report
+  problem: How did full RMSNorm perform in the COCO image–caption retrieval workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - COCO image–caption retrieval
+  - full RMSNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - full RMSNorm
+  - COCO image–caption retrieval
+  - Tables 2–8 and 10
+  operation: Divide every feature by the root mean square of the whole raw group and apply the learned gain. The COCO image–caption
+    retrieval configuration took 7.12 seconds per 100 updates. Caption recall at rank one was 48.7.
+  condition: The unnormalized comparator took 2.11 seconds per 100 updates. The reported 63.9% reduction is partial against
+    centered LayerNorm for this fixed work. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, COCO image–caption retrieval row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: retrieval-partial
+  pass: full-report
+  problem: How did partial RMSNorm perform in the COCO image–caption retrieval workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - COCO image–caption retrieval
+  - partial RMSNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - partial RMSNorm
+  - COCO image–caption retrieval
+  - Tables 2–8 and 10
+  operation: Estimate the raw quadratic mean from the first 6.25% of the group's coordinates, then scale every feature and
+    apply the learned gain. The COCO image–caption retrieval configuration took 4.34 seconds per 100 updates. Caption recall
+    at rank one was 46.8.
+  condition: The unnormalized comparator took 2.11 seconds per 100 updates. The reported 63.9% reduction is partial against
+    centered LayerNorm for this fixed work. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, COCO image–caption retrieval row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: cifar-layernorm
+  pass: full-report
+  problem: How did centered LayerNorm perform in the CIFAR-10 spatial convolution workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - CIFAR-10 spatial convolution
+  - centered LayerNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - centered LayerNorm
+  - CIFAR-10 spatial convolution
+  - Tables 2–8 and 10
+  operation: Subtract the group mean and divide by its population standard deviation before the affine transform. The CIFAR-10
+    spatial convolution configuration took 39 seconds per epoch. Test error was 10.49%.
+  condition: GeForce RTX 2080 Ti. Normalize across spatial sites independently per example and channel. Timing is the mean
+    epoch time across three runs.
+  origin: paper-or-release
+  evidence: Evidence table, CIFAR-10 spatial convolution row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: cifar-full
+  pass: full-report
+  problem: How did full RMSNorm perform in the CIFAR-10 spatial convolution workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - CIFAR-10 spatial convolution
+  - full RMSNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - full RMSNorm
+  - CIFAR-10 spatial convolution
+  - Tables 2–8 and 10
+  operation: Divide every feature by the root mean square of the whole raw group and apply the learned gain. The CIFAR-10
+    spatial convolution configuration took 31 seconds per epoch. Test error was 8.83%.
+  condition: GeForce RTX 2080 Ti. Normalize across spatial sites independently per example and channel. Timing is the mean
+    epoch time across three runs.
+  origin: paper-or-release
+  evidence: Evidence table, CIFAR-10 spatial convolution row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: cifar-partial
+  pass: full-report
+  problem: How did partial RMSNorm perform in the CIFAR-10 spatial convolution workload?
+  purpose: Evaluate this normalization arm at the reported work budget.
+  keywords:
+  - CIFAR-10 spatial convolution
+  - partial RMSNorm
+  - measured training time
+  - fixed work
+  source_terms:
+  - partial RMSNorm
+  - CIFAR-10 spatial convolution
+  - Tables 2–8 and 10
+  operation: Estimate the raw quadratic mean from a fixed subset, then scale every feature and apply the learned gain. The
+    CIFAR-10 spatial convolution configuration took 30 seconds per epoch. Test error was 10.37%.
+  condition: GeForce RTX 2080 Ti. Normalize across spatial locations independently per example/channel; this partial workload
+    used 12.5%. Partial position order in the historical run is unresolved. Times are means over three runs.
+  origin: paper-or-release
+  evidence: Evidence table, CIFAR-10 spatial convolution row and the cited benchmark tables.
+  section: evidence-and-possible-causes
+- id: unnormalized-retrieval-control
+  pass: full-report
+  problem: How fast was the retrieval host when all normalization work was omitted?
+  purpose: Keep the unnormalized COCO baseline separate from the LayerNorm denominator of the speed claim.
+  keywords:
+  - no normalization
+  - caption retrieval
+  - training time baseline
+  source_terms:
+  - COCO retrieval
+  - 2.11 seconds
+  operation: Run the same retrieval workload without normalization; the reported cost was 2.11 seconds per 100 updates.
+    Compare training time on the same work unit.
+  condition: The 63.9% reduction in the partial arm is measured against LayerNorm's 12.02 seconds, not this unnormalized
+    baseline. A time alone does not establish equivalent recall.
+  origin: paper-or-release
+  evidence: COCO evidence-table row and Section 6.
+  section: evidence-and-possible-causes
+- id: prefix-fraction-sweep
+  pass: full-report
+  problem: How should changing the percentage of features used to estimate scale affect translation quality?
+  purpose: Measure different fixed prefix fractions in the same recurrent translation host.
+  keywords:
+  - subset size
+  - partial fraction
+  - representativeness
+  - validation BLEU
+  source_terms:
+  - Figures 2–3
+  - pRMSNorm
+  operation: Change the prefix percentage, rescale the complete feature vector using that prefix and compare recurrent translation
+    validation scores. The curve changes modestly and nonmonotonically in the tested setup.
+  condition: This does not establish an optimal universal fraction. The convolutional experiment used 12.5% spatial coverage,
+    versus 6.25% for other main partial workloads.
+  origin: paper-or-release
+  evidence: Figures 2–3, Section 5, and the evidence table's scope.
+  section: what-the-diagrams-establish
+- id: reader-unnormalized-control
+  pass: full-report
+  problem: How fast is the recurrent attentive reader when it computes no activation statistics?
+  purpose: Use the unnormalized news-reader baseline.
+  keywords:
+  - reading comprehension
+  - no normalization
+  - fixed training work
+  source_terms:
+  - attentive reader baseline
+  - Figure 5
+  - Table 6
+  operation: Train the same recurrent reader without normalization and record validation error by update count. It took
+    315 seconds per 100 updates, averaged over three runs.
+  condition: The normalized recurrent models improved earlier. Time per update and the time needed to reach a given validation
+    error answer different questions.
+  origin: paper-or-release
+  evidence: Section 6.2, Figure 5 and Table 6.
+  section: evidence-and-possible-causes
+- id: reader-batchnorm-lstm
+  pass: full-report
+  problem: Which reading-comprehension control uses batch statistics separately at each recurrent time step?
+  purpose: Restrict batch normalization to the long short-term memory network.
+  keywords:
+  - reading comprehension
+  - recurrent batch normalization
+  - per-time-step statistics
+  source_terms:
+  - BatchNorm-LSTM
+  - Figure 5
+  - Table 6
+  operation: Normalize the recurrent cell using distinct batch statistics by time step while retaining the rest of the reader.
+    It took 345 seconds per 100 training updates; the validation curve improved faster than the unnormalized reference.
+  condition: The batch-normalized implementation uses cuDNN. These training times do not isolate the arithmetic cost of
+    the statistic.
+  origin: paper-or-release
+  evidence: Section 6.2, Figure 5 and Table 6.
+  section: evidence-and-possible-causes
+- id: reader-batchnorm-everywhere
+  pass: full-report
+  problem: How does normalizing recurrent and nonrecurrent sites compare in the attentive reader?
+  purpose: Use the broader batch-normalization comparator.
+  keywords:
+  - reading comprehension
+  - recurrent and feed-forward normalization
+  - per-time-step statistics
+  source_terms:
+  - BatchNorm-Everywhere
+  - Figure 5
+  - Table 6
+  operation: Apply per-time-step normalization in the recurrent model and extend batch normalization to the remaining supported
+    nonrecurrent sites. Training took 348 seconds per 100 updates, averaged over three runs.
+  condition: The recurrent-only arm took 345 seconds under the reported implementation. cuDNN acceleration limits direct
+    interpretation as a kernel comparison with sample-local methods.
+  origin: paper-or-release
+  evidence: Section 6.2, Figure 5 and Table 6.
+  section: evidence-and-possible-causes
+- id: cifar-weightnorm-control
+  pass: full-report
+  problem: How can a convolutional classifier normalize parameters rather than spatial activations?
+  purpose: Use the WeightNorm comparator in the CIFAR-10 study.
+  keywords:
+  - weight normalization
+  - convolutional control
+  - separate magnitude and direction
+  source_terms:
+  - WeightNorm
+  - Table 10
+  - CIFAR-10
+  operation: Parameterize convolution filters by a learned magnitude and normalized direction. Train the image classifier
+    and evaluate on the test set. WeightNorm gave 8.28% test error and 23 seconds per epoch.
+  condition: This CIFAR arm differs from the recurrent translation WeightNorm comparison in Appendix Figure 7. Times are
+    whole training epochs on the GeForce RTX 2080 Ti.
+  origin: paper-or-release
+  evidence: Section 6.4, Table 10 and the CIFAR evidence-table row.
+  section: evidence-and-possible-causes
+- id: reader-learned-initial-state
+  pass: full-report
+  problem: How can a sequence encoder learn its initial state without tying different reading directions?
+  purpose: Use one trainable start vector per recurrent encoder.
+  keywords:
+  - recurrent initialization
+  - learned hidden state
+  - question and passage encoders
+  source_terms:
+  - attentive reader
+  - learned h0
+  operation: Allocate independent, initially zero hidden vectors for forward/reverse passage and question encoders. Broadcast
+    each over the examples handled by its encoder, carry the state across masked steps and accumulate gradients into the
+    shared start vector.
+  condition: The cell memory starts at zero unless provided separately. This is an enabled released host feature, not evidence
+    for the quality of normalization alone.
+  origin: paper-or-release
+  evidence: Released reader command and bidirectional-state explanation after answer_reader.
+  section: 3-put-the-layer-inside-a-model
+- id: reader-shared-lookup-separate-encoders
+  pass: full-report
+  problem: How can a passage and a question share word meanings but learn different sequence representations?
+  purpose: Tie their token lookup and use independent forward and reverse recurrent encoders.
+  keywords:
+  - shared embeddings
+  - separate encoders
+  - bidirectional passage and question
+  source_terms:
+  - attentive reader
+  - reader_bidirectional
+  operation: Use the same word embeddings in all four passage/question and forward/reverse scans, with distinct recurrent
+    weights and starts. Align reverse outputs to their original valid positions before combining directions.
+  condition: Different sequence lengths require reversing actual valid tokens only. Pad locations do not enter attention
+    or the mean passage representation.
+  origin: paper-or-release
+  evidence: Released reader command and reader_bidirectional reconstruction.
+  section: 3-put-the-layer-inside-a-model
+- id: reader-shared-similarity
+  pass: full-report
+  problem: How should a reader compare a question with each contextual passage position when scoring attention?
+  purpose: Use a shared projection to compute a bilinear similarity term.
+  keywords:
+  - attention scoring
+  - question passage matching
+  - shared projection
+  source_terms:
+  - similarity term
+  - attentive reader
+  operation: Project passage annotations and the final question vector with the same matrix, take their dot product and
+    incorporate this scalar into the score for each valid position before softmax.
+  condition: This source-enabled term operates alongside separate passage and question affine terms. Its isolated retrieval
+    or reader gain was not measured here.
+  origin: paper-or-release
+  evidence: Released reader command and answer_reader similarity term.
+  section: 3-put-the-layer-inside-a-model
+- id: reader-mean-description-skip
+  pass: full-report
+  problem: How can a reader keep global passage context in addition to attended words?
+  purpose: Include a direct mean-description path in the final answer representation.
+  keywords:
+  - mean pooling
+  - skip path
+  - global passage context
+  - attention alternative
+  source_terms:
+  - mean-description skip
+  - attentive reader
+  operation: Average annotations over valid passage tokens and combine a learned projection of this mean with projections
+    of the attended context and question before vocabulary prediction.
+  condition: The public command enables this option with the final value of a repeated flag. It supplements rather than
+    replaces attention; no independent error figure is reported.
+  origin: paper-or-release
+  evidence: Released reader command and answer_reader, following the recurrent cell construction.
+  section: 3-put-the-layer-inside-a-model
+- id: reader-entity-restricted-evaluation
+  pass: full-report
+  problem: How can evaluation restrict a reader's answers without changing its vocabulary training loss?
+  purpose: Apply the entity mask at prediction time.
+  keywords:
+  - restricted candidates
+  - vocabulary loss
+  - entity-only evaluation
+  - reading comprehension
+  source_terms:
+  - attentive reader
+  - entity-restricted prediction
+  operation: Train the reader from the gold answer's full-vocabulary probability. During restricted evaluation, choose the
+    highest-probability allowed entity rather than searching over all vocabulary entries.
+  condition: The set of eligible entities must be available at evaluation. Masking the training distribution instead would
+    change the objective.
+  origin: paper-or-release
+  evidence: Released reader command and the distinction between classification loss and entity-restricted evaluation after
+    answer_reader.
+  section: 3-put-the-layer-inside-a-model
+report_notes:
+- id: partial-backward-dependency
+  pass: full-report
+  problem: How can loss on an unsampled feature still update the sampled prefix?
+  purpose: Differentiate the shared denominator using every output's upstream contribution.
+  keywords:
+  - partial RMS gradient
+  - unsampled features
+  - shared denominator
+  - gain gradient
+  source_terms:
+  - backward
+  - sampled versus unsampled coordinates
+  operation: Apply the direct inverse-denominator derivative to all coordinates. For prefix inputs also differentiate the
+    statistic, using a dot product of upstream gain-weighted gradients and activations over every feature. Reduce shared
+    affine gradients over all examples.
+  condition: Use the exact forward epsilon policy. A zero subgradient for an outside-root zero norm is an explicitly portable
+    choice. The worked example gives a nonzero prefix gradient from a loss on an unsampled output alone.
+  origin: report-analysis
+  evidence: Report derivative and worked example following backward.
+  section: 2-backpropagate-through-sampled-and-unsampled-coordinates
+- id: train-centered-master
+  pass: full-report
+  problem: How can I resume training after replacing a sole-producer LayerNorm without changing optimizer coordinates?
+  purpose: Keep unconstrained master parameters and differentiate through their centering.
+  keywords:
+  - checkpoint conversion
+  - preserve optimizer moments
+  - trainable centered weights
+  source_terms:
+  - TRAIN_MASTER
+  - exclusive affine map
+  operation: Store the original producer weights, bias, optimizer state and parameter groups. Center differentiably on each
+    forward call, apply full RMS with the old epsilon and affine transform, and update the original masters.
+  condition: Requires exclusive affine production, same group and same loss, optimizer and randomness. Direct updates to
+    stored centered weights can leave the centered subspace, especially with adaptive optimization.
+  origin: report-proposal
+  evidence: Jiang et al. (2023), Section 3.4.1, already describes retaining original trainable parameters and recentering
+    in forward passes. The report's TRAIN_MASTER note supplies the exclusive-producer continuation, state and equivalence
+    conditions.
+  section: use-and-adapt-the-method
+- id: select-partial-prefix
+  pass: full-report
+  problem: When is partial normalization worthwhile on an existing full-RMS model?
+  purpose: Select the fastest tested implementation within a validation-loss tolerance.
+  keywords:
+  - partial fraction selection
+  - end-to-end timing
+  - fixed checkpoint
+  - quality constraint
+  source_terms:
+  - select_fraction
+  - actual FULL versus PARTIAL at one
+  operation: Freeze the full checkpoint, replace the statistic only, validate each fraction and separately time complete
+    updates on scratch copies. Include the true full implementation as a distinct candidate and use held-out evaluation
+    after selection.
+  condition: Check rounding produces a valid prefix. A fraction of one may use a slower kernel than full mode. Larger unobserved
+    features can cause unstable denominators and loss.
+  origin: report-proposal
+  evidence: Report selection proposal and timing counterexample.
+  section: specific-limits-and-candidate-improvements
+- id: representative-subset
+  pass: full-report
+  problem: How can I reduce fixed-prefix bias when feature groups have different amplitudes?
+  purpose: Test a fixed subset that covers known groups.
+  keywords:
+  - stratified feature subset
+  - feature order
+  - prefix bias
+  - scattered reads
+  source_terms:
+  - representative subset
+  - pRMSNorm adaptation
+  operation: Sample a fixed representative subset across groups for the denominator but return the full feature vector in
+    its original order with aligned gains. Compare quality and cost against contiguous prefixes and full normalization.
+  condition: Gathering discontiguous coordinates can remove the time benefit. A permutation of all outputs must be inverted
+    to preserve semantics. This extension was not benchmarked.
+  origin: report-proposal
+  evidence: Report proposal following the selection experiment.
+  section: specific-limits-and-candidate-improvements

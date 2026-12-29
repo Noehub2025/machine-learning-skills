@@ -1,0 +1,443 @@
+report: ../groupnorm-2018-group-normalization.md
+choices:
+  - id: within-image-channel-groups
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I normalize a feature map when each worker has only one or two examples and each example must supply its own statistics?"
+    purpose: "Share a mean and scale across a fixed group of channels and positions within each example during training and prediction."
+    keywords: ["small local batch", "batch-independent normalization", "one image per device", "channel groups", "no running statistics", "small batch detection", "sensitivity to batch composition", "normalize groups of channels", "spatial statistics with few images per worker", "whole-image statistics", "normalize groups using the whole sample"]
+    source_terms: ["Group Normalization", "GN", "group mean and variance"]
+    operation: "Split the ordered channels into equal contiguous groups. For each image and group, center all channel and spatial values by their mean and multiply by the inverse square root of population variance plus epsilon. Restore the channel layout and learn one gain and offset per channel from the host loss."
+    condition: "Group count must divide channel count. A group with one value loses the input signal. Group membership, spatial extent, epsilon and affine broadcast are part of the learned function. Whole examples may reside on separate workers without synchronizing moments."
+    evidence: "Wu and He, Eqs. 1–7 and Figs. 2–3. Table 2 reports ImageNet ResNet-50 top-1 error of 24.1% with two local images and 24.1% with 32, against 34.7% and 23.6% for local batch normalization."
+    section: forward-pass-gradients-and-a-small-case-to-check-by-hand
+  - id: local-channel-batch-statistics
+    origin: other-publication
+    pass: full-report
+    problem: "How can each feature channel use examples and positions on the same worker to estimate its scale?"
+    purpose: "Give each channel a common training scale across images and use fixed estimates for inference."
+    keywords: ["local batch", "per-channel population statistics", "running moments", "small batch degradation", "convolutional normalization"]
+    source_terms: ["Batch Normalization", "BN", "local BN"]
+    operation: "During training center and scale each channel using the current worker's images and spatial positions, then learn channel gain and offset. Use estimated population moments at inference. Gradient synchronization across workers does not pool their forward moments."
+    condition: "Ioffe and Szegedy introduced the operation. Wu and He use unsynchronized statistics on eight workers. Across local batch sizes the learning rate, global batch and number of updates also change."
+    evidence: "Ioffe and Szegedy, Batch Normalization, and Wu and He, Fig. 2 and Tables 1–2. At 32, 16, 8, 4 and 2 local images, ResNet-50 errors are 23.6, 23.7, 24.8, 27.3 and 34.7%."
+    section: choose-which-values-share-a-denominator
+  - id: whole-image-layer-statistics
+    origin: other-publication
+    pass: full-report
+    problem: "How can all channels and positions in a single feature map share one normalization scale?"
+    purpose: "Compare every channel and location to the same example-wide center and spread."
+    keywords: ["whole image normalization", "one sample", "all channels and spatial positions", "single group", "convolutional feature map"]
+    source_terms: ["spatial Layer Normalization", "LN", "G=1"]
+    operation: "Reduce over all channels, height and width of one image. Match epsilon and use channel-wise affine parameters to obtain the one-group limit of group normalization."
+    condition: "Per-pixel normalization over channels uses different participants. A separate affine at each spatial coordinate gives a different parameterization. The comparison concerns convolutional image recognition."
+    evidence: "Ba, Kiros and Hinton introduced within-case statistics. Wu and He, Fig. 2 and Table 1 use spatial layer normalization and report 25.3% ResNet-50 ImageNet error at 32 local images, against 24.1% with 32 groups."
+    section: choose-which-values-share-a-denominator
+  - id: per-image-per-channel-statistics
+    origin: other-publication
+    pass: full-report
+    problem: "How can I remove differences in contrast separately for each channel of each example?"
+    purpose: "Normalize each channel over its own spatial map, independently of other channels or images."
+    keywords: ["per-image contrast", "style transfer", "independent channels", "spatial normalization", "one channel per group"]
+    source_terms: ["Instance Normalization", "IN", "G=C"]
+    operation: "Center and scale the spatial values of each image-channel pair with current-input moments on every forward pass. With matching affine, epsilon and state this is the one-channel-per-group limit."
+    condition: "Ulyanov, Vedaldi and Lempitsky used the operation for fast stylization. Wu and He's recognition comparison uses the same spatial population. An inference layer with fixed running statistics changes the operation."
+    evidence: "Instance Normalization and Wu and He, Fig. 2, Tables 1 and 3. IN gives 28.4% ResNet-50 ImageNet error at 32 local images. Their result is separate from the stylization objective."
+    section: choose-which-values-share-a-denominator
+  - id: local-divisive-neighborhood
+    origin: other-publication
+    pass: full-report
+    problem: "Can subtraction and division use different local neighborhoods of a feature rather than all image locations?"
+    purpose: "Choose which neighbors supply centering and scaling separately."
+    keywords: ["local contrast", "neighborhood normalization", "separate normalization regions"]
+    source_terms: ["divisive normalization", "subtraction and division regions"]
+    operation: "Use local neighborhoods to define the subtraction and division regions of divisive normalization. These regions can differ, whereas group normalization takes both moments over the same channel group and full spatial map."
+    condition: "The report identifies the design dimension but supplies neither a recommended neighborhood geometry nor a matched ImageNet comparison against that predecessor."
+    evidence: "Ren et al., Normalizing the Normalizers, in the paragraph following Wu and He's Fig. 2 comparison."
+    section: choose-which-values-share-a-denominator
+  - id: fixed-group-count
+    origin: paper-or-release
+    pass: full-report
+    problem: "As layers get wider, should more channels share the same normalization scale?"
+    purpose: "Keep a fixed number of normalization groups at each stage and let group width grow."
+    keywords: ["stage width", "growing channels per group", "fixed group count", "normalization granularity", "normalize groups of channels", "convolutional stages"]
+    source_terms: ["number of groups G", "G=32", "Table 3"]
+    operation: "Choose the same group count G at each eligible stage and assign C/G contiguous channels to each group. For G=32, 64 channels give two per group and 512 give sixteen."
+    condition: "All relevant widths must be divisible by G. Check the group population at the smallest spatial map. Error values are tied to the ResNet-50 width schedule and training budget."
+    evidence: "Wu and He, Table 3 fixed-G sweep, 32 local ImageNet images. Errors at G=32, 8 and 1 were 24.1, 24.4 and 25.3%."
+    section: build-and-train-the-layer
+  - id: fixed-channels-per-group
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I hold the number of channels supplying each scale constant as stages get wider?"
+    purpose: "Increase group count with stage width while keeping the channel span of each denominator fixed."
+    keywords: ["fixed group width", "channels sharing statistics", "width changes between stages", "normalize groups of channels"]
+    source_terms: ["channels per group", "K=C/G", "Table 3"]
+    operation: "Set the number K of contiguous channels per group, then use G=C/K for each compatible stage. Spatial size still changes the number K times height times width of contributing values."
+    condition: "Each stage width must be divisible by K. K=1 removes all cross-channel sharing. The fixed-K sweep is a different experiment from keeping G fixed."
+    evidence: "Wu and He, Table 3 fixed-channels-per-group sweep on ImageNet. K=16, 2 and 1 yielded 24.2, 25.6 and 28.4% error."
+    section: build-and-train-the-layer
+  - id: post-activation-residual-sites
+    origin: paper-or-release
+    pass: full-report
+    problem: "Where can I replace batch-dependent scaling throughout a convolutional residual network?"
+    purpose: "Make both the main path and projected shortcuts usable at small local batch sizes."
+    keywords: ["residual backbone", "projection shortcut", "bottleneck normalization", "convolutional encoder", "normalize groups of channels"]
+    source_terms: ["post-activation ResNet", "ResNet-50", "BN replacement"]
+    operation: "Apply group normalization after the stem convolution, after each bottleneck convolution and after a shortcut projection when one is needed. Rectify the first two bottleneck outputs and rectify after adding the final normalized branch to its shortcut. Pool final spatial features and classify."
+    condition: "Match stride placement, channel layout, affine sharing and crop geometry when loading a released checkpoint. The PyTorch graph uses a fixed 7 by 7 final pool. Ordinary identity shortcuts remain unnormalized."
+    evidence: "Wu and He §4.1, and the linked pinned PyTorch resnet_gn.py. ResNet-101 errors with group versus local batch normalization were 23.0 versus 31.9% with two local images, and 22.4 versus 22.0% with 32."
+    section: build-and-train-the-layer
+  - id: zero-final-residual-gain
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a newly initialized residual block start from its shortcut and learn a correction?"
+    purpose: "Suppress the main path initially while letting its last affine learn from the task loss."
+    keywords: ["identity at initialization", "zero residual branch", "initial shortcut", "zero gain"]
+    source_terms: ["last normalization", "gamma initialization", "residual bottleneck"]
+    operation: "Initialize the last normalization gain and offset of each residual branch to zero. Start other normalization gains at one and offsets at zero. The first forward returns the rectified shortcut. Gradients can update the last affine before gradients pass into earlier branch filters."
+    condition: "For freshly initialized branches. A projection shortcut can transform its input and the final activation still acts. Zeroing a trained branch would change its predictions."
+    evidence: "Wu and He §4.1 and the pinned PyTorch graph, historical model and optimization paragraph. No isolated accuracy gain for this initialization is reported."
+    section: build-and-train-the-layer
+  - id: local-batch-scaled-training
+    origin: paper-or-release
+    pass: full-report
+    problem: "How were learning rate and data exposure set when reducing the number of images on each worker?"
+    purpose: "Reproduce the small-batch classification comparison with its actual update budget."
+    keywords: ["batch size learning rate", "global optimizer batch", "training schedule", "affine parameter decay"]
+    source_terms: ["linear scaling", "eight workers", "100 epochs"]
+    operation: "Use eight workers with N local images, global batch 8N and initial rate 0.1 N/32. Decay the rate tenfold at epochs 30, 60 and 90 over 100 epochs. Apply weight decay 0.0001 including norm gains and offsets. Synchronize weight gradients for both norms."
+    condition: "The norm comparison holds the recipe fixed within each batch size. Across columns the total batch, rate and update count change. Detection fine-tuning removes decay on affine parameters."
+    evidence: "Wu and He §4.1 and Table 2. The report's historical optimization paragraph distinguishes paper and reproduction recipes."
+    section: build-and-train-the-layer
+  - id: terminal-median-error
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I summarize classifier quality over the last epochs without changing its weights?"
+    purpose: "Compare late validation errors by a statistic over repeated evaluations."
+    keywords: ["terminal validation error", "last epochs", "model comparison", "center crop"]
+    source_terms: ["median top-1 error", "last five epochs"]
+    operation: "Evaluate the 224 by 224 center crop at each of the final five epochs and take the median top-1 error. Each evaluation uses that epoch's weights."
+    condition: "This comparison statistic returns a score. Selecting or averaging weights for a deployed artifact requires a separate operation. The released PyTorch trainer saves best weights on strictly improved accuracy."
+    evidence: "Wu and He §4.1 and the linked trainer. The report distinguishes the paper's terminal median from the release's best-checkpoint behavior."
+    section: build-and-train-the-layer
+  - id: reproduction-optimizer-and-input
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which training and image-processing differences matter when comparing the two released convolutional classifiers?"
+    purpose: "Reproduce a named implementation's optimization and preprocessing together."
+    keywords: ["momentum convention", "Nesterov acceleration", "color augmentation", "image channel order", "checkpoint reproduction"]
+    source_terms: ["TensorFlow reproduction", "PyTorch reproduction", "ImageNet"]
+    operation: "The TensorFlow trainer uses synchronous momentum 0.9 with Nesterov acceleration, crops, flips and color perturbations, and normalizes BGR data in BGR order. The PyTorch trainer uses ordinary momentum 0.9, crops and flips, RGB preprocessing and a resized center crop at validation."
+    condition: "The release configurations couple several choices. Restoring channel order and evaluation geometry matters for checkpoint use. The three TensorFlow runs do not isolate an optimizer or augmentation effect."
+    evidence: "Linked TensorFlow imagenet_utils.py, trainer and reproduction README, and PyTorch main.py. TensorFlow reported 24.0, 24.0 and 24.1% validation error."
+    section: build-and-train-the-layer
+  - id: bounded-batch-corrections
+    origin: other-publication
+    pass: full-report
+    problem: "Can I keep batch normalization while bounding the mismatch between training and inference scales at small batch size?"
+    purpose: "Limit corrections from local batch moments toward moving estimates."
+    keywords: ["small batch mismatch", "bounded scale correction", "moving averages", "renormalization"]
+    source_terms: ["Batch Renormalization", "r_max", "d_max"]
+    operation: "Use local batch statistics for normalization and apply bounded multiplicative and additive corrections relative to the moving population estimates. Wu and He's four-image comparison set the bounds to 1.5 and 0.5."
+    condition: "Needs both local and moving statistics and still uses co-batched examples. The measured row concerns a ResNet-50 ImageNet recipe at four local images."
+    evidence: "Ioffe, Batch Renormalization, and Wu and He §4.1. The reported top-1 errors were 26.3% with bounded corrections, 27.3% with local BN and 24.2% with GN."
+    section: what-the-experiments-identify
+  - id: synchronize-channel-moments
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can several workers provide enough examples to estimate the scale of each channel during training?"
+    purpose: "Increase the statistical batch while retaining channel-wise batch normalization."
+    keywords: ["synchronize statistics", "cross-device reduction", "small local batch", "more independent images"]
+    source_terms: ["synchronized BN", "synchronization of BN statistics"]
+    operation: "Pool the moments for a channel across spatial locations and examples on participating workers during the forward pass. Keep the usual learned channel affine and population estimates for inference."
+    condition: "This option requires communication of moments. Synchronizing only weight gradients or accumulating several forward passes does not enlarge a forward pass's statistics. Wu and He discuss the alternative but Table 2 uses local statistics and has no matched synchronized row."
+    evidence: "Wu and He §4.1, Table 2 discussion. The report's acceptance checks describe the separate matched comparison one could run."
+    section: what-the-experiments-identify
+  - id: unnormalized-convolution-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How much does adding any normalization help an image classifier that can train without it?"
+    purpose: "Measure the unnormalized backbone on the same task and inspect how its channel responses evolve."
+    keywords: ["no normalization", "unnormalized baseline", "activation spread", "image classifier"]
+    source_terms: ["VGG-16", "pre-normalization response", "Figure 6"]
+    operation: "Train VGG-16 without a normalization layer and compare with batch- and group-normalized systems at 32 images per worker. Inspect the last convolution's responses before normalization and rectification over training."
+    condition: "The figure displays percentiles with different vertical scales. Whole-model error and response range do not isolate a causal mechanism."
+    evidence: "Wu and He §4.1, VGG-16 results and Fig. 6. Top-1 errors were 29.2% without normalization, 28.0% with BN and 27.6% with GN."
+    section: what-the-experiments-identify
+  - id: frozen-pretrained-detection-statistics
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a pretrained detector retain its normalization map when each worker fine-tunes on one image?"
+    purpose: "Apply the channel transform learned during pretraining without estimating new moments."
+    keywords: ["frozen backbone statistics", "pretrained encoder", "small batch detection", "preserve channel transform"]
+    source_terms: ["BN*", "frozen BN", "Mask R-CNN"]
+    operation: "Keep the pretrained channel means and variances fixed and use the resulting channel-wise affine map in the detector. Use the corresponding batch-normalized backbone weights for this comparator."
+    condition: "The fixed normalization map alone does not freeze all convolution weights. The detector comparisons remove decay on norm gains and offsets. A corresponding GN-pretrained backbone has a different representation."
+    evidence: "Wu and He §4.2, Table 4. On COCO with a C4 backbone the box/mask average precisions were 37.7/32.8 with frozen BN and 38.8/33.6 with GN."
+    section: what-the-experiments-identify
+  - id: per-region-box-head
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a new detection head normalize hundreds of proposals from the same image without treating them as independent scenes?"
+    purpose: "Normalize each region's feature map separately while retaining a pretrained backbone with frozen batch statistics."
+    keywords: ["correlated proposals", "per-region normalization", "new detection head", "preserve frozen backbone", "one scene", "normalize groups of channels"]
+    source_terms: ["RoI", "four-convolution box head", "FPN", "GN head"]
+    operation: "Add group normalization to the new four-convolution and one-fully-connected box head, computing its statistics within each region of interest. Keep the same feature pyramid backbone with frozen pretrained batch statistics."
+    condition: "The head architecture and backbone are fixed in this contrast. About 512 regions from one image do not provide 512 independent scenes. Changing the pretrained backbone as well answers a separate question."
+    evidence: "Wu and He §4.2, Table 5. At the same BN* backbone, adding head GN moved box/mask average precision from 38.6/34.2 to 39.5/34.4. Substituting a GN-pretrained backbone with that head gave 40.0/34.8."
+    section: what-the-experiments-identify
+  - id: unnormalized-region-head
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a new detector box head learn from proposals with no normalization while the backbone uses frozen statistics?"
+    purpose: "Measure a normalization-free region head without changing its convolutional architecture."
+    keywords: ["no head normalization", "proposal baseline", "frozen backbone", "region head control"]
+    source_terms: ["BN* backbone", "no head norm", "four convolutions"]
+    operation: "Use a pretrained feature pyramid backbone with fixed batch-statistics transforms. Train the four-convolution plus one-fully-connected box head on region features without normalizing its intermediate maps."
+    condition: "This is the Table 5 controlled comparison. The default Detectron two-fully-connected box head in Table 6 also changes architecture."
+    evidence: "Wu and He Table 5, 38.6/34.2 box/mask average precision without head norm and 39.5/34.4 with head GN."
+    section: what-the-experiments-identify
+  - id: active-batch-statistics-in-detection
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens if detector training uses the current proposals or a few local images to update batch statistics?"
+    purpose: "Test training-time batch estimates directly in a new region head or the fine-tuned network."
+    keywords: ["local batch statistics", "correlated regions", "few independent scenes", "active batch normalization"]
+    source_terms: ["BN in box head", "active BN fine-tuning"]
+    operation: "Use ordinary training batch normalization in the box head, which pools feature maps for many proposals from one image. In a separate fine-tuning variant use active batch statistics at two images per device."
+    condition: "The two comparisons change different sites. The paper reports approximate drops and supplies insufficient ablations to attribute them solely to correlation."
+    evidence: "Wu and He §4.2 reports about nine average-precision points worse for box-head BN and about six worse for the separate active-BN fine-tuning variant."
+    section: what-the-experiments-identify
+  - id: whole-detector-group-normalization
+    origin: paper-or-release
+    pass: full-report
+    problem: "Where can a detection system use within-example statistics beyond the box head?"
+    purpose: "Use the same batch-independent normalization in inherited stages, feature pyramid and both new prediction heads."
+    keywords: ["small-batch detector", "feature pyramid", "mask head", "pretrained backbone", "instance segmentation", "normalize groups of channels"]
+    source_terms: ["Mask R-CNN FPN", "4conv1fc", "Detectron GN"]
+    operation: "Start with a GN-pretrained ResNet and fine-tune the detector with GN in the backbone, newly added pyramid layers, box head and mask head. Use the released four-convolution plus one-fully-connected box head."
+    condition: "The default BN* comparator uses two fully connected layers. Matching iteration count does not match pretraining or head architecture. The paper specifies one image per worker while the cited released model table labels two."
+    evidence: "Wu and He §4.2 Table 6 and Detectron GN release. At 180,000 iterations the released ResNet-50 systems give box/mask average precision 40.3/35.7 for GN and 38.6/34.5 for BN*. At 270,000 the pair is 40.8/36.1 and 38.9/34.3."
+    section: what-the-experiments-identify
+  - id: detector-head-architecture-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I separate a change to a detector's normalization from a change to its box-head architecture?"
+    purpose: "Compare heads on a shared backbone, and retain the release's alternative architectural baseline."
+    keywords: ["detector head architecture", "fully connected box head", "matched control", "four convolution baseline"]
+    source_terms: ["2fc", "4conv1fc", "BN* counterpart", "Detectron baseline"]
+    operation: "Use the default two-fully-connected box head on a frozen-statistics pretrained backbone, or use the released four-convolution plus one-fully-connected counterpart with that backbone. For a norm-only contrast keep the four-convolution head as in Table 5."
+    condition: "Table 5 and Table 6 have different comparison designs. The default BN* versus complete GN systems differ in backbone pretraining and heads as well as the normalization."
+    evidence: "Wu and He §4.2 Tables 5–6 and the linked Detectron release. The reported alternative 4conv BN* counterpart obtained 38.8/34.4 box/mask average precision, against 38.6/34.5 for its baseline."
+    section: what-the-experiments-identify
+  - id: scratch-detector-unfreeze-stem
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a detector learn with few images per worker when there is no pretrained backbone?"
+    purpose: "Train randomly initialized early stages along with the detection heads."
+    keywords: ["training from scratch", "no pretrained weights", "unfreeze early stages", "random backbone", "small batch detection"]
+    source_terms: ["TRAIN.FREEZE_AT", "conv1", "res2", "Mask R-CNN FPN"]
+    operation: "Initialize the GN ResNet and feature pyramid detector from scratch. Set TRAIN.FREEZE_AT to zero so the stem and first residual stage receive the detection loss with all later stages. Train for the reported 270,000 iterations."
+    condition: "The transfer default of two would freeze random early filters. There is no matched scratch BN result isolating GN. The released numbers have their own batch metadata."
+    evidence: "Wu and He Table 7 and Detectron scratch configuration correction. The corrected ResNet-50 gives 39.5/35.2 box/mask average precision, against the superseded 36.2/32.5 with frozen random stages. ResNet-101 gives 41.0/36.4."
+    section: what-the-experiments-identify
+  - id: whole-clip-statistics
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I train on long video clips with few clips per worker when the entire clip is available?"
+    purpose: "Normalize each clip independently while allowing all of its frames to contribute statistics."
+    keywords: ["few clips per worker", "whole video clip", "temporal extent", "offline video classification", "clip normalization", "normalize groups of channels"]
+    source_terms: ["inflated 3D ResNet-50", "Kinetics", "C,T,H,W"]
+    operation: "Use the ImageNet-pretrained inflated three-dimensional network. For each clip, group channels and reduce over group channels, time, height and width. Fit the clip classifier on Kinetics and use identical time support at inference."
+    condition: "Requires a fully observed clip. For identical early frames, changing later ones can alter an earlier normalized feature. The evidence concerns 400-class video classification."
+    evidence: "Wu and He §4.3 Table 8. At four clips per worker and 64 contiguous frames, GN reached 74.5/91.7% top-1/top-5 accuracy and BN 73.3/90.8%. At 32 frames and four clips, the pair was 72.8/90.6 and 72.1/90.0%."
+    section: what-the-experiments-identify
+  - id: clip-sampling-density
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should a video classifier sample more frames from the same time span when memory limits local batch size?"
+    purpose: "Increase temporal sampling density and compare it at a local batch that both clip designs fit."
+    keywords: ["clip duration", "sampling density", "video memory", "contiguous frames", "temporal stride"]
+    source_terms: ["32 frames interval two", "64 contiguous frames", "Kinetics"]
+    operation: "Feed either 32 frames at stride two or 64 contiguous frames to the inflated ResNet-50. Compare both at four clips per worker, with normalization held fixed within each comparison."
+    condition: "Changing the sampled count and stride keeps approximately the same raw time span. The 64-frame case needed about twice the memory. The paper has no 64-frame, eight-clip result."
+    evidence: "Wu and He §4.3 Table 8. At four clips GN top-1 accuracy rose from 72.8 to 74.5% and BN from 72.1 to 73.3%."
+    section: what-the-experiments-identify
+  - id: multi-clip-probability-average
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I turn predictions from regularly spaced clips into one video classification?"
+    purpose: "Use several views of the same video at inference and aggregate their class probabilities."
+    keywords: ["multi-view inference", "video classification", "average probabilities", "clip aggregation"]
+    source_terms: ["ten clips", "softmax probabilities", "Table 8"]
+    operation: "Sample ten clips regularly from the video, run the classifier and softmax on each independently, average their probabilities per class and rank the resulting vector."
+    condition: "Needs the full sampled video and identical class order for each clip. The one-clip training-style evaluation in Fig. 7 is a different measurement."
+    evidence: "Wu and He §4.3, Table 8 test procedure and Fig. 7 discussion."
+    section: what-the-experiments-identify
+  - id: standardize-convolution-weights
+    origin: other-publication
+    pass: full-report
+    problem: "Can a network with very few images per worker also stabilize the scale of its convolution filters?"
+    purpose: "Standardize each output filter before convolution, alongside activation group normalization."
+    keywords: ["microbatch convolution", "weight standardization", "per-filter scaling", "small batch training", "no extra gain"]
+    source_terms: ["weight standardization", "Qiao et al.", "GN+WS"]
+    operation: "For each raw trainable convolution filter subtract its mean across kernel spatial and input coordinates and divide by its population standard deviation plus 0.00001. Convolve with the transformed weights, differentiate back to the raw weights and apply GN to activations. The cited release switch leaves classifier matrices alone."
+    condition: "The release uses epsilon outside the weight standard deviation and no extra gain. A single coefficient standardizes to zero. Qiao et al.'s comparison averages gradients over 64 iterations per update, trains 90 epochs and uses one image per device."
+    evidence: "Qiao et al., Micro-Batch Training, Table 3 reports ImageNet ResNet-50 error 24.81% with GN alone and 23.72% with standardized weights as well. The linked GN reproduction has an optional, default-off TensorFlow switch; the original GN paper did not test this combination."
+    section: transfer-weights-and-choose-operating-conditions
+  - id: c4-pretrained-region-stage
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the inherited region-specific stage of a detector keep using within-example statistics during transfer?"
+    purpose: "Use corresponding pretrained normalization in the shared convolutional backbone and its transferred final region stage."
+    keywords: ["C4 detector", "region-specific stage", "pretrained backbone", "small batch fine-tuning", "box and mask prediction", "normalize groups of channels"]
+    source_terms: ["C4 Mask R-CNN", "stage five on RoIs", "Table 4"]
+    operation: "Fine-tune a corresponding GN-pretrained network with the shared backbone ending at stage four and inherited stage five operating on each region of interest. Use per-sample group statistics in image and region stages. The comparison backbone inherits frozen BN statistics instead."
+    condition: "The C4 stage is transferred from pretraining. A newly learned four-convolution box head in the pyramid detector is a separate experiment. The paper specifies eight workers with one image each for detection and removes decay on gains and offsets."
+    evidence: "Wu and He §4.2 Table 4. GN reached 38.8/33.6 COCO box/mask average precision and the corresponding BN* model reached 37.7/32.8."
+    section: what-the-experiments-identify
+  - id: batch-normalized-video-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How much does a video classifier gain from cross-clip statistics at a given local clip count?"
+    purpose: "Compare a clip classifier that shares per-channel moments across examples with a within-clip normalization."
+    keywords: ["clip batch normalization", "shared statistics between videos", "few independent clips", "baseline video classification"]
+    source_terms: ["BN", "inflated 3D ResNet-50", "Kinetics Table 8"]
+    operation: "Use the ImageNet-pretrained inflated ResNet-50 with training batch normalization per channel across local clips and their time and space positions. Use its population statistics for prediction and the same ten-clip probability aggregation as the GN system."
+    condition: "At eight 32-frame clips per worker BN top-1/top-5 was 73.3/90.7% vs GN 73.0/90.6%. At four 32-frame clips BN fell to 72.1/90.0% vs 72.8/90.6%. The scores depend on clip sampling and the matched clip count."
+    evidence: "Wu and He §4.3 Table 8, BN rows, normalized populations in Fig. 2 extended to clips."
+    section: what-the-experiments-identify
+  - id: extended-detector-training
+    origin: paper-or-release
+    pass: full-report
+    problem: "Does a longer detector fine-tuning run help if the normalization system is fixed?"
+    purpose: "Compare an entire detector at both training budgets and keep the equal-duration reference visible."
+    keywords: ["longer fine-tuning", "detector training budget", "training iterations", "schedule confound"]
+    source_terms: ["standard 180k", "long 270k", "Detectron GN release"]
+    operation: "Train the same released ResNet-50 GN pyramid system for either 180,000 or 270,000 iterations. Use the release's matched-duration frozen-BN detector when comparing at the longer schedule."
+    condition: "GN box/mask average precision changed from 40.3/35.7 to 40.8/36.1. The long BN* model reached 38.9/34.3. The two systems still differ in head architecture and pretraining. Published and released local batch metadata disagree."
+    evidence: "Wu and He §4.2 Table 6 and Detectron GN release schedule and model rows."
+    section: what-the-experiments-identify
+  - id: accumulate-gradients-across-microbatches
+    origin: other-publication
+    pass: full-report
+    problem: "How can I use more examples per weight update when each device holds only one example at a time?"
+    purpose: "Combine gradients from separate forward passes before updating the shared weights."
+    keywords: ["gradient accumulation", "one image per device", "effective batch size", "microbatch training", "few examples in memory", "accumulate gradients across small batches", "larger optimizer batch"]
+    source_terms: ["64 iterations per step", "Qiao et al.", "micro-batch training"]
+    operation: "Accumulate and average gradients across 64 iterations before one optimizer step in the cited one-image-per-device ResNet-50 runs. The forward normalization continues to use each individual sample's groups."
+    condition: "Qiao et al. used the same accumulation with GN and GN plus standardized weights and trained for 90 epochs. No accumulation-only comparison is reported. Accumulation does not pool forward moments across iterations for training BN either."
+    evidence: "Qiao et al., Micro-Batch Training, Table 3 and training recipe as reported in the weight-standardization paragraph. The report's costs paragraph distinguishes gradient accumulation from synchronized statistics."
+    section: transfer-weights-and-choose-operating-conditions
+report_notes:
+  - id: group-support-and-gradients
+    origin: report-analysis
+    pass: full-report
+    problem: "Which group shapes or offsets can silence a normalized feature or amplify its gradient?"
+    purpose: "Inspect group population and its variance relative to epsilon at the smallest spatial resolution."
+    keywords: ["constant group", "one element", "near-zero variance", "gradient coupling", "group mean"]
+    source_terms: ["population variance", "input adjoint", "epsilon"]
+    operation: "A shared shift cancels exactly. Positive scaling only approximately cancels with finite epsilon. Derivatives subtract the group mean of the gain-weighted incoming gradient and a normalized correlation term. For one value the input and gain gradients vanish. In a wider constant group relative gradients can survive, amplified by the inverse square root of epsilon."
+    condition: "Applies to the centered population variance and specified affine. Per-channel biases can preserve relative differences. A backend may reject degenerate groups before evaluating the formula."
+    evidence: "Report deduction from Wu and He Eqs. 1–7, worked tensor and Why gradients cross channels."
+    section: forward-pass-gradients-and-a-small-case-to-check-by-hand
+  - id: preserve-calibrated-amplitude
+    origin: report-proposal
+    pass: full-report
+    problem: "How can an image model retain absolute brightness when group centering would remove a diagnostic signal?"
+    purpose: "Give the predictor a separate measurement of amplitude and test whether it helps."
+    keywords: ["absolute level", "sensor amplitude", "brightness", "calibration shift", "raw feature branch"]
+    source_terms: ["unnormalized measurement", "calibrated amplitude feature"]
+    operation: "Keep a raw measurement path or supply a calibrated amplitude feature to the head. Vary realistic exposure or gain on held-out cases and compare with a classifier using group-normalized features alone."
+    condition: "The relevant offset must occur at the input to normalization. Validate on independent devices or clinical cases. The original recognition studies provide no evidence of this transfer."
+    evidence: "Report proposal, Where signal can be lost."
+    section: transfer-weights-and-choose-operating-conditions
+  - id: fold-frozen-batch-affine
+    origin: report-analysis
+    pass: full-report
+    problem: "Can I remove inference normalization by absorbing it into a convolution?"
+    purpose: "Identify when a fixed affine map can be folded and when the serving graph must still reduce activations."
+    keywords: ["serving conversion", "fold weights", "fuse convolution", "fixed statistics", "live reduction"]
+    source_terms: ["frozen inference BN", "GN export"]
+    operation: "From frozen channel moments compute a=gain/sqrt(variance+epsilon), b=offset−a·mean. Scale the corresponding output filter and convolution bias by a and add b to the bias. Keep a live group reduction for input-dependent normalization."
+    condition: "Requires a fixed channel-wise affine immediately after a compatible convolution and compatible graph consumers. A batch of one does not make GN a fixed transform."
+    evidence: "Report algebra, Convert a pretrained network deliberately."
+    section: transfer-weights-and-choose-operating-conditions
+  - id: initialize-batch-to-group-conversion
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I start fine-tuning a pretrained batch-normalized network with within-image statistics?"
+    purpose: "Transfer compatible weights and quantify the initial change of function."
+    keywords: ["convert pretrained normalization", "checkpoint migration", "first-pass drift", "fine-tune affected blocks"]
+    source_terms: ["BN-to-GN", "running mean and variance", "channel affine"]
+    operation: "Choose a group divisor at each changed site. Transfer compatible convolution, head and shortcut weights. Copy gains and offsets in semantic channel order or initialize them to one and zero, drop BN buffers, give new parameters fresh optimizer state and compare held-out logits and early gradients."
+    condition: "Neither affine initialization preserves the original function in general. Retain a frozen BN encoder and add GN only in a new head if the old encoder mapping must be kept. The paper compares corresponding pretrained backbones."
+    evidence: "Report conversion proposal and pseudocode, distinguished from Wu and He Tables 4–5."
+    section: transfer-weights-and-choose-operating-conditions
+  - id: mask-padding-support
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I keep extra image or video padding from changing valid feature values?"
+    purpose: "Exclude invalid positions consistently wherever normalization or the loss uses them."
+    keywords: ["variable size", "padded canvas", "mask-aware normalization", "batch padding"]
+    source_terms: ["valid-position mask", "group population"]
+    operation: "Use size-homogeneous batches, or compute each group's mean and centered second moment only from valid positions across its channels. Propagate valid support through convolution and strides. Define invalid outputs, skip or reject empty samples, and use actual valid loss counts."
+    condition: "A loss mask alone does not protect earlier normalized features. Train and serve with the same rules and evaluate real geometries."
+    evidence: "Report proposal, Variable lengths, padding and tiling."
+    section: transfer-weights-and-choose-operating-conditions
+  - id: causal-video-statistics
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I normalize streaming video without a future frame changing its prefix?"
+    purpose: "Limit the support of normalization to data available when the prediction is made."
+    keywords: ["online video", "no future frames", "causal normalization", "prefix invariance"]
+    source_terms: ["per-frame statistics", "past-only moments"]
+    operation: "Normalize each frame over its group channels and spatial positions, or carry past-only moments and reset them at clip boundaries. Train with the selected time support and compare identical prefixes followed by different suffixes."
+    condition: "Whole-clip statistics in the Kinetics study use future frames. Neither streaming adaptation was evaluated there."
+    evidence: "Report proposal, Variable lengths, padding and tiling; the historical Table 8 method uses whole clips."
+    section: transfer-weights-and-choose-operating-conditions
+  - id: tile-global-group-moments
+    origin: report-proposal
+    pass: full-report
+    problem: "How can independently processed image tiles reproduce whole-image normalization without seams?"
+    purpose: "Recover the correct moments for every layer before normalizing its tiles."
+    keywords: ["tiled inference", "halo overlap", "tile boundaries", "sharded feature maps", "seams", "whole-image statistics", "match tiled scores", "read in tiles"]
+    source_terms: ["population count and mean", "squared-deviation sum", "two-pass normalization"]
+    operation: "Merge counts, means and centered sums of squares of each group's pre-normalization features across disjoint global positions. Count halos once, broadcast the combined moments and normalize in a second pass. Repeat at every GN depth using the previous layer's restored features."
+    condition: "Needs correct convolution halos and all pieces of each sample group. Data-parallel workers owning entire groups do not need this exchange. Independent crop training defines a different predictor."
+    evidence: "Report proposal in the tiling paragraph and sharding analysis under What the method costs."
+    section: transfer-weights-and-choose-operating-conditions
+  - id: disentangle-local-and-optimizer-batch
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I test whether the number of images used for statistics explains a small-batch training gap?"
+    purpose: "Separate the set used to estimate moments from effective optimizer batch and compute budget."
+    keywords: ["gradient accumulation", "small local batch", "synchronized statistics", "batch sensitivity", "matched updates"]
+    source_terms: ["four-way comparison", "local BN", "GN", "synchronized-BN arm"]
+    operation: "Compare local BN and GN at both small and large local batch sizes. Match total optimizer batch, examples, steps and schedule where feasible. A synchronized-BN arm increases the forward statistics pool; gradient accumulation alone changes the optimizer batch."
+    condition: "Measure validation variation and the communication/latency cost on target hardware. The published across-batch columns change several training settings together."
+    evidence: "Report acceptance check 3 and costs paragraph. Wu and He Table 2 compares norms within each batch size."
+    section: acceptance-checks-for-a-new-implementation
+  - id: group-layout-export-tests
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I detect a wrong reduction axis or an invalid exported normalization layer even when shapes match?"
+    purpose: "Test exactly which inputs influence a selected output and whether gradients agree."
+    keywords: ["channels last", "export parity", "wrong axis", "same-shape bug", "noncontiguous layout"]
+    source_terms: ["group perturbation", "finite differences", "worked tensor"]
+    operation: "Compare with explicit high-precision indexing in both layouts. Change the batch, another group, then another position of the same group. Check constant groups, affine gradients by finite differences and both group-count limits before comparing exported logits under representative geometry."
+    condition: "Match epsilon placement, affine, logical channel order, dtype and input support. Rectification and learned affine can defeat an assertion of unit variance. Arithmetic agreement does not evaluate the task."
+    evidence: "Report acceptance checks 1, 2 and 4, with the worked tensor in the forward-pass section."
+    section: acceptance-checks-for-a-new-implementation
+  - id: distributed-valid-count-classification
+    origin: report-proposal
+    pass: full-report
+    problem: "How should an image training update handle uneven worker batches and missing validation scores?"
+    purpose: "Give each valid example equal loss weight and deliver an identified model checkpoint."
+    keywords: ["unequal worker counts", "distributed loss denominator", "empty batch", "checkpoint selection"]
+    source_terms: ["valid example count", "earliest finite best", "terminal median"]
+    operation: "Aggregate summed example losses or their gradients, divide once by the global valid count and skip the update if it is zero. Select the earliest checkpoint with the smallest finite validation error; distinguish a failed selection from a diagnostic checkpoint."
+    condition: "This is the report's portable classifier example. The paper's historical score is the median of five terminal errors. Stable centered moments and finite output casts must fit the precision of the receiver."
+    evidence: "Report train_classifier pseudocode and following paragraph."
+    section: build-and-train-the-layer

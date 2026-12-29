@@ -1,0 +1,916 @@
+report: ../genret-2023-learned-document-tokenization.md
+choices:
+- id: shared-text-to-code-model
+  pass: full-report
+  problem: How can queries and indexed items use the same model to predict learned identifiers?
+  purpose: Align document codes with query supervision.
+  keywords:
+  - shared encoder-decoder
+  - query to code
+  - document to code
+  - learned identifiers
+  source_terms:
+  - GenRET
+  - Eqs. 1–3
+  - CODE_FORWARD
+  operation: Run query and document text through the shared T5 encoder–decoder conditioned on their stored prefix. Score
+    code values with a separate position-specific table.
+  condition: The release has distinct input tables for shifted prior tokens and distinct output tables. Its pretrained text
+    vocabulary head is not the code classifier.
+  origin: paper-or-release
+  evidence: Construction equations and Algorithm A.
+  section: construction-and-development
+- id: untied-positional-code-tables
+  pass: full-report
+  problem: How can the previous symbol's input meaning differ from the current output classifier?
+  purpose: Keep input and output code rows distinct from text token embeddings.
+  keywords:
+  - untied embedding
+  - per-position alphabet
+  - previous code input
+  source_terms:
+  - I_t
+  - E_t
+  - Model.forward
+  operation: At a decoder input position embed the preceding label with that input position's own table. Project its resulting
+    hidden state through that position's separate output table.
+  condition: The first position gets a start value. All code values remain legal and output length is explicit.
+  origin: paper-or-release
+  evidence: Construction and Algorithm A CODE_FORWARD.
+  section: construction-and-development
+- id: same-prefix-reconstruction
+  pass: full-report
+  problem: Can I learn distinct item codes by identifying an item among peers sharing its prefix?
+  purpose: Train the current code to preserve discrimination within a prefix.
+  keywords:
+  - document discrimination
+  - within-prefix reconstruction
+  - straight-through centroid
+  - same prefix negatives
+  source_terms:
+  - GenRET Eqs. 3–4
+  - Lrec
+  operation: Score the selected centroid straight-through vector against detached document states from the same prefix.
+    Take diagonal cross entropy and send its gradient to the selected row and live document state.
+  condition: These are representation scores. Query prediction later uses code probabilities and an external reverse index.
+    A singleton has no within-group contrastive signal.
+  origin: paper-or-release
+  evidence: Construction and Algorithm B STAGE_LOSS; Figure 1.
+  section: construction-and-development
+- id: document-code-prediction
+  pass: full-report
+  problem: How can a document model stabilize and recover its own code from its content?
+  purpose: Learn categorical predictions for assigned document labels.
+  keywords:
+  - document commitment
+  - predict stored codes
+  - categorical document loss
+  source_terms:
+  - GenRET document loss
+  - Eqs. 4–8
+  operation: Condition the shared model on text and shifted stored codes then predict previous and selected current codes.
+    Train against their detached integer targets.
+  condition: Earlier output rows can stay frozen while the backbone and input tables move. Loss reduction differs by source
+    profile.
+  origin: paper-or-release
+  evidence: Construction loss summary and Algorithm B.
+  section: construction-and-development
+- id: query-code-prediction
+  pass: full-report
+  problem: How can a query learn to emit its target item's identifiers?
+  purpose: Use positive query–document pairs for supervised sequence prediction.
+  keywords:
+  - query to identifier
+  - categorical query loss
+  - predict chosen code
+  source_terms:
+  - GenRET retrieval loss
+  - Eqs. 4–8
+  operation: Use target document codes as query predictions under teacher forcing. Train the shared query path and eligible
+    codebook rows by cross entropy.
+  condition: Synthetic and real queries can both supply pairs when allowed. Distinct from contrastive query–document scores
+    or reconstruction.
+  origin: paper-or-release
+  evidence: Construction and Algorithm B STAGE_LOSS.
+  section: construction-and-development
+- id: query-document-contrastive-margin-free
+  pass: full-report
+  problem: How can paired query and document representations also be aligned directly?
+  purpose: Add pair discrimination distinct from predicting code classes.
+  keywords:
+  - paired contrastive loss
+  - live target gradients
+  - query document dot product
+  source_terms:
+  - Lpair
+  - u_i transpose v_j
+  - train_step
+  operation: Score each query state against document states across the batch. Train on diagonal cross entropy with gradients
+    through both sides.
+  condition: Repeated keys can create false negatives under diagonal targets. Code inference uses categorical code probabilities,
+    not this matrix as the final ranker.
+  origin: paper-or-release
+  evidence: Construction last loss paragraph and Algorithm B.
+  section: construction-and-development
+- id: paper-continuous-warmup
+  pass: full-report
+  problem: How can a document encoder warm up before its current codebook is initialized?
+  purpose: Preserve the paper's document-reconstruction warm-up separately from the released training objective.
+  keywords:
+  - continuous warmup
+  - before quantization
+  - document commitment
+  - reconstruction objective
+  source_terms:
+  - paper profile
+  - warm-up row
+  - issue 4
+  operation: Use the continuous document state as the reconstruction anchor instead of a discrete centroid and include commitment.
+    Initialize current centroids afterward.
+  condition: The maintained report teaches previous-code commitment only because the original pre-initialization target
+    is unrecovered. This is an objective stage, separate from rate ramping.
+  origin: paper-or-release
+  evidence: Paper–release table and Algorithm B paper warm-up.
+  section: paper-and-release-are-separate-configurations
+- id: release-paired-warmup
+  pass: full-report
+  problem: Can I train the paired representations and preserve old codes before learning a new position?
+  purpose: Index the acknowledged release warm-up choice.
+  keywords:
+  - contrastive warmup
+  - previous code prediction
+  - no reconstruction warmup
+  source_terms:
+  - OurTrainer.train_step
+  - issue 4
+  - release warm-up
+  operation: Use paired query–document contrastive loss plus previous-code prediction before initializing and learning the
+    new codebook.
+  condition: The released warm-up does not include reconstruction. Earlier codebooks are frozen while the shared backbone
+    can move.
+  origin: paper-or-release
+  evidence: Warm-up row, issue 4 and STAGE_LOSS release branch.
+  section: paper-and-release-are-separate-configurations
+- id: paper-position-summed-loss
+  pass: full-report
+  problem: How should additional old code positions change their total supervision strength?
+  purpose: Expose the paper's summation across identifier positions.
+  keywords:
+  - sum position losses
+  - progressive labels
+  - loss weighting
+  source_terms:
+  - paper summed positions
+  - reconstruction weight 0.1
+  operation: Sum categorical losses across positions. Apply the documented reconstruction factor 0.1 in the reconstruction
+    profile.
+  condition: The factor is the reported practical value. Sum versus mean changes effective scale as the code grows.
+  origin: paper-or-release
+  evidence: Objective reduction table, Algorithm B paper branch.
+  section: paper-and-release-are-separate-configurations
+- id: release-current-and-previous-means
+  pass: full-report
+  problem: Can I scale new-code supervision independently of the average over old codes?
+  purpose: Expose the active release's position reduction separately.
+  keywords:
+  - average previous code loss
+  - current code loss
+  - separate means
+  - loss weights
+  source_terms:
+  - OurTrainer.train_step
+  - '0.5'
+  - '0.1'
+  operation: Compute separate means over current and old labels, using weight 0.5 for each categorical group and for pair
+    contrastive loss, plus reconstruction 0.1 during learning.
+  condition: The groups and reductions are source behavior. Fixing Sinkhorn does not change those separate scalars by itself.
+  origin: paper-or-release
+  evidence: Objective reduction row and Algorithm B repaired release branch.
+  section: paper-and-release-are-separate-configurations
+- id: strict-prefix-batches
+  pass: full-report
+  problem: Should reconstruction candidates be limited to items competing in the same prefix?
+  purpose: Preserve same-prefix competition without unrelated filler.
+  keywords:
+  - prefix-only sampling
+  - same prefix negatives
+  - variable batch
+  source_terms:
+  - prefix_only
+  - S_i
+  - paper Eq. 4
+  operation: Build reconstruction within the stored prefix group. The report's caller draws distinct eligible keys up to
+    the actual group size and does not fill from elsewhere.
+  condition: The reconstruction denominator is paper-supported. Exact sampling and shrunken batches are report realizations.
+    Singleton reconstruction cross entropy is zero.
+  origin: paper-or-release
+  evidence: Construction same-prefix definition and Algorithm B.
+  section: b-batch-construction-losses-and-updates
+- id: release-fill-short-prefix-groups
+  pass: full-report
+  problem: Can small same-prefix groups be filled to a fixed batch size?
+  purpose: Keep the active release's cross-prefix candidate policy available for comparison.
+  keywords:
+  - cross-prefix filler
+  - fixed batch
+  - repeated document keys
+  - reconstruction denominator
+  source_terms:
+  - release_fill
+  - BiDataset
+  - release sampler
+  operation: After drawing same-prefix competitors, fill remaining slots with arbitrary eligible corpus documents and include
+    them in the unmasked reconstruction denominator.
+  condition: This changes the candidate objective. Repeated keys can become false negatives under the diagonal criterion.
+  origin: paper-or-release
+  evidence: Batch formation table and Algorithm B notes.
+  section: b-batch-construction-losses-and-updates
+- id: progressive-immutable-prefix-labels
+  pass: full-report
+  problem: How can new identifier positions be trained without reassigning all earlier labels?
+  purpose: Grow codes one position at a time with immutable stored-prefix targets.
+  keywords:
+  - progressive code learning
+  - immutable labels
+  - add identifier position
+  source_terms:
+  - ADVANCE_STAGE
+  - do_epoch_encode
+  - Figure 2
+  operation: Warm up, initialize and learn one new table, then append its deterministic raw document argmax to each stored
+    label and freeze the resulting prefix map for the next stage.
+  condition: The final stored assignments are separate from balanced training labels. Old model predictions can drift despite
+    frozen stored labels.
+  origin: paper-or-release
+  evidence: Figure 2, Algorithm C, and saved-label paragraph.
+  section: c-initialize-codebooks-and-advance-stages
+- id: freeze-earlier-output-tables
+  pass: full-report
+  problem: Can old code definitions stay fixed while the underlying shared features keep learning?
+  purpose: Distinguish frozen label and output-table policies from freezing the whole backbone.
+  keywords:
+  - freeze old codebook
+  - train backbone
+  - shared features
+  - previous label drift
+  source_terms:
+  - GenRET release train
+  - frozen state row
+  operation: Freeze earlier output tables while leaving T5, input tables and the active output table trainable. Continue
+    predicting old labels through their fixed table projections.
+  condition: This is the checked release contract. Paper phrasing is less explicit about other parameters. Immutable labels
+    do not guarantee unchanged output scores.
+  origin: paper-or-release
+  evidence: Frozen-state row and Algorithm C ADVANCE_STAGE.
+  section: paper-and-release-are-separate-configurations
+- id: initialize-prefix-centered-centroids
+  pass: full-report
+  problem: How can I initialize one shared codebook across prefix groups with shifted feature means?
+  purpose: Keep the checked release's one-time centering transform.
+  keywords:
+  - prefix-group centering
+  - cluster initialization
+  - global mean
+  - no variance scaling
+  source_terms:
+  - norm_by_prefix
+  - INITIAL_CENTROIDS
+  operation: Encode each document at the new position, subtract its group's mean and add back the global mean before fitting
+    initial centroids.
+  condition: The active scaling factor is one, so no whitening happens. Scoring afterward uses original states.
+  origin: paper-or-release
+  evidence: Algorithm C opening and centroid caller.
+  section: c-initialize-codebooks-and-advance-stages
+- id: capacity-constrained-centroid-fit
+  pass: full-report
+  problem: How can I prevent an initialization from placing nearly every document in one cluster?
+  purpose: Seed centroids using size-constrained clustering.
+  keywords:
+  - constrained k-means
+  - cluster capacity
+  - minimum-cost flow
+  - balanced initialization
+  source_terms:
+  - constrained_km
+  - k-means++
+  - INITIAL_CENTROIDS
+  operation: After prefix centering, fit clusters subject to lower and upper counts. Assign rows to centers by integral
+    flow and update the centroids.
+  condition: The maintained report's explicit flow is a reconstruction. The release upper count 2K fails when N exceeds
+    twice the squared alphabet size.
+  origin: paper-or-release
+  evidence: Algorithm C initialization and bound discussion.
+  section: c-initialize-codebooks-and-advance-stages
+- id: paper-balanced-assignment
+  pass: full-report
+  problem: How can a batch encourage more even use of current code symbols?
+  purpose: Use balanced soft assignment as a training-label method.
+  keywords:
+  - Sinkhorn
+  - balanced reassignment
+  - code utilization
+  - row and column marginal
+  source_terms:
+  - Eqs. 6–8
+  - BALANCED_TARGETS
+  - raw scores
+  operation: Alternate normalizing prototype and sample marginals of detached current document scores, then choose each
+    row's highest-weight code as a detached target.
+  condition: Balancing soft marginals does not imply unique discrete labels. The report's stable log-space calculation and
+    residual check implement the mechanism.
+  origin: paper-or-release
+  evidence: Paper/release balance row and Algorithm A.
+  section: a-shared-forward-computation-and-balanced-targets
+- id: release-score-range-scaling
+  pass: full-report
+  problem: How can code assignment operate on a rescaled batch score range?
+  purpose: Separate score preprocessing from the assignment update.
+  keywords:
+  - range scaling
+  - score midpoint
+  - balance temperature
+  - assignment preprocessing
+  source_terms:
+  - range_scale
+  - sinkhorn_raw
+  - release_repaired
+  operation: Subtract the batch score midpoint and divide by half-range plus a small offset before forming assignment weights.
+  condition: Source preprocessing can be retained while repairing its marginal code. Raw-score balancing is the paper-profile
+    choice.
+  origin: paper-or-release
+  evidence: Algorithm A range_scale and Algorithm B config aftertext.
+  section: a-shared-forward-computation-and-balanced-targets
+- id: released-scalar-sample-normalization
+  pass: full-report
+  problem: What normalization does the checked release actually perform during reassignment?
+  purpose: Identify the release behavior for source-parity comparisons.
+  keywords:
+  - single-scalar normalization
+  - missing per-sample marginal
+  - release discrepancy
+  source_terms:
+  - sinkhorn_raw
+  - Model.quantize
+  operation: Normalize across prototypes and divide the sample dimension by a single total scalar in the active helper.
+  condition: This is a diagnosed source behavior. It cannot equalize unequal sample totals. The inactive alternate helper
+    does not describe executed normalization.
+  origin: paper-or-release
+  evidence: Balancing discrepancy row and two-by-two trace.
+  section: specific-limits-and-candidate-improvements
+- id: full-init-and-reassignment
+  pass: full-report
+  problem: How do the two code-usage interventions behave when used together?
+  purpose: Preserve the full factorial comparison row.
+  keywords:
+  - initialization plus reassignment
+  - diversity
+  - code use
+  - full recipe
+  source_terms:
+  - Figure 3 left
+  - '512'
+  - '0.90'
+  operation: Initialize the codebook by constrained clustering and continue balanced reassignment during training.
+  condition: The plotted setup uses 512 codes and diversity 0.90. This is the joint intervention and has no displayed uncertainty
+    interval.
+  origin: paper-or-release
+  evidence: Figure 3 left reading.
+  section: what-the-diagrams-establish
+- id: initialization-without-reassignment
+  pass: full-report
+  problem: Does an initialized codebook remain useful without balanced reassignment?
+  purpose: Keep the initialization-only code-usage comparison independently retrievable.
+  keywords:
+  - no reassignment
+  - initialize only
+  - code utilization ablation
+  source_terms:
+  - Figure 3 left
+  - '494'
+  - '0.77'
+  operation: Keep initialization and disable the reassignment intervention.
+  condition: The plot reports 494 used codes and diversity 0.77. The report does not establish every implementation choice
+    for the removal.
+  origin: paper-or-release
+  evidence: Figure 3 left reading.
+  section: what-the-diagrams-establish
+- id: reassignment-without-initialization
+  pass: full-report
+  problem: Can balancing during learning compensate for skipping codebook initialization?
+  purpose: Keep the reassignment-only factorial arm separate.
+  keywords:
+  - no initialization
+  - reassignment only
+  - code diversity ablation
+  source_terms:
+  - Figure 3 left
+  - '34'
+  - '0.07'
+  operation: Remove the initialization intervention while retaining balanced reassignment.
+  condition: Figure 3 reports 34 used codes and diversity 0.07 under this configuration.
+  origin: paper-or-release
+  evidence: Figure 3 left reading.
+  section: what-the-diagrams-establish
+- id: neither-initialization-nor-reassignment
+  pass: full-report
+  problem: How much identifier collapse occurs without either code-usage intervention?
+  purpose: Retain the no-intervention comparison arm.
+  keywords:
+  - no initialization no reassignment
+  - code collapse
+  - neither control
+  source_terms:
+  - Figure 3 left
+  - '1'
+  - '0.00'
+  operation: Remove both initialization and reassignment and measure realized code use.
+  condition: Figure 3 reports one used code and diversity 0.00 for this arm, independently of the one-factor removals.
+  origin: paper-or-release
+  evidence: Figure 3 left reading.
+  section: what-the-diagrams-establish
+- id: fixed-final-identifiers-control
+  pass: full-report
+  problem: Can retrieval training with already assigned identifiers match joint identifier learning?
+  purpose: Keep fixed-ID retrieval as a distinct learning control.
+  keywords:
+  - fixed identifiers
+  - train retriever only
+  - no learned code assignment during fit
+  source_terms:
+  - Figure 3 right
+  - fixed final identifiers
+  operation: Hold the final identifiers fixed and train the retrieval task on them. Compare full, seen and unseen subset
+    Recall@1.
+  condition: This changes the training procedure and does not match every amount of optimization or intermediate representation.
+  origin: paper-or-release
+  evidence: Figure 3 right and evidence attribution.
+  section: what-the-diagrams-establish
+- id: smaller-backbone-control
+  pass: full-report
+  problem: What happens if a smaller shared model learns the identifiers?
+  purpose: Keep network capacity separate from stopping identifier updates.
+  keywords:
+  - small backbone
+  - T5-small
+  - capacity control
+  source_terms:
+  - Figure 3 right
+  - T5-small
+  operation: Use a smaller backbone and compare retrieval on full, seen and unseen subsets.
+  condition: Capacity and optimization can both change. This ablation cannot isolate one loss or match all compute by itself.
+  origin: paper-or-release
+  evidence: Figure 3 right and evidence attribution.
+  section: what-the-diagrams-establish
+- id: human-query-holdout
+  pass: full-report
+  problem: Can I test retrieval for documents with no human query supervision but available content?
+  purpose: Separate missing human labels from completely unseen documents.
+  keywords:
+  - no human queries
+  - held-out supervision
+  - synthetic exposure
+  - seen unseen splits
+  source_terms:
+  - Natural Questions Table 1
+  - unseen 62.5
+  operation: Exclude human training queries for the target documents while permitting corpus tokenization and synthetic
+    training queries. Measure held-out retrieval by exposure group.
+  condition: Natural Questions Recall@1 is 62.5 on that unseen split. It does not establish performance for corpus exclusion.
+  origin: paper-or-release
+  evidence: Main Natural Questions paragraph and Figure 3 right.
+  section: evidence-and-possible-causes
+- id: all-training-excluded-documents
+  pass: full-report
+  problem: Can the learned tokenizer retrieve documents absent from all training stages?
+  purpose: Test genuine document exclusion separately from missing human labels.
+  keywords:
+  - fully excluded documents
+  - unseen corpus items
+  - no synthetic exposure
+  - Appendix evaluation
+  source_terms:
+  - Appendix C
+  - Natural Questions 34.2
+  operation: Hold target documents out from training exposure including synthetic training and index them for the held-out
+    experiment.
+  condition: The appendix reports Recall@1 34.2 on Natural Questions. It differs in exposure and evaluation from both the
+    paper's main split and later fixed-weight arrival study.
+  origin: paper-or-release
+  evidence: Appendix C comparison and adaptation guidance.
+  section: evidence-and-possible-causes
+- id: per-document-synthetic-queries
+  pass: full-report
+  problem: How can content-linked generated questions augment relevance supervision at a fixed per-item budget?
+  purpose: Supply consistent synthetic coverage of the target corpus.
+  keywords:
+  - synthetic query generation
+  - five queries per document
+  - nucleus sampling
+  source_terms:
+  - DocT5Query
+  - p=0.8
+  - temperature 0.8
+  operation: Generate five queries per document with the pretrained generator using nucleus probability and sampling temperature
+    0.8 for Natural Questions and MS MARCO.
+  condition: Generate only for documents eligible for the given training setup. These values are published recipe choices,
+    not mathematical requirements.
+  origin: paper-or-release
+  evidence: Evidence synthetic query paragraph and [S1] §4.3.
+  section: evidence-and-possible-causes
+- id: target-corpus-synthetic-transfer
+  pass: full-report
+  problem: Can I adapt retrieval to an unlabeled target corpus with generated queries?
+  purpose: Keep corpus-specific synthetic training distinct from frozen zero-shot reuse.
+  keywords:
+  - target corpus synthetic queries
+  - no human relevance
+  - retrieval transfer
+  source_terms:
+  - BEIR
+  - 250000 synthetic pairs
+  - target training
+  operation: Use the MS MARCO-trained generator to create approximately 250000 synthetic pairs per target corpus and train
+    on them without target human relevance labels.
+  condition: This learns from target content. The mean reported nDCG@10 of 41.1 does not establish stronger performance
+    than all baselines.
+  origin: paper-or-release
+  evidence: BEIR and synthetic-query paragraphs.
+  section: evidence-and-possible-causes
+- id: valid-code-retrieval-and-shared-postings
+  pass: full-report
+  problem: How can a query generator return original items when code assignments may collide?
+  purpose: Constrain decoding to known codes and preserve every item sharing each completed code.
+  keywords:
+  - valid code trie
+  - reverse index
+  - shared identifier
+  - fixed length beam
+  source_terms:
+  - RETRIEVE
+  - Appendix D
+  - beam size
+  operation: Decode valid fixed-length code sequences, then expand each complete tuple through a reverse mapping to original
+    keys. A collision group shares the code score.
+  condition: Paper beam size is 100 and release default is 10. Expansion inside a group needs its own declared policy at
+    a cutoff. The paper allows arbitrary within-code order, while the release emits corpus order.
+  origin: paper-or-release
+  evidence: Paper–release table and Algorithm D.
+  section: d-fixed-length-generation-collisions-and-new-documents
+- id: ordinal-modulo-collision-suffix
+  pass: full-report
+  problem: How does the checked release attempt to disambiguate documents sharing a semantic code?
+  purpose: Preserve its extra address suffix separately from semantic position training.
+  keywords:
+  - collision suffix
+  - cyclic ordinal
+  - extra fixed token
+  - code collisions
+  source_terms:
+  - add_last
+  - modulo K
+  - issue 16
+  operation: Append each group's ordinal count modulo the alphabet size, starting at one and eventually wrapping through
+    zero.
+  condition: Groups larger than the alphabet retain collisions. The following active extra fitting call has incompatible
+    lengths; this assignment procedure does not certify a successful fit.
+  origin: paper-or-release
+  evidence: Algorithm E source diagnosis and [S2, S7].
+  section: e-optional-collision-suffix-with-a-corrected-fitting-caller
+- id: vqvae-ste-gradient-convention
+  pass: full-report
+  problem: Which parameters should receive reconstruction gradients when a discrete code is selected?
+  purpose: Compare a predecessor that updates embedding rows through a separate loss.
+  keywords:
+  - straight-through gradient
+  - quantized reconstruction
+  - separate embedding loss
+  source_terms:
+  - VQ-VAE
+  - '[S3] §3.2'
+  operation: Use a straight-through reconstruction path with no direct reconstruction update to the embedding table. Learn
+    the embedding table through its independent objective.
+  condition: GenRET's selected centroid also receives reconstruction gradient, so this predecessor rule changes update ownership.
+  origin: other-publication
+  evidence: Predecessor gradient paragraph and [S3].
+  section: construction-and-development
+- id: repconc-balanced-vector-search
+  pass: full-report
+  problem: Can retrieval-aware balanced quantization work without generating discrete identifiers?
+  purpose: Use quantized vector search as an independently documented predecessor.
+  keywords:
+  - balanced quantization
+  - vector search
+  - retrieval supervision
+  - non-autoregressive
+  source_terms:
+  - RepCONC
+  - product quantization
+  - '[S4]'
+  operation: Learn product-quantized vectors with retrieval supervision and balanced assignment, then use vector search
+    to return items.
+  condition: The method does not autoregressively generate document tuples. This report uses only its relevant architectural
+    scope.
+  origin: other-publication
+  evidence: Predecessor paragraph and [S4].
+  section: construction-and-development
+- id: genret-dynamic-arrival-evaluation
+  pass: full-report
+  problem: How does a frozen retriever cope with repeated additions after initial training?
+  purpose: Preserve the later arrival-cohort test as a separate evidence instance.
+  keywords:
+  - frozen arrival evaluation
+  - dynamic corpus
+  - index growth
+  - Hit@10
+  source_terms:
+  - Zhang et al.
+  - dynamic-corpora analysis
+  - '[S5]'
+  operation: Fit on the initial half-corpus, freeze parameters, add successive document cohorts and average their query
+    Hit@10 at arrival.
+  condition: The later GenRET means are 0.378 Natural Questions and 0.388 MS MARCO. This uses different exposure, corpus,
+    cutoff and denominator from the original experiments.
+  origin: other-publication
+  evidence: Later dynamic-corpus paragraph and [S5].
+  section: evidence-and-possible-causes
+- id: release-corpus-order-collisions
+  pass: full-report
+  problem: Which document is emitted first when a generated identifier expands to a collision group?
+  purpose: Keep the released tie policy separately selectable from beam width.
+  keywords:
+  - corpus-order ties
+  - collision expansion
+  - stable corpus order
+  - shared code
+  source_terms:
+  - test
+  - no collision shuffling
+  - reverse map
+  operation: Expand a selected code's original-document list in corpus order. The inspected release leaves the collision-group
+    shuffle commented out.
+  condition: This is a source policy. Corpus order is not evidence of relevance and can change cutoff-based results if corpus
+    ordering changes.
+  origin: paper-or-release
+  evidence: Paper–release query inference row and Algorithm D collision discussion.
+  section: paper-and-release-are-separate-configurations
+report_notes:
+- id: balance-per-sample-repair
+  pass: full-report
+  problem: How can I restore both marginal constraints to code assignment without differentiating through labels?
+  purpose: Implement the specified balance calculation and reject insufficient convergence.
+  keywords:
+  - log-space Sinkhorn
+  - per-sample normalize
+  - marginal residual
+  - detached assignments
+  source_terms:
+  - BALANCED_TARGETS
+  - corrected sinkhorn_raw
+  operation: Normalize code rows and individual sample columns with stable log sums, then verify a code-use residual before
+    accepting hard labels.
+  condition: Final argmax can still produce duplicate hard labels. Score scaling is a separate choice, and no empirical
+    recovery from a source repair is claimed.
+  origin: report-analysis
+  evidence: Algorithm A and normalization counterexample.
+  section: a-shared-forward-computation-and-balanced-targets
+- id: integer-unique-current-targets
+  pass: full-report
+  problem: How can I ensure that assignments in a batch honor discrete code capacities?
+  purpose: Replace independent argmax with a constrained hard assignment.
+  keywords:
+  - one-to-one labels
+  - integer capacity
+  - hard unique assignment
+  source_terms:
+  - minimum-cost integral flow
+  - B <= K
+  - Q
+  operation: Use negative log soft assignment as document-to-code cost. Require one code per document and cap each code
+    at one when feasible. Use larger feasible capacities if B exceeds K.
+  condition: A stronger hard constraint changes target labels and adds combinatorial overhead. Compare under matched compute
+    and measure retrieval as well as uniqueness.
+  origin: report-proposal
+  evidence: Hard-code limitation and proposed flow.
+  section: specific-limits-and-candidate-improvements
+- id: multi-positive-repeated-key-loss
+  pass: full-report
+  problem: How can a contrastive loss give credit to repeated rows of the same document?
+  purpose: Change the numerator without conflating it with prefix batching.
+  keywords:
+  - multi-positive contrastive loss
+  - repeated keys
+  - false negatives
+  - numerator
+  source_terms:
+  - equal document keys
+  - diagonal CE alternative
+  operation: Replace each row's single diagonal positive with a probability numerator summing all equal-key candidates.
+  condition: This proposal changes the learning signal. Cross-prefix reconstruction membership remains a separate decision.
+  origin: report-proposal
+  evidence: Batch sampler limitation and Algorithm B duplicate-key caveat.
+  section: specific-limits-and-candidate-improvements
+- id: feasible-cluster-capacities
+  pass: full-report
+  problem: How can I initialize balanced clusters for a corpus larger than release bounds allow?
+  purpose: Choose feasible capacities independently of Sinkhorn temperature.
+  keywords:
+  - cluster feasibility
+  - lower upper capacity
+  - large corpus
+  - balanced k-means
+  source_terms:
+  - floor N/K
+  - ceil N/K
+  - constrained_km
+  operation: Set lower and upper cluster capacities to the floor and ceiling of corpus size divided by alphabet size when
+    the corpus is at least as large as that alphabet.
+  condition: This changes the constrained initialization objective and must be logged. It does not recover the release recipe.
+  origin: report-proposal
+  evidence: Algorithm C bounds and portable alternative.
+  section: c-initialize-codebooks-and-advance-stages
+- id: fixed-length-score-normalization
+  pass: full-report
+  problem: How can I mask invalid codes while preserving their full-alphabet log probabilities?
+  purpose: Use explicit decoding normalization for complete fixed-length document addresses.
+  keywords:
+  - full alphabet log softmax
+  - mask after normalization
+  - no length penalty
+  source_terms:
+  - RETRIEVE
+  - code probabilities
+  operation: Normalize over all code values before selecting trie children. Accumulate original log probabilities and expand
+    complete codes to documents without a text end token.
+  condition: Local renormalization changes cross-prefix comparisons. Beam width does not resolve ties within a code group.
+  origin: report-analysis
+  evidence: Algorithm D and aftertext.
+  section: d-fixed-length-generation-collisions-and-new-documents
+- id: add-unseen-with-unrestricted-codes
+  pass: full-report
+  problem: Can I add documents without retraining when new combinations of existing symbols are allowed?
+  purpose: Use a frozen document encoder and rebuild valid-code support.
+  keywords:
+  - unrestricted code assignment
+  - frozen additions
+  - new code combinations
+  - versioned trie
+  source_terms:
+  - ADD_DOCUMENTS
+  - semantic_only
+  - raw argmax
+  operation: Greedily encode each new document at every stage, keep old keys and assignments, then atomically publish the
+    updated trie and reverse map.
+  condition: Requires a semantic-only layout. Codes can be absent from training, so allowed support does not guarantee query
+    probability. Fixed ordinal suffix does not have a new-document assignment rule.
+  origin: report-analysis
+  evidence: Algorithm D additions and layout contract.
+  section: d-fixed-length-generation-collisions-and-new-documents
+- id: reencode-existing-assignments
+  pass: full-report
+  problem: How can I respond when backbone drift makes stored labels differ from current document encoding?
+  purpose: Test re-encoding rather than silently refreshing an index.
+  keywords:
+  - old assignment drift
+  - re-encode corpus
+  - replace trained targets
+  - retrieval agreement
+  source_terms:
+  - raw document argmax
+  - old code cross entropy
+  operation: Measure exact and per-position agreement between stored labels and fresh deterministic encoding. If recreating
+    labels, rebuild and evaluate the changed index separately.
+  condition: Changing codes changes targets and collisions. Old-code cross entropy discourages drift without proving equality.
+  origin: report-proposal
+  evidence: Progressive labels limitation.
+  section: specific-limits-and-candidate-improvements
+- id: capacity-checked-fixed-ordinal-fit
+  pass: full-report
+  problem: Can a fixed inventory of documents use a fresh extra token to distinguish shared semantic codes?
+  purpose: Train complete fixed addresses with an explicit suffix-capacity check.
+  keywords:
+  - fixed address suffix
+  - collision overflow
+  - query and document teacher forcing
+  - correct shift
+  source_terms:
+  - FIT_COLLISION_SUFFIX
+  - fixed_collision_suffix
+  operation: Assign zero-based ordinal suffixes without wrap. Fit query and document categorical losses over complete shifted
+    sequences. Keep old output tables frozen while the backbone, input tables and new output table train.
+  condition: Reject insufficient capacity and corpus/index mismatch. No support for adding documents or semantic stages
+    afterward. Identical text can still create conflicting document targets.
+  origin: report-proposal
+  evidence: Algorithm E proposed caller and aftertext.
+  section: e-optional-collision-suffix-with-a-corrected-fitting-caller
+- id: continue-semantic-code-learning
+  pass: full-report
+  problem: Can I add code capacity while retaining the learned earlier assignments and model?
+  purpose: Continue progressive semantic learning independently of an ordinal address fit.
+  keywords:
+  - extend semantic position
+  - new codebook
+  - keep old codes
+  - resume from weights
+  source_terms:
+  - EXTEND_SEMANTIC_POSITION
+  - semantic_only
+  operation: Copy the semantic bundle, append fresh tables, warm up, initialize and learn a new stage, then regenerate the
+    trie and reverse map.
+  condition: Requires the matching exact corpus and stage config. Old output tables and assignments stay fixed, while the
+    backbone remains trainable. Longer prefixes reduce within-group competitors.
+  origin: report-proposal
+  evidence: Algorithm C extension and adaptation discussion.
+  section: use-and-adapt-the-method
+- id: change-code-alphabet-size
+  pass: full-report
+  problem: How can I resize a learned code alphabet without reusing incompatible symbols?
+  purpose: Coordinate new table rows, assignments, feasible clustering and learned scales.
+  keywords:
+  - alphabet size
+  - codebook capacity
+  - retune temperature
+  - reset changed code parameters
+  source_terms:
+  - K
+  - cluster_bounds
+  - different alphabet
+  operation: Rebuild using the new alphabet, seed distinct embeddings and output tables, and reconstruct code assignments
+    unless a consistent mapping retains each old symbol.
+  condition: Compare matched updates and matched bit budgets separately. Revisit balance temperature when score scaling
+    changes.
+  origin: report-proposal
+  evidence: Adaptation table change K row and rate discussion.
+  section: use-and-adapt-the-method
+- id: remove-reconstruction-only
+  pass: full-report
+  problem: How can I test the contribution of document reconstruction independently of query–document contrastive learning?
+  purpose: Turn off only the reconstruction component in matched learning runs.
+  keywords:
+  - reconstruction ablation
+  - fixed other losses
+  - hold updates fixed
+  source_terms:
+  - zero reconstruction weight
+  - Lrec
+  operation: Set the learning-phase reconstruction coefficient to zero. Retain pairing, categorical terms, initialization
+    and code construction. Compare held-out retrieval and code usage at the same actual updates and queries.
+  condition: This is a report proposal and not a published Figure 3 contrast. Removing the pair loss is a different experiment.
+  origin: report-proposal
+  evidence: Evidence attribution and adaptation table.
+  section: use-and-adapt-the-method
+- id: cross-modal-code-encoder
+  pass: full-report
+  problem: Which inputs are needed to transfer query-conditioned document codes to items represented by another modality?
+  purpose: Identify the minimum interface for a new content encoder.
+  keywords:
+  - cross-modal retrieval
+  - compatible hidden widths
+  - aligned positives
+  - nontext items
+  source_terms:
+  - cross-modal adaptation
+  - item encoder
+  operation: Supply a modality-appropriate item encoder that produces compatible states and training pairs linking queries
+    and items, then specify how code learning preserves the required retrieval signal.
+  condition: A text tokenizer cannot serve as the image adapter. Adapter, pretraining and positives remain required dependencies,
+    so this is direction-only.
+  origin: report-proposal
+  evidence: Cross-modal adaptation paragraph.
+  section: use-and-adapt-the-method
+- id: stable-key-collision-order
+  pass: full-report
+  problem: How can I give equal-scoring documents a deterministic order after code expansion?
+  purpose: Make within-code tie handling independent of corpus storage order.
+  keywords:
+  - stable key ties
+  - deterministic collision expansion
+  - output cutoff
+  source_terms:
+  - MAKE_INDEX
+  - RETRIEVE
+  - stable document key
+  operation: Associate each tuple with all original keys sorted by stable key. Emit them in that order after beam ranking
+    by code score.
+  condition: Paper Appendix allows arbitrary order, and release uses corpus order. A cutoff may omit later group members.
+    Stable order establishes reproducibility, not relevance superiority.
+  origin: report-analysis
+  evidence: Algorithm D reverse lookup and equal-code output trace.
+  section: d-fixed-length-generation-collisions-and-new-documents
+- id: remove-pair-contrastive-only
+  pass: full-report
+  problem: How can I isolate direct query–document representation alignment from categorical supervision and reconstruction?
+  purpose: Disable only the learning-phase pairwise contrastive term in a matched experiment.
+  keywords:
+  - remove contrastive pair loss
+  - keep reconstruction
+  - training loss ablation
+  source_terms:
+  - Lpair
+  - matched learning ablation
+  operation: Set only the learning-phase direct query–document contrastive weight to zero, keeping the same reconstruction
+    and categorical losses, sampler, initialized checkpoint, queries and actual update count.
+  condition: Keep the original warm-up objective fixed. The release's warm-up relies on pair contrastive learning, so broad
+    removal would change another stage. This comparison is proposed, with no reported result.
+  origin: report-proposal
+  evidence: Evidence attribution paragraph and Algorithm B phase choices.
+  section: evidence-and-possible-causes

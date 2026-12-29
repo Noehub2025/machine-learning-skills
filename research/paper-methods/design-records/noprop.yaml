@@ -1,0 +1,1700 @@
+report: ../noprop-2025-layer-local-denoising.md
+choices:
+- id: private-denoiser-per-noise-level
+  pass: full-report
+  problem: How can a classifier fit one block without computing earlier hidden states or sending gradients through them?
+  purpose: Construct that block's input from the label and independent noise at its assigned level.
+  keywords:
+  - one block at a time
+  - independent blocks
+  - local training without a forward pass
+  - independent block training
+  - memory per update
+  - intermediate supervision
+  source_terms:
+  - NoProp-DT
+  - discrete-time diffusion
+  - Algorithm 1
+  operation: Select step k, look up the class embedding and draw a noisy version at the previous signal fraction. Give
+    that state and the raw image to block k. Fit the clean embedding with squared error weighted by the increment in
+    signal-to-noise ratio. The shared head learns from a separately sampled label-conditioned endpoint. Run all fitted
+    blocks in order at prediction.
+  condition: Each block owns its parameters and receives the same observed input. The head and an optional trainable
+    codebook are shared. Algorithm 1 visits all batches for each level inside each epoch. Distinct private updates do
+    not make shared updates independent.
+  origin: paper-or-release
+  evidence: Equations 3–8 and Algorithm 1. FIT_DT and its two following paragraphs identify the incoming fraction, updated
+    groups, endpoint and optimizer order.
+  section: derive-and-fit-discrete-diffusion
+- id: continuous-shared-denoiser
+  pass: full-report
+  problem: How can one model learn to remove different amounts of noise from a target without simulating the prediction
+    chain during training?
+  purpose: Condition a shared denoiser on the time at which each training target was corrupted.
+  keywords:
+  - weight sharing across noise levels
+  - per-example time
+  - sampled time training
+  - simulation-free fitting
+  source_terms:
+  - NoProp-CT
+  - continuous-time diffusion
+  - Algorithm 2
+  operation: For each image and class sample a time, corrupt its embedding using the schedule, and predict the clean
+    embedding from image, state and time. Multiply each squared error by its own signal-to-noise derivative before averaging.
+    Include cross-entropy on label-conditioned endpoints and the initial prior penalty. Update the shared denoiser, head,
+    schedule and optional learned codes.
+  condition: One network must represent all times. Deployment still simulates the diffusion and applies the endpoint
+    classifier. Repeats across time share parameters.
+  origin: paper-or-release
+  evidence: Equation 9, Appendix B and Algorithm 2. FIT_CT and the two-row reduction example identify per-row weighting.
+  section: fit-one-network-across-continuous-time
+- id: learn-noise-schedule
+  pass: full-report
+  problem: How can the classifier learn which noise levels and training weights to use?
+  purpose: Fit a bounded signal fraction that increases toward the clean label.
+  keywords:
+  - monotone noise schedule
+  - learned noise levels
+  - learn loss weights
+  source_terms:
+  - NoProp-CT
+  - signal-to-noise derivative
+  - Appendix B
+  operation: Use Appendix B’s two-layer positive-weight network and normalize its output between its endpoint values
+    to obtain a monotone interpolation. Learn the interior shape and endpoints, convert the log noise-to-signal value
+    to a signal fraction, and differentiate the signal-to-noise ratio in time. The sampled states, endpoint losses and
+    rowwise denoising weights all contribute gradients.
+  condition: Training requires finite endpoint fractions and gradients through the time derivative. Save the schedule
+    for prediction. The precise smooth activation construction, implementation of ordered endpoints, width and numerical
+    initialization in SCHEDULE belong to the tutorial.
+  origin: paper-or-release
+  evidence: Li et al. Eq. 9 and Appendix B, Eqs. 66–67, specify normalization, positive weights and trainable endpoints.
+    SCHEDULE, FIT_CT and the following paragraphs give the tutorial realization and explain the gradients.
+  section: fit-one-network-across-continuous-time
+- id: fixed-one-hot-labels
+  pass: full-report
+  problem: How can a model denoise class identities in a fixed space without learning a class embedding table?
+  purpose: Represent each class by its own coordinate of a fixed identity matrix.
+  keywords:
+  - fixed label representation
+  - one-hot class targets
+  - no learned codebook
+  source_terms:
+  - one-hot
+  - fixed class embedding
+  operation: Look up a fixed one-hot row for the supervised class. Diffusion corrupts this row to construct training
+    states. A flow can instead use its displacement from source noise, with no learned-code anchor. Keep the identity
+    matrix for the prediction procedure of the chosen family.
+  condition: The latent width equals the number of classes. Diffusion still trains an endpoint head. The flow chooses
+    the closest class row at inference.
+  origin: paper-or-release
+  evidence: Opening codebook paragraph and Fig. 5. The fixed-code branch in Algorithm 3 is in Fit a flow with a velocity
+    target.
+  section: implement-the-local-predictors
+- id: prototype-image-initialization
+  pass: full-report
+  problem: How can a learnable class vector start from a training example typical of its class?
+  purpose: Initialize an image-shaped code with the class member having the smallest median distance to other members.
+  keywords:
+  - prototype initialization
+  - representative example
+  - class exemplar
+  - image-shaped code
+  source_terms:
+  - image prototype
+  - smallest median within-class distance
+  - Figure 3
+  operation: For each class compare training images to the others in that class, select the one with the smallest median
+    distance and use its pixel array as the initial code. Update the code during fitting.
+  condition: Requires training labels, comparable input geometry and one image-size row per class. Exact pairwise distance
+    work grows quadratically within each class. Learned codes can lose visual resemblance to the exemplar.
+  origin: paper-or-release
+  evidence: Opening paragraph and Figs. 3, 5 and 7. Figure 7 compares starting points at fixed image size without a consistent
+    winner.
+  section: implement-the-local-predictors
+- id: posterior-mixture-denoiser
+  pass: full-report
+  problem: How can a predictor return a clean continuous target while representing uncertainty among discrete classes?
+  purpose: Average class embeddings with normalized, state-dependent weights.
+  keywords:
+  - posterior mean embedding
+  - convex combination of labels
+  - noisy target prediction
+  source_terms:
+  - NoProp denoiser
+  - softmax-weighted codebook
+  - Figure 5
+  operation: Use the image and incoming noisy state, plus time for continuous diffusion, to produce class logits. Apply
+    a softmax and multiply by the embedding table to produce a denoised vector. Under squared error the population target
+    is the conditional mean of the clean code.
+  condition: Suitable for estimating a clean class code in its convex hull. Mixture coefficients can be nonunique. The
+    flow family needs signed velocity coefficients.
+  origin: paper-or-release
+  evidence: PREDICT and paragraph on Plaid after Fig. 5. The conditional-mean rationale is the report's derivation.
+  section: implement-the-local-predictors
+- id: signed-code-velocity
+  pass: full-report
+  problem: How can a shared field learn directions toward a label when some state coordinates must decrease?
+  purpose: Fit unconstrained signed combinations of class codes to endpoint displacements.
+  keywords:
+  - signed embedding coefficients
+  - velocity prediction
+  - flow matching classifier
+  - simulation-free training
+  source_terms:
+  - NoProp-FM
+  - Algorithm 3
+  - velocity target
+  operation: Draw a Gaussian source, a class code and a random time. Interpolate between endpoints, condition on the
+    image and time, and regress the field onto clean code minus source. Produce velocity by multiplying raw class logits
+    by the codebook. Fit the field and, when learnable, the codebook and anchor head. At inference integrate the field
+    from noise.
+  condition: The signed output stays in the linear span of the codebook. A constant path noise scale is allowed and its
+    experimental value is unspecified. A learned codebook also changes the path distribution.
+  origin: paper-or-release
+  evidence: Equations 10–13, Algorithm 3 and scalar worked example. The span restriction is discussed after Fig. 5.
+  section: fit-a-flow-with-a-velocity-target
+- id: learned-code-endpoint-anchor
+  pass: full-report
+  problem: How can a flow keep jointly learned class codes distinguishable during velocity training?
+  purpose: Add an auxiliary supervised loss to an estimate of the terminal state.
+  keywords:
+  - prevent label embedding collapse
+  - auxiliary classification loss
+  - training-only head
+  - learnable endpoints
+  source_terms:
+  - NoProp-FM
+  - endpoint extrapolation
+  - linear anchor
+  operation: Extrapolate the current noisy state by the remaining time times the predicted velocity. Apply a learned
+    affine head and add class cross-entropy to velocity regression. Update the field, codebook and anchor. Drop the anchor
+    head at prediction.
+  condition: Algorithm 3 enables this term for learned class embeddings and omits it for a fixed table. The training
+    estimate does not replace finite prediction-time integration.
+  origin: paper-or-release
+  evidence: FIT_FM lines constructing endpoint_guess and the paragraph after Algorithm 3.
+  section: fit-a-flow-with-a-velocity-target
+- id: discrete-stochastic-skip
+  pass: full-report
+  problem: How can successive local predictors produce a class at deployment when the label used to train each one is
+    absent?
+  purpose: Carry a noisy state through schedule-dependent residual transitions.
+  keywords:
+  - sequential prediction
+  - stochastic residual update
+  - noise-to-label sampling
+  - inference without targets
+  source_terms:
+  - NoProp-DT
+  - posterior transition
+  - Equation 3
+  operation: Start each image with a Gaussian draw. At each level combine its block's clean estimate and the previous
+    state using the two Gaussian posterior coefficients, then add fresh noise scaled by the conditional standard deviation.
+    Give the generated terminal state to the saved supervised head.
+  condition: Requires the fitted block sequence in order, the training schedule and the observed image at each stage.
+    Taking the clean estimate as the next state omits the skip and the innovation.
+  origin: paper-or-release
+  evidence: CLASSIFY, DT branch and the three-coefficient numerical check. Equation 3 supplies the transition.
+  section: predict-without-labels
+- id: linear-endpoint-head
+  pass: full-report
+  problem: How can a diffusion classifier map its generated terminal vector back to a class?
+  purpose: Fit an affine classifier at a noisy label-conditioned endpoint and use it after sampling.
+  keywords:
+  - terminal readout
+  - affine output head
+  - label-space classifier
+  source_terms:
+  - NoProp
+  - linear class probabilities
+  - Equation 14
+  operation: During fitting draw an endpoint from the clean class code and train a shared affine map by cross-entropy
+    against the class. At inference apply this head to the generated terminal state and select the largest score.
+  condition: Used for continuous diffusion and the ordinary discrete readout. Fixed codes and schedule allow the head
+    to train separately. Its training inputs and prediction inputs come from different procedures.
+  origin: paper-or-release
+  evidence: HEAD linear branch and FIT_DT. Continuous fitting and classification appear in FIT_CT and CLASSIFY.
+  section: derive-and-fit-discrete-diffusion
+- id: radial-endpoint-head
+  pass: full-report
+  problem: How can a diffusion classifier use distances to class embeddings after supervised decoding?
+  purpose: Project the terminal state into the codebook's convex hull before comparing distances.
+  keywords:
+  - radial classifier
+  - distance-based readout
+  - learned mixture before nearest class
+  source_terms:
+  - NoProp-DT
+  - equal-prior radial head
+  - Equations 15–16
+  operation: Use an affine head on the endpoint, normalize its logits and mix the class embeddings. Score each class
+    by negative squared distance from the mixture to that class code divided by twice a positive common variance. Train
+    using endpoint cross-entropy and apply the same map to the generated terminal state.
+  condition: The common scale and equal-prior interpretation apply to this discrete diffusion readout. Figure 6 reports
+    improvements for the CIFAR-10 prototype setting with different rankings elsewhere.
+  origin: paper-or-release
+  evidence: HEAD radial branch, FIT_DT, and What the comparisons support, Fig. 6 paragraph.
+  section: derive-and-fit-discrete-diffusion
+- id: flow-nearest-code-readout
+  pass: full-report
+  problem: How can a classifier turn a generated label vector into a decision without using its auxiliary training head?
+  purpose: Decode the final integrated state by distance to the saved class embeddings.
+  keywords:
+  - nearest class vector
+  - readout without head
+  - embedding distance
+  - terminal decoder
+  source_terms:
+  - NoProp-FM
+  - nearest-embedding classification
+  operation: Integrate the image-conditioned field from initial noise across the full time interval. At the resulting
+    endpoint choose the embedding with smallest squared Euclidean distance. Retain the fitted codebook and field and
+    discard the anchor head.
+  condition: Use this rule for flow matching. The paper gives 1,000 inference steps for continuous methods and does not
+    identify the flow solver. Euler and a tie policy are report implementation choices.
+  origin: paper-or-release
+  evidence: CLASSIFY flow branch and the paragraph after the algorithm. Contrast the audit of the independent reconstruction
+    at the end of this section.
+  section: predict-without-labels
+- id: signed-gate-backprop-control
+  pass: full-report
+  problem: What end-to-end classifier can train on the same block and head shapes as a locally fitted denoiser chain?
+  purpose: Optimize a deterministic sequence with a learnable signed residual gate.
+  keywords:
+  - end-to-end baseline
+  - learned residual step
+  - whole-chain gradients
+  - negative gate
+  source_terms:
+  - back-propagation
+  - tanh gate
+  - Equations 17–19
+  operation: Start from a Gaussian state. At each of ten blocks add tanh of a learned scalar times the difference between
+    its prediction and the old state. Classify the final state and propagate the supervised gradient through the whole
+    chain, including the gates.
+  condition: The control shares structures with discrete NoProp, but its transition and objective differ. A negative
+    gate can move away from a prediction. A comparison therefore changes more than gradient locality.
+  origin: paper-or-release
+  evidence: Paragraph beginning “For its ten-block end-to-end control”; equations 17–19 and Tables 1–2.
+  section: what-the-comparisons-support
+- id: adjoint-ode-control
+  pass: full-report
+  problem: How can a continuous-depth classifier train directly on a final prediction when it can afford to solve the
+    dynamics during fitting?
+  purpose: Differentiate the integrated model with an adjoint equation.
+  keywords:
+  - neural ordinary differential equation classifier
+  - terminal supervision
+  - adjoint sensitivity
+  - continuous-depth baseline
+  source_terms:
+  - adjoint sensitivity method
+  - Chen et al.
+  - NoProp continuous-time comparator
+  operation: Integrate the neural ordinary differential equation forward, apply a linear terminal classifier, and solve
+    the adjoint equation backward for gradients. Train the continuous classifier end to end.
+  condition: Li et al.'s one-hot comparator uses 1,000 integration steps in training and prediction. It uses AdamW for
+    four CIFAR-100 epochs, versus Adam for 1,000 epochs of local continuous-time diffusion. The training budgets differ.
+  origin: paper-or-release
+  evidence: Comparison table CT one-hot row and Figure 4/Table 4 paragraph. Li et al. section 4 identifies the measured
+    Chen et al. control and linear readout.
+  section: what-the-comparisons-support
+- id: interval-experts
+  pass: full-report
+  problem: How can a continuous denoiser assign different parameter sets to different regions of the noise distribution?
+  purpose: Train time-conditioned experts on overlapping noise intervals.
+  keywords:
+  - noise-level specialization
+  - piecewise denoiser
+  - overlapping time ranges
+  - capacity across noise scales
+  source_terms:
+  - DiffusionBlocks
+  - three overlapping blocks
+  - truncated lognormal quantiles
+  operation: Partition the noise distribution by quantiles and assign overlapping ranges to separate continuous-time
+    experts. The later study rebuilds a time-conditioned discrete-style architecture and applies the trained experts
+    across the prediction trajectory.
+  condition: Shing et al.'s setup changes architecture, optimizer and schedule of work. Its table cites the earlier prototype
+    baselines. Those comparisons do not isolate the effect of interval specialization.
+  origin: other-publication
+  evidence: Final paragraph, DiffusionBlocks section 3.3, Table 6, Appendix E.6.1 and the official partition helper.
+  section: what-the-comparisons-support
+- id: gaussian-marginal-denoising
+  pass: full-report
+  problem: How can training draw a noisy target at a requested corruption level without running all preceding steps?
+  purpose: Use the closed-form Gaussian marginal and train the reverse conditional by denoising.
+  keywords:
+  - direct corruption
+  - skip simulation during training
+  - training target at arbitrary noise
+  source_terms:
+  - Variational Diffusion Models
+  - Gaussian marginal
+  - Kingma et al.
+  operation: Scale the clean vector and independent Gaussian noise by the square roots of the signal and noise fractions,
+    then add them. Use this sample in a denoising loss for the reverse transition.
+  condition: Kingma et al. use a time axis toward noise. NoProp reverses the clock and uses known class embeddings to
+    construct intermediate inputs for classification.
+  origin: other-publication
+  evidence: Opening antecedents paragraph, Variational Diffusion Models sections 2–4; NoProp's explicit equation under
+    Derive and fit discrete diffusion.
+  section: what-changed-and-what-stayed-local
+- id: conditional-response-diffusion
+  pass: full-report
+  problem: How can a classifier generate its response while using a separate prediction of the conditional mean as guidance?
+  purpose: Diffuse the supervised response conditioned on the observed input and a pretrained mean estimator.
+  keywords:
+  - conditional response modeling
+  - guide label generation
+  - pretrained predictor
+  - one-hot classification
+  source_terms:
+  - CARD
+  - Classification and Regression Diffusion Models
+  - Han et al.
+  operation: Fit the conditional-mean estimator first. Use its prediction and the input to guide the response diffusion,
+    train the denoising model on noisy supervised responses, and sample a response conditional on the input at prediction.
+  condition: Requires supervision to learn the response and a usable mean estimator at prediction. CARD includes one-hot
+    classification but does not establish the private noise-level block results of NoProp.
+  origin: other-publication
+  evidence: Opening antecedents paragraph, CARD section 2 and Algorithms 1–2, as identified in the linked source inspection.
+  section: what-changed-and-what-stayed-local
+- id: sampled-conditional-flow
+  pass: full-report
+  problem: How can a continuous generative model learn its dynamics without solving a differential equation for each
+    training update?
+  purpose: Fit samplewise velocity targets from an explicitly specified conditional path.
+  keywords:
+  - simulation-free velocity regression
+  - fixed-path training
+  - random time
+  - learn dynamics without rollouts
+  source_terms:
+  - Flow Matching
+  - conditional flow matching
+  - Lipman et al.
+  operation: Sample a time and endpoints, draw a state on the specified conditional path and regress a time-conditioned
+    vector field onto its known velocity. Integrate the learned field for generation.
+  condition: The fixed-path gradient-equivalence result assumes that the path distribution is held fixed. Learning the
+    endpoint codebook in NoProp changes that condition.
+  origin: other-publication
+  evidence: Opening antecedents paragraph, Flow Matching sections 3–4; the final paragraph in Fit a flow with a velocity
+    target identifies Theorem 2's scope.
+  section: what-changed-and-what-stayed-local
+- id: local-classifier-on-activations
+  pass: full-report
+  problem: How can each layer receive supervised feedback while retaining a conventional forward stack?
+  purpose: Train local classifiers on intermediate activations using a broadcast target.
+  keywords:
+  - intermediate supervision
+  - block-local losses
+  - local gradients
+  - forward dependency
+  source_terms:
+  - Figure 2d
+  - local supervised updates
+  - label broadcast
+  operation: Compute a block's input with the preceding blocks and use the label for a local supervised update. This
+    removes the need for a backward path across the entire stack, while previous forward computations still supply the
+    inputs.
+  condition: This is the comparison design in the NoProp taxonomy. It cannot supply an arbitrary block's input from a
+    training label and raw observation alone.
+  origin: paper-or-release
+  evidence: Opening antecedents paragraph and Fig. 2d versus 2e paragraph. The paper describes this earlier class of
+    local training in its comparison diagram.
+  section: what-changed-and-what-stayed-local
+- id: broadcast-observation-to-each-block
+  pass: full-report
+  problem: How can a block train when upstream activations are unavailable but every block can read the original observation
+    and label?
+  purpose: Supply each block with the same external input and a state sampled at its own target noise level.
+  keywords:
+  - direct input to each block
+  - independent training examples per layer
+  - target broadcast
+  - local supervision
+  source_terms:
+  - NoProp
+  - image injection
+  - Figure 2e
+  operation: Broadcast the observed image and label during fitting. Draw the incoming state using the label and prescribed
+    noise level, then predict with the image and state. At prediction every block still receives the image, but its incoming
+    state must come from the preceding prediction step.
+  condition: The external observation must remain available at prediction. Distributed copying and synchronization of
+    shared parameters can cost time; no distributed speed measurement is reported.
+  origin: paper-or-release
+  evidence: Variant table and Figs. 1 and 2d–e discussion. The final adaptation paragraph gives the input-dissemination
+    limit.
+  section: what-changed-and-what-stayed-local
+- id: plaid-token-mixture
+  pass: full-report
+  problem: How can a language denoiser express its continuous output using only vectors from a learned token table?
+  purpose: Map token probabilities back into embedding space with a normalized mixture.
+  keywords:
+  - denoise token embeddings
+  - softmax mixture
+  - discrete vocabulary continuous output
+  source_terms:
+  - Plaid
+  - Gulrajani and Hashimoto
+  - likelihood-based diffusion language models
+  operation: Predict logits for the vocabulary from the noisy representation, normalize over tokens and sum their learned
+    embeddings with those weights to estimate the clean embedding.
+  condition: This is Plaid's language-model construction. NoProp's diffusion predictor adds external image conditioning
+    and the discrete version specializes its blocks by noise level.
+  origin: other-publication
+  evidence: Paragraph after PREDICT citing Gulrajani and Hashimoto sections 2.4 and 3.1–3.2.
+  section: implement-the-local-predictors
+- id: plaid-variance-schedule
+  pass: full-report
+  problem: How can one reduce variance when estimating a diffusion training bound?
+  purpose: Fit the interior noise schedule to reduce estimator variance.
+  keywords:
+  - schedule for variance reduction
+  - Monte Carlo loss variance
+  - training noise distribution
+  source_terms:
+  - Plaid
+  - Gulrajani and Hashimoto
+  - interior noise schedule
+  operation: Learn the interior schedule against the variance of the sampled bound estimate. Distinguish that objective
+    from learning the endpoints for the bound itself.
+  condition: Applies to Plaid's likelihood-bound fit. NoProp Algorithm 2 instead includes its schedule in its joint objective.
+    The report gives no isolated accuracy comparison between these choices.
+  origin: other-publication
+  evidence: Paragraph after PREDICT and Gulrajani and Hashimoto sections 3.1–3.2.
+  section: implement-the-local-predictors
+- id: compact-learned-label-code
+  pass: full-report
+  problem: How can a classifier learn distances between classes without allocating an image-sized state?
+  purpose: Learn a compact vector for each discrete class and use it as the clean target.
+  keywords:
+  - compact learned labels
+  - class codebook
+  - learnable embedding
+  - vector-valued output state
+  source_terms:
+  - learned dim=20
+  - NoProp class embeddings
+  operation: Look up a trainable vector by class. Propagate gradients through its uses as noisy input, target and output
+    table. Keep the learned table for prediction; in flow matching also train a class anchor on extrapolated endpoints.
+  condition: The reported compact flow comparison uses width 20. A dense state branch processes vector codes. With more
+    classes than dimensions, mutually orthogonal nonzero rows are impossible. An observed score depends on the entire
+    fit and readout.
+  origin: paper-or-release
+  evidence: Opening codebook paragraph, PREDICT and the comparison row FM, one-hot, CIFAR-100; Algorithm 3 identifies
+    the learned-code anchor.
+  section: implement-the-local-predictors
+- id: image-shaped-learned-label-code
+  pass: full-report
+  problem: How can a classifier exploit spatial structure in a learned target representation?
+  purpose: Represent each class by an image-shaped code and process corrupted codes with a convolutional branch.
+  keywords:
+  - spatial target representation
+  - learned image-sized label
+  - convolutional state encoder
+  - class prototype
+  source_terms:
+  - image-size embeddings
+  - Figure 5
+  - latent image branch
+  operation: Learn one image-sized row per class. Reshape the noisy state to the image layout and pass it through a convolutional
+    tower, then fuse it with the image features. The resulting codebook remains part of the prediction model.
+  condition: Requires matching spatial shape and channel order. The paper describes the branches as processed similarly
+    and does not establish shared weights. Changing from one-hot also changes width, learnability and architecture. Figure
+    7 varies initialization with the shape held fixed.
+  origin: paper-or-release
+  evidence: First two paragraphs and BLOCK_LOGITS image_code branch. The Figure 7 comparison is under What the comparisons
+    support.
+  section: implement-the-local-predictors
+- id: random-code-initialization
+  pass: full-report
+  problem: How can learned class embeddings be initialized without finding class representatives or constructing orthogonal
+    rows?
+  purpose: Initialize the trainable codebook randomly.
+  keywords:
+  - random class embeddings
+  - no exemplar selection
+  - image-size initialization
+  - codebook starting point
+  source_terms:
+  - Figure 7
+  - random initialization
+  operation: Draw random initial codes and allow training to move them. For image-size codes, the comparison keeps the
+    embedding shape and tests this start alongside orthogonal and prototype initialization.
+  condition: No initial separation by orthogonality is required. The report's expected-unit-norm fallback is a tutorial
+    choice. Figure 7 establishes no consistent winner.
+  origin: paper-or-release
+  evidence: Opening codebook and Fig. 5 construction paragraphs, followed by the Fig. 7 discussion in What the comparisons
+    support.
+  section: implement-the-local-predictors
+- id: orthogonal-code-initialization
+  pass: full-report
+  problem: How can the learned class embeddings start with mutually perpendicular directions?
+  purpose: Initialize distinct class rows orthogonally where the embedding width permits it.
+  keywords:
+  - orthogonal classes
+  - separated starting vectors
+  - embedding initialization
+  source_terms:
+  - orthogonal initialization
+  - Figure 7
+  operation: Start each class at a different orthogonal row, then let the objective update the codebook. The image-size
+    initialization comparison also includes random and class-image starts.
+  condition: Mutual row orthogonality requires at least as many coordinates as classes. It is an initial condition, not
+    a constraint throughout fitting. Figure 7 finds no stable winner.
+  origin: paper-or-release
+  evidence: Opening two paragraphs and Fig. 7 under What the comparisons support.
+  section: implement-the-local-predictors
+- id: vector-and-time-fusion
+  pass: full-report
+  problem: How can a predictor combine an observed image with a nonspatial state and its noise level?
+  purpose: Fuse features for the image, vector state and, for continuous models, time.
+  keywords:
+  - multibranch fusion
+  - vector state encoder
+  - time embedding
+  - conditioning on noise level
+  source_terms:
+  - Figure 5
+  - NoProp-DT vector branch
+  - NoProp-CT and NoProp-FM
+  operation: Encode the image with a convolutional tower. For a vector state use a residual dense path with batch normalization
+    in discrete diffusion, or a rectified dense layer in the continuous models. In the latter case add transformed sinusoidal
+    time features, concatenate branches, and predict class coefficients.
+  condition: The time-independent private discrete block knows its level through its identity. A continuous predictor
+    must distinguish times while sharing its weights. Exact frequency conventions and convolution padding in the pseudocode
+    are tutorial completions.
+  origin: paper-or-release
+  evidence: Figure 5, IMAGE_TOWER and BLOCK_LOGITS, especially the vector-code and family branches.
+  section: implement-the-local-predictors
+- id: fixed-cosine-discrete-schedule
+  pass: full-report
+  problem: How can discrete denoisers get predetermined corruption levels and transition weights without learning a time
+    schedule?
+  purpose: Fix a cosine schedule that increases the cumulative signal toward the label.
+  keywords:
+  - fixed noise schedule
+  - no schedule training
+  - known noise levels
+  - incremental signal weighting
+  source_terms:
+  - NoProp-DT
+  - cosine noise schedule
+  - signal-to-noise ratio
+  operation: Set one cumulative fraction for each discrete level. Use its preceding fraction to corrupt the clean code
+    for each block, and weight its denoising loss by the increment in signal-to-noise ratio. Use adjacent fractions again
+    in the sampling transitions.
+  condition: The paper specifies the cosine family. The report keeps endpoints inside (0,1) to avoid singular ratios,
+    and its particular endpoint margin is an unmeasured trial.
+  origin: paper-or-release
+  evidence: DT row of the variant table; Equations 3–8, Appendix A and the paragraph before NOISE.
+  section: derive-and-fit-discrete-diffusion
+- id: sample-one-discrete-level
+  pass: full-report
+  problem: How can training visit a single randomly chosen noise-level block per batch?
+  purpose: Sample a level and scale its denoising term to estimate the sum.
+  keywords:
+  - subsample layers during training
+  - random block update
+  - fewer local updates per epoch
+  source_terms:
+  - NoProp-DT
+  - sample time steps
+  - uniform k
+  operation: Draw one of the discrete levels uniformly, form its noisy input from the known class and fit that block
+    on the batch. Multiply its term by the number of levels to estimate the sum while retaining the endpoint and prior
+    terms.
+  condition: The paper allows sampling time steps. Uniform weighting and the visit count are spelled out by the report.
+    One dataset pass yields about one over the number of levels as many updates per block as the published sweep. No
+    measured arm here used this option.
+  origin: paper-or-release
+  evidence: Paragraph under FIT_DT comparing Algorithm 1 with uniform level sampling; Li et al. section 4, discrete-time
+    paragraph.
+  section: derive-and-fit-discrete-diffusion
+- id: fit-all-levels-in-order
+  pass: full-report
+  problem: How can each private block see every training batch within a single discrete diffusion epoch?
+  purpose: Cycle over levels, making one pass through the examples for each level.
+  keywords:
+  - sequential local block training
+  - full pass per layer
+  - optimizer update order
+  source_terms:
+  - Algorithm 1
+  - NoProp-DT sequential updates
+  operation: For each epoch and then each level, iterate over shuffled batches. Update that block and the shared endpoint
+    head and optional codebook on each batch. Other blocks' parameters, optimizer states and normalization statistics
+    stay fixed on that update.
+  condition: With J batches and T levels this costs T times J updates per epoch. A simultaneous shared update from a
+    common snapshot or one randomly chosen level per batch gives a different optimizer trajectory.
+  origin: paper-or-release
+  evidence: FIT_DT nested loops and the two subsequent paragraphs, Algorithm 1.
+  section: derive-and-fit-discrete-diffusion
+- id: denoising-relative-weight
+  pass: full-report
+  problem: How can a label denoiser balance state reconstruction against endpoint classification and prior matching?
+  purpose: Scale the denoising part of the bound separately.
+  keywords:
+  - relative loss weight
+  - denoising versus classification
+  - signal-to-noise weighting
+  source_terms:
+  - eta
+  - NoProp-DT
+  - NoProp-CT
+  operation: Multiply squared clean-code error by its schedule-dependent factor and eta, then add the endpoint classification
+    and initial prior losses. A weight of one retains the derivation's relative coefficient.
+  condition: Used with discrete increments or continuous derivatives. The reported discrete and continuous settings differ.
+    They are trial settings for their respective full configurations, without a matched sweep establishing an optimum.
+  origin: paper-or-release
+  evidence: Equations 3–9 and FIT_DT/FIT_CT objective lines; Table 4 under What the comparisons support.
+  section: derive-and-fit-discrete-diffusion
+- id: diffusion-prior-matching
+  pass: full-report
+  problem: How can the initial states used to train a label diffusion stay close to the noise distribution available
+    at serving time?
+  purpose: Include a divergence between the label-conditioned initial Gaussian and the standard normal prior.
+  keywords:
+  - prior matching
+  - mismatch at initial state
+  - generated versus training state
+  source_terms:
+  - NoProp
+  - prior KL
+  - initial Gaussian
+  operation: Evaluate the Kullback–Leibler divergence for the initial Gaussian specified by a class embedding and initial
+    fraction relative to standard normal noise, then combine it with denoising and endpoint supervision. It can update
+    learned embeddings or schedule parameters.
+  condition: For a fixed table and fixed schedule the term is constant in trainable parameters. Small average component
+    divergence bounds the mixture discrepancy but finite initial signal does not give an exactly matching start for each
+    image.
+  origin: paper-or-release
+  evidence: Equations 3–8 and PRIOR_KL; Predict without labels, probability-flow paragraph explains the conditional-mixture
+    distinction.
+  section: derive-and-fit-discrete-diffusion
+- id: flow-path-width
+  pass: full-report
+  problem: How can training define the amount of smoothing on an interpolation between a noise source and a class code?
+  purpose: Use a straight conditional mean path with a constant Gaussian width.
+  keywords:
+  - smooth interpolation endpoints
+  - path variance
+  - conditional flow path
+  source_terms:
+  - Equation 10
+  - sigma path
+  - NoProp-FM
+  operation: At a sampled time interpolate from Gaussian source to class code and optionally add independent Gaussian
+    noise at a constant standard deviation. The velocity target stays equal to the endpoint displacement.
+  condition: Li et al. allow constant width but do not identify the experimental value. Positive width blurs both endpoints.
+    The report's deployment variance adjustment and zero-width starting trial are separate.
+  origin: paper-or-release
+  evidence: Opening paragraph, Equation 10 and FIT_FM; Predict without labels explicitly distinguishes the tutorial path
+    choices.
+  section: fit-a-flow-with-a-velocity-target
+- id: continuous-stochastic-sampling
+  pass: full-report
+  problem: How does a shared continuous-time denoiser turn noise into a class at prediction?
+  purpose: Simulate its learned diffusion and classify the terminal state.
+  keywords:
+  - stochastic continuous inference
+  - generated endpoint
+  - shared denoiser sampling
+  source_terms:
+  - NoProp-CT
+  - diffusion simulation
+  - 1000 inference steps
+  operation: Start each image with Gaussian noise. Advance the state through the learned schedule, consulting the same
+    image-conditioned denoiser at successive times. Apply the fitted affine classifier at the endpoint.
+  condition: The paper specifies 1,000 steps and diffusion simulation. Its numerical solver is unidentified. The report
+    applies the discrete Gaussian posterior formula to adjacent learned fractions as a reconstruction.
+  origin: paper-or-release
+  evidence: Opening paragraph, CLASSIFY continuous branch and Eq. 9.
+  section: predict-without-labels
+- id: continuous-probability-flow-alternative
+  pass: full-report
+  problem: Can a diffusion classifier generate predictions without drawing fresh noise after its initial state?
+  purpose: Integrate the corresponding deterministic probability-flow ordinary differential equation.
+  keywords:
+  - deterministic diffusion sampler
+  - no innovations
+  - probability flow
+  - same marginals
+  source_terms:
+  - NoProp-CT
+  - Section 2.2.2
+  - probability-flow ordinary differential equation
+  operation: Use the learned continuous denoiser and schedule to specify a field, integrate from the initial draw to
+    terminal time, then classify with the affine endpoint head. The final result remains random across initial states.
+  condition: The paper identifies the theoretical alternative. Equal one-time marginals require an exact denoiser, matching
+    initial law and continuous integration. Reported accuracy is for stochastic diffusion. The formula and Euler implementation
+    are derived in the report.
+  origin: paper-or-release
+  evidence: Optional deterministic CT integration, Section 2.2.2 and Eq. 9; CLASSIFY_CT_ODE is the report's reconstruction.
+  section: predict-without-labels
+- id: flow-integrate-field
+  pass: full-report
+  problem: How should a velocity-trained classifier turn its field into a single end prediction?
+  purpose: Integrate the time-conditioned velocity over the remaining trajectory.
+  keywords:
+  - velocity integration
+  - ordinary differential equation at prediction
+  - step size versus endpoint guess
+  source_terms:
+  - NoProp-FM
+  - probability flow ODE
+  - 1000 inference steps
+  operation: Start from noise, evaluate the learned field on the current state, time and image, and advance by the solver's
+    time increment. At the end classify by distance to saved embeddings, without the training anchor head.
+  condition: The paper uses 1,000 inference steps. The solver and path width for its runs are unknown. The report's Euler
+    loop is a tutorial discretization. Repeated full endpoint extrapolation changes the path.
+  origin: paper-or-release
+  evidence: Opening paragraph, CLASSIFY and the two-step example preceding Optional deterministic CT integration.
+  section: predict-without-labels
+- id: implementation-direct-state
+  pass: full-report
+  problem: How does a public reconstruction pass predictions between independently trained blocks?
+  purpose: Use the clean estimate directly as the next state.
+  keywords:
+  - direct denoiser replacement
+  - deterministic block handoff
+  - implementation discrepancy
+  source_terms:
+  - anindex/noprop
+  - NoPropDT.inference
+  - independent reconstruction
+  operation: The independent implementation replaces the incoming state with the block's predicted clean embedding at
+    each step. This removes the published transition's coefficient, skip and innovation.
+  condition: Behavior of the pinned third-party reconstruction only. No published NoProp accuracy or memory measurement
+    is attributable to it.
+  origin: other-publication
+  evidence: Code audit paragraph and pinned anindex/noprop model.py at 2f10b34065ed34a564399b43c9cdc73ba784e35d. Compare
+    Eq. 3 and the coefficient example.
+  section: predict-without-labels
+- id: implementation-repeat-extrapolation
+  pass: full-report
+  problem: How does a public flow reconstruction differ from integrating velocity to an endpoint?
+  purpose: Identify the repeated full-remaining-time extrapolation used in that implementation.
+  keywords:
+  - repeated endpoint extrapolation
+  - flow sampler mismatch
+  - third-party implementation
+  source_terms:
+  - anindex/noprop
+  - NoPropFM.inference
+  - endpoint extrapolator
+  operation: At every evaluation, apply the extrapolator trained to estimate the endpoint from the current state and
+    velocity, then hand its output to the next evaluation. The implementation applies a learned classifier to the final
+    state.
+  condition: This third-party trajectory and terminal classifier differ from Li et al.'s integrated velocity and nearest-class
+    rule. It supplies no original training or accuracy evidence.
+  origin: other-publication
+  evidence: Code audit paragraph and two-step example; independent anindex/noprop model.py at 2f10b34065ed34a564399b43c9cdc73ba784e35d.
+  section: predict-without-labels
+- id: implementation-flow-affine-readout
+  pass: full-report
+  problem: Which continuous flow implementation uses a learned classifier at deployment?
+  purpose: Apply a learned terminal head to the state returned by the third-party extrapolation chain.
+  keywords:
+  - flow terminal classifier
+  - affine decision head
+  - independent code readout
+  source_terms:
+  - anindex/noprop
+  - NoPropFM.inference
+  - linear classifier
+  operation: After the independent implementation's successive endpoint estimates, apply its learned classifier instead
+    of choosing the nearest code.
+  condition: This readout is specified by independent public code. The NoProp anchor is training-only and NoProp's reported
+    flow results use nearest embeddings. No comparison isolates the third-party head.
+  origin: other-publication
+  evidence: Code audit paragraph, pinned anindex/noprop model.py at 2f10b34065ed34a564399b43c9cdc73ba784e35d and linked
+    source inspection.
+  section: predict-without-labels
+- id: implementation-factorized-batch-loss
+  pass: full-report
+  problem: Which batch reduction changes the objective of continuous denoising when weights and errors covary?
+  purpose: Identify an independent implementation that multiplies the two batch averages.
+  keywords:
+  - product of batch means
+  - per-example loss weighting
+  - schedule derivative
+  - implementation discrepancy
+  source_terms:
+  - anindex/noprop
+  - train_nopropct
+  - factorized reduction
+  operation: Average the schedule derivatives over the batch and independently average the denoising errors, then multiply
+    those two numbers. This is the reduction used in the independent reconstruction.
+  condition: This differs from the published average of per-row products when weights and errors covary. It does not
+    establish that the original runs used this loss.
+  origin: other-publication
+  evidence: Paragraph after FIT_CT, two-row example; linked Source inspection, independent implementation audit of train_nopropct
+    at 2f10b34065ed34a564399b43c9cdc73ba784e35d.
+  section: fit-one-network-across-continuous-time
+- id: forward-forward-control
+  pass: full-report
+  problem: How can a layer train its own activity score without error gradients from a later layer?
+  purpose: Use separate positive and negative forward examples to train local goodness.
+  keywords:
+  - positive negative examples
+  - local layer goodness
+  - training without global backpropagation
+  source_terms:
+  - Forward-Forward
+  - Hinton
+  operation: Propagate positive and negative examples forward. Train each layer to raise a local goodness score on positives
+    and lower it on negatives. One published score sums squared activities.
+  condition: Historical comparison cited by NoProp. Earlier activations remain inputs for later layers. The cited row
+    uses its own backbone and budget and provides no matched NoProp effect.
+  origin: other-publication
+  evidence: Ten-block control paragraph, historical Forward-Forward row in Table 1. Hinton's The Forward-Forward Algorithm,
+    arXiv:2212.13345, specifies the local signal.
+  section: what-the-comparisons-support
+- id: difference-target-propagation-control
+  pass: full-report
+  problem: How can a deep model train layers toward explicit targets when it can learn approximate inverse mappings?
+  purpose: Propagate a corrected activation target backward through learned inverse functions.
+  keywords:
+  - layerwise target
+  - inverse mapping
+  - local credit assignment
+  source_terms:
+  - Difference Target Propagation
+  - Lee et al.
+  operation: Use a learned inverse at each level to map the higher target back. Correct for inverse reconstruction error
+    by adding the difference between the inverse outputs for the target and current higher activation to the current
+    lower activation. Fit the forward layer to that corrected target.
+  condition: Needs forward activations and learned feedback mappings. NoProp cites the historical comparison with different
+    architecture and budget.
+  origin: other-publication
+  evidence: Ten-block control paragraph, historical Difference Target Propagation row of Table 1; Lee et al., Difference
+    Target Propagation, arXiv:1412.7525.
+  section: what-the-comparisons-support
+- id: local-forward-gradient-control
+  pass: full-report
+  problem: How can a block estimate a direction for local learning from activation perturbations?
+  purpose: Estimate forward gradients of small local losses.
+  keywords:
+  - activation perturbation
+  - local directional derivative
+  - greedy forward gradient
+  source_terms:
+  - Local Greedy Forward Gradient Activity-Perturbed
+  - LG-FG-A
+  - Ren et al.
+  operation: Perturb the activities of a block, use the directional derivative of its local greedy loss to estimate the
+    update direction, and update the relevant local parameters.
+  condition: The historical comparator combines activation perturbations with local objectives and its own architecture.
+    No matched NoProp training budget or backbone was reported.
+  origin: other-publication
+  evidence: Ten-block control paragraph and historical Forward Gradient row in Table 1; Ren et al., Scaling Forward Gradient
+    With Local Losses, arXiv:2210.03310.
+  section: what-the-comparisons-support
+- id: diffusionblocks-cifar100-classifier
+  pass: full-report
+  problem: What was measured when a classifier used several continuous-time experts for different noise ranges?
+  purpose: Identify the later classifier configuration and the result it contributed.
+  keywords:
+  - multiple expert classifier
+  - noise-range specialization
+  - CIFAR-100 accuracy
+  - inference integration budget
+  source_terms:
+  - DiffusionBlocks
+  - Shing et al.
+  - Table 6
+  operation: Use three overlapping time-conditioned blocks in the rebuilt discrete-style architecture. Train with AdamW
+    at 0.0001 for 1,000 epochs and evaluate with 1,000 Euler steps.
+  condition: Shing et al.'s new CIFAR-100 test accuracy was 46.88%. Their table reuses published prototype comparisons
+    for earlier NoProp variants. It does not measure those baselines again or isolate the contribution of specialization.
+  origin: other-publication
+  evidence: Final paragraph citing DiffusionBlocks Table 6, section 3.3, Appendix E.6.1 and the pinned official partition
+    helper.
+  section: what-the-comparisons-support
+- id: quantile-noise-partition
+  pass: full-report
+  problem: How can a set of denoisers divide a nonuniform noise distribution so each range contains comparable probability
+    mass?
+  purpose: Place boundaries at quantiles of the noise distribution.
+  keywords:
+  - equal mass noise intervals
+  - allocate experts by noise frequency
+  - nonuniform noise
+  source_terms:
+  - DiffusionBlocks
+  - get_block_sigmas
+  - truncated lognormal
+  operation: Use the official helper to partition a truncated lognormal noise law by quantiles. The resulting boundaries
+    provide the interval definitions for assigning expert roles.
+  condition: The quantile helper supplies range construction. The later classification recipe also uses overlapping blocks.
+    The report does not attach a standalone accuracy effect to the partition rule.
+  origin: other-publication
+  evidence: Final paragraph, Shing et al. and official partition helper at ade0b08cf7a761b487948921fe2a14eb29039bd1.
+  section: what-the-comparisons-support
+- id: discrete-one-hot-results
+  pass: full-report
+  problem: How did locally trained discrete blocks perform with fixed one-hot class codes on CIFAR-10?
+  purpose: Identify the CIFAR-10 locally trained discrete blocks recipe with fixed one-hot codes and its evaluation budget.
+  keywords:
+  - peak memory budget
+  - CIFAR-10 memory allocation
+  - memory-limited classifier
+  - ten private denoisers
+  - image classification accuracy
+  - fixed one-hot codebook
+  - CIFAR-10
+  source_terms:
+  - NoProp-DT (one-hot)
+  - CIFAR-10
+  - Tables 1 and 4
+  operation: Fit ten private block predictors on labeled images and class states corrupted at the assigned level. At
+    inference apply all ten stochastic transitions from a Gaussian initial state, then classify the generated endpoint.
+    Keep the one-hot codebook fixed and use the vector state branch.
+  condition: Train for 150 epochs with batch 128, AdamW, learning rate 0.001 and weight decay 0.001. The denoising weight
+    is 0.1. Li et al. report the mean and standard error over five inference runs per trained seed and three training
+    seeds. The comparison row does not separately label the endpoint-head ablation setting.
+  origin: paper-or-release
+  evidence: Fixed one-hot CIFAR-10 comparison in What the comparisons support. Li et al. Tables 1 and 4. Test accuracy
+    79.25 ± 0.28%. Training accuracy was 95.02%. Table 3 reports 0.64 GB allocated to the training process on the GPU.
+  section: what-the-comparisons-support
+- id: discrete-one-hot-tiny-imagenet-results
+  pass: full-report
+  problem: How did locally trained discrete blocks perform with fixed one-hot class codes on Tiny ImageNet?
+  purpose: Identify the Tiny ImageNet locally trained discrete blocks recipe with fixed one-hot codes and its evaluation
+    budget.
+  keywords:
+  - memory-limited classifier
+  - ten private denoisers
+  - image classification accuracy
+  - fixed one-hot codebook
+  - Tiny ImageNet
+  source_terms:
+  - NoProp-DT (one-hot)
+  - Tiny ImageNet
+  - Table 2
+  operation: Fit ten private block predictors on labeled images and class states corrupted at the assigned level. At
+    inference apply all ten stochastic transitions from a Gaussian initial state, then classify the generated endpoint.
+    Keep the one-hot codebook fixed and use the vector state branch. The Tiny ImageNet discrete architecture has an additional
+    256-channel convolutional stage.
+  condition: Table 4 has no Tiny ImageNet row. Its epoch count, batch size, optimizer settings and allocated training
+    memory are unreported for this arm. Li et al. report the mean and standard error over five inference runs per trained
+    seed and three training seeds. The comparison row does not separately label the endpoint-head ablation setting.
+  origin: paper-or-release
+  evidence: Fixed one-hot Tiny ImageNet comparison in What the comparisons support. Li et al. Table 2 and Fig. 5. Test
+    accuracy 26.55 ± 0.40%.
+  section: what-the-comparisons-support
+- id: backprop-one-hot-results
+  pass: full-report
+  problem: How did end-to-end signed-gate blocks perform with fixed one-hot class codes on CIFAR-10?
+  purpose: Identify the CIFAR-10 end-to-end signed-gate blocks recipe with fixed one-hot codes and its evaluation budget.
+  keywords:
+  - peak memory budget
+  - CIFAR-10 memory allocation
+  - end-to-end baseline memory
+  - ten-block classifier
+  - image classification accuracy
+  - fixed one-hot codebook
+  - CIFAR-10
+  source_terms:
+  - Backprop (one-hot)
+  - CIFAR-10
+  - Tables 1 and 4
+  operation: Propagate terminal class supervision back through ten deterministic transitions, each starting from its
+    input state and adding a learned signed gate times the difference to the block prediction. At prediction begin with
+    Gaussian noise and classify after all ten transitions. Keep the one-hot codebook fixed and use the vector state branch.
+  condition: Train for 150 epochs with batch 128, AdamW, learning rate 0.001 and weight decay 0.001. Li et al. report
+    the mean and standard error over five inference runs per trained seed and three training seeds. The comparison row
+    does not separately label the endpoint-head ablation setting.
+  origin: paper-or-release
+  evidence: Fixed one-hot CIFAR-10 comparison in What the comparisons support. Li et al. Tables 1 and 4. Test accuracy
+    79.92 ± 0.14%. Training accuracy was 99.98%. Table 3 reports 1.17 GB allocated to the training process on the GPU.
+  section: what-the-comparisons-support
+- id: backprop-one-hot-tiny-imagenet-results
+  pass: full-report
+  problem: How did end-to-end signed-gate blocks perform with fixed one-hot class codes on Tiny ImageNet?
+  purpose: Identify the Tiny ImageNet end-to-end signed-gate blocks recipe with fixed one-hot codes and its evaluation
+    budget.
+  keywords:
+  - end-to-end baseline memory
+  - ten-block classifier
+  - image classification accuracy
+  - fixed one-hot codebook
+  - Tiny ImageNet
+  source_terms:
+  - Backprop (one-hot)
+  - Tiny ImageNet
+  - Table 2
+  operation: Propagate terminal class supervision back through ten deterministic transitions, each starting from its
+    input state and adding a learned signed gate times the difference to the block prediction. At prediction begin with
+    Gaussian noise and classify after all ten transitions. Keep the one-hot codebook fixed and use the vector state branch.
+    The Tiny ImageNet discrete architecture has an additional 256-channel convolutional stage.
+  condition: Table 4 has no Tiny ImageNet row. Its epoch count, batch size, optimizer settings and allocated training
+    memory are unreported for this arm. Li et al. report the mean and standard error over five inference runs per trained
+    seed and three training seeds. The comparison row does not separately label the endpoint-head ablation setting.
+  origin: paper-or-release
+  evidence: Fixed one-hot Tiny ImageNet comparison in What the comparisons support. Li et al. Table 2 and Fig. 5. Test
+    accuracy 23.83 ± 6.70%. The reported variability is large.
+  section: what-the-comparisons-support
+- id: discrete-prototype-results
+  pass: full-report
+  problem: How did locally trained discrete blocks perform with learned image-size class codes on CIFAR-10?
+  purpose: Identify the CIFAR-10 locally trained discrete blocks recipe with learned image-size codes and its evaluation
+    budget.
+  keywords:
+  - class prototype classifier
+  - stochastic chain
+  - image classification accuracy
+  - learned image-size codebook
+  - CIFAR-10
+  source_terms:
+  - NoProp-DT (prototype)
+  - CIFAR-10
+  - Tables 1 and 4
+  operation: Fit ten private block predictors on labeled images and class states corrupted at the assigned level. At
+    inference apply all ten stochastic transitions from a Gaussian initial state, then classify the generated endpoint.
+    Learn image-size class codes and process the noisy state through a spatial branch.
+  condition: Train for 150 epochs with batch 128, AdamW, learning rate 0.001 and weight decay 0.001. The denoising weight
+    is 0.1. Li et al. report the mean and standard error over five inference runs per trained seed and three training
+    seeds. The comparison row does not separately label the endpoint-head ablation setting.
+  origin: paper-or-release
+  evidence: Prototype CIFAR-10 comparison in What the comparisons support. Li et al. Tables 1 and 4. Test accuracy 80.54
+    ± 0.20%.
+  section: what-the-comparisons-support
+- id: discrete-prototype-cifar100-results
+  pass: full-report
+  problem: How did locally trained discrete blocks perform with learned image-size class codes on CIFAR-100?
+  purpose: Identify the CIFAR-100 locally trained discrete blocks recipe with learned image-size codes and its evaluation
+    budget.
+  keywords:
+  - class prototype classifier
+  - stochastic chain
+  - image classification accuracy
+  - learned image-size codebook
+  - CIFAR-100
+  source_terms:
+  - NoProp-DT (prototype)
+  - CIFAR-100
+  - Tables 1 and 4
+  operation: Fit ten private block predictors on labeled images and class states corrupted at the assigned level. At
+    inference apply all ten stochastic transitions from a Gaussian initial state, then classify the generated endpoint.
+    Learn image-size class codes and process the noisy state through a spatial branch.
+  condition: Train for 150 epochs with batch 128, AdamW, learning rate 0.001 and weight decay 0.001. The denoising weight
+    is 0.1. Li et al. report the mean and standard error over five inference runs per trained seed and three training
+    seeds. The comparison row does not separately label the endpoint-head ablation setting.
+  origin: paper-or-release
+  evidence: Prototype CIFAR-100 comparison in What the comparisons support. Li et al. Tables 1 and 4. Test accuracy 46.06
+    ± 0.25%. DiffusionBlocks Table 6 cites the original result.
+  section: what-the-comparisons-support
+- id: discrete-prototype-tiny-imagenet-results
+  pass: full-report
+  problem: How did locally trained discrete blocks perform with learned image-size class codes on Tiny ImageNet?
+  purpose: Identify the Tiny ImageNet locally trained discrete blocks recipe with learned image-size codes and its evaluation
+    budget.
+  keywords:
+  - class prototype classifier
+  - stochastic chain
+  - image classification accuracy
+  - learned image-size codebook
+  - Tiny ImageNet
+  source_terms:
+  - NoProp-DT (prototype)
+  - Tiny ImageNet
+  - Table 2
+  operation: Fit ten private block predictors on labeled images and class states corrupted at the assigned level. At
+    inference apply all ten stochastic transitions from a Gaussian initial state, then classify the generated endpoint.
+    Learn image-size class codes and process the noisy state through a spatial branch. The Tiny ImageNet discrete architecture
+    has an additional 256-channel convolutional stage.
+  condition: Table 4 has no Tiny ImageNet row. Its epoch count, batch size, optimizer settings and allocated training
+    memory are unreported for this arm. Li et al. report the mean and standard error over five inference runs per trained
+    seed and three training seeds. The comparison row does not separately label the endpoint-head ablation setting.
+  origin: paper-or-release
+  evidence: Prototype Tiny ImageNet comparison in What the comparisons support. Li et al. Table 2 and Fig. 5. Test accuracy
+    25.65 ± 0.19%.
+  section: what-the-comparisons-support
+- id: backprop-prototype-results
+  pass: full-report
+  problem: How did end-to-end signed-gate blocks perform with learned image-size class codes on CIFAR-10?
+  purpose: Identify the CIFAR-10 end-to-end signed-gate blocks recipe with learned image-size codes and its evaluation
+    budget.
+  keywords:
+  - end-to-end prototype classifier
+  - deterministic gated chain
+  - image classification accuracy
+  - learned image-size codebook
+  - CIFAR-10
+  source_terms:
+  - Backprop (prototype)
+  - CIFAR-10
+  - Tables 1 and 4
+  operation: Propagate terminal class supervision back through ten deterministic transitions, each starting from its
+    input state and adding a learned signed gate times the difference to the block prediction. At prediction begin with
+    Gaussian noise and classify after all ten transitions. Learn image-size class codes and process the noisy state through
+    a spatial branch.
+  condition: Train for 150 epochs with batch 128, AdamW, learning rate 0.001 and weight decay 0.001. Li et al. report
+    the mean and standard error over five inference runs per trained seed and three training seeds. The comparison row
+    does not separately label the endpoint-head ablation setting.
+  origin: paper-or-release
+  evidence: Prototype CIFAR-10 comparison in What the comparisons support. Li et al. Tables 1 and 4. Test accuracy 79.58
+    ± 0.44%.
+  section: what-the-comparisons-support
+- id: backprop-prototype-cifar100-results
+  pass: full-report
+  problem: How did end-to-end signed-gate blocks perform with learned image-size class codes on CIFAR-100?
+  purpose: Identify the CIFAR-100 end-to-end signed-gate blocks recipe with learned image-size codes and its evaluation
+    budget.
+  keywords:
+  - end-to-end prototype classifier
+  - deterministic gated chain
+  - image classification accuracy
+  - learned image-size codebook
+  - CIFAR-100
+  source_terms:
+  - Backprop (prototype)
+  - CIFAR-100
+  - Tables 1 and 4
+  operation: Propagate terminal class supervision back through ten deterministic transitions, each starting from its
+    input state and adding a learned signed gate times the difference to the block prediction. At prediction begin with
+    Gaussian noise and classify after all ten transitions. Learn image-size class codes and process the noisy state through
+    a spatial branch.
+  condition: Train for 150 epochs with batch 128, AdamW, learning rate 0.001 and weight decay 0.001. Li et al. report
+    the mean and standard error over five inference runs per trained seed and three training seeds. The comparison row
+    does not separately label the endpoint-head ablation setting.
+  origin: paper-or-release
+  evidence: Prototype CIFAR-100 comparison in What the comparisons support. Li et al. Tables 1 and 4. Test accuracy 47.80
+    ± 0.19%.
+  section: what-the-comparisons-support
+- id: backprop-prototype-tiny-imagenet-results
+  pass: full-report
+  problem: How did end-to-end signed-gate blocks perform with learned image-size class codes on Tiny ImageNet?
+  purpose: Identify the Tiny ImageNet end-to-end signed-gate blocks recipe with learned image-size codes and its evaluation
+    budget.
+  keywords:
+  - end-to-end prototype classifier
+  - deterministic gated chain
+  - image classification accuracy
+  - learned image-size codebook
+  - Tiny ImageNet
+  source_terms:
+  - Backprop (prototype)
+  - Tiny ImageNet
+  - Table 2
+  operation: Propagate terminal class supervision back through ten deterministic transitions, each starting from its
+    input state and adding a learned signed gate times the difference to the block prediction. At prediction begin with
+    Gaussian noise and classify after all ten transitions. Learn image-size class codes and process the noisy state through
+    a spatial branch. The Tiny ImageNet discrete architecture has an additional 256-channel convolutional stage.
+  condition: Table 4 has no Tiny ImageNet row. Its epoch count, batch size, optimizer settings and allocated training
+    memory are unreported for this arm. Li et al. report the mean and standard error over five inference runs per trained
+    seed and three training seeds. The comparison row does not separately label the endpoint-head ablation setting.
+  origin: paper-or-release
+  evidence: Prototype Tiny ImageNet comparison in What the comparisons support. Li et al. Table 2 and Fig. 5. Test accuracy
+    31.26 ± 0.10%.
+  section: what-the-comparisons-support
+- id: continuous-one-hot-results
+  pass: full-report
+  problem: How did shared continuous diffusion perform with fixed one-hot class codes on CIFAR-100?
+  purpose: Identify the measured shared continuous diffusion recipe with fixed one-hot codes and its evaluation budget.
+    Read its observed time to accuracy in the one-hot comparison.
+  keywords:
+  - training footprint comparison
+  - single shared denoiser
+  - memory-limited continuous training
+  - image classification accuracy
+  - fixed one-hot codebook
+  - CIFAR-100
+  - time to accuracy
+  - training time
+  source_terms:
+  - NoProp-CT one-hot
+  - Tables 1–4
+  - Figure 4
+  operation: Train a shared time-conditioned clean-code predictor, schedule and affine endpoint head using random times
+    and denoising weight 1. Simulate the fitted diffusion for 1,000 steps at inference and apply that head. Use fixed
+    one-hot class codes.
+  condition: The CIFAR-100 recipe uses 1,000 epochs with Adam, batch 128, learning rate and weight decay 0.001. Training
+    uses sampled times rather than a 1,000-step solve per update. Accuracy is the reported mean ± standard error across
+    three trained seeds with five inference runs each. Figure 4 compares cumulative training seconds on the same GPU
+    type within the dataset. Epoch counts, algorithms and work per update differ.
+  origin: paper-or-release
+  evidence: What the comparisons support, CT one-hot CIFAR-100; Li et al. Tables 1–4 and Section 4. CIFAR-100 test accuracy
+    33.66 ± 0.50%; allocated training-process GPU memory 0.50 GB. The adjoint control had a different optimizer, epoch
+    count and update cost. In Figure 4 for CIFAR-100, the shown continuous diffusion curve rises rapidly.
+  section: what-the-comparisons-support
+- id: adjoint-one-hot-results
+  pass: full-report
+  problem: How did adjoint-trained continuous dynamics perform with fixed one-hot class codes on CIFAR-100?
+  purpose: Identify the measured adjoint-trained continuous dynamics recipe with fixed one-hot codes and its evaluation
+    budget. Read its observed time to accuracy in the one-hot comparison.
+  keywords:
+  - training footprint comparison
+  - end-to-end continuous control
+  - training memory
+  - image classification accuracy
+  - fixed one-hot codebook
+  - CIFAR-100
+  - time to accuracy
+  - training time
+  source_terms:
+  - Adjoint one-hot
+  - Tables 1–4
+  - Figure 4
+  operation: Train the neural ordinary differential equation on terminal classification, integrating forward and solving
+    the adjoint backward. Use a linear terminal classifier and 1,000 steps in training and inference. Use fixed one-hot
+    class codes.
+  condition: CIFAR-100 uses four epochs with AdamW, batch 128, learning rate and weight decay 0.001. Its work per update
+    and epochs differ from local continuous training. Accuracy is the reported mean ± standard error across three trained
+    seeds with five inference runs each. Figure 4 compares cumulative training seconds on the same GPU type within the
+    dataset. Epoch counts, algorithms and work per update differ.
+  origin: paper-or-release
+  evidence: What the comparisons support, adjoint one-hot CIFAR-100; Li et al. Tables 1–4 and Section 4. CIFAR-100 test
+    accuracy 25.03 ± 0.70%; allocated training-process GPU memory 6.45 GB. In Figure 4 for CIFAR-100, the shown adjoint
+    classifier continues improving at longer training times.
+  section: what-the-comparisons-support
+- id: flow-one-hot-results
+  pass: full-report
+  problem: How did shared continuous flow perform with fixed one-hot class codes on CIFAR-100?
+  purpose: Identify the measured shared continuous flow recipe with fixed one-hot codes and its evaluation budget. Read
+    its observed time to accuracy in the one-hot comparison.
+  keywords:
+  - flow classification failure
+  - no auxiliary anchor
+  - image classification accuracy
+  - fixed one-hot codebook
+  - CIFAR-100
+  - time to accuracy
+  - training time
+  source_terms:
+  - NoProp-FM one-hot
+  - Tables 1–4
+  - Figure 4
+  operation: Train a time-conditioned signed velocity field at sampled times. At prediction integrate the field for 1,000
+    steps from noise and choose the nearest saved class code. Update the field on velocity loss without the learned-code
+    anchor. Use fixed one-hot class codes.
+  condition: The CIFAR-100 recipe uses 1,000 epochs with Adam, batch 128, learning rate and weight decay 0.001. Training
+    uses sampled times rather than a 1,000-step solve per update. Accuracy is the reported mean ± standard error across
+    three trained seeds with five inference runs each. Figure 4 compares cumulative training seconds on the same GPU
+    type within the dataset. Epoch counts, algorithms and work per update differ.
+  origin: paper-or-release
+  evidence: What the comparisons support, FM one-hot CIFAR-100; Li et al. Tables 1–4 and Section 4. CIFAR-100 test accuracy
+    6.38 ± 4.90%. The fixed-code diffusion row did better in this setting. In Figure 4 for CIFAR-100, the shown fixed-code
+    flow curve remains low.
+  section: what-the-comparisons-support
+- id: flow-compact-code-results
+  pass: full-report
+  problem: How did shared continuous flow perform with learned 20-dimensional class codes on CIFAR-100?
+  purpose: Identify the measured shared continuous flow recipe with learned 20-dimensional codes and its evaluation budget.
+  keywords:
+  - compact class code
+  - flow with anchor
+  - image classification accuracy
+  - learned 20-dimensional codebook
+  - CIFAR-100
+  source_terms:
+  - NoProp-FM dim=20
+  - Tables 1–4
+  operation: Train a time-conditioned signed velocity field at sampled times. At prediction integrate the field for 1,000
+    steps from noise and choose the nearest saved class code. Jointly train a 20-coordinate class table, vector state
+    encoder and affine training-only anchor using cross-entropy at the extrapolated endpoint. Use learned 20-dimensional
+    class codes.
+  condition: The CIFAR-100 recipe uses 1,000 epochs with Adam, batch 128, learning rate and weight decay 0.001. Training
+    uses sampled times rather than a 1,000-step solve per update. Accuracy is the reported mean ± standard error across
+    three trained seeds with five inference runs each.
+  origin: paper-or-release
+  evidence: What the comparisons support, FM learned 20-dimensional CIFAR-100; Li et al. Tables 1–4 and Section 4. CIFAR-100
+    test accuracy 31.14 ± 0.52%. The learned code and anchor both differ from fixed one-hot flow.
+  section: what-the-comparisons-support
+- id: flow-image-code-results
+  pass: full-report
+  problem: How did shared continuous flow perform with learned image-size class codes on CIFAR-100?
+  purpose: Identify the measured shared continuous flow recipe with learned image-size codes and its evaluation budget.
+  keywords:
+  - spatial image-size label
+  - flow with anchor
+  - image classification accuracy
+  - learned image-size codebook
+  - CIFAR-100
+  source_terms:
+  - NoProp-FM prototype
+  - Tables 1–4
+  operation: Train a time-conditioned signed velocity field at sampled times. At prediction integrate the field for 1,000
+    steps from noise and choose the nearest saved class code. Use the spatial state encoder for the image-size target
+    and train the embeddings and endpoint anchor jointly with velocity regression. Use learned image-size class codes.
+  condition: The CIFAR-100 recipe uses 1,000 epochs with Adam, batch 128, learning rate and weight decay 0.001. Training
+    uses sampled times rather than a 1,000-step solve per update. Accuracy is the reported mean ± standard error across
+    three trained seeds with five inference runs each.
+  origin: paper-or-release
+  evidence: What the comparisons support, FM image-size CIFAR-100; Li et al. Tables 1–4 and Section 4. CIFAR-100 test
+    accuracy 37.57 ± 0.32%. DiffusionBlocks Table 6 repeats the earlier value. Changing the code also changes supervision
+    and architecture.
+  section: what-the-comparisons-support
+- id: continuous-image-code-results
+  pass: full-report
+  problem: How did shared continuous diffusion perform with learned image-size class codes on CIFAR-100?
+  purpose: Identify the measured shared continuous diffusion recipe with learned image-size codes and its evaluation
+    budget.
+  keywords:
+  - prototype comparison
+  - shared denoiser with image codes
+  - image classification accuracy
+  - learned image-size codebook
+  - CIFAR-100
+  source_terms:
+  - NoProp-CT prototype
+  - Tables 1–4
+  operation: Train a shared time-conditioned clean-code predictor, schedule and affine endpoint head using random times
+    and denoising weight 1. Simulate the fitted diffusion for 1,000 steps at inference and apply that head. Encode the
+    image-size state with a spatial branch and fit the class table jointly. Use learned image-size class codes.
+  condition: The CIFAR-100 recipe uses 1,000 epochs with Adam, batch 128, learning rate and weight decay 0.001. Training
+    uses sampled times rather than a 1,000-step solve per update. Accuracy is the reported mean ± standard error across
+    three trained seeds with five inference runs each.
+  origin: paper-or-release
+  evidence: What the comparisons support, CT image-size CIFAR-100 in the later comparison; Li et al. Tables 1–4 and Section
+    4. CIFAR-100 test accuracy 21.31% in the original prototype configuration. DiffusionBlocks Table 6 cites this previous
+    result.
+  section: what-the-comparisons-support
+- id: fixed-code-velocity-only
+  pass: full-report
+  problem: How can a flow classifier learn from labeled examples without fitting an auxiliary classification head?
+  purpose: Keep class codes fixed and train the velocity field on endpoint displacement alone.
+  keywords:
+  - no auxiliary classifier
+  - anchor-free flow training
+  - velocity loss alone
+  - fixed class embeddings
+  source_terms:
+  - NoProp-FM
+  - Algorithm 3 fixed embedding branch
+  - one-hot flow
+  operation: Draw Gaussian source noise, look up a fixed class vector and sample a time. Predict a signed velocity from
+    the image, time and interpolated state and regress onto the class vector minus the initial noise. Update only the
+    field. At prediction integrate it and choose the nearest fixed code.
+  condition: The table must be fixed for this branch of Algorithm 3. The learned-code branch also fits a linear classification
+    anchor. The reported CIFAR-100 one-hot arm changes geometry and anchoring together; it cannot isolate removal of
+    the head.
+  origin: paper-or-release
+  evidence: FIT_FM, else branch, and the paragraph on the omitted anchor with fixed codes. The CIFAR-100 result is recorded
+    separately under flow-one-hot-results.
+  section: fit-a-flow-with-a-velocity-target
+report_notes:
+- id: frozen-host-local-correction
+  pass: full-report
+  problem: How could new local denoisers add a correction to an existing classifier whose encoder must stay frozen?
+  purpose: Train private state refiners on detached host features and calibrate an additive head on generated endpoints.
+  keywords:
+  - frozen encoder
+  - reuse deployed classifier
+  - preserve logits at initialization
+  - held-out calibration
+  source_terms:
+  - FIT_HYBRID
+  - zero correction matrix
+  - DRAW
+  operation: Keep the old encoder and head fixed. Fit discrete blocks from known labels using the frozen features, freeze
+    the new blocks, and fit a zero-initialized correction matrix on separate labeled rows using generated terminal states.
+    At deployment add the correction to the old logits.
+  condition: Requires stable class order, disjoint fitting and calibration data, separate validation and an acceptable
+    chain latency. Zero correction preserves the starting logits. No published accuracy or deployment result exists for
+    this hybrid.
+  origin: report-proposal
+  evidence: Conversion, FIT_HYBRID, first calibration update, and validation/control paragraphs. Proposed by the report.
+  section: adapt-the-method-to-a-deployed-classifier
+- id: cache-shared-image-branch
+  pass: full-report
+  problem: How could a classifier avoid recomputing unchanged input features at every continuous inference step?
+  purpose: Compute the shared image tower once and reuse its features at the fusion layer.
+  keywords:
+  - cache repeated features
+  - reuse image encoding
+  - inference latency
+  - shared branch
+  source_terms:
+  - NoProp-CT
+  - NoProp-FM
+  - 256-feature image vector
+  operation: In evaluation mode, compute the image-only branch once for each image. Reuse it at each time but recompute
+    state, time and fusion outputs. Check seeded trajectory logits and measure end-to-end latency.
+  condition: Requires unchanged image view, frozen deterministic evaluation and the same tower at every time. Private
+    discrete towers, stochastic training and changing normalization invalidate this reuse. No service speedup was measured.
+  origin: report-proposal
+  evidence: Paragraph headed “A lower-risk inference change”; the report derives equality for identical inputs, draws
+    and arithmetic.
+  section: adapt-the-method-to-a-deployed-classifier
+- id: serialize-private-block-state
+  pass: full-report
+  problem: How could a classifier fit within accelerator memory when all its private blocks need not be active at once?
+  purpose: Keep only the active private block's optimizer state and activations on the accelerator.
+  keywords:
+  - offload inactive blocks
+  - training memory residency
+  - private optimizer state
+  source_terms:
+  - serialized private blocks
+  - Algorithm 1
+  operation: At fixed codes and schedule, stage inactive private blocks elsewhere and fit the selected block using local
+    supervision. Retain shared head state as needed, account for transfers and restore all required blocks for prediction.
+  condition: This follows from the dependency structure. The paper's allocated memory figures do not measure this offloading
+    strategy, complete residency or distributed scaling.
+  origin: report-analysis
+  evidence: Paragraph after FIT_DT on serializing private blocks. Comparison and adaptation sections discuss allocation
+    and input broadcasting.
+  section: derive-and-fit-discrete-diffusion
+- id: synchronize-shared-updates
+  pass: full-report
+  problem: How should a parallel training implementation handle class embeddings shared by all local blocks?
+  purpose: Accumulate contributions at one parameter snapshot before a simultaneous shared update.
+  keywords:
+  - shared gradients
+  - parallel local training
+  - synchronize shared codebook
+  source_terms:
+  - trainable shared parameters
+  - Algorithm 1
+  operation: Let disjoint private blocks compute their own gradients. For shared trainable state, accumulate gradients
+    from the same starting parameters and commit one update for that parallel objective.
+  condition: Repeated sequential Adam steps differ from one simultaneous step. A fixed table and schedule remove their
+    own shared updates. The trained endpoint head still needs coordinated updates unless fitted separately or frozen.
+    A shared trainable image encoder would introduce another dependency. No distributed timing was reported.
+  origin: report-analysis
+  evidence: Paragraph following FIT_DT on simultaneous versus sequential updates, and final adaptation paragraph.
+  section: derive-and-fit-discrete-diffusion
+- id: reconstruct-continuous-samplers
+  pass: full-report
+  problem: How can one implement continuous prediction when the study names the diffusion or ordinary differential equation
+    but omits its solver?
+  purpose: Construct a finite-grid sampler from the learned schedule, keeping the stochastic and deterministic paths
+    distinct.
+  keywords:
+  - finite-grid solver reconstruction
+  - conditional Gaussian transition
+  - probability-flow velocity
+  - matched initial law
+  source_terms:
+  - CLASSIFY
+  - CLASSIFY_CT_ODE
+  - Euler
+  operation: For stochastic continuous diffusion, evaluate adjacent schedule fractions and apply the Gaussian posterior
+    update with an independent innovation. For the deterministic alternative, use A' divided by two times (1−A), multiplied
+    by the clean estimate divided by sqrt(A) minus the state, as velocity; take an Euler step without a new innovation.
+  condition: The formulas are reconstructions. The ideal continuous marginal identity requires the correct initial law
+    and exact denoiser; a finite starting signal gives an image-dependent mixture while deployed sampling starts at standard
+    normal noise.
+  origin: report-analysis
+  evidence: Opening CLASSIFY paragraph and Optional deterministic CT integration, formula and scalar example. Neither
+    solver is identified as the experimental implementation.
+  section: predict-without-labels
+- id: match-smoothed-flow-start
+  pass: full-report
+  problem: How would a nonzero flow-path noise width change the distribution needed at deployment?
+  purpose: Match the broader Gaussian at the start and recognize that the learned endpoint is also blurred.
+  keywords:
+  - match source variance
+  - noisy path endpoints
+  - flow initialization
+  source_terms:
+  - sigma path
+  - Equation 10
+  operation: If constant independent path noise has standard deviation s, use initial Gaussian covariance (1+s squared)
+    times the identity and decode the transported noisy endpoints by nearest code. Zero width gives the unsmoothed tutorial
+    endpoints.
+  condition: Follows from marginalizing the sampled Gaussian starting point. The original experimental width is unreported.
+    This change has no measured accuracy result.
+  origin: report-analysis
+  evidence: Opening paragraph and the positive-width discussion following CLASSIFY.
+  section: fit-a-flow-with-a-velocity-target
+- id: separate-representation-and-training-effects
+  pass: full-report
+  problem: How could one test whether a change in class-code geometry, learning rule or anchor actually explains a classifier's
+    gains?
+  purpose: Hold the relevant companions fixed and vary the factor of interest across matched arms.
+  keywords:
+  - controlled codebook ablation
+  - isolate local learning
+  - matched transition noise
+  - matched class loss
+  source_terms:
+  - fixed versus learnable codes
+  - coupled noise draws
+  - NoProp
+  operation: For the training-rule comparison, retain the learned-gate baseline and add end-to-end training with the
+    same fixed transitions and coupled noise as the local model. For representation comparisons hold width, encoder,
+    steps and data fixed, and match auxiliary supervision where possible.
+  condition: These are proposed controls without measured scores. Training and validation accuracy together can reveal
+    fit differences; fixed-time claims need a common inference cap and matched tuning allowances.
+  origin: report-proposal
+  evidence: Ten-block control and Figure 6/7 paragraphs in the comparison section.
+  section: what-the-comparisons-support
+- id: count-resident-and-active-parameters
+  pass: full-report
+  problem: How can one tell whether the reported parameter count describes a whole model or a single active block?
+  purpose: Reconstruct a block from the diagram and compare its total with the table.
+  keywords:
+  - resident versus updated weights
+  - per-block parameter count
+  - allocated training memory
+  source_terms:
+  - Table 5
+  - one-hot DT
+  - Figure 5
+  operation: For the tutorial's unpadded CIFAR-10 one-hot construction, count 1,215,434 trainable parameters in one private
+    block and 12,154,450 in ten blocks with the shared affine head. The block figure rounds to the table's 1.22 million.
+  condition: The paper's Table 5 lists 1.22 million for one-hot and 1.99 million for the CIFAR-10 prototype DT entry,
+    but leaves the count unit implicit. The reconstruction supports a per-block reading under its conventions. It cannot
+    establish measured residency.
+  origin: report-analysis
+  evidence: Figure 6/7 and Table 5 paragraph, including branch counts. Table 3 separately reports process-allocated training
+    memory.
+  section: what-the-comparisons-support
+- id: host-linear-correction-control
+  pass: full-report
+  problem: Does adding generated features help beyond a simple correction trained on the existing features?
+  purpose: Calibrate a direct additive linear correction on frozen host features.
+  keywords:
+  - frozen-feature baseline
+  - linear correction control
+  - calibration data control
+  source_terms:
+  - H0
+  - F(x)
+  - additive linear correction
+  operation: Keep encoder and original head frozen. Fit an additive linear map from the host features to class scores
+    using the same calibration rows, and compare with the untouched classifier and denoiser-based correction on held-out
+    groups.
+  condition: This is a proposed comparison. Its parameter count can differ from that of the generated-state correction.
+    The same split and evaluation rules are needed to interpret the difference.
+  origin: report-proposal
+  evidence: Paragraph after the first calibration update in Adapt the method to a deployed classifier.
+  section: adapt-the-method-to-a-deployed-classifier
+- id: frozen-random-denoiser-control
+  pass: full-report
+  problem: Do trained state refiners produce better calibration features than identical randomly initialized ones?
+  purpose: Hold identical random denoiser weights fixed and train just their terminal correction.
+  keywords:
+  - random feature control
+  - untrained backbone baseline
+  - test value of denoiser fitting
+  source_terms:
+  - randomly initialized blocks
+  - matching normalization buffers
+  - calibration
+  operation: Copy randomly initialized blocks, estimate normalization buffers on the same training inputs in matching
+    order without updating weights, freeze everything except the correction, and calibrate it on their generated terminal
+    states.
+  condition: Use matching initialization seeds, splits, draw counts and compute allowance. Compare with the fitted-denoiser
+    correction and the untreated host. The report proposes these arms and supplies no outcomes.
+  origin: report-proposal
+  evidence: Paragraph after the first calibration update in Adapt the method to a deployed classifier.
+  section: adapt-the-method-to-a-deployed-classifier
+- id: hybrid-depth-budget
+  pass: full-report
+  problem: How could a deployed classifier compare shallower and deeper local correction chains within an inference cap?
+  purpose: Treat step count as a latency-quality choice and compare two distinct training budgets.
+  keywords:
+  - inference budget
+  - shorter prediction chain
+  - training visits per block
+  - fixed wall time
+  source_terms:
+  - two or four blocks
+  - FIT_HYBRID
+  operation: For the proposed hybrid, fit separate two-block and four-block corrections only if both fit the measured
+    inference cap. In one comparison match training-example visits per block. In another match total elapsed training
+    time. Calibrate the generated-state corrections on the same held-out calibration split.
+  condition: The two depths are unmeasured trial settings. Greater depth adds training visits or consumes more of a fixed
+    elapsed-time budget. Compare accuracy on held-out groups and report encoder calls, draws, prediction time, training
+    visits and calibration passes.
+  origin: report-proposal
+  evidence: Adaptation paragraph following the first calibration update, specifically the comparisons at fixed visits
+    per block and fixed elapsed time.
+  section: adapt-the-method-to-a-deployed-classifier
+- id: hybrid-optimizer-and-recovery
+  pass: full-report
+  problem: How could a local classifier update and resume safely when late noise levels dominate its loss?
+  purpose: Tune the proposed hybrid under a fixed allowance and retain all state required to resume.
+  keywords:
+  - late-step instability
+  - resume block training
+  - noise generator state
+  - calibration learning rate
+  source_terms:
+  - eta
+  - high signal-to-noise gradients
+  - FIT_HYBRID
+  operation: Start the new blocks with the historical discrete learning rate and denoising weight and fresh optimizer
+    state. Choose the correction's rate on validation. If early fitting is unstable, test a lower rate or brief warmup.
+    Inspect code scale, endpoint and loss weighting when the last steps dominate.
+  condition: Keep decay off the frozen host. Test regularization of the correction against the unchanged host. For exact
+    resume recover optimizer and randomness, loop position, schedule, model and normalization state. Reject nonfinite
+    updates with their altered moments or buffers. These are tutorial proposals.
+  origin: report-proposal
+  evidence: Paragraph beginning “Start the new blocks” under Adapt the method to a deployed classifier.
+  section: adapt-the-method-to-a-deployed-classifier
+- id: unchanged-host-control
+  pass: full-report
+  problem: What reference prediction can a converted classifier preserve exactly before training any correction?
+  purpose: Serve the frozen original classifier with a zero contribution from the newly fitted blocks.
+  keywords:
+  - unmodified baseline
+  - original host only
+  - zero correction
+  - unchanged predictions
+  source_terms:
+  - H0(F(x))
+  - C = 0
+  - FIT_HYBRID
+  operation: Use the original preprocessing, frozen encoder, original affine head and tie handling. A correction matrix
+    fixed at zero leaves the served logits equal to that original path even while local denoisers fit on training examples.
+  condition: Evaluate this proposed baseline on the same held-out groups as the calibrated alternatives. It has no measured
+    result here. The guarantee ends when the correction matrix changes.
+  origin: report-proposal
+  evidence: Conversion, FIT_HYBRID, the first-update explanation and the paragraph directing comparison with the unmodified
+    host.
+  section: adapt-the-method-to-a-deployed-classifier
+- id: out-of-span-velocity
+  pass: full-report
+  problem: Can a flow choose the nearest class correctly even if its codebook cannot represent every component of a target
+    velocity?
+  purpose: Distinguish full displacement error from errors that change the ranking of class distances.
+  keywords:
+  - embedding rank
+  - span-limited field
+  - nearest-class invariance
+  - unrepresentable motion
+  source_terms:
+  - linear span
+  - signed coefficients
+  - squared distances
+  operation: A field formed by signed combinations can move only in the span of the class rows. A component of the terminal
+    state perpendicular to this span adds the same squared distance to every class code, so that component alone cannot
+    change which code is nearest.
+  condition: When class codes span a proper subspace, a Gaussian source usually has an out-of-span component. This prevents
+    an exact match to the individual displacement in that direction. It does not guarantee good classification or a fitted
+    model's accuracy.
+  origin: report-analysis
+  evidence: Final paragraph under Implement the local predictors, Section 2.3.2 and Eq. 11. Geometric deduction in the
+    signed report.
+  section: implement-the-local-predictors
+- id: adjust-continuous-inference-grid
+  pass: full-report
+  problem: How could an already fitted continuous classifier reduce prediction latency by using fewer integration steps?
+  purpose: Compare inference grids on the same images and starting noise, without refitting the model.
+  keywords:
+  - inference step count
+  - shorter prediction grid
+  - faster diffusion sampling
+  - quality-latency tradeoff
+  source_terms:
+  - NoProp-CT
+  - NoProp-FM
+  - finite grids
+  operation: Keep the stored continuous field or denoiser, time schedule where applicable, embeddings and readout fixed.
+    Classify matched images over several finite grids from matched initial noise, and measure complete prediction latency
+    together with held-out classification quality.
+  condition: Changing the grid can change the trajectory and predictions. This is a proposed deployment comparison for
+    a fitted continuous model. A discrete block sequence with different depth would require another trained model.
+  origin: report-proposal
+  evidence: Closing sentences of A lower-risk inference change under Adapt the method to a deployed classifier.
+  section: adapt-the-method-to-a-deployed-classifier

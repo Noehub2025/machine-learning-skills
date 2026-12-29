@@ -1,0 +1,377 @@
+report: ../graphormer-2021-graph-transformers.md
+choices:
+  - id: feature-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much graph structure does a predictor gain beyond mixing node features alone?"
+    purpose: "Establish a content-only baseline for graph-level prediction."
+    keywords: ["no structural encoding", "feature-only graph", "content-only attention", "no topology", "control"]
+    source_terms: ["unencoded Transformer", "Table 5"]
+    operation: "Train a Transformer on the same graph targets using node features and dense content attention. Omit Laplacian positions, pairwise distances, degree embeddings and edge features."
+    condition: "This control belongs to the original PCQM4M-LSC staged 100,000-update ablation. Do not substitute the million-update main model."
+    evidence: "P1 §4.3 Table 5, first row, validation mean absolute error (MAE) 0.2276."
+    section: "evidence-and-possible-causes"
+  - id: laplacian-position
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can each node receive a position derived from the graph before attention?"
+    purpose: "Compare node-wise spectral coordinates with pairwise distance in the attention scores."
+    keywords: ["spectral position", "node coordinates", "graph position", "node position", "graph topology"]
+    source_terms: ["Laplacian PE", "Laplacian eigenvectors"]
+    operation: "Use graph Laplacian eigenvector coordinates as node positional inputs and fit the graph predictor. This tested position encoding replaces the distance bias in the comparison."
+    condition: "Needs a graph at prediction. The report does not specify the spectral dimension or eigenvector ambiguity handling used in this run. The predecessor also restricted attention to neighbors, a different model."
+    evidence: "P1 §4.3 Table 5 with no degree or bond encodings, Laplacian 0.1483 versus shortest path 0.1427 and unencoded 0.2276 validation MAE. Dwivedi and Bresson supplied the spectral precedent."
+    section: "evidence-and-possible-causes"
+  - id: hop-distance
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can attention distinguish nearby and distant node pairs even when their features match?"
+    purpose: "Let shortest-path distance affect how much one node reads from another."
+    keywords: ["graph distance", "pairwise distance", "hop count", "distance bias", "graph topology", "pair relation", "disconnected components", "directed edges", "shortest path", "branching connectivity"]
+    source_terms: ["spatial encoding", "shortest-path distance", "attention bias"]
+    operation: "Compute shortest-path lengths on physical bonds before adding a graph token. Look up a learned scalar per head and distance and add it to the content logit before softmax. Retain all real pairs, including disconnected pairs in the full-attention construction."
+    condition: "Uses graph connectivity at prediction. Distance alters preference without masking long paths. Self and unreachable cases need defined encodings. Pinned preprocessing has finite sentinels; the tutorial gives separate safe categories. The published molecular benchmark used undirected graphs. Directed hop counts in a new domain are an adaptation; disconnected pairs may still exchange values unless separately masked."
+    evidence: "P1 §3 spatial encoding and §4.3 Table 5: distance alone 0.1427 validation MAE against 0.2276 unencoded. §2 of the construction separates its learned bias from edge features."
+    section: "2-construct-node-and-pair-representations"
+  - id: degree-input
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can identical node attributes distinguish nodes with different numbers of connections?"
+    purpose: "Give a node its connectivity before query, key and value projections."
+    keywords: ["node degree", "centrality", "number of neighbors", "structural node features", "input embedding", "directed edges", "in-degree and out-degree"]
+    source_terms: ["centrality encoding", "indegree", "outdegree"]
+    operation: "Add learned embeddings of incoming and outgoing degree to the sum of categorical node-field embeddings. Train these tables through the graph-level loss and reuse them at prediction."
+    condition: "Degrees come from physical edges. The paper distinguishes directions; the pinned release reads the same degree for both embeddings, hidden by undirected benchmarks. Adding self-loops changes the representation."
+    evidence: "P1 §3.1 and Table 5: adding degree to shortest-path encoding gives 0.1396 vs 0.1427 validation MAE, without edge encoding. Pinned wrapper/model behavior is traced in §6."
+    section: "2-construct-node-and-pair-representations"
+  - id: degree-distance-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a predictor use connectivity and node degree when edge attributes are unavailable?"
+    purpose: "Retain graph distance and degree while omitting edge-feature inputs."
+    keywords: ["no edge features", "no bond attributes", "topology only", "distance and degree", "edge-feature control"]
+    source_terms: ["Spatial + Centrality", "no edge encoding", "Table 5"]
+    operation: "Train the graph predictor with a shortest-path score bias and learned degree embeddings. Do not add bonds to node states, neighborhood aggregation or attention scores."
+    condition: "Requires connectivity and node features, but no bond attributes. Its distance and degree settings are the starting point for the paper's three edge comparisons."
+    evidence: "P1 Table 5 fourth row: 0.1396 validation MAE; adding bond attributes through nodes, aggregation or pair logits yields 0.1328, 0.1327 or 0.1304 in the staged experiment."
+    section: "evidence-and-possible-causes"
+  - id: bonds-to-nodes
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can edge attributes enter a graph model through the input features of their endpoints?"
+    purpose: "Use edge information at nodes without constructing an attribute vector for every path."
+    keywords: ["edge attributes", "bond features", "endpoint input", "incident edge features", "node features"]
+    source_terms: ["via node", "edge encoding"]
+    operation: "Add the associated edge features to node features and use those states in the distance- and degree-aware graph predictor."
+    condition: "Requires incident bond attributes. The paper identifies the insertion point but does not specify a complete independent implementation of this control."
+    evidence: "P1 §3.1.3 describes adding features to their associated nodes. §4.3 Table 5 gives 0.1328 validation MAE with distance and degree retained."
+    section: "evidence-and-possible-causes"
+  - id: bonds-in-aggregation
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can local messages carry edge attributes when a graph predictor aggregates node features?"
+    purpose: "Introduce incident edge information during neighborhood aggregation."
+    keywords: ["edge attributes", "edge features in messages", "neighbor aggregation", "bond messages", "local edge information"]
+    source_terms: ["via Aggr", "edge encoding"]
+    operation: "Combine each node's associated edge features with node features during aggregation, then use the resulting representation for the graph task. Retain the distance and degree encodings."
+    condition: "Requires attributes on physical edges. The source specifies this interface without fixing every message function or reducer in the comparison."
+    evidence: "P1 §§3.1.3 and 4.3, Table 5: 0.1327 validation MAE versus 0.1328 via node and 0.1304 via attention bias under the same staged recipe."
+    section: "evidence-and-possible-causes"
+  - id: bond-path-bias
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an attention score depend on the types and order of edges between two nodes?"
+    purpose: "Use the bonds on a connecting path to change the relative preference among keys."
+    keywords: ["edge attributes", "path features", "bond order along path", "pair relation", "edge features in attention", "path length budget"]
+    source_terms: ["edge encoding via attn bias", "shortest path", "Equation 7", "multi_hop_max_dist"]
+    operation: "Select one shortest physical path. Combine its edge features with position-specific weights, average along the path and add the resulting per-head bias to the distance and content scores. The release averages categorical bond fields, applies head-mixing matrices and normalizes by the retained prefix length."
+    condition: "Needs bond attributes and a path policy. Prefix truncation drops late bonds but leaves distant nodes accessible. Tied shortest paths may depend on numbering. The tutorial masks missing hops and explicitly handles self/unreachable pairs; release padding and path reconstruction can differ."
+    evidence: "P1 Eq. 7 and Table 5: 0.1304 vs 0.1396 without bond features, 0.1328 via node and 0.1327 via aggregation. C1–C3 supply the factorization, prefix and padding details; §1 gives K=5 or 20 by dataset."
+    section: "2-construct-node-and-pair-representations"
+  - id: graph-token
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model pool a variable number of nodes into one graph prediction?"
+    purpose: "Learn a shared global readout that exchanges information with real nodes."
+    keywords: ["whole graph prediction", "graph readout", "learned pooling token", "aggregate variable number of nodes", "global token", "graph classification", "whole graph decision"]
+    source_terms: ["virtual node", "graph token", "virtual distance"]
+    operation: "Prepend a learned token and give its interactions with physical nodes a learned virtual bias. Include the token in all encoder layers, apply final layer normalization, then read a linear graph prediction from its state. Graph loss trains token and encoder."
+    condition: "Construct physical degrees and paths before adding the token. Do not use it as a shortcut in physical distances. Match output to the graph labels: one scalar or independent logits as appropriate."
+    evidence: "P1 Graphormer architecture; release C1 in §2 also sets token-self bias. §3 encoder pseudocode and final readout; published graph metrics apply to the whole system."
+    section: "3-apply-the-encoder-and-task-head"
+  - id: pre-norm
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Where should normalization go when an encoder must retain a direct residual path?"
+    purpose: "Normalize the inputs of each transformation and normalize once again before the graph readout."
+    keywords: ["pre normalization", "pre-norm", "residual branch", "deep stack normalization", "final normalization"]
+    source_terms: ["pre-LN", "Graphormer layer", "Equations 8–9"]
+    operation: "Normalize each token over features before biased attention, add its projected output to the residual, then normalize before the two-layer Gaussian Error Linear Unit transform and add again. Normalize the final stack output before the head."
+    condition: "Layer parameters are separate and structural biases shared across depth. Graphormer's feed-forward hidden width equals the model width. The paper does not isolate the normalization effect in its graph results."
+    evidence: "P1 Eqs. 8–9 and Table 7, C1 encoder and final graph head in §3."
+    section: "3-apply-the-encoder-and-task-head"
+  - id: supervised-transfer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can supervision for one property initialize a predictor of different properties over the same structured inputs?"
+    purpose: "Transfer an encoder trained to predict a known physical property to downstream binary tasks."
+    keywords: ["supervised pretraining", "transfer graph encoder", "replace regression head", "new prediction target", "labeled source graphs"]
+    source_terms: ["PCQM4M-LSC", "HOMO–LUMO gap", "MolPCBA", "MolHIV"]
+    operation: "Train the encoder and regression head on the original PCQM4M-LSC gap target with absolute error. Preserve compatible node, bond, degree, path and encoder parameters, replace the source head, and fine-tune jointly for observed binary labels. Use the target head at prediction."
+    condition: "Feature schema and physical graph semantics must match. The published downstream recipes also used adversarial feature augmentation and different model widths. Source validation ranking did not determine the transfer ranking."
+    evidence: "P1 Appendix B.2 and Tables 1–3, 8–9. MolPCBA average precision 31.39% and MolHIV ROC area 80.51% belong to their complete fine-tuned systems. §4 identifies the original compound-ID split."
+    section: "5-fine-tune-with-adversarial-feature-augmentation"
+  - id: small-from-scratch
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a graph-level regression model be trained when external pretraining is unavailable?"
+    purpose: "Fit a narrow graph encoder directly on supervised target graphs."
+    keywords: ["train from scratch", "no pretraining", "small labeled graph data", "narrow graph encoder", "regression"]
+    source_terms: ["Graphormer SLIM", "ZINC"]
+    operation: "Initialize an independent twelve-layer, width-80, eight-head structural graph encoder and scalar head. Optimize absolute error on the supplied normalized ZINC target and keep the fitted regression network."
+    condition: "This benchmark provides fixed splits and a computed penalized partition-score target. The result does not test removal of pretraining from an otherwise matched large model."
+    evidence: "P1 Table 4 and Appendix B.1; §4 gives the 10,000/1,000/1,000 split and 400,000-update recipe. Reported MAE 0.122 ± 0.006."
+    section: "4-train-select-and-export"
+  - id: unbounded-feature-ascent
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training expose a graph classifier to difficult node features while preserving every edge?"
+    purpose: "Build gradient-directed feature perturbations without enforcing a per-node radius."
+    keywords: ["adversarial feature augmentation", "perturb node embeddings", "fixed topology", "unbounded perturbation", "graph regularization"]
+    source_terms: ["FLAG", "MolHIV", "unbounded mode"]
+    operation: "Add continuous perturbations to real node embeddings during fine-tuning, accumulate scaled model gradients across passes and take detached sign-gradient steps on perturbations between passes. Apply one parameter update and discard perturbations at inference."
+    condition: "Table 9 MolHIV selects two passes, step 0.2, zero denoting no projection. Pinned entry wiring omits the radius and can use a bounded default. The result does not identify an executed private setting or an isolated augmentation effect."
+    evidence: "P1 Appendix B.2 and Table 9, original FLAG R7, pinned C4–C5 arg mismatch in §5."
+    section: "5-fine-tune-with-adversarial-feature-augmentation"
+  - id: bounded-feature-ascent
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can adversarial node-feature changes stay within a fixed per-node training budget?"
+    purpose: "Constrain feature perturbations while fine-tuning without editing the graph."
+    keywords: ["bounded perturbation", "per-node radius", "feature robustness", "graph augmentation", "limit embedding displacement"]
+    source_terms: ["bounded FLAG", "MolPCBA", "per-node norm projection"]
+    operation: "Initialize node perturbations, take detached sign-gradient ascent steps and project each updated vector into a Euclidean ball. Accumulate model gradients across the perturbed passes, then train the network once. Inference uses the original features."
+    condition: "MolPCBA selects four passes, step 0.001 and radius 0.001. Distinguish a truly zero radius from the paper's unbounded zero convention. The downstream score combines pretraining, architecture and augmentation."
+    evidence: "P1 Appendix B.2 and Tables 8–9; pinned C4 implements norm projection; §5 documents the separate argument-wiring and validation issues."
+    section: "5-fine-tune-with-adversarial-feature-augmentation"
+  - id: path-messages
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can path features influence both which nodes interact and what messages they exchange?"
+    purpose: "Use bond-path information in scoring and transmitted values."
+    keywords: ["path features", "edge features in messages", "graph attention", "global graph interactions", "path-conditioned values"]
+    source_terms: ["Path-Augmented Graph Transformer Networks", "path attention"]
+    operation: "In the molecular Path-Augmented Graph Transformer Networks of Chen et al., build shortest-path bond features between nodes, score their interaction with an additive function of node and path features and include path features in the messages."
+    condition: "Requires molecular path and bond features at inference. Graphormer's scalar logit bias changes weights; the earlier construction also changes the information sent."
+    evidence: "R1 §§3.2–3.4 in Construction and development; a predecessor, not one of the Table 5 encodings reproduced by Graphormer."
+    section: "construction-and-development"
+  - id: spectral-neighbors
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a graph encoder use global position while restricting attention to adjacent nodes?"
+    purpose: "Provide spectral node coordinates and keep information exchange local to physical links."
+    keywords: ["local graph attention", "neighbor-restricted attention", "spectral coordinates", "graph sparsity", "node position"]
+    source_terms: ["Dwivedi and Bresson", "Graph Transformer", "Laplacian eigenvectors"]
+    operation: "In Dwivedi and Bresson's Graph Transformer, supply graph Laplacian eigenvectors as node positions and mask attention to neighboring nodes, with normalization and edge representations in the architecture."
+    condition: "Requires adjacency and spectral features. The 83.2M-parameter comparison differs in connectivity, encoding and training; it does not measure the mask alone."
+    evidence: "R2 and P1 §§3 and 5 in Construction and development; Evidence and possible causes compares 0.1408 vs Graphormer base 0.1234 original PCQM4M-LSC validation MAE."
+    section: "construction-and-development"
+  - id: local-global
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a graph model retain local edge processing while also exchanging information globally?"
+    purpose: "Separate the local bond or edge route from global node mixing."
+    keywords: ["local and global attention", "local edge processing", "global node interactions", "large graph", "hybrid graph encoder"]
+    source_terms: ["GraphGPS", "local module", "global attention"]
+    operation: "GraphGPS combines a local graph module that processes edge information with a separate global attention module. Linear-attention variants can avoid a dense arbitrary pair-bias matrix."
+    condition: "Dropping the local branch also removes this route for edges. Reported attention complexity excludes encoding preprocessing. ZINC and other tasks differ in whether global attention improved the tested recipe."
+    evidence: "R3 §§3.3 and 4.1, including module ablations; see also Avoid an incomplete efficient-attention substitution."
+    section: "construction-and-development"
+  - id: local-without-global
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Do local graph messages suffice when adding global communication consumes extra compute?"
+    purpose: "Keep the edge-aware local module while omitting global attention as a comparison."
+    keywords: ["local messages only", "no global attention", "global attention control", "local edge processing"]
+    source_terms: ["GraphGPS", "without global attention", "ZINC"]
+    operation: "Train the GraphGPS comparison with the local message-passing route and structural input configuration, omitting the global attention module. Use the remaining graph network to predict graph targets."
+    condition: "The later GraphGPS comparison found no benefit from adding global attention on ZINC in its recipe and benefits on other tasks. It does not isolate a Graphormer component."
+    evidence: "R3 §4.1 local/global ablations as summarized in Construction and development."
+    section: "construction-and-development"
+  - id: global-without-local
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "What does global graph attention retain if the local edge-processing route is removed?"
+    purpose: "Test the contribution of the local module in a model with global attention."
+    keywords: ["global attention only", "no local message passing", "local branch ablation", "remove edge feature route"]
+    source_terms: ["GraphGPS", "without local module"]
+    operation: "In the GraphGPS ablation remove the local module while keeping the global attention route. The model can mix node states globally but loses the local module's way of using edge features."
+    condition: "An observed change combines loss of local processing and loss of that edge-feature route. The comparison is from GraphGPS and does not isolate locality in Graphormer."
+    evidence: "R3 §4.1 ablations, with the edge-feature confound recorded in Construction and development."
+    section: "construction-and-development"
+  - id: path-prefix
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I limit path detail without preventing distant nodes from interacting?"
+    purpose: "Budget relational preprocessing independently of which inputs can communicate."
+    keywords: ["limit path detail", "keep distant inputs", "truncate edge history", "path length budget"]
+    source_terms: ["multi-hop max distance", "retained prefix"]
+    operation: "Keep the first K edges on a selected shortest path and normalize the edge term by the number retained; supply the pair distance separately."
+    condition: "A pair mask would change which nodes can exchange values. A single path may depend on tie-breaking."
+    evidence: "Graphormer v1.0 preprocessing, model and per-dataset configurations C1–C3; the untruncated paper equation does not prescribe a prefix limit."
+    section: "1-fix-the-data-and-path-contract"
+  - id: spis-encoding
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can two pairs with the same distance receive different structural signals?"
+    purpose: "Distinguish how many nodes and edges belong to the subgraph of shortest routes."
+    keywords: ["same distance different structure", "multiple shortest paths", "pair structure", "graph cycles"]
+    source_terms: ["shortest path induced subgraph", "SPIS"]
+    operation: "For a pair, form the subgraph induced by nodes on any shortest path. Add a linear projection of its vertex and edge counts to the existing shortest-distance bias."
+    condition: "The report's log-count nonlinear branch with zero-output initialization is a different proposal. Structural distinguishability need not improve predictions."
+    evidence: "R4, Sections 6–7 and Appendix D.2.1, [published variant](https://arxiv.org/html/2305.13987). The original Graphormer did not use it."
+    section: "distinguish-structures-that-distance-alone-merges"
+  - id: virtual-node-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a local graph encoder use a summary of the whole sample without unrestricted pairwise attention?"
+    purpose: "Compare local updates coupled through one global state with direct global reads."
+    keywords: ["whole graph context", "global summary", "local versus global", "virtual node"]
+    source_terms: ["GIN-VN", "virtual node baseline"]
+    operation: "Run graph isomorphism network neighborhood updates with a virtual node that collects and redistributes context. The authors also transfer its pretrained checkpoint and retune downstream."
+    condition: "The comparison changes update rules and structural inputs together; the virtual node is not the attention model's pairwise bias."
+    evidence: "Graphormer Table 1 and Appendix B.3 describe the original comparison and downstream optimization."
+    section: "evidence-and-possible-causes"
+  - id: fingerprint-forest
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What baseline can predict a sample label from fixed structural descriptors?"
+    purpose: "Test whether learned interactions add value over a fixed summary."
+    keywords: ["fixed descriptors", "non-neural baseline", "engineered features", "simple classifier"]
+    source_terms: ["Morgan fingerprints", "random forest"]
+    operation: "Use molecular fingerprints as features for a random forest and compare its task score with that of a fine-tuned encoder."
+    condition: "The MolHIV row uses additional features. Its ranking does not isolate model class or specify every forest setting."
+    evidence: "Graphormer Appendix C Table 12, reported benchmark comparison; not an invention of this paper."
+    section: "evidence-and-possible-causes"
+  - id: partially-observed-tasks
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can one representation train from multiple binary outcomes when only some are observed?"
+    purpose: "Supervise available tasks without treating missing labels as negatives."
+    keywords: ["missing task labels", "partial supervision", "multi-task prediction", "different labels per sample"]
+    source_terms: ["MolPCBA", "observed binary labels"]
+    operation: "Read the graph token into 128 logits; use the observed binary entries for training and evaluate eligible tasks. The single-task setting uses one logit."
+    condition: "An output-label mask is distinct from an attention mask. The report's global loss reduction across microbatches is a portable convention."
+    evidence: "Tables 2–3, Appendix B.2, and the linked benchmark definitions; performance includes the transfer and training recipe."
+    section: "4-train-select-and-export"
+  - id: neighbor-aggregate-construction
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a model with normalized attention express a local sum or mean?"
+    purpose: "Identify what the normalization removes and which extra inputs can restore it."
+    keywords: ["neighbor aggregation", "sum versus mean", "recover multiplicity", "normalized weights"]
+    source_terms: ["Appendix A.2", "neighbor mean", "recoverable degree"]
+    operation: "Restrict eligible keys to neighbors and use equal logits for a mean. Provide recoverable degree to turn a mean into a sum. The paper also constructs an approximation to coordinatewise maxima using sufficient heads and a limiting temperature."
+    condition: "This is an expressivity construction under the paper’s assumptions, not a learned setting or a guarantee that its deployed encoder exactly contains arbitrary graph networks."
+    evidence: "Graphormer Appendix A.2 and the report’s qualification of its scope."
+    section: "evidence-and-possible-causes"
+report_notes:
+  - id: mean-limit
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "When do equal attention weights imply a neighborhood mean?"
+    purpose: "Distinguish averaging projected values from averaging raw node states."
+    keywords: ["uniform attention", "mean aggregation", "expressiveness", "softmax invariance"]
+    source_terms: ["Fact 2", "Appendix A.3"]
+    operation: "With equal allowed logits the weights are uniform over projected normalized values. Adding a common constant to unequal logits leaves their weights unchanged; the residual block also carries the original state."
+    condition: "An exact mean over the raw input cannot be concluded from this score shift. Appendix A.2 constructions rely on masks, recoverable degrees or sufficient heads and large temperature."
+    evidence: "Report's analytical correction to P1 Appendix A.3, alongside its qualified reading of A.2."
+    section: "evidence-and-possible-causes"
+  - id: mean-tied-paths
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can path features stay consistent when equivalent shortest paths are renumbered?"
+    purpose: "Average linear path contributions across all tied shortest paths without listing each path."
+    keywords: ["relabeling invariance", "tied shortest paths", "multiple shortest paths", "path dependence"]
+    source_terms: ["uniform shortest-path expectation", "prefix and suffix counts"]
+    operation: "Build the shortest-path acyclic subgraph for each pair, count shortest prefixes and suffixes, and weight each eligible edge-position contribution by its probability on a uniformly chosen path. Divide by retained prefix length."
+    condition: "Requires the linear path-average interface. Unique paths match the selected-path version, while ties may change outputs. Check probability sums, relabeling consistency and task error after matched adaptation."
+    evidence: "Report-derived construction and counting formula in Make tied shortest-path aggregation invariant; no task run."
+    section: "make-tied-shortest-path-aggregation-invariant"
+  - id: induced-counts
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can pairs with equal shortest distances be distinguished by the layout of alternative routes?"
+    purpose: "Add counts of nodes and edges in the graph induced by shortest-path nodes."
+    keywords: ["same graph distance", "alternative routes", "cycles", "graph structure summaries"]
+    source_terms: ["shortest-path induced subgraph", "node and edge counts"]
+    operation: "Collect nodes lying on a shortest path between endpoints and count the original edges among them. Project transformed counts to one added bias per head, starting the final projection at zero."
+    condition: "Needs the graph at prediction. Different route arrangements may still share counts. Compare with distance-only and path-expectation models, including preprocessing cost."
+    evidence: "Report proposal based on Zhu et al. R4; R4's representational analysis is restricted to simple undirected graphs with node features."
+    section: "distinguish-structures-that-distance-alone-merges"
+  - id: extend-path-budget
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a model read more edges along a path without changing its initial predictions?"
+    purpose: "Introduce late bond information as a gated correction during checkpoint conversion."
+    keywords: ["longer paths", "checkpoint extension", "initial prediction preservation", "path length budget"]
+    source_terms: ["gated path difference", "retained prefix"]
+    operation: "Add a zero-initialized scalar times the difference between new and old prefix-normalized path terms to the old bias. Reuse shared tables and train the added position matrices after the gate opens."
+    condition: "Requires identical old biases, masks and category maps. Export the learned gate or validate the transition to one. Check long-path error against equally retuned old budgets."
+    evidence: "Report proposal, Change path budget or structural inputs, gated correction equation."
+    section: "change-path-budget-or-structural-inputs"
+  - id: geometry-bias
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a graph model use continuous distances when coordinates are available only for some pairs?"
+    purpose: "Add a masked geometric bias alongside the existing bond-path and hop-distance biases."
+    keywords: ["continuous distance", "partial coordinates", "radial features", "geometry at prediction"]
+    source_terms: ["radial basis", "geometry-availability mask"]
+    operation: "Compute radial features from pair distances, project them nonlinearly to a per-head bias and set the contribution to zero for missing geometry. Zero-initialize the final projection and fit the new branch with the old model."
+    condition: "Inference must provide genuinely available coordinates. Distances alone cannot identify handedness. Compare topology-only, available-geometry and perturbed-geometry conditions."
+    evidence: "Report proposal in Change path budget or structural inputs; challenge ensembles in R5 used other combinations."
+    section: "change-path-budget-or-structural-inputs"
+  - id: insert-block
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can depth be added to a pretrained graph encoder without changing the initial function?"
+    purpose: "Initialize both newly inserted residual branches to return zero."
+    keywords: ["increase depth", "identity initialization", "add encoder layer", "preserve initial predictions"]
+    source_terms: ["pre-normalized block", "zero output projections"]
+    operation: "Keep shared structural tables and old blocks. Initialize new attention and feed-forward inputs normally and zero each branch's final projection including biases. Train outputs first, then internal weights as output weights move."
+    condition: "Requires same width and pre-normalization; post-normalization would change a zero-output branch. Validate after new paths begin learning; initial equality gives no task gain."
+    evidence: "Report proposal, Modify depth, width, or the feed-forward ratio."
+    section: "modify-depth-width-or-the-feed-forward-ratio"
+  - id: node-faults
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a graph predictor identify which individual nodes have faults?"
+    purpose: "Read one prediction per valid node and restrict training to annotated nodes."
+    keywords: ["node prediction", "node classification", "fault localization", "partially labeled nodes"]
+    source_terms: ["node-level fault localization", "workflow"]
+    operation: "Apply a shared classifier to final real-node states and train on observed node labels. Return node identifiers with logits and split whole workflows for evaluation on new workflows."
+    condition: "Requires appropriate workflow feature meanings, directed paths and inference-time features. Molecular input embeddings do not establish transfer. The graph token can remain as context."
+    evidence: "Report proposal in Suitable mappings and cost, node-level row and subsequent training paragraph."
+    section: "suitable-mappings-and-cost"
+  - id: tied-route-relabel
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Can arbitrary record numbering change a prediction after rebuilding relation features?"
+    purpose: "Separate permuting cached inputs from rerunning the procedure that builds them."
+    keywords: ["renumber nodes", "tie breaking", "permutation invariance", "equal length routes"]
+    source_terms: ["single predecessor path", "tied shortest paths"]
+    operation: "Carry a selected path along with a relabeling, then contrast that with selecting a new path under index-based tie-breaking; unequal edge attributes on tied routes can change the bias."
+    condition: "Requires multiple shortest paths with distinguishable edge values. Pair distance is unchanged. Averaging tied paths is a separate construction."
+    evidence: "Report analysis of the single-path rule and pinned preprocessing; not a measured effect on a task."
+    section: "1-fix-the-data-and-path-contract"
+  - id: directed-system-readout
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a model classify a connected system when a chain branches and record numbers do not describe connectivity?"
+    purpose: "Use available wiring and directions to build inputs instead of deriving distances from arbitrary record order."
+    keywords: ["branching network", "fault diagnosis", "directed edges", "graph classification", "upstream and downstream", "graph distance"]
+    source_terms: ["directed workflow failure classification", "directed shortest paths", "graph token"]
+    operation: "Construct the graph from the directed connections, compute separate in/out degrees and ordered-pair distances including unreachable pairs, supply suitable node and edge attributes and classify the whole graph."
+    condition: "Edge directions must be available at prediction. The published main benchmarks use undirected molecular graphs. This extension needs its own features, labels and transfer evaluation. Failure to reach a sibling downstream is not the same as a short undirected path. Relabeling preserves degrees and hops when references move with the nodes; recomputing an index-based choice among tied paths can change edge attributes. Carry the existing path with the permutation or use an invariant construction. An unreachable-distance category does not mask attention."
+    evidence: "Report adaptation in Suitable mappings and cost; the directed data contract is specified in Section 1. Accuracy on non-molecular branches was not tested."
+    section: "suitable-mappings-and-cost"

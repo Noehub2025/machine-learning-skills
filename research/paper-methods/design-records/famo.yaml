@@ -1,0 +1,1345 @@
+report: ../famo-2023-fast-adaptive-multitask-optimization.md
+choices:
+  - id: adaptive-joint-step
+    pass: full-report
+    problem: How can many tasks share a model update when storing a separate gradient for each task is too costly?
+    purpose: Balance tasks by measuring how far their losses fall on the batch that produced each step.
+    keywords: [multitask learning, task balancing, adaptive loss weighting, one backward pass, no per-task gradients, same batch, model only at inference, balance multiple losses, single backward pass, adaptive task weighting]
+    source_terms: [Fast Adaptive Multitask Optimization, FAMO, Algorithm 1, adaptive]
+    operation: Start with zero task logits. From each positive loss gap compute normalized inverse-gap coefficients modulated by a softmax over tasks. Use one joint backward pass to update trunk and heads. On every step, remeasure gaps on the same batch and use detached log decreases through the old softmax to update logits for the next step. Deploy the trained model alone.
+    condition: Requires fixed lower bounds and the ability to measure every task twice. The pass count assumes shared inputs. Low training progress can reflect noise or a poor representation. Check validation for each task.
+    origin: paper-or-release
+    evidence: Sections 3.1–3.3, Algorithm 1. Practical step and feedback paragraphs. The opening use conditions cover inference and the risk of favoring noisy tasks.
+    section: from-separate-gradients-to-one-observed-step
+  - id: shared-gradient-solve
+    pass: full-report
+    problem: How can a shared model balance absolute progress when every task gradient is available?
+    purpose: Select a common direction while leaving private parameters separate.
+    keywords: [multitask learning, task balancing, per-task gradients, absolute loss reduction, minimum norm, shared gradients, gradient balancing]
+    source_terms: [multiple gradient descent algorithm, MGDA, Sener and Koltun]
+    operation: Differentiate each task loss at the same shared parameters. Form their inner products and minimize the squared norm of a convex mixture. Apply that direction to the trunk and handle private parameters separately.
+    condition: Needs separate gradients or their inner products. One observed step cannot recover the full matrix. A zero mixture can stop the update.
+    origin: other-publication
+    evidence: Sener and Koltun, Sections 3.2–3.3, Algorithm 2. Opening comparison and paragraph on the dual gradient.
+    section: from-separate-gradients-to-one-observed-step
+  - id: representation-gradient-bound
+    pass: full-report
+    problem: Can many tasks share a backward pass through a costly encoder?
+    purpose: Estimate balancing weights at the output of the shared encoder.
+    keywords: [shared representation, task balancing, feature gradients, fewer backward passes, per-task gradients, single backward pass through the encoder]
+    source_terms: [MGDA-UB, representation-level upper bound, Sener and Koltun]
+    operation: Obtain each loss gradient with respect to the shared representation. Use these vectors in the minimum-norm upper-bound problem, then backpropagate the weighted loss through the encoder.
+    condition: Requires a common representation and separate derivatives there. Its geometry can differ from that of the shared parameters.
+    origin: other-publication
+    evidence: Sener and Koltun, Section 3.3. Opening comparison and linked source record under Comparison checks.
+    section: from-separate-gradients-to-one-observed-step
+  - id: epoch-loss-ratios
+    pass: full-report
+    problem: How can tasks that improve slowly receive more weight without a second measurement on each batch?
+    purpose: Estimate progress from two completed epochs using losses alone.
+    keywords: [multitask learning, task balancing, loss weighting, slow learning, no second forward pass, no per-task gradients, task weighting, successive epoch averages, balance tasks]
+    source_terms: [Dynamic Weight Average, DWA, temperature, epoch ratios]
+    operation: Divide each task's more recent epoch mean loss by its preceding mean. Apply a temperature-scaled softmax across ratios to set relative weights for joint training in the next epoch.
+    condition: Requires comparable epoch averages and valid denominators. The signal includes changes in data across epochs and cannot isolate a single model step.
+    origin: other-publication
+    evidence: Liu, Johns and Davison, Section 4.1.3. Opening comparison. The final probe-cost paragraph suggests this control.
+    section: from-separate-gradients-to-one-observed-step
+  - id: gradient-norm-progress
+    pass: full-report
+    problem: How can a shared network balance task gradients against progress since training began?
+    purpose: Use a fixed initial loss reference and measured gradient sizes.
+    keywords: [multitask learning, task balancing, gradient magnitude, training speed, per-task gradients, initial loss, gradient balancing, shared gradients, adaptive task weighting]
+    source_terms: [GradNorm, shared parameters, gradient normalization]
+    operation: Measure each task's gradient norm at shared parameters and use loss progress since initialization as the reference for adapting task weights.
+    condition: Requires access to separate derivatives and the initial losses. This comparison identifies the signals only. The linked GradNorm report gives the weight update.
+    origin: other-publication
+    evidence: GradNorm comparison in the opening paragraph, with a link to its separate report. No direct comparison was run here.
+    section: from-separate-gradients-to-one-observed-step
+  - id: peer-gradient-projection
+    pass: full-report
+    problem: Which norm should scale the projection when two task gradients conflict?
+    purpose: Remove the component opposing a peer gradient using quantities measured on the same parameters.
+    keywords: [gradient conflict, pairwise projection, conflicting task gradients, gradient surgery, shared gradients, projection denominator]
+    source_terms: [Yu et al., Gradient Surgery for Multi-Task Learning, PCGrad, peer gradient norm squared]
+    operation: For a conflicting pair, subtract the projection of the current gradient $g$ onto its peer $v$. The update is $g\gets g-(g^\top v/\|v\|^2)v$. The denominator is the peer gradient's squared norm.
+    condition: Requires a nonzero peer and a negative inner product. The saved comparison documents this projection correction only. A loss norm in the denominator would change the update. No full traversal order or timing result follows from it.
+    origin: other-publication
+    evidence: Yu et al., Gradient Surgery for Multi-Task Learning, original Algorithm 1. See also FAMO Appendix A, page 14.
+    section: when-to-try-it
+  - id: bargaining-objective
+    pass: full-report
+    problem: How can a shared direction be judged by the improvement it offers each task?
+    purpose: Identify the bargaining criterion separately from the procedure used to find a direction.
+    keywords: [gradient conflict, bargaining, directional improvement, shared update, per-task gradients]
+    source_terms: [Nash multitask learning, Nash-MTL, log directional improvements, Appendix A]
+    operation: Evaluate the logarithm of each task's directional improvement for a candidate descent direction. The bargaining objective combines these log improvements. The argument of each logarithm must be positive.
+    condition: This describes the criterion only. The report does not specify the solver. One observed update does not supply the other directional measurements in the Appendix B sketch.
+    origin: other-publication
+    evidence: Navon et al., Nash-MTL, discussed in FAMO Appendix A. See the source record for page 15 and the dual-gradient paragraph on the Appendix B bargaining sketch.
+    section: from-separate-gradients-to-one-observed-step
+  - id: fractional-progress-solve
+    pass: full-report
+    problem: How can a common step protect the task with the least proportional improvement?
+    purpose: Define the local objective when raw losses differ in scale.
+    keywords: [multitask learning, relative progress, worst task, unequal loss scales, per-task gradients, minimum norm]
+    source_terms: [FAMO, fractional improvement, maximin, Proposition 3.2]
+    operation: Form columns $g_i=\nabla_\theta\log D_i$ on the same parameters from positive excess losses $D_i$. Minimize $\|Gz\|^2/2$ over simplex weights and use direction $Gz$. This maximizes the smallest directional improvement minus half the squared direction norm.
+    condition: For smooth losses an interior optimum guarantees equal local improvement on all tasks. At the boundary the guarantee covers tasks with positive weights. Improvement may be zero. The practical controller estimates feedback without this solve.
+    origin: paper-or-release
+    evidence: Fast Adaptive Multitask Optimization (FAMO), Sections 3.1–3.3, Equations 3–9. The notation bullets explain the column convention and derive the support condition.
+    section: from-separate-gradients-to-one-observed-step
+  - id: fixed-loss-bounds
+    pass: full-report
+    problem: How can progress be measured for tasks whose losses can reach zero or become negative?
+    purpose: Put both log differences and inverse weighting on a valid scale.
+    keywords: [loss normalization, logarithm, negative loss, lower bound, zero loss, numerical stability]
+    source_terms: [FAMO, infimum, positive gap, set_min_losses, epsilon]
+    operation: Reduce valid observations to one loss per task. Fix a valid lower bound $b_i$ and form $D_i=L_i-b_i+\epsilon$ with a positive offset. Use the known infimum if available or zero for a nonnegative loss. Keep the same bounds for the second measurement.
+    condition: Requires representably positive gaps on every call. The report warns that a running minimum can exceed the next loss. Supervised scripts use $10^{-8}$ as their offset.
+    origin: paper-or-release
+    evidence: Algorithm 1 and footnote 3. First notation bullet, standalone famo.py and supervised settings paragraph.
+    section: from-separate-gradients-to-one-observed-step
+  - id: task-logits
+    pass: full-report
+    problem: How can task weights remain positive and sum to one without a constrained optimizer?
+    purpose: Learn preferences over log losses using one scalar per task.
+    keywords: [adaptive task weights, simplex, learnable weights, initialization, equal logits]
+    source_terms: [FAMO, softmax, logits, weights]
+    operation: Initialize one unconstrained logit per task to zero. Use $z=\operatorname{softmax}(\xi)$ over tasks in the objective and save that distribution for feedback. Update the logits separately after the model moves.
+    condition: Maintain a consistent task order. Uniform softmax probabilities give unequal coefficients on raw gradients whenever gaps differ.
+    origin: paper-or-release
+    evidence: Algorithm 1, practical step and feedback. The supervised class paragraph identifies the returned weights as softmax probabilities.
+    section: from-separate-gradients-to-one-observed-step
+  - id: reciprocal-normalization
+    pass: full-report
+    problem: How can unequal task losses share a single model backward pass while keeping raw gradient coefficients normalized?
+    purpose: Convert preferences for proportional progress into a convex combination of raw gradients.
+    keywords: [multitask learning, task balancing, inverse loss weighting, one backward pass, gradient scale, loss normalization, no per-task gradients, balance multiple losses, single backward pass]
+    source_terms: [FAMO, Equation 11, detached normalizer, reciprocal, weighted log sum]
+    operation: From positive gaps and softmax weights compute $S=\sum_i z_i/D_i$. Differentiate $(\sum_i z_i\log D_i)/S$ with respect to model parameters with $S,z$ fixed. The raw coefficients are $w_i=(z_i/D_i)/S$. Step the trunk and participating private heads together.
+    condition: Needs all losses for the same update and a positive denominator. The one-pass saving assumes one input forward for all tasks. The released robot critic uses another multiplier.
+    origin: paper-or-release
+    evidence: Equation 11 and Algorithm 2. Practical step paragraph and supervised class in methods/weight_methods.py lines 101–145, where local c denotes the divisor.
+    section: from-separate-gradients-to-one-observed-step
+  - id: paired-log-progress
+    pass: full-report
+    problem: How can a model estimate each task's response to one training step without separate gradients?
+    purpose: Measure proportional change on the examples that produced the update.
+    keywords: [adaptive loss weighting, task balancing, same batch, paired measurements, second forward pass, no per-task gradients, sample difficulty, how fast losses fall, adaptive task weighting]
+    source_terms: [FAMO, Algorithm 1, log differences, directional derivatives]
+    operation: Save the detached pre-step log gaps. Take the actual joint optimizer step, then reevaluate all losses on the same examples without gradients. Form $q_i=\log D_i-\log D'_i$ for each task and feed this vector to the old softmax derivative.
+    condition: Measure both sides of each step. Fresh data can reverse the apparent progress. Keep the saved loss intact until feedback. The signal includes private head updates, clipping and optimizer history.
+    origin: paper-or-release
+    evidence: Algorithms 1–2, feedback and dual-gradient paragraphs. The hand check contrasts a different batch. The supervised class stores only one previous loss vector.
+    section: from-separate-gradients-to-one-observed-step
+  - id: raw-progress-estimate
+    pass: full-report
+    problem: Can one estimate absolute task improvement without computing all gradient inner products?
+    purpose: Adapt the one-step measurement to ordinary multiple gradient descent.
+    keywords: [task balancing, absolute loss reduction, same batch, raw loss differences, no per-task gradients]
+    source_terms: [Appendix B, MGDA, directional derivatives]
+    operation: Compare raw task losses before and after a common model step on matched observations. Use those differences as estimates of progress along the displacement in the multiple-gradient update.
+    condition: The approximation needs smooth losses and a small step. This appendix sketch does not recover the exact solution or supply the extra directions required by the conflict-averse and bargaining sketches.
+    origin: paper-or-release
+    evidence: FAMO Appendix B, Equations 15–22, as qualified in the dual-gradient paragraph. No separate performance result is established.
+    section: from-separate-gradients-to-one-observed-step
+  - id: centered-feedback
+    pass: full-report
+    problem: How can relative task improvements change the next mixture without differentiating through the model update?
+    purpose: Lower the logit of a task with above-average improvement under plain descent without decay.
+    keywords: [adaptive task weights, loss weighting, feedback sign, slow learning, detached progress, softmax derivative]
+    source_terms: [FAMO, Jacobian, vector product, logit gradient]
+    operation: With the previous softmax and detached log differences form $h_i=z_i(q_i-\sum_j z_j q_j)$. Send this vector to the logit optimizer. Use the observed differences directly without dividing by the model rate or the normalizer.
+    condition: Equal proportional changes give zero feedback. Decay, optimizer moments and the next denominators can still change future weights. Never use the model objective's logit gradient for this step.
+    origin: paper-or-release
+    evidence: Algorithms 1–2. Feedback formula, sign discussion and comparison with the dual gradient.
+    section: from-separate-gradients-to-one-observed-step
+  - id: plain-logit-descent
+    pass: full-report
+    problem: How can a task controller discount earlier steps at a predictable rate?
+    purpose: Use direct descent with a penalty on task logits.
+    keywords: [adaptive loss weighting, feedback history, plain gradient descent, logit decay, forgetting]
+    source_terms: [FAMO, Algorithm 1, Equation 12, beta, gamma]
+    operation: Starting at zero, update $\xi\gets(1-\beta\gamma)\xi-\beta h$ after each paired measurement using the centered softmax derivative $h$. The penalty acts on the logits.
+    condition: For fixed-rate plain descent, earlier contributions shrink geometrically without a sign change when $0<\beta\gamma<1$. Zero decay retains them without shrinkage. Adam changes these dynamics.
+    origin: paper-or-release
+    evidence: Algorithm 1 and Equation 12. Feedback formula and paragraph on prior contributions. The positive shrinkage interval follows from the displayed multiplier.
+    section: from-separate-gradients-to-one-observed-step
+  - id: adam-logit-descent
+    pass: full-report
+    problem: How can task preferences have an adaptive optimizer independent of the model?
+    purpose: Keep task feedback and its optimizer history separate from the training gradient.
+    keywords: [adaptive task weights, Adam, coupled weight decay, separate optimizer, logit learning rate]
+    source_terms: [FAMO, Algorithm 2, update, PyTorch 1.12.1]
+    operation: Exclude controller parameters from the model optimizer. Clear any model-side logit gradient and use the old softmax derivative applied to detached improvements. Add the decay term to that gradient before adaptive moment estimation (Adam) and call the logit optimizer step.
+    condition: The supervised launches use rate 0.025 and explicitly set decay. Decoupled shrinkage and plain descent produce different histories. The release invokes the method referenced in the printed last line.
+    origin: paper-or-release
+    evidence: Algorithm 2 and famo.py lines 25–45. Paragraphs bracketing the controller block, including PyTorch 1.12.1 Adam and methods/weight_methods.py lines 101–145.
+    section: losses-weights-and-controller
+  - id: zero-decay-logits
+    pass: full-report
+    problem: How can a task controller retain earlier feedback without pulling preferences toward equality?
+    purpose: Remove the explicit penalty while retaining the plain feedback update.
+    keywords: [no weight decay, zero logit decay, feedback history, task balancing]
+    source_terms: [FAMO, Equation 12, gamma]
+    operation: Set $\gamma=0$ in plain descent. After each paired measurement subtract the centered feedback multiplied by the logit rate, leaving the prior logit vector otherwise unchanged.
+    condition: This limiting case can retain nonuniform preferences at stationarity. It is outside the reported three-value decay sweeps. No ablation gain is given.
+    origin: paper-or-release
+    evidence: Algorithm 1 and Equation 12, feedback formula and closing zero-decay discussion. The stationarity interpretation is the report's.
+    section: from-separate-gradients-to-one-observed-step
+  - id: controller-defaults
+    pass: full-report
+    problem: Which logit decay applies when an experiment does not specify it?
+    purpose: Resolve differences between the printed algorithm and public entry points.
+    keywords: [task weight decay, hyperparameter defaults, controller settings, launch overrides]
+    source_terms: [FAMO, gamma, Algorithm 2, famo.py, WeightMethod]
+    operation: Use the standalone helper's 0.01, the benchmark class's $10^{-5}$ or Algorithm 2's 0.001 only for the corresponding entry point. In the supervised experiments use the explicitly supplied rate and decay instead.
+    condition: Defaults are conditional on the caller. Their difference does not constitute an experiment. Check launch overrides before interpreting a run.
+    origin: paper-or-release
+    evidence: Opening settings paragraph, Algorithm 2, standalone famo.py lines 10–21 and experiments/utils.py lines 119–137.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: release-training-probe
+    pass: full-report
+    problem: What happens to running statistics when the same training batch passes through the network twice?
+    purpose: Reproduce the supervised probe with its effects on model state.
+    keywords: [second forward pass, training mode, batch normalization, running statistics, dropout, same batch, no gradients]
+    source_terms: [FAMO, release, NYU-v2, CelebA, no_grad]
+    operation: After updating the model, reuse the batch in training mode with gradients disabled. Continue from the first pass's buffers and random stream, retain the new buffer state and compute progress for the controller.
+    condition: Mutable statistics can advance twice. Random masks can differ. Switching just the probe to evaluation changes the function being measured.
+    origin: paper-or-release
+    evidence: Training mode paragraph, NYU-v2 trainer lines 115–155 and CelebA trainer lines 85–109. The running mean example is a hand check.
+    section: check-the-order-by-hand
+  - id: raw-loss-sum
+    pass: full-report
+    problem: What simple equal-weight baseline matches the released multitask optimizer?
+    purpose: Train without log scaling, a controller or a second measurement.
+    keywords: [equal weighting, fixed task weights, raw loss sum, multitask learning, no second forward pass, equal task weights, single backward pass]
+    source_terms: [linear scalarization, sum, WeightMethod]
+    operation: Sum the per-task losses with coefficient one and differentiate once through all participating model parameters.
+    condition: Preserves the scale of a sum. Replacing it by the mean rescales the gradient when there is more than one task.
+    origin: paper-or-release
+    evidence: Released methods/weight_methods.py lines 296–337. Controlled adoption, comparison step 1.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: raw-log-sum
+    pass: full-report
+    problem: Can large task losses be downweighted without learning a controller?
+    purpose: Compare inverse loss weighting without reciprocal normalization or feedback.
+    keywords: [loss normalization, inverse loss weighting, fixed weights, sum of log losses, no second forward pass, balance multiple losses, single backward pass]
+    source_terms: [log scalarization, unshifted log control, sum-of-logs]
+    operation: Form the sum of the logarithms of strictly positive raw losses. A single model derivative gives each raw gradient a coefficient equal to the reciprocal of its loss.
+    condition: No shift or common normalization. Only coincides with the report's shifted log control when every gap equals its raw loss. Zero or negative raw losses are ineligible.
+    origin: paper-or-release
+    evidence: Released methods/weight_methods.py lines 296–337. Controlled adoption, comparison step 1. The molecule comparison is reported separately.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: benchmark-early-clip
+    pass: full-report
+    problem: Why might an enabled clipping option leave a new multitask gradient unchanged?
+    purpose: Match the effective unclipped model step in the benchmark.
+    keywords: [gradient clipping, no clipping, before backward, unclipped gradient, shared parameters]
+    source_terms: [FAMO, WeightMethod.backward, clip]
+    operation: The base method calls clipping before constructing the new gradient. With model gradients cleared, leave the subsequent joint backward result unmodified when stepping the optimizer.
+    condition: This equivalence assumes cleared gradients. Accumulated gradients could already be present. The standalone helper uses the opposite order.
+    origin: paper-or-release
+    evidence: Clipping paragraph following the settings table. Benchmark methods/weight_methods.py lines 68–81.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: shared-post-clip
+    pass: full-report
+    problem: How can a shared update be clipped without also limiting private heads?
+    purpose: Apply the standalone helper's norm cap to the current gradient.
+    keywords: [gradient clipping, after backward, shared parameters, gradient norm, exploding gradients, private heads]
+    source_terms: [FAMO, standalone helper, clip_grad_norm_]
+    operation: Supply a shared parameter subset. After the backward pass and before the model step, limit its joint Euclidean gradient norm using the helper, whose starting limit is one. Leave excluded gradients untouched.
+    condition: The library adds $10^{-6}$ to the divisor. The demonstration supplies no subset. No isolated benefit of clipping is reported.
+    origin: paper-or-release
+    evidence: Clipping paragraph. Standalone famo.py lines 10–94 and the linked PyTorch 1.12.1 helper lines 34–56.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: standalone-no-clip
+    pass: full-report
+    problem: Can the standalone training example keep the full gradient without clipping?
+    purpose: Reproduce omission of the shared subset while retaining adaptive weighting.
+    keywords: [no clipping, omit shared subset, unclipped gradient, standalone example]
+    source_terms: [FAMO, famo.py, backward]
+    operation: Call the standalone backward helper without a shared parameter subset. Step the model with the untrimmed joint gradient, then remeasure on the same data and update the controller.
+    condition: The demonstration omits the subset. The benchmark's early call gives a similar outcome for cleared gradients by a different mechanism.
+    origin: paper-or-release
+    evidence: Clipping paragraph and source record on the standalone linear example in famo.py lines 10–94.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: critic-only-balancing
+    pass: full-report
+    problem: How can environment losses be balanced when the policy loss can be negative?
+    purpose: Apply learned weights only to the nonnegative part of actor-critic training.
+    keywords: [reinforcement learning, task balancing, environment weighting, negative policy loss, critic only, adaptive task weighting, task weight updates, paired critic measurements, same replay batch, fixed target, balance tasks]
+    source_terms: [Soft Actor-Critic, SAC, FAMO, Meta-World]
+    operation: For each replay row, sum the two critics' squared errors and average these sums within each environment. With softmax weights $z_i$ and positive gaps $D_i$, the release multiplies the weighted log sum by detached $S=\sum_i z_i/D_i$. Step the critics once, then remeasure on the same replay rows and target to update task weights from log decreases. Train policy and entropy temperature separately using ordinary row averages.
+    condition: Measure all configured environments in the same order. The actor can run without task weights at deployment. The supervised caller divides by the same factor. Table 4 does not identify the critic variant that ran.
+    origin: paper-or-release
+    evidence: Opening actor-critic and multiplier paragraphs, criticLoss and robotStep. Inspected mtrl_files/famo.py lines 333–430, especially lines 374–375.
+    section: a-different-caller-in-reinforcement-learning
+  - id: environment-error-means
+    pass: full-report
+    problem: How can repeated transitions from one environment avoid inflating its loss?
+    purpose: Give the controller one mean error for each task represented in replay.
+    keywords: [replay batch, unequal sample counts, per-task reduction, group by environment, twin critics, missing tasks]
+    source_terms: [FAMO, criticLoss, _convert_loss_into_task_loss]
+    operation: Sum both critics' squared deviations from the common target in each row. Scatter these values by environment and divide each present sum by its own count. Repeat this reduction after the step.
+    condition: The release compresses present groups but retains all logits. The report requires complete coverage in fixed order. A missing group gives no progress measurement.
+    origin: paper-or-release
+    evidence: criticLoss and the final environment example. Source record on mtrl_files/famo.py and its group conversion.
+    section: a-different-caller-in-reinforcement-learning
+  - id: replay-target-reuse
+    pass: full-report
+    problem: How can an updated critic be remeasured without changing its training target?
+    purpose: Remove variation from resampling a next action or refreshing the target network.
+    keywords: [paired measurements, same batch, fixed target, reinforcement learning, replay, twin critics]
+    source_terms: [Soft Actor-Critic, update_critic, FAMO]
+    operation: With gradients disabled, sample the next action once. Add to reward the discounted nonterminal minimum of the two target estimates adjusted by subtracting temperature times the action log density. Reuse that detached target and the identical replay rows for both critic losses.
+    condition: Requires aligned environment keys and a saved target through the actual critic update. Do not refresh it between the two passes.
+    origin: paper-or-release
+    evidence: Opening critic paragraph, robotStep target and feedback calls, and mtrl_files/famo.py lines 333–430.
+    section: a-different-caller-in-reinforcement-learning
+  - id: critic-row-guard
+    pass: full-report
+    problem: How can extreme twin critic errors be caught before a model update?
+    purpose: Reproduce the release check at the correct reduction and stage.
+    keywords: [critic instability, outlier guard, mean over rows, replay batch, error threshold]
+    source_terms: [FAMO, criticLoss, update_critic]
+    operation: Before the step, average the sum of the two squared critic errors over all replay rows. Stop if the mean exceeds $10^8$. Then perform the environment reduction for balancing.
+    condition: This threshold applies before updating the critic and before grouping. The report adds separate finite-value checks on both measurements.
+    origin: paper-or-release
+    evidence: mtrl_files/famo.py lines 377–385, criticLoss and final release guard paragraph.
+    section: a-different-caller-in-reinforcement-learning
+  - id: critic-multiplier
+    pass: full-report
+    problem: How should the released critic scale a weighted sum of log errors?
+    purpose: Preserve the gradient magnitude used in the public robot code.
+    keywords: [reinforcement learning, loss normalization, multiply by normalizer, inverse loss weighting, gradient scale]
+    source_terms: [FAMO, criticMultiply, Soft Actor-Critic]
+    operation: Form $S=\sum_i z_i/D_i$ from environment gaps and softmax weights. Multiply the weighted log sum by detached $S$ before the critic backward pass. Remeasure using the same target and update logits.
+    condition: Raw coefficients sum to $S^2$. Equation 11 divides by $S$. Even coincident directions can give different optimizer trajectories. Table 4 cannot be mapped to either variant.
+    origin: paper-or-release
+    evidence: mtrl_files/famo.py lines 374–375, second critic paragraph. The magnitude ratio there is a hand calculation.
+    section: a-different-caller-in-reinforcement-learning
+  - id: unweighted-actor
+    pass: full-report
+    problem: How should policy training use a critic trained with adaptive task weights?
+    purpose: Optimize the policy without taking logarithms of its signed losses.
+    keywords: [policy gradient, actor loss, uniform row average, negative loss, action derivative]
+    source_terms: [Soft Actor-Critic, update_actor_and_alpha, FAMO]
+    operation: Draw actions at the current states. Average temperature times log density minus the smaller updated critic estimate over rows. Update the actor, treating temperature and critic parameters as fixed while retaining the derivative through the sampled action.
+    condition: Requires differentiable action sampling. The ordinary row mean gives more influence to environments with more rows. The report's caller assumes no trainable encoder shared with the actor.
+    origin: paper-or-release
+    evidence: Actor-critic opening paragraph and actorLoss in robotStep. Source record on update_actor_and_alpha in mtrl_files/famo.py.
+    section: a-different-caller-in-reinforcement-learning
+  - id: shared-temperature
+    pass: full-report
+    problem: How can entropy regularization be learned across environments without task reweighting?
+    purpose: Maintain a common positive temperature for the policy and value target.
+    keywords: [entropy temperature, shared parameter, unweighted average, reinforcement learning]
+    source_terms: [Soft Actor-Critic, update_actor_and_alpha, shared temperature]
+    operation: Use one shared log temperature $\ell$. For action dimension $d$ and sampled log density $\log p$, the report's caller averages $\exp(\ell)\operatorname{stop}(-\log p+d)$ over replay rows. Differentiate only through $\ell$ and step its optimizer.
+    condition: Uses the ordinary replay row average with a common action dimension. The launch shares temperature. The exact initialization and update order in the portable caller do not identify the Table 4 run.
+    origin: paper-or-release
+    evidence: mtrl_files/run.sh lines 3–8, actor-critic opening paragraph, tempLoss in robotStep and release notes on unweighted means.
+    section: a-different-caller-in-reinforcement-learning
+  - id: slow-critic-target
+    pass: full-report
+    problem: How can the critic target track updates while staying fixed during each progress measurement?
+    purpose: Smooth changes to the target network across training steps.
+    keywords: [target network, exponential moving average, soft update, twin critics]
+    source_terms: [Soft Actor-Critic, target mixing, tau]
+    operation: After the critic step and progress measurement, mix 0.005 of the new critic parameters with 0.995 of the previous target parameters at each step in the configured example.
+    condition: The target has no gradient optimizer. The release config sets actor and target update frequencies to one. The shown caller assumes this cadence.
+    origin: paper-or-release
+    evidence: mtrl_files/famo_state_sac.yaml lines 19–26, final configuration paragraph and target assignment in robotStep.
+    section: a-different-caller-in-reinforcement-learning
+  - id: robot-launch
+    pass: full-report
+    problem: Which training settings accompany the public multi-environment critic implementation?
+    purpose: Reconstruct the configured robot workload before changing how losses are balanced.
+    keywords: [reinforcement learning, task balancing, robot manipulation, replay batch size, training budget]
+    source_terms: [FAMO, Meta-World, mtrl_files, Soft Actor-Critic]
+    operation: Run ten environments with an identity encoder and shared temperature for two million steps, batch 1280. Use discount 0.99, target mixing 0.005 and actor and target updates every step. Override controller settings to rate 0.025 and decay 0.01.
+    condition: The host supplies model rates and the broader agent and replay infrastructure. The launch expects a seed. The inspected release multiplies by the normalizer, but its connection to the Table 4 measurements remains unknown.
+    origin: paper-or-release
+    evidence: Launch paragraph, mtrl_files/run.sh lines 3–8, famo_state_sac.yaml lines 19–26 and source record on external dependencies.
+    section: a-different-caller-in-reinforcement-learning
+  - id: bounded-action
+    pass: full-report
+    problem: How can a trained policy return actions within each environment's limits?
+    purpose: Enforce action bounds at prediction without computing task losses.
+    keywords: [action clipping, policy inference, bounded output, environment limits]
+    source_terms: [Soft Actor-Critic, act, clamp]
+    operation: Given the state and environment, clamp the actor's chosen action componentwise to the allowed range and return it. The report illustrates this with a deterministic actor output.
+    condition: Use matching action coordinates and known limits. The deterministic choice belongs to the portable caller. The inspected release confirms clamping.
+    origin: paper-or-release
+    evidence: Last two prediction lines of the robot block. Linked source record, release inspection of mtrl_files/famo.py, act.
+    section: a-different-caller-in-reinforcement-learning
+  - id: single-task-references
+    pass: full-report
+    problem: How can negative transfer be measured against training tasks in isolation?
+    purpose: Establish a separate supervised reference for each performance metric.
+    keywords: [single task baseline, independent models, negative transfer, multitask evaluation]
+    source_terms: [single-task models, relative drop, NYU-v2, QM-9, Cityscapes]
+    operation: Use a model trained separately for each task. Retain its metric values as the references for the corresponding outputs of a joint model.
+    condition: Relative drop requires positive reference values and the same metrics in the same units. The tables do not establish matched training costs or paired seeds.
+    origin: paper-or-release
+    evidence: Section 5.2 and Tables 1–3, references in the paragraph above the supervised table and Appendix E.
+    section: what-the-experiments-establish
+  - id: signed-relative-drop
+    pass: full-report
+    problem: How can multitask results be compared across metrics with different units and directions?
+    purpose: Quantify average deterioration against a separate model for each task.
+    keywords: [multitask evaluation, single task baseline, relative performance, mixed metrics, task regression]
+    source_terms: [relative drop, delta m, FAMO, NYU-v2]
+    operation: For each positive reference $r$, compute $100(m-r)/r$ for the joint model's metric $m$, reversing the sign if higher is better. Average the signed percentages. Negative values favor the joint model.
+    condition: Every metric has one vote. The nine indoor metrics give normals five votes and depth and segmentation two each. This score can hide a task regression.
+    origin: paper-or-release
+    evidence: Section 5.2, Tables 1–3 and 5–7. Supervised metric paragraph and NYU-v2 utils.py lines 62–82.
+    section: what-the-experiments-establish
+  - id: mean-metric-rank
+    pass: full-report
+    problem: How can competing multitask procedures be compared by their order within each metric?
+    purpose: Summarize places across a fixed comparison roster.
+    keywords: [multitask evaluation, average rank, metric ranking, ties, comparison roster]
+    source_terms: [mean rank, FAMO, Tables 1–3]
+    operation: Rank the competing multitask rows for each metric in its preferred direction, with the best first. Average places over columns. Lower is better under the stated convention.
+    condition: Fix the roster and clarify ties and seed aggregation. Printed molecule and street ranks do not follow directly from the means. CelebA column labels conflict. Avoid inferring margins.
+    origin: paper-or-release
+    evidence: Tables 1–3, paragraph before the supervised table and printed-rank discussion below it. Arithmetic discrepancies are report checks.
+    section: what-the-experiments-establish
+  - id: indoor-release
+    pass: full-report
+    problem: What joint training schedule combines semantic class, depth and surface orientation at each image site?
+    purpose: Recover the indoor scene launch settings for a controlled comparison.
+    keywords: [multitask learning, dense prediction, segmentation, depth, normals, scene training schedule]
+    source_terms: [NYU-v2, FAMO, SegNetMtan, Adam]
+    operation: Train attention over SegNet on classification, absolute depth error and one minus normal alignment. Use Adam at $10^{-4}$, batch 2, for 200 epochs, halving the rate after 100. Use Adam logits at 0.025, decay 0.001 and gap offset $10^{-8}$.
+    condition: The launch has no explicit warmup. It supplies one seed and reports test results. It cannot reconstruct the paper's three-seed selection.
+    origin: paper-or-release
+    evidence: Supervised settings table, NYU-v2 row and common options. Source record on experiments/nyuv2/run.sh and trainer.py.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: street-release
+    pass: full-report
+    problem: What joint training schedule fits segmentation and depth without a surface normal task?
+    purpose: Recover the street scene launch settings for two dense outputs.
+    keywords: [multitask learning, dense prediction, segmentation, depth, street scenes, scene training schedule]
+    source_terms: [Cityscapes, FAMO, SegNetMtan, Adam]
+    operation: Train attention over SegNet with classification and absolute depth error. Use Adam at $10^{-4}$, batch 8, for 200 epochs, halving the rate after 100. Use Adam logits at 0.025, decay 0.01 and gap offset $10^{-8}$.
+    condition: This launch changes task set, batch size and decay relative to the indoor launch. Neither trainer establishes the full historical validation procedure.
+    origin: paper-or-release
+    evidence: Supervised settings table, Cityscapes row and common options. Source record on experiments/cityscapes/run.sh and trainer.py.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: graph-split
+    pass: full-report
+    problem: Which molecules supply training, validation and test targets in the released graph experiment?
+    purpose: Recover the split before checking whether standardization used the intended training rows.
+    keywords: [graph regression, training split, holdout, target statistics, data leakage]
+    source_terms: [QM-9, quantum chemistry, train_dataset.data.y]
+    operation: Shuffle the molecular dataset. Reserve the first 10,000 molecules for testing, the next 10,000 for validation and the remainder for training.
+    condition: These are row assignments. The target tensor accessed through a subset may contain additional rows. Actual membership and library behavior need checking before claiming training-only statistics or leakage.
+    origin: paper-or-release
+    evidence: QM-9 row and transfer paragraph. The linked source record gives the split under Release inspection, molecule trainer.py lines 34–272.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: graph-reporting-units
+    pass: full-report
+    problem: How can errors for standardized molecular targets be reported in the intended units?
+    purpose: Preserve property order and metric scales when switching from fitting to evaluation.
+    keywords: [unit conversion, graph regression, standardized targets, absolute error, reporting units]
+    source_terms: [QM-9, electronvolts, millielectronvolts, target list]
+    operation: Keep the eleven outputs aligned with zero-based columns 0, 1, 2, 3, 5, 6, 12, 13, 14, 15 and 11 in that order. Score absolute errors in reporting units after reversing standardization. Seven output positions convert electronvolts to millielectronvolts.
+    condition: Use the release's target mapping to identify the seven positions. Squared errors in standardized units describe fitting. The report proposes its own explicit training-only scaling procedure.
+    origin: paper-or-release
+    evidence: QM-9 row and transfer block. The source record lists the column order and conversion count for trainer.py and quantum_chemistry/utils.py lines 60–107.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: graph-release
+    pass: full-report
+    problem: How can a graph encoder fit multiple properties with different physical units?
+    purpose: Recover the public molecule training schedule and loss units.
+    keywords: [multitask regression, property prediction, graph encoder, standardized targets, plateau schedule]
+    source_terms: [QM-9, FAMO, Adam, quantum chemistry]
+    operation: Train eleven standardized outputs with squared error. Use Adam at $10^{-3}$ with batches of 120 for 300 epochs. On a plateau in validation drop, multiply the rate by 0.7 with patience 5 and floor $10^{-5}$. Use Adam logits at 0.025, decay 0.001 and offset $10^{-8}$. Score absolute errors in reporting units.
+    condition: Verify the rows used for target statistics. The historical storage semantics remain uncertain. The nine-task timing label conflicts with this eleven-output setup.
+    origin: paper-or-release
+    evidence: QM-9 row and transfer paragraph. Source record on experiments/quantum_chemistry/trainer.py lines 34–272 and the target list.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: attribute-release
+    pass: full-report
+    problem: How can dozens of binary labels share convolutional features and one backward pass?
+    purpose: Recover the public attribute training settings.
+    keywords: [multilabel classification, binary attributes, shared features, many tasks, constant learning rate]
+    source_terms: [CelebA, FAMO, binary cross-entropy, Adam]
+    operation: Fit 40 binary cross-entropies on shared convolutional features for 15 epochs in batches of 256. Use a constant model Adam rate of $3\times10^{-4}$, Adam logits at 0.025, decay 0.001 and offset $10^{-8}$. Return per-attribute probabilities and decisions.
+    condition: All training attributes must be measurable for the paired update. The script does not settle the contradictory headings on the published rank and drop.
+    origin: paper-or-release
+    evidence: CelebA settings row, common options and classification cutoff paragraph. Source record on experiments/celeba/trainer.py lines 24–162.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: normal-head-normalization
+    pass: full-report
+    problem: How can an orientation head return a direction of unit length?
+    purpose: Produce a unit vector for each predicted surface normal.
+    keywords: [unit vector, surface normal prediction, output normalization, normal head, dense prediction]
+    source_terms: [NYU-v2, SegNetMtan, normal alignment]
+    operation: Divide each predicted three-component normal by its Euclidean length. Use the resulting direction for the indoor alignment loss and return unit normals at prediction.
+    condition: Requires nonzero predicted length. The release normalizes predictions. Renormalizing interpolated labels after augmentation is a separate proposal in the report.
+    origin: paper-or-release
+    evidence: NYU-v2 supervision row and paragraph on image outputs. Source record, NYU-v2 models.py lines 272–310. The portable forward block adds an explicit length check.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: scene-channel-mask
+    pass: full-report
+    problem: How does the released scene trainer exclude invalid pixels when reducing each loss?
+    purpose: Reproduce the filtering applied before combining task losses.
+    keywords: [missing labels, pixel mask, dense prediction, surface normals, channel sum, validity]
+    source_terms: [NYU-v2, calc_loss, FAMO]
+    operation: Ignore class label minus one for classification. For the other scene tasks keep pixels where target channels have a nonzero sum. Reduce each task's errors on its selected sites.
+    condition: A valid normal with canceling components can be excluded. Empty masks need separate handling. The report proposes using annotation validity for new data.
+    origin: paper-or-release
+    evidence: Transfer paragraph on nonzero channel sums and the linked source record on NYU-v2 trainer.py and calc_loss.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: scene-normal-resize
+    pass: full-report
+    problem: How does image augmentation transform co-registered surface orientation labels?
+    purpose: Reproduce the released geometric treatment of dense normal targets.
+    keywords: [normal vectors, image augmentation, interpolation, horizontal reflection, aligned labels]
+    source_terms: [NYU-v2, bilinear resize, data.py]
+    operation: Crop aligned channels, bilinearly resize the normal map and flip the first vector component on a horizontal reflection. The loader leaves interpolated target lengths as produced.
+    condition: Interpolation may change vector lengths. The report's portable alignment loss expects unit labels and therefore requires additional preparation.
+    origin: paper-or-release
+    evidence: Transfer paragraph linking experiments/nyuv2/data.py. Source record, additional implementation checks, lines 20–116 of that loader.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: attribute-strict-cutoff
+    pass: full-report
+    problem: How are per-label probabilities converted to decisions for a multilabel model?
+    purpose: Reproduce the strict threshold used to count predicted attributes.
+    keywords: [binary classification, sigmoid, decision threshold, strict cutoff, multilabel prediction]
+    source_terms: [CelebA, CelebaMetrics, predict]
+    operation: Apply a sigmoid to each attribute score. Mark a label positive only if its probability exceeds 0.5. The decision at exactly 0.5 is negative.
+    condition: Independent binary labels share features. The rule does not impose a single winning class. The portable prediction block also returns probabilities.
+    origin: paper-or-release
+    evidence: Classification cutoff paragraph following the standardized host, predict block and source record on CelebA trainer.py and Network.forward.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: validation-loss-decay
+    pass: full-report
+    problem: What signal did the authors report using to choose task weight decay?
+    purpose: Distinguish the paper's tuning criterion from the launch defaults and checkpoint rules.
+    keywords: [hyperparameter selection, validation loss, logit decay, model selection]
+    source_terms: [FAMO, gamma, Section 5.2]
+    operation: Compare decay settings using validation loss as the selection signal for the task controller.
+    condition: The paper describes the criterion. The release does not establish the exact historical validation split, trials, checkpoint or seed aggregation for every benchmark.
+    origin: paper-or-release
+    evidence: Section 5.2 as cited in the source record for page 8. Controlled adoption, selection step 2.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: scene-test-history
+    pass: full-report
+    problem: What monitoring data does the scene release supply for comparisons over epochs?
+    purpose: Identify the status of reported scene metrics before using them for model selection.
+    keywords: [test monitoring, epoch history, evaluation split, scene metrics, checkpoint selection]
+    source_terms: [NYU-v2, Cityscapes, scene trainers]
+    operation: The scene trainers evaluate the test loader each epoch and report its metrics.
+    condition: The inspected scripts do not show a separate development loader. These observations do not establish a held-out tuning procedure or a specific checkpoint selection rule.
+    origin: paper-or-release
+    evidence: Controlled adoption, selection step 2. Source record, NYU-v2 and Cityscapes trainer checks.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: attribute-validation-f1
+    pass: full-report
+    problem: How can a shared binary classifier choose an epoch from validation precision and recall?
+    purpose: Pick a checkpoint giving each attribute one vote.
+    keywords: [multilabel classification, model selection, validation metric, checkpoint selection, mean F1]
+    source_terms: [CelebA, CelebaMetrics, F1 score]
+    operation: Pool counts across batches per attribute. Compute the harmonic mean of precision and recall for each attribute, then average across attributes. Keep the first epoch that achieves the highest validation average.
+    condition: The trainer also saves test histories. Selection by this validation statistic does not resolve the labels of the paper's aggregate metrics.
+    origin: paper-or-release
+    evidence: Controlled adoption, selection step 2 and source record on CelebA trainer.py lines 24–162, first strict improvement.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: graph-validation-drop
+    pass: full-report
+    problem: How can a molecular model use a common validation score across properties with different units?
+    purpose: Monitor signed drop in reporting units and adjust the model rate on a plateau.
+    keywords: [model selection, validation metric, property regression, absolute error, learning rate reduction]
+    source_terms: [QM-9, validation drop, plateau, FAMO]
+    operation: Evaluate absolute errors in reporting units and monitor relative drop on validation. The released graph schedule reduces the rate by a factor of 0.7 after a plateau with patience 5 down to $10^{-5}$.
+    condition: Restore units before computing the score and use comparable reference errors. Validation monitoring alone does not identify the original table's checkpoint.
+    origin: paper-or-release
+    evidence: QM-9 row and controlled adoption, selection step 2. Source record on graph trainer.py and evaluate.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: toy-relative-paths
+    pass: full-report
+    problem: How does relative progress affect paths toward a tradeoff frontier on differently scaled surfaces?
+    purpose: Compare adaptive weighting across five starting positions in a toy problem.
+    keywords: [unequal loss scales, optimization trajectory, tradeoff frontier, two tasks, relative progress]
+    source_terms: [FAMO, Figures 1 and 2, Appendix D]
+    operation: Run the paper's adaptive log-gap method from the five starts on two surfaces sharing two coordinates. All five paths reportedly reach the plotted frontier. The time axis labels 39 seconds for 50,000 steps.
+    condition: The raw objectives can be negative and the historical shift is unclear. Axis labels conflict with the scaling in Appendix D. The broken time axis describes this toy setup only.
+    origin: paper-or-release
+    evidence: Figures 1–2, Section 5.1 and Appendix D. Opening toy paragraph.
+    section: what-the-experiments-establish
+  - id: toy-equal-adam
+    pass: full-report
+    problem: What simple control shows whether the larger task dominates a two-surface objective?
+    purpose: Compare equal-loss training paths from the toy starting positions.
+    keywords: [equal weighting, raw mean loss, fixed weights, unequal loss scales, tradeoff frontier]
+    source_terms: [Adam, Figure 1, Appendix D]
+    operation: Optimize the equally weighted average of the two objectives with Adam in the toy comparison. One run misses the plotted frontier. The 50,000-step label is 33 seconds.
+    condition: Applies to the shared two-coordinate problem only. Plot scales and Appendix D do not fully agree.
+    origin: paper-or-release
+    evidence: Figures 1–2 and Appendix D, opening toy paragraph.
+    section: what-the-experiments-establish
+  - id: toy-nash
+    pass: full-report
+    problem: What cost accompanies bargaining on the toy pair of differently scaled objectives?
+    purpose: Compare time at a fixed step count on the same two surfaces.
+    keywords: [multitask learning, bargaining, equal step budget, training time, two tasks]
+    source_terms: [Nash-MTL, Figure 1, Appendix D]
+    operation: The Nash multitask learning arm on the two toy surfaces has a plotted time of 995 seconds for 50,000 steps.
+    condition: This is a timing comparison on a broken axis. It supplies neither the toy solver settings nor the runtime on the robot and supervised workloads.
+    origin: paper-or-release
+    evidence: Figure 1 timing and opening toy paragraph.
+    section: what-the-experiments-establish
+  - id: indoor-adaptive-results
+    pass: full-report
+    problem: Does adaptive loss balancing protect every indoor scene metric?
+    purpose: Compare the complete three-task approach with separate models and bargaining.
+    keywords: [indoor scene results, task balancing, semantic segmentation, depth, surface normals, relative drop]
+    source_terms: [FAMO, NYU-v2, Nash-MTL, mean intersection over union]
+    operation: Train the reported NYU-v2 joint model with FAMO on segmentation, depth and normals. Across three seeds the signed drop against single-task models is $-4.10\pm0.39\%$ with mean rank 3.44. Segmentation mean intersection over union is 38.88.
+    condition: The uncertainty is a standard error for FAMO. Five of nine metrics concern normals. Historical training states are unresolved. These results belong to the full run, without an isolated feedback comparison.
+    origin: paper-or-release
+    evidence: Tables 1 and 5–7, indoor row, segmentation comparison and rank check. Appendix E describes reused baselines.
+    section: what-the-experiments-establish
+  - id: molecular-adaptive-results
+    pass: full-report
+    problem: How close does joint training come to separate predictors across eleven molecular properties?
+    purpose: Evaluate the adaptive method against simpler loss combinations and single-task references.
+    keywords: [molecular property results, graph regression, task balancing, relative drop, standardized loss]
+    source_terms: [QM-9, FAMO, Table 2]
+    operation: Fit the eleven-property QM-9 multitask model with FAMO and compare errors against separate models. The three-seed mean relative drop is $58.5\pm3.26\%$ with standard error. The printed rank is 3.27.
+    condition: The rank cannot be recovered from printed means under the stated convention. The positive drop indicates deterioration. The release settings and timing panel do not identify these exact runs.
+    origin: paper-or-release
+    evidence: Tables 2 and 5–7, molecule row and printed-rank paragraph.
+    section: what-the-experiments-establish
+  - id: street-adaptive-results
+    pass: full-report
+    problem: Does adaptive weighting reduce deterioration on two street scene tasks?
+    purpose: Compare joint depth and segmentation performance with separate models.
+    keywords: [street scene results, task balancing, semantic segmentation, depth, relative drop]
+    source_terms: [Cityscapes, FAMO, Figure 5]
+    operation: Train the Cityscapes joint segmentation and depth model with FAMO. The three-seed signed drop is $8.13\pm1.98\%$ with standard error. The printed mean rank is 6.25.
+    condition: The published rank differs from the order obtained from printed means. Baseline comparisons borrow prior results and supply no matched paired test.
+    origin: paper-or-release
+    evidence: Tables 1–3 and 5–7, street row and rank caution. Figure 5 reports the decay comparison separately.
+    section: what-the-experiments-establish
+  - id: attribute-adaptive-results
+    pass: full-report
+    problem: How should the reported comparison on forty binary attributes be interpreted?
+    purpose: Retain the measured workload while flagging inconsistent aggregate labels.
+    keywords: [attribute results, multilabel classification, task balancing, rank ambiguity, relative drop]
+    source_terms: [CelebA, FAMO, Table 3, Table 7, Figure 5]
+    operation: Fit the joint CelebA classifier with FAMO for 40 binary attributes. Table 3 prints rank 1.21 and drop 4.72 percent. Figure 5 and Table 7 label 1.21 as drop, with standard error 0.24 in Table 7.
+    condition: The three-seed aggregate headings conflict. A reversal is possible. Do not choose a margin or correct the labels without per-attribute evidence.
+    origin: paper-or-release
+    evidence: CelebA paragraph after the printed-rank discussion, Tables 3 and 7 and Figure 5.
+    section: what-the-experiments-establish
+  - id: equal-supervised-results
+    pass: full-report
+    problem: How did a fixed equal-weight control perform across dense prediction and graph regression?
+    purpose: Retain the simple joint-training comparison on each supervised workload.
+    keywords: [equal weighting, fixed task weights, multitask results, linear scalarization, relative drop, equal task weights]
+    source_terms: [NYU-v2, QM-9, Cityscapes, Appendix E]
+    operation: Combine task losses with equal coefficients within each dataset. Compare the joint model's signed percentage changes with the single-task references and average over metrics for that dataset.
+    condition: These are full comparison rows borrowed from earlier work. The release's default sum does not establish the precise historical scaling. FAMO standard errors do not apply to these rows.
+    origin: paper-or-release
+    evidence: Tables 1–3 and Appendix E, equal-weight column of the supervised table and following comparison paragraph.
+    section: what-the-experiments-establish
+  - id: indoor-equal-results
+    pass: full-report
+    problem: How did equal task weights perform on a scene model with three dense outputs?
+    purpose: Compare indoor segmentation, depth and surface normals with separate predictors.
+    keywords: [equal weighting, fixed task weights, indoor scene results, segmentation, depth, surface normals, relative drop]
+    source_terms: [NYU-v2, equal-weight drop, Appendix E]
+    operation: Use the three-task NYU-v2 model trained with equal loss coefficients. Its reported mean signed drop from separate models is 5.59% across the nine scene metrics.
+    condition: Normals contribute five metrics, segmentation and depth two each. This is a reused baseline in the three-seed comparison. The table gives no paired uncertainty for the difference from FAMO.
+    origin: paper-or-release
+    evidence: FAMO Table 1 and Appendix E. Supervised table, NYU-v2 row, equal-weight column, with the nine-metric calculation above it.
+    section: what-the-experiments-establish
+  - id: graph-equal-results
+    pass: full-report
+    problem: How did equal task weights affect the reported errors on eleven molecular properties?
+    purpose: Preserve the fixed-weight graph comparison alongside the sum-of-logs arm.
+    keywords: [equal weighting, fixed task weights, molecular property results, graph regression, relative drop]
+    source_terms: [QM-9, equal-weight drop, Table 2, Appendix E]
+    operation: Combine eleven QM-9 property losses with equal coefficients for joint training. The reported mean signed drop in performance against separate property models is 177.6%.
+    condition: This reused row in the three-seed comparison covers eleven properties. The separate timing figure labels nine. Neither the sum-of-logs result nor the adaptive model's standard error applies to this arm.
+    origin: paper-or-release
+    evidence: FAMO Table 2 and Appendix E. Supervised table, QM-9 row, equal-weight column and following molecule comparison.
+    section: what-the-experiments-establish
+  - id: street-equal-results
+    pass: full-report
+    problem: How did equal task weights perform for joint street segmentation and depth estimation?
+    purpose: Compare a fixed-weight street model with its separate single-task references.
+    keywords: [equal weighting, fixed task weights, street scene results, segmentation, depth, relative drop]
+    source_terms: [Cityscapes, equal-weight drop, Appendix E]
+    operation: Weight segmentation and depth losses equally on Cityscapes. The joint model's reported mean signed drop from separate models is 14.11%.
+    condition: This is a reused two-task baseline in the three-seed comparison. Its historical optimizer state and the precise scaling of the equally weighted sum are unresolved.
+    origin: paper-or-release
+    evidence: FAMO supervised comparison and Appendix E. Cityscapes row, equal-weight column and following paragraph on prior results.
+    section: what-the-experiments-establish
+  - id: nash-supervised-results
+    pass: full-report
+    problem: How did bargaining compare across the supervised workloads?
+    purpose: Preserve the complete reported Nash multitask learning comparison rows.
+    keywords: [bargaining, multitask results, graph regression, segmentation, relative drop]
+    source_terms: [Nash-MTL, NYU-v2, QM-9, Cityscapes]
+    operation: Compare the published Nash-MTL models against single-task references within each supervised dataset. Keep the signed percentage drop separate from the mean rank among the multitask methods.
+    condition: Appendix E reports reused baselines. These rows do not specify a bargaining solver. The rank convention and pairing remain uncertain. The report finds no corresponding CelebA table in the checked Nash paper.
+    origin: paper-or-release
+    evidence: FAMO Tables 1–3 and Appendix E. Supervised table and following comparison, citing Navon et al., Sections 6.1–6.3.
+    section: what-the-experiments-establish
+  - id: nash-scene-epoch-average
+    pass: full-report
+    problem: How did the earlier scene benchmark summarize test performance near the end of training?
+    purpose: Average late test measurements across epochs for the original bargaining comparison.
+    keywords: [scene evaluation, test performance, last ten epochs, epoch averaging, test metrics, final epochs]
+    source_terms: [Navon et al., Nash-MTL, NYU-v2, Cityscapes]
+    operation: In the original Nash-MTL scene protocol, evaluate test performance over the last ten training epochs and report the average of those measurements.
+    condition: The average concerns test metrics. It supplies no model weight averaging or validation selection rule. The FAMO report does not establish that the same aggregation produced its own scene results.
+    origin: other-publication
+    evidence: Navon et al., Nash-MTL version 2, Sections 6.1–6.3 and appendices. See the link below the supervised table.
+    section: what-the-experiments-establish
+  - id: indoor-nash-results
+    pass: full-report
+    problem: What did bargaining achieve on the three indoor tasks and on segmentation in particular?
+    purpose: Compare a complete indoor model's average with its semantic segmentation score.
+    keywords: [bargaining, indoor scene results, surface normals, segmentation, depth, mean intersection over union, relative drop]
+    source_terms: [Nash-MTL, NYU-v2, Table 1, Appendix E]
+    operation: For the NYU-v2 Nash-MTL model trained on segmentation, depth and normals, the reported mean signed drop against separate models is $-4.04\%$. The printed mean rank is 2.11 and segmentation mean intersection over union is 40.13.
+    condition: The aggregate gives five of nine votes to normals. This borrowed comparison does not establish a paired difference against FAMO. Rank depends on the comparison roster.
+    origin: paper-or-release
+    evidence: FAMO Table 1 and Appendix E. NYU-v2 row, Nash-MTL column and second printed rank, then the segmentation comparison citing Navon et al.
+    section: what-the-experiments-establish
+  - id: graph-nash-results
+    pass: full-report
+    problem: How did bargaining perform across eleven molecular properties?
+    purpose: Preserve the graph benchmark's reported drop and its uncertain ranking convention.
+    keywords: [bargaining, molecular property results, graph regression, relative drop, printed rank]
+    source_terms: [Nash-MTL, QM-9, Table 2, Appendix E]
+    operation: Compare the eleven-property QM-9 Nash-MTL model against separate property models. The reported mean signed drop is 62.0% and the printed mean rank is 2.09.
+    condition: This is a reused comparison. The molecule ranks do not reconcile with the stated convention and printed means. Treat 2.09 as a table label pending the original aggregation details.
+    origin: paper-or-release
+    evidence: FAMO Table 2 and Appendix E. QM-9 row, Nash-MTL column and second printed rank, followed by the molecule rank check.
+    section: what-the-experiments-establish
+  - id: street-nash-results
+    pass: full-report
+    problem: How did bargaining perform for joint street segmentation and depth?
+    purpose: Preserve the two-task comparison and its reported rank separately from the indoor results.
+    keywords: [bargaining, street scene results, depth, segmentation, relative drop, printed rank]
+    source_terms: [Nash-MTL, Cityscapes, Appendix E]
+    operation: Compare the two-task Cityscapes Nash-MTL model against separate predictors for segmentation and depth. The reported mean signed drop is 6.82% and the printed mean rank is 2.00.
+    condition: The scene comparison reuses a baseline. The printed street scores give an inconsistent FAMO rank, so the table does not settle the ranking procedure for the comparison.
+    origin: paper-or-release
+    evidence: FAMO supervised table and Appendix E. Cityscapes row, Nash-MTL column and second printed rank, with the street rank check below.
+    section: what-the-experiments-establish
+  - id: molecule-log-control
+    pass: full-report
+    problem: Can simple log weighting already reduce the gap to separate molecular predictors?
+    purpose: Compare a fixed transformed objective on eleven properties.
+    keywords: [sum of log losses, inverse loss weighting, fixed task weights, molecular property results, graph regression]
+    source_terms: [QM-9, sum-of-logs, Table 2]
+    operation: Fit the QM-9 eleven-property joint model using the reported sum-of-logs baseline. The mean signed drop from separate models is 77.8%.
+    condition: A complete borrowed baseline. The release implements an unshifted log control but exact historical states are unavailable. The comparison does not isolate the adaptive controller.
+    origin: paper-or-release
+    evidence: Table 2 and Appendix E. Molecule comparison after the supervised table.
+    section: what-the-experiments-establish
+  - id: street-uncertainty-control
+    pass: full-report
+    problem: Which uncertainty-weighted comparison was reported for two street scene tasks?
+    purpose: Preserve that baseline when comparing joint segmentation and depth training.
+    keywords: [uncertainty weighting, street scene results, segmentation, depth, adaptive loss weighting]
+    source_terms: [Cityscapes, uncertainty weighting, Appendix E]
+    operation: Use the reported joint Cityscapes model with uncertainty weighting for segmentation and depth. The signed drop from single-task references is 5.89%.
+    condition: The report identifies the arm and outcome only. Its training formula and historical settings cannot be reconstructed here. No paired comparison is established.
+    origin: paper-or-release
+    evidence: Supervised comparison paragraph, Cityscapes uncertainty row and Appendix E.
+    section: what-the-experiments-establish
+  - id: low-decay-arm
+    pass: full-report
+    problem: What was the weakest tested penalty on learned task logits?
+    purpose: Identify the low end of the published controller comparison.
+    keywords: [weak logit penalty, task weight decay, 0.0001 decay, hyperparameter tuning]
+    source_terms: [FAMO, Figure 5, gamma, Cityscapes, QM-9]
+    operation: Keep adaptive weighting and set the logit decay to $10^{-4}$ for the low arm in the street and graph comparisons. Continue to update logits from each paired measurement.
+    condition: This is the controller penalty, distinct from any penalty on the model. See the street and graph low-decay runs for their separate results.
+    origin: paper-or-release
+    evidence: Figure 5, first decay value in controlled adoption step 3.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: middle-decay-arm
+    pass: full-report
+    problem: Which intermediate penalty was tested when regularizing task preferences?
+    purpose: Identify the middle setting in the two reported controller sweeps.
+    keywords: [intermediate logit penalty, task weight decay, 0.001 decay, hyperparameter tuning]
+    source_terms: [FAMO, Figure 5, gamma, Cityscapes, QM-9]
+    operation: Keep adaptive weighting and set the logit decay to $10^{-3}$ on the street and graph workloads. Continue to update logits after each paired measurement.
+    condition: The same number appears in Algorithm 2 and several launches. It does not identify the rest of a run. See the street and graph middle-decay runs for their separate results.
+    origin: paper-or-release
+    evidence: Figure 5, second decay value in controlled adoption step 3 and supervised settings table.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: high-decay-arm
+    pass: full-report
+    problem: How strongly did the published comparison penalize task logits at its upper end?
+    purpose: Identify the strongest setting in the street and graph comparisons.
+    keywords: [strong logit penalty, task weight decay, 0.01 decay, hyperparameter tuning]
+    source_terms: [FAMO, Figure 5, gamma, Cityscapes, QM-9]
+    operation: Set the adaptive controller's logit decay to $10^{-2}$ while retaining paired feedback. Compare against the two smaller penalties separately on the street and graph workloads.
+    condition: Results remain with the street and graph high-decay runs. The changing denominators still affect the raw coefficients even if this penalty makes preferences more uniform.
+    origin: paper-or-release
+    evidence: Figure 5, third decay value in controlled adoption step 3. Practical step distinguishes logits from raw weights.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: street-decay-sweep
+    pass: full-report
+    problem: How sensitive was the two-task street model to regularizing its task logits?
+    purpose: Compare the tested decay strengths in the reported joint setting.
+    keywords: [street decay sweep, task weight decay, hyperparameter tuning, adaptive loss weighting, sensitivity]
+    source_terms: [FAMO, Cityscapes, Figure 5, gamma]
+    operation: Compare the signed relative drop against single-task models across Cityscapes FAMO runs for segmentation and depth at $\gamma=10^{-4},10^{-3},10^{-2}$. The largest tested penalty gives the smallest drop here.
+    condition: Results describe this workload with the adaptive controller enabled. A near-zero loss is a suggested explanation, without a mechanism test. No universal decay ranking follows.
+    origin: paper-or-release
+    evidence: Figure 5 and controlled adoption, step 3. Source record on page 10 identifies the authors' conjecture.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: street-low-decay
+    pass: full-report
+    problem: How did the weakest logit penalty perform on the street model?
+    purpose: Compare weak regularization with the two stronger penalties on joint street tasks.
+    keywords: [street scene results, low logit decay, 0.0001 decay, task weight decay, segmentation, depth, relative drop]
+    source_terms: [Cityscapes, FAMO, Figure 5, gamma]
+    operation: Train the joint Cityscapes segmentation and depth model with FAMO using logit decay $\gamma=10^{-4}$. The reported relative drop from single-task references is 36.08%.
+    condition: This is the weakest of three controller penalties in the two-task comparison. The figure does not isolate a near-zero loss as a cause.
+    origin: paper-or-release
+    evidence: Figure 5, controlled adoption step 3, first Cityscapes value. The source record's page 10 check distinguishes the explanation from the measurement.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: street-middle-decay
+    pass: full-report
+    problem: How did the intermediate logit penalty perform on the street model?
+    purpose: Retrieve the middle setting in the street segmentation and depth comparison.
+    keywords: [street scene results, intermediate logit decay, 0.001 decay, task weight decay, segmentation, depth, relative drop]
+    source_terms: [Cityscapes, FAMO, Figure 5, gamma]
+    operation: Train the joint Cityscapes segmentation and depth model with FAMO using logit decay $\gamma=10^{-3}$. The reported relative drop from single-task references is 19.62%.
+    condition: This is the middle setting in Figure 5. The public Cityscapes launch specifies a different penalty. Its configuration cannot be attributed in full to this arm.
+    origin: paper-or-release
+    evidence: Figure 5, controlled adoption step 3, second Cityscapes value. The supervised settings table identifies the inspected launch.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: street-high-decay
+    pass: full-report
+    problem: How did the strongest logit penalty perform on the street model?
+    purpose: Retrieve the street setting with the smallest reported drop in this comparison.
+    keywords: [street scene results, high logit decay, 0.01 decay, task weight decay, segmentation, depth, relative drop]
+    source_terms: [Cityscapes, FAMO, Figure 5, gamma]
+    operation: Train the joint Cityscapes segmentation and depth model with FAMO using logit decay $\gamma=10^{-2}$. The reported relative drop from single-task references is 8.13%.
+    condition: The strongest of these three penalties has the lowest street drop, which remains positive. Agreement with the table mean does not establish identical seeds and checkpoints or a general tuning rule.
+    origin: paper-or-release
+    evidence: Figure 5, controlled adoption step 3, third Cityscapes value. The supervised comparison gives the separately reported table mean.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: graph-decay-sweep
+    pass: full-report
+    problem: Which tested logit decay worked best on the eleven-property graph problem?
+    purpose: Compare three settings within the reported molecule workload.
+    keywords: [molecule decay sweep, task weight decay, hyperparameter tuning, adaptive loss weighting, sensitivity]
+    source_terms: [FAMO, QM-9, Figure 5, gamma]
+    operation: Compare the signed relative drop against single-task models across eleven-property QM-9 FAMO runs at $\gamma=10^{-4},10^{-3},10^{-2}$.
+    condition: The middle setting fares best among these reported configurations. Every drop is positive. The release alone does not reconstruct the historic trials.
+    origin: paper-or-release
+    evidence: Figure 5 and controlled adoption, step 3, molecule values.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: graph-low-decay
+    pass: full-report
+    problem: How did the weakest logit penalty perform on the molecular property model?
+    purpose: Retrieve the graph result for the smallest task weight penalty.
+    keywords: [molecular property results, low logit decay, 0.0001 decay, task weight decay, graph regression, relative drop]
+    source_terms: [QM-9, FAMO, Figure 5, gamma]
+    operation: Train the eleven-property QM-9 model with FAMO using logit decay $\gamma=10^{-4}$. The reported relative drop from single-task references is 91.03%.
+    condition: This is the weakest penalty in the molecule comparison. The nine-task label appears in the timing panel and does not specify this run.
+    origin: paper-or-release
+    evidence: Figure 5, controlled adoption step 3, first QM-9 value. The graph settings and molecule comparison identify the property workload.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: graph-middle-decay
+    pass: full-report
+    problem: How did the intermediate logit penalty perform on the molecular property model?
+    purpose: Retrieve the graph setting with the smallest reported drop in this comparison.
+    keywords: [molecular property results, intermediate logit decay, 0.001 decay, task weight decay, graph regression, relative drop]
+    source_terms: [QM-9, FAMO, Figure 5, gamma]
+    operation: Train the eleven-property QM-9 model with FAMO using logit decay $\gamma=10^{-3}$. The reported relative drop from single-task references is 58.50%.
+    condition: This setting gives the lowest molecule drop among the three tested penalties. The reported table mean is numerically consistent, but the exact training histories remain unknown.
+    origin: paper-or-release
+    evidence: Figure 5, controlled adoption step 3, second QM-9 value and the separate molecule row in the supervised table.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: graph-high-decay
+    pass: full-report
+    problem: How did the strongest logit penalty perform on the molecular property model?
+    purpose: Compare the strongest controller regularization with the intermediate setting on the graph workload.
+    keywords: [molecular property results, high logit decay, 0.01 decay, task weight decay, graph regression, relative drop]
+    source_terms: [QM-9, FAMO, Figure 5, gamma]
+    operation: Train the eleven-property QM-9 model with FAMO using logit decay $\gamma=10^{-2}$. The reported relative drop from single-task references is 86.86%.
+    condition: The strongest tested penalty gives a larger drop than the middle setting on molecules. Its performance on street scenes is a separate comparison.
+    origin: paper-or-release
+    evidence: Figure 5, controlled adoption step 3, third QM-9 value in the molecular series.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: robot-adaptive-results
+    pass: full-report
+    problem: How successful was adaptive task balancing across ten manipulation tasks?
+    purpose: Keep the robot benchmark separate from the inspected critic implementation.
+    keywords: [robot manipulation, adaptive loss weighting, multitask results, success rate, training time]
+    source_terms: [Meta-World, FAMO, Figure 3, Table 4]
+    operation: Compare the reported FAMO agent on ten Meta-World tasks. Mean success over ten runs is $0.83\pm0.05$. The single plotted FAMO time bar is the unit reference.
+    condition: Figure 3 distinguishes three FAMO decay curves but does not identify the exact time bar configuration or the Table 4 critic normalization. The curves overlap. Feedback alone has no assigned gain.
+    origin: paper-or-release
+    evidence: Table 4 and Figure 3, final robot comparison. Source record for page 9 and the report's critic multiplier discussion.
+    section: what-the-experiments-establish
+  - id: robot-shared-results
+    pass: full-report
+    problem: What did a simple shared model achieve on the robot comparison?
+    purpose: Preserve the shared baseline as a separate training arm.
+    keywords: [robot manipulation, shared baseline, multitask results, success rate]
+    source_terms: [Meta-World, Table 4]
+    operation: Run the shared baseline across ten Meta-World manipulation tasks. The reported ten-run mean success is $0.49\pm0.07$.
+    condition: The report does not identify every optimizer or sampling setting. Treat this as a complete baseline, without an isolated feedback estimate.
+    origin: paper-or-release
+    evidence: Table 4 and Figure 3, final robot comparison paragraph.
+    section: what-the-experiments-establish
+  - id: robot-conflict-averse
+    pass: full-report
+    problem: What did conflict-averse gradient descent achieve across robot tasks?
+    purpose: Retain the comparison that constrains directions around the average gradient.
+    keywords: [robot manipulation, gradient conflict, conflict-averse descent, success rate]
+    source_terms: [Meta-World, CAGrad, Table 4]
+    operation: Use the conflict-averse gradient descent arm across ten manipulation tasks. The reported ten-run mean success is $0.83\pm0.05$.
+    condition: The full training comparison does not validate the alternative directional estimate sketched in Appendix B. Its solver and run settings remain unspecified here.
+    origin: paper-or-release
+    evidence: Table 4 and Figure 3, final robot comparison. Source record for Appendix A describes the constraint.
+    section: what-the-experiments-establish
+  - id: robot-nash-every-step
+    pass: full-report
+    problem: What success rate and timing evidence does the robot benchmark report for bargaining on every training step?
+    purpose: Compare the original report with the FAMO authors' reproduction at the same named cadence.
+    keywords: [robot manipulation, bargaining every step, training time, success rate, reproduction]
+    source_terms: [Nash-MTL, Meta-World, Table 4, Figure 3]
+    operation: The original Nash-MTL comparison applies bargaining at each step on ten Meta-World tasks. The ten-run mean success is $0.91\pm0.03$. Separately, Figure 3 shows a relative time of 11 for every-step bargaining against the plotted FAMO reference.
+    condition: The time bar does not identify the precise success checkpoint or certify the original run's timing. The FAMO authors report their own reproduction separately.
+    origin: paper-or-release
+    evidence: Table 4 and Figure 3, robot comparison and timing labels. The original row comes from Navon et al.
+    section: what-the-experiments-establish
+  - id: robot-nash-reproduction
+    pass: full-report
+    problem: What did the authors obtain when repeating the every-step bargaining comparison?
+    purpose: Preserve the reproduced run separately from the earlier robot result.
+    keywords: [robot manipulation, bargaining every step, reproduced baseline, success rate]
+    source_terms: [Nash-MTL, Meta-World, Table 4, reproduction]
+    operation: The FAMO authors repeated every-step Nash-MTL on ten Meta-World tasks and report ten-run mean success of $0.80\pm0.13$.
+    condition: The difference from the original result does not identify which settings differed. Do not attach the 50-step or 100-step timing bars to this run.
+    origin: paper-or-release
+    evidence: Table 4, robot comparison distinguishing the original result from the FAMO authors' reproduction.
+    section: what-the-experiments-establish
+  - id: robot-nash-fifty
+    pass: full-report
+    problem: Can less frequent bargaining reduce robot training time?
+    purpose: Retrieve the intermediate interval in the measured timing comparison.
+    keywords: [robot manipulation, periodic balancing, bargaining every 50 steps, training time, update frequency]
+    source_terms: [Nash-MTL, Meta-World, Figure 3]
+    operation: In the ten-task Meta-World timing comparison the intermediate arm applies Nash-MTL every 50 steps. The relative time bar is 2 against 1 for the plotted FAMO run.
+    condition: The intervening update details and a matched numeric success estimate are unavailable here. Every-step success belongs to a different arm.
+    origin: paper-or-release
+    evidence: Figure 3, robot comparison and middle cadence timing bar.
+    section: what-the-experiments-establish
+  - id: robot-nash-hundred
+    pass: full-report
+    problem: What was the measured cost of the widest bargaining interval in robot training?
+    purpose: Retrieve the sparse update arm independently of its more frequent controls.
+    keywords: [robot manipulation, periodic balancing, bargaining every 100 steps, training time, update frequency]
+    source_terms: [Nash-MTL, Meta-World, Figure 3]
+    operation: In the ten-task Meta-World timing comparison the sparsest arm applies Nash-MTL every 100 steps. The relative time bar is 1.5 against 1 for the plotted FAMO run.
+    condition: The timing does not establish an equivalent success rate. The report gives no numeric success estimate for this interval or full intervening update rule.
+    origin: paper-or-release
+    evidence: Figure 3, final robot paragraph and longest cadence timing bar.
+    section: what-the-experiments-establish
+  - id: supervised-epoch-times
+    pass: full-report
+    problem: What can one backward pass with an extra measurement cost per supervised epoch?
+    purpose: Compare measured full-workload times against simple linear weighting.
+    keywords: [training cost, one backward pass, second forward pass, epoch time, many tasks, equal weighting]
+    source_terms: [FAMO, linear scalarization, Figure 4, Cityscapes, NYU-v2, QM-9, CelebA]
+    operation: Divide the measured epoch time for each complete supervised FAMO workload by the epoch time of its linear scalarization baseline. Use each panel's numerical label because the vertical scales differ.
+    condition: Workload and architecture vary. The timing panel labels nine molecular tasks while the comparison table and released list specify eleven. These data do not establish fixed-model scaling or an isolated probe cost.
+    origin: paper-or-release
+    evidence: Figure 4, first cost paragraph, individual timing labels and molecule discrepancy. Source record for page 10 on the separate vertical scales.
+    section: cost-in-the-actual-training-loop
+  - id: street-epoch-time
+    pass: full-report
+    problem: How much epoch time did adaptive loss weighting take on the street scene workload?
+    purpose: Compare the complete two-task run with linear scalarization on the same workload.
+    keywords: [street scene timing, training cost, epoch time, segmentation, depth, equal weighting, second forward pass]
+    source_terms: [FAMO, Cityscapes, linear scalarization, Figure 4]
+    operation: Time joint segmentation and depth training on Cityscapes. The measured FAMO epoch took 1.07 times the linear scalarization baseline's epoch time.
+    condition: This is the full street workload. The comparison does not measure just the probe or the effect of changing task count at a fixed architecture.
+    origin: paper-or-release
+    evidence: Figure 4, Cityscapes timing label, first paragraph of Cost in the actual training loop. The street scene row identifies the two tasks.
+    section: cost-in-the-actual-training-loop
+  - id: indoor-epoch-time
+    pass: full-report
+    problem: How much epoch time did adaptive loss weighting take on the indoor scene workload?
+    purpose: Compare joint indoor training with its own linear scalarization control.
+    keywords: [indoor scene timing, training cost, epoch time, segmentation, depth, surface normals, equal weighting]
+    source_terms: [FAMO, NYU-v2, linear scalarization, Figure 4]
+    operation: Time joint segmentation, depth and surface normal training on NYU-v2. The measured FAMO epoch took 1.02 times the linear scalarization baseline's epoch time.
+    condition: The ratio describes the complete indoor workload. It does not isolate any one loss, normalization choice or effect of a second measurement.
+    origin: paper-or-release
+    evidence: Figure 4, NYU-v2 timing label, first paragraph of Cost in the actual training loop. The indoor scene row identifies the three tasks.
+    section: cost-in-the-actual-training-loop
+  - id: graph-epoch-time
+    pass: full-report
+    problem: What relative epoch time was reported for the graph model when the task count is unclear?
+    purpose: Preserve the molecule timing result without assigning it to an unverified output count.
+    keywords: [molecular property timing, graph regression, training cost, epoch time, task count mismatch, equal weighting]
+    source_terms: [FAMO, QM-9, linear scalarization, Figure 4, nine tasks, eleven properties]
+    operation: Compare the FAMO epoch time on the plotted QM-9 workload with the linear scalarization baseline in that panel. The reported ratio is 1.17.
+    condition: The panel labels nine tasks. The performance table and released property list have eleven. The discrepancy prevents assigning this ratio to the eleven-property performance runs.
+    origin: paper-or-release
+    evidence: Figure 4, QM-9 timing label and task-count warning in the first cost paragraph. The release's molecule target list appears in the source record.
+    section: cost-in-the-actual-training-loop
+  - id: attribute-epoch-time
+    pass: full-report
+    problem: What was the training cost per epoch when forty binary attributes shared one model?
+    purpose: Compare the many-label workload with its own linear scalarization baseline.
+    keywords: [attribute timing, epoch time, many tasks, multilabel classification, equal weighting, second forward pass]
+    source_terms: [FAMO, CelebA, linear scalarization, Figure 4]
+    operation: Time joint training on the 40 CelebA attributes. The measured FAMO epoch took 3.43 times the linear scalarization baseline's epoch time.
+    condition: This measures a complete attribute workload. Cross-panel differences include changes in architecture and work per task. The conflicting score labels in Table 3 do not supply a quality comparison at matched time.
+    origin: paper-or-release
+    evidence: Figure 4, CelebA timing label in the first cost paragraph. The attribute comparison specifies the 40 binary tasks and warns about the table headings.
+    section: cost-in-the-actual-training-loop
+report_notes:
+  - id: detached-linear-equivalence
+    pass: full-report
+    problem: Can a model accepting only linear combinations implement the normalized log gradient?
+    purpose: Match the first derivative without equating the logged objective values.
+    keywords: [detached weights, equivalent gradient, linear combination, inverse loss weighting]
+    source_terms: [FAMO, raw coefficients, practical step]
+    operation: Compute $w_i=(z_i/D_i)/\sum_j(z_j/D_j)$ at the current parameters. Freeze those values and differentiate $\sum_i w_iL_i$ once. This yields the same model gradient as the detached reciprocal log objective.
+    condition: Requires identical losses and fixed coefficients at that point. The scalar values differ. Reusing stale weights or backpropagating through them changes the argument.
+    origin: report-analysis
+    evidence: Practical step paragraph and the two absolute-error tasks in the hand check.
+    section: from-separate-gradients-to-one-observed-step
+  - id: actual-direction-limit
+    pass: full-report
+    problem: Which gradient relationships can a before-and-after loss comparison identify?
+    purpose: Avoid treating progress along a realized update as pairwise conflict data.
+    keywords: [gradient conflict, directional derivatives, private heads, optimizer history, clipping]
+    source_terms: [FAMO, dual gradient, Adam, ConFIG]
+    operation: For matched smooth losses interpret $q$ locally as $G^\top(\theta-\theta')$. A small plain normalized step gives the particular approximation $\alpha cG^\top Gz$. Check for changes from private heads as well as the trunk.
+    condition: A single observed vector cannot determine all pairwise inner products. Clipping and optimizer history affect the measured direction. Other directions require additional information.
+    origin: report-analysis
+    evidence: Practical step, dual-gradient paragraph and Appendix B qualifications.
+    section: from-separate-gradients-to-one-observed-step
+  - id: stationary-mixture-limit
+    pass: full-report
+    problem: When does a zero update justify claiming all tasks improve equally?
+    purpose: Distinguish local balance, stationarity and convergence.
+    keywords: [zero direction, stationary point, decay, gradient cancellation, convergence]
+    source_terms: [Proposition 3.2, Equations 13–14, positive support]
+    operation: At the exact simplex minimum, check $g_i^\top Gz\geq\|Gz\|^2$ with equality for positive weights. For the printed smooth dynamics with positive decay, stationarity requires $Gz=0$ and zero logits, so the log gradients sum to zero.
+    condition: Equality can hold with no improvement. Zero decay allows nonuniform mixtures. The argument does not prove discrete convergence or describe Adam moments.
+    origin: report-analysis
+    evidence: Third notation bullet and closing paragraph on Equations 12–14.
+    section: from-separate-gradients-to-one-observed-step
+  - id: raw-mean-control
+    pass: full-report
+    problem: How can an equal-weight baseline keep the average coefficient scale stable as tasks are added?
+    purpose: Supply a simple raw-loss control for the supervised comparison.
+    keywords: [equal weighting, raw mean loss, fixed task weights, no second forward pass]
+    source_terms: [mean, combine, controlled adoption]
+    operation: Average raw scalar losses over tasks and take a single joint model step. Skip the gap transform, extra forward and controller update.
+    condition: The proposed supervised control scales gradients by the reciprocal of task count relative to the release's sum. Match the training budget and examine sensitivity to that scale.
+    origin: report-proposal
+    evidence: Portable combine branch mean and controlled adoption step 1. The separate toy comparison does not supply this trial's result.
+    section: losses-weights-and-controller
+  - id: shifted-log-control
+    pass: full-report
+    problem: How can log weighting be isolated when raw losses include zeros?
+    purpose: Hold the gap definition fixed while removing learned preferences and common rescaling.
+    keywords: [fixed task weights, shifted log sum, inverse loss weighting, zero loss, no second forward pass]
+    source_terms: [logsum, combine, positive gaps]
+    operation: Use the same lower bounds and offset as the adaptive run. Differentiate the sum of log gaps with respect to the model, without a reciprocal normalizer, learned logits or probe.
+    condition: All gaps must be positive. The unshifted released baseline only matches when gaps equal raw losses. Compare under the same schedule and data.
+    origin: report-proposal
+    evidence: Portable combine branch logsum and controlled adoption step 1.
+    section: losses-weights-and-controller
+  - id: frozen-inverse-control
+    pass: full-report
+    problem: Can inverse-gap normalization alone explain a gain attributed to learned loss weights?
+    purpose: Preserve the normalized model gradient while disabling adaptive feedback.
+    keywords: [fixed task weights, frozen logits, inverse loss weighting, no second forward pass, loss normalization]
+    source_terms: [frozen, combine, FAMO]
+    operation: Fix all logits at zero. Recompute positive gaps and normalized inverse-gap coefficients on every batch, then step the model without a second pass or logit update.
+    condition: Uniform softmax probabilities still give changing raw coefficients. This trial omits the second statistics update. Use a matched probe if persistent buffers matter.
+    origin: report-proposal
+    evidence: Portable combine and step, frozen branch. Controlled adoption step 1 and introductory control.
+    section: losses-weights-and-controller
+  - id: frozen-probe-control
+    pass: full-report
+    problem: How can a comparison match extra compute and running statistics while disabling learned feedback?
+    purpose: Separate adaptive weighting from the effects of a second forward pass.
+    keywords: [fixed task weights, frozen logits, matched compute, batch normalization, second forward pass]
+    source_terms: [frozenProbe, step, controlled adoption]
+    operation: Keep logits at zero and recompute normalized weights from current gaps. Run the same post-step measurement and feedback calculation as the adaptive arm, then discard the candidate controller state.
+    condition: Match the probe period, buffer and random-stream policy and model settings. This control has no measured gain in the report.
+    origin: report-proposal
+    evidence: Portable step, probe branch and candidate assignment. Training mode paragraph and controlled adoption step 1.
+    section: one-supervised-update-and-its-caller
+  - id: paired-state-replay
+    pass: full-report
+    problem: How can two measurements share random draws but update running statistics only once?
+    purpose: Test whether feedback changes when dropout and buffer writes are controlled.
+    keywords: [same batch, random seed replay, dropout mask, batch normalization, running statistics]
+    source_terms: [paired, release, probe policy]
+    operation: For the second training forward, start the updated model from the original buffers and random state on the already augmented batch. Recompute statistics and discard the probe's writes. Persist only the first pass's buffers and advanced stream.
+    condition: Requires reproducible draw order, identical validity masks and no hidden mutable state. Compare against the release policy and its matching frozen probe. Future predictions may differ.
+    origin: report-proposal
+    evidence: Training mode paragraphs and the paired branch of step.
+    section: check-the-order-by-hand
+  - id: fresh-batch-diagnostic
+    pass: full-report
+    problem: Why can a controller favor the wrong task after changing the probe data?
+    purpose: Diagnose stale losses and variation in sample difficulty.
+    keywords: [new batch, fresh examples, stale losses, feedback sign, sample difficulty, paired measurements]
+    source_terms: [two absolute-error tasks, log gaps, hand check]
+    operation: Hold the updated model fixed. The worked example gives same-batch gaps $(1.7,4)$ after starting at $(2,4)$. Reusing the old losses gives zero feedback. New labels give gaps $(3,2)$ and reverse the sign.
+    condition: A constructed check with offset one. It illustrates why paired data matter and supplies no measured alternative training result.
+    origin: report-analysis
+    evidence: First two paragraphs of the hand check, including the alternate labels.
+    section: check-the-order-by-hand
+  - id: private-head-host
+    pass: full-report
+    problem: How can heterogeneous losses share an encoder while preserving task-specific annotations and outputs?
+    purpose: Supply a small supervised host for controlled weighting trials.
+    keywords: [private heads, shared features, missing labels, dense prediction, per-task reduction, inference]
+    source_terms: [forward, losses, predict, portable host]
+    operation: Map keyed features through separate affine heads. Average squared, absolute, class log, binary log or one-minus-alignment errors over valid sites per task. Train trunk and heads together. At evaluation retain model, buffers and transforms and return keyed scalars, classes, unit normals or binary probabilities and decisions.
+    condition: Requires at least one valid site for every task and matching labels on both calls. Exclude entirely missing tasks from this design. No controller is needed at prediction. These heads are a portable example.
+    origin: report-proposal
+    evidence: Portable forward, losses, step and predict blocks. The opening host paragraph distinguishes benchmark networks.
+    section: one-supervised-update-and-its-caller
+  - id: annotation-normal-mask
+    pass: full-report
+    problem: How can interpolated normals remain valid when their components cancel?
+    purpose: Preserve unit-length labels without excluding a true normal because its channel sum is zero.
+    keywords: [validity mask, surface normals, interpolation, unit vector, missing pixels]
+    source_terms: [NYU-v2, normal alignment, augmentation]
+    operation: Use annotation validity. Exclude zero vectors after augmentation and normalize the remaining valid normals to unit length once for both passes. Normalize nonzero predicted vectors before the alignment loss.
+    condition: Each normal task must retain valid sites. Check for zero predicted lengths. Compare to the release mask and inspect per-task validation before adoption.
+    origin: report-proposal
+    evidence: Transfer paragraph and portable normal task instructions in forward and losses.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: train-only-scaling
+    pass: full-report
+    problem: How can target standardization avoid including validation rows from shared dataset storage?
+    purpose: Isolate property statistics and restore predictions to the original units.
+    keywords: [data leakage, train only, standardized targets, inverse transform, graph regression]
+    source_terms: [QM-9, PyTorch Geometric, train_dataset.data.y]
+    operation: Enumerate unique valid training keys per property. Fit the mean and sample standard deviation once. Transform raw label copies for training and calibration. Restore saved scales on resume and invert them for scoring and prediction.
+    condition: Requires at least two valid labels and positive deviation per property. Check actual subset membership. The source warning establishes a risk without establishing historical leakage.
+    origin: report-proposal
+    evidence: Transfer discussion, standardized scalar host block and two-label hand example.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: pooled-microbatches
+    pass: full-report
+    problem: How should small batches be accumulated before nonlinear loss weighting?
+    purpose: Match a global task mean even when valid counts vary across microbatches.
+    keywords: [gradient accumulation, microbatch, unequal sample counts, missing labels, loss reduction]
+    source_terms: [pool sums and counts, log of mean, fixed coefficients]
+    operation: Pool error sums and valid counts per task, then form means before taking logs. Keep the derivative graph through pooling or recompute gradients using globally fixed coefficients.
+    condition: Requires each task in the pooled measurement and matched forward conditions. Different normalization groups can change predictions. Check equivalence before claiming the same update.
+    origin: report-proposal
+    evidence: Paragraph after the standardized host, including losses 1 and 9.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: exact-shared-clip
+    pass: full-report
+    problem: How can the effect of clipping be tested on shared gradients alone?
+    purpose: Control the exact cutoff and monitor which gradients remain unrestricted.
+    keywords: [gradient clipping, shared parameters, private gradient norms, clipping frequency, after backward]
+    source_terms: [clip, Euclidean norm, step]
+    operation: After backward, concatenate the named shared gradients for the norm. If it exceeds the limit, scale that subset by the limit divided by its norm. Compare with no clipping and track clip frequency and private gradient sizes.
+    condition: Select the subset in advance. A limit of one is a trial based on the helper. The portable divisor omits its small offset. Evaluate changes in realized updates and validation.
+    origin: report-proposal
+    evidence: Clipping paragraph and portable step before advance.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: atomic-step-resume
+    pass: full-report
+    problem: How can a failed second measurement avoid leaving the controller behind the model?
+    purpose: Resume from the last complete pair with consistent state.
+    keywords: [checkpoint, rollback, skipped step, invalid loss, missing labels, numerical stability]
+    source_terms: [fit, gaps, errors and resume]
+    operation: Validate finite values, nonempty masks, bounds and positive gaps using at least 32-bit floating point. Reject the full step on failure. Save model, buffers, both optimizers, counters, logits, task definitions, bounds, scales, schedule, random streams and data position at completed steps.
+    condition: Never send feedback for a skipped step. Restore and replay if updates cannot be staged. Costs include copies or replay time. Live robot training additionally needs replay, sampler and environment state.
+    origin: report-proposal
+    evidence: Errors and resume paragraphs, fit block and final robot continuation note. Saved trainer statistics alone are insufficient.
+    section: check-the-order-by-hand
+  - id: normalized-critic-trial
+    pass: full-report
+    problem: How can the effect of the critic's normalizer be isolated?
+    purpose: Compare the supervised formula with the multiplier in the released robot implementation.
+    keywords: [reinforcement learning, divide by normalizer, gradient scale, critic comparison, matched replay]
+    source_terms: [Equation 11, adaptive, criticMultiply, FAMO]
+    operation: Compare the critic's detached multiplier $S$ with $1/S$ from matched initial states using the same replay sequence and target construction rule. Within each step reuse one detached target on both passes. Form new targets from each branch's current state on later steps.
+    condition: Requires positive environment gaps and complete task coverage. Compare realized critic steps and policy outcomes. Equal directions need not give equal step lengths or Adam histories. Table 4 supplies no result for this switch.
+    origin: report-proposal
+    evidence: Critic multiplier paragraph and the two modes in the robot controller setup.
+    section: a-different-caller-in-reinforcement-learning
+  - id: toy-safe-shift
+    pass: full-report
+    problem: How could negative toy objectives be shifted for a log-gap comparison?
+    purpose: Supply valid lower bounds for the printed branches.
+    keywords: [negative loss, toy example, safe lower bound, loss shift]
+    source_terms: [Appendix D, FAMO, gates]
+    operation: Use bounds $(-2,-20)$ plus a positive gap offset for the functions as printed. Only one nonnegative gate can be active, and the unscaled lower bounds follow from the quadratic and floored log branches.
+    condition: The first task has scale 0.1 in Appendix D. This deduction cannot identify the original shift or reconcile the plot labels.
+    origin: report-analysis
+    evidence: Opening toy paragraph and its lower-bound argument.
+    section: what-the-experiments-establish
+  - id: audit-printed-ranks
+    pass: full-report
+    problem: How can inconsistent rank tables be detected before ranking candidate methods?
+    purpose: Compare reported ranks with those implied by printed means and column sums.
+    keywords: [mean rank, reversed columns, ties, aggregation order, benchmark audit]
+    source_terms: [NYU-v2, QM-9, Cityscapes, CelebA, Tables 1–3]
+    operation: Rank multitask rows within each metric. The indoor FAMO mean gives 3.44. Even favorable molecule ties give $46/11$ versus printed 3.27. The street calculation gives 5.75 versus 6.25. The CelebA drop column sums to 78, consistent with twelve averaged-tie ranks.
+    condition: These checks use printed means. Obtain raw seeds, tie handling, roster, aggregation order and per-attribute metrics before changing any published label.
+    origin: report-analysis
+    evidence: Printed-rank discussion and following attribute paragraph. Source record, additional rank checks.
+    section: what-the-experiments-establish
+  - id: full-update-budget
+    pass: full-report
+    problem: What computation and memory remain after avoiding a gradient matrix for every task?
+    purpose: Estimate full cost under shared input and distinguish training from inference.
+    keywords: [training cost, memory usage, one backward pass, second forward pass, peak memory, inference]
+    source_terms: [FAMO, footnote 1, MFTCoder, softmax]
+    operation: Budget two all-head forwards, one joint model backward, a model optimizer step and $O(K)$ controller work for $K$ tasks. Keeping all losses for $T$ steps costs $O(TK)$ and staging copies costs $O(p)$ for $p$ model parameters. Validation uses one ordinary forward. Prediction needs only the requested trained outputs and their dependencies.
+    condition: All losses must share an input pass. Task heads, labels, activations and moments still cost memory. MFTCoder page 16 reports unfavorable costs. A softmax derivative is separate from the model backward pass.
+    origin: report-analysis
+    evidence: Actual training loop budget and later MFTCoder comparison paragraphs, contrasted with Figure 4.
+    section: cost-in-the-actual-training-loop
+  - id: matched-adoption
+    pass: full-report
+    problem: How can a team compare balancing methods on an existing model without changing capacity?
+    purpose: Isolate controller choices from new heads, schedules and resource budgets.
+    keywords: [matched comparison, checkpoint branching, equal budget, task balancing, training time]
+    source_terms: [controlled adoption, mean, logsum, frozen, adaptive, frozenProbe]
+    operation: Copy the same trunk, heads, transforms, buffers and optimizer history to each branch. Start each controller separately. Compare raw mean, shifted log sum, fixed logits and adaptive logits each step. Match data, schedule, warmup, clipping and duration. Match probe costs with a frozen probe where needed.
+    condition: Restart every model optimizer if scale changes justify a restart. New tasks require separate capacity tests. Retune under equal budgets separately and compare complete updates, peak memory and validation at equal elapsed time.
+    origin: report-proposal
+    evidence: Controlled adoption and steps 1–3. Cost discussion recommends elapsed-time comparisons.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: controller-monitoring
+    pass: full-report
+    problem: How can a task receive more softmax weight yet contribute less to the model update?
+    purpose: Monitor learned preferences separately from effective raw gradient coefficients.
+    keywords: [task weight monitoring, loss curves, gradient scale, oscillation, task regression]
+    source_terms: [D, z, w, q, FAMO]
+    operation: Log positive gaps, softmax probabilities, normalized raw coefficients, paired log improvements, update norms, elapsed time and per-task validation. Check changing denominators before interpreting a higher probability as a larger contribution.
+    condition: The hand example gives a falling coefficient of 0.3155 despite rising softmax mass. Use validation to check task harm. This diagnostic has no measured advantage.
+    origin: report-proposal
+    evidence: Controlled adoption step 3 and the second paragraph of the hand check.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: controller-rate-test
+    pass: full-report
+    problem: How could erratic task preferences be stabilized under noisy batches?
+    purpose: Test smaller controller steps while holding decay fixed.
+    keywords: [oscillation, logit learning rate, noisy task weights, task weight decay]
+    source_terms: [FAMO, beta, gamma]
+    operation: When softmax probabilities oscillate, halve the logit rate in one trial. Leave decay unchanged. Compare task metrics and trajectories at equal budgets.
+    condition: Keep the model schedule fixed. These diagnostics cannot diagnose the cause from a failed budget alone.
+    origin: report-proposal
+    evidence: Controlled adoption step 3, proposed responses to oscillation.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: controller-decay-test
+    pass: full-report
+    problem: Can stronger regularization temper noisy task preferences without reducing the controller rate?
+    purpose: Separate a change in logit decay from a change in step size.
+    keywords: [oscillation, stronger decay, noisy task weights, regularization]
+    source_terms: [FAMO, gamma, beta]
+    operation: When task probabilities fluctuate with batch noise, test a larger logit penalty at the original logit rate. Compare validation and update trajectories under equal budgets.
+    condition: Keep the model schedule fixed. This diagnostic is proposed for transfer. The two historical sweeps do not establish that oscillation caused their differences.
+    origin: report-proposal
+    evidence: Controlled adoption step 3, separate trial for stronger decay.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: model-rate-test
+    pass: full-report
+    problem: What can be tested when every weighting control overshoots?
+    purpose: Separate a model learning-rate problem from controller instability.
+    keywords: [overshoot, model learning rate, peak rate, training instability]
+    source_terms: [controlled adoption, model peak]
+    operation: Halve the peak model rate across the affected branches before extending the schedule. Compare task outcomes under the same duration.
+    condition: Use when the issue spans the controls. Early instability alone motivates a warmup test. Neither adjustment has a reported advantage here.
+    origin: report-proposal
+    evidence: Controlled adoption step 3, overshoot recommendation.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: early-warmup-test
+    pass: full-report
+    problem: How can unstable early updates be tested without extending training?
+    purpose: Compare a short linear model-rate ramp with the existing host schedule.
+    keywords: [learning rate warmup, linear ramp, early instability, equal step budget]
+    source_terms: [controlled adoption, warm, Plan]
+    operation: Over the first 5% of steps multiply the scheduled model rate by the step number divided by the number of warmup steps. Preserve total steps and compare with the existing warmup.
+    condition: Proposed for early instability only. None of the four inspected supervised scripts explicitly warms up. Evaluate all tasks before retaining it.
+    origin: report-proposal
+    evidence: Controlled adoption step 3 and the optional rate ramp in select.
+    section: choose-a-starting-configuration-and-test-changes
+  - id: task-floor-selection
+    pass: full-report
+    problem: How can a favorable average avoid hiding a serious task regression?
+    purpose: Choose an eligible complete validation checkpoint before opening the test split.
+    keywords: [task floors, model selection, validation constraints, checkpoint selection, keep incumbent, training cost]
+    source_terms: [select, relative drop, deterioration limit]
+    operation: Declare positive single-task references and limits per metric. Reject snapshots exceeding any signed deterioration limit. Minimize mean signed change, elapsed training cost including calibration, completed step and trial identifier in order. Keep the incumbent if none qualifies. Test the locked choice once.
+    condition: Use a fixed validation split and training-only calibration. Restore original target units. Retain earlier valid checkpoints on later failure. A failed locked test yields no result and no reselection.
+    origin: report-proposal
+    evidence: Complete run selection block, candidate ordering and worked accuracy limit.
+    section: select-a-complete-training-run
+  - id: task-balanced-metrics
+    pass: full-report
+    problem: How can each task receive the same vote when some have more reported metrics?
+    purpose: Compare candidates without overweighting an output with many related scores.
+    keywords: [one metric per task, equal task votes, validation metric, model selection]
+    source_terms: [NYU-v2, normals, relative drop]
+    operation: Predeclare one relevant measure per task, then average the signed changes from comparable positive single-task references on validation.
+    condition: Use when the intended priorities differ from equal weighting of all columns. Maintain hard task requirements. This would change the published nine-metric indoor comparison.
+    origin: report-proposal
+    evidence: Final worked example after select, referring to the five normal metrics among nine scene columns.
+    section: select-a-complete-training-run
+  - id: unit-scaling-limit
+    pass: full-report
+    problem: Does changing loss units preserve the normalized model step?
+    purpose: Distinguish scale invariance of a log derivative from changes in the common step multiplier.
+    keywords: [loss scaling, scale invariance, units, loss normalization, step length]
+    source_terms: [FAMO, gaps, offset, normalizer]
+    operation: When multiplying a loss by a positive constant, scale its bound and offset by the same factor to preserve the unnormalized log derivative. Recompute $S=\sum_i z_i/D_i$ to check the effect on the normalized step.
+    condition: Even with proportionally scaled gaps, the common factor and plain step length may change. A common offset cannot generally track independent changes in each task's units.
+    origin: report-analysis
+    evidence: First focused change, closing qualification about multiplicative changes of units and the practical formula for the common factor.
+    section: two-focused-changes-worth-testing
+  - id: calibrated-gap-offset
+    pass: full-report
+    problem: How could a nearly solved task be prevented from dominating inverse-gap weights?
+    purpose: Test a larger common offset while keeping calibration separate from validation.
+    keywords: [near zero loss, large weight, training calibration, inverse loss weighting, loss floor]
+    source_terms: [calibrated, epsilon, frozen, positive median]
+    operation: On fixed complete training batches in evaluation mode, collect each task's median excess loss. Raise the common offset to at least the smallest positive median, retaining it if none is positive. Use the same offset in adaptive and fixed-logit trials.
+    condition: Proposed for nonnegative losses in model units. It changes both feedback and weighting, may erase late progress and can cost a calibration pass. Reject if task floors or validation decline.
+    origin: report-proposal
+    evidence: First focused change and calibrated block in the supervised caller.
+    section: two-focused-changes-worth-testing
+  - id: alternate-probes
+    pass: full-report
+    problem: How could a costly extra forward pass be skipped on alternate model updates?
+    purpose: Test less frequent paired feedback without comparing different batches.
+    keywords: [periodic balancing, second forward pass, skip feedback, training cost, update frequency]
+    source_terms: [period=2, step, paired measurement]
+    operation: Starting at step zero, measure a new pair every second step. On intervening steps recompute gaps with current logits and update the model alone. Leave controller moments and decay untouched.
+    condition: Compare with probing every step. Average forward count approaches 1.5 under the shared-input assumption. Check measured savings against per-task regressions and a slower feedback time scale.
+    origin: report-proposal
+    evidence: Second focused change and period guard in step. The count is derived.
+    section: two-focused-changes-worth-testing

@@ -1,0 +1,591 @@
+report: ../rnn-gradient-clipping-2013-recurrent-training.md
+choices:
+- id: backpropagate-total-state-error
+  pass: full-report
+  problem: How can a terminal task supervise earlier states of a shared recurrence?
+  purpose: Combine local and future loss signals before accumulating shared parameter gradients.
+  keywords:
+  - recurrent credit assignment
+  - backpropagation through time
+  - terminal supervision
+  source_terms:
+  - BPTT
+  - total task derivative
+  operation: Unroll the same recurrent weights across time. At each reverse step add the current readout error to error
+    carried from later states, pass through the activation derivative, and accumulate gradients for the input, recurrent
+    and output parameters.
+  condition: A terminal classifier has no intermediate local readout losses but still has transported task errors there.
+    Substituting local errors alone changes the penalty.
+  origin: paper-or-release
+  evidence: Equations 3–7, Figures 1–2 and released RNN.py scan.
+  section: compute-the-state-gradients-before-applying-either-intervention
+- id: global-norm-clip
+  pass: full-report
+  problem: How can a large recurrent gradient be made shorter while preserving its direction?
+  purpose: Clip the full minibatch parameter gradient once before a plain update.
+  keywords:
+  - global gradient clipping
+  - exploding gradients
+  - preserve direction
+  - capped update
+  - gradient rescaling
+  - clip threshold
+  source_terms:
+  - Algorithm 1
+  - rescale
+  operation: Accumulate gradients over examples, time and all trainable tensors including biases. If the resulting Euclidean
+    norm exceeds the threshold, multiply every component by threshold divided by norm. Otherwise take the original gradient.
+  condition: Count shared weights once. Only plain descent gives an update-norm bound of learning rate times threshold;
+    later decay, momentum or adaptation can change the displacement.
+  origin: paper-or-release
+  evidence: Algorithm 1, Figure 6 and the multi-tensor example in the clipping section.
+  section: combine-gradients-then-clip-them-once
+- id: elementwise-temporal-clip
+  pass: full-report
+  problem: What earlier clipping rule limits individual temporal gradient components?
+  purpose: Apply coordinatewise clipping in a recurrent language-model update.
+  keywords:
+  - elementwise clipping
+  - temporal gradient spikes
+  - clipping component magnitudes
+  source_terms:
+  - Mikolov
+  - element-by-element clipping
+  operation: Clamp individual temporal components independently, as in Mikolov's earlier language-model approach.
+  condition: This operation can rotate the resulting gradient. It differs from one multiplier on the complete accumulated
+    parameter gradient.
+  origin: other-publication
+  evidence: Conference Section 3 and the historical comparison in Construction and development.
+  section: construction-and-development
+- id: gated-recurrent-alternative
+  pass: full-report
+  problem: How can a recurrent architecture regulate writing to and reading from persistent memory?
+  purpose: Use the original long short-term memory cell as an architectural alternative.
+  keywords:
+  - long-term memory
+  - persistent state
+  - selective writing
+  - gated recurrent architecture
+  source_terms:
+  - long short-term memory
+  - Hochreiter and Schmidhuber
+  operation: In Hochreiter and Schmidhuber's 1997 cell, use an input gate to regulate writing and an output gate to regulate
+    readout from a persistent cell state. Train this changed recurrence on the sequence task.
+  condition: This predecessor changes the forward computation as well as backward transport. A learned forget gate was a
+    later extension by Gers, Schmidhuber and Cummins.
+  origin: other-publication
+  evidence: Conference Section 3 cites Hochreiter and Schmidhuber (1997). The original cell and the later Learning to Forget
+    paper distinguish the gate histories.
+  section: construction-and-development
+- id: paper-norm-ratio-penalty
+  pass: full-report
+  problem: How can a learning objective discourage attenuation or amplification of an observed state error?
+  purpose: Penalize the difference between one and the one-step ratio of error lengths.
+  keywords:
+  - vanishing gradients
+  - recurrent error transport
+  - directional regularization
+  - norm ratio
+  - vanishing gradient
+  - recurrent gradient attenuation
+  source_terms:
+  - Equation 9
+  - preactivation state
+  operation: For each temporal error direction, transport it one transition backward, divide its norm by the incoming norm,
+    subtract one and square. Sum the discrepancies across time in the paper's written objective.
+  condition: Uses the paper's preactivation coordinates; the elementwise derivative follows multiplication by the transposed
+    matrix in its row convention. The written and released penalties have different gradients.
+  origin: paper-or-release
+  evidence: Conference Equation 9 and the scalar comparison with Equation 10.
+  section: differentiate-the-one-step-penalty-locally
+- id: release-squared-ratio-penalty
+  pass: full-report
+  problem: How can an existing recurrent transition learn to preserve the size of the observed backward task signal?
+  purpose: Use the squared-norm ratio and immediate recurrent-weight derivative from the release.
+  keywords:
+  - vanishing gradients
+  - recurrent penalty
+  - local derivative
+  - loss direction
+  source_terms:
+  - Equation 10
+  - squared norms
+  - immediate derivative
+  operation: Use total errors at cached postactivation states. Multiply the error by the activation slope before the transposed
+    recurrent matrix. Penalize the squared deviation of the transported-to-incoming squared-norm ratio from one. Freeze
+    states and errors when differentiating the penalty with respect to the current use of the recurrent matrix.
+  condition: Average only eligible example-time pairs with squared incoming norm at least $10^{-20}$. The code leaves an
+    empty denominator unprotected; the report caller returns zero. A zero transported vector can have zero direct derivative.
+  origin: paper-or-release
+  evidence: Conference Equation 10, supplement Equation 5 and released RNN.py penalty.
+  section: differentiate-the-one-step-penalty-locally
+- id: combined-then-clipped-update
+  pass: full-report
+  problem: How can one update address weak temporal credit and large parameter gradients together?
+  purpose: Add the directional term before computing a single clipping multiplier.
+  keywords:
+  - combined gradient
+  - penalty and clipping
+  - recurrent update order
+  source_terms:
+  - soft constraint
+  - global norm clipping
+  operation: Compute the full task gradient, add the weighted local penalty derivative to the recurrent tensor only, then
+    measure and clip the entire parameter-gradient tree. Update the original model with this direction.
+  condition: Changing the recurrent term can alter the clipping multiplier for every tensor. Penalty and clipping add no
+    prediction-time operations.
+  origin: paper-or-release
+  evidence: Sections 3.2–3.3 and released update sequence.
+  section: combine-gradients-then-clip-them-once
+- id: historical-emergency-shrink
+  pass: full-report
+  problem: How did the historical optimizer handle invalid or extraordinarily large preclip norms?
+  purpose: Use its exceptional replacement direction separately from ordinary clipping.
+  keywords:
+  - nonfinite gradients
+  - catastrophic norm
+  - recurrent matrix shrink
+  - fallback
+  source_terms:
+  - RNN.py rescale
+  - large-norm fallback
+  operation: In the rescale branch replace an invalid, negative or greater-than-$10^{10}$ norm with a gradient of 0.02 times
+    the current recurrent matrix and zero for all other tensors; update with the ordinary learning rate.
+  condition: Threshold-independent and effective as a contraction under the stated positive-rate bound. The report's all-candidate
+    finite check is an additional safeguard.
+  origin: paper-or-release
+  evidence: Historical RNN.py fallback and the worked one-weight example.
+  section: combine-gradients-then-clip-them-once
+- id: plain-temporal-order-training
+  pass: full-report
+  problem: How well can plain recurrent training recover two marked symbols across distractors?
+  purpose: Use the unmodified descent arm on the temporal-order task.
+  keywords:
+  - no clipping
+  - no regularizer
+  - temporal order baseline
+  source_terms:
+  - Figure 7
+  - plain descent
+  operation: Train the 50-unit terminal classifier with batch 20, learning rate 0.01, no momentum, clipping or penalty,
+    and compare first-hit success across five seeds and sequence lengths.
+  condition: Use the same initialization, generator and monitor when comparing update arms. The sparse tanh setup shows
+    a shorter successful range for plain descent than with clipping.
+  origin: paper-or-release
+  evidence: Figure 7 and supplementary temporal-order setup.
+  section: train-and-evaluate-the-temporal-order-task
+- id: clipping-only-temporal-order
+  pass: full-report
+  problem: Can clipping alone extend the learnable delay in a terminal classification task?
+  purpose: Retain the task gradient and turn on the threshold without the directional term.
+  keywords:
+  - clipping alone
+  - long delay
+  - temporal order
+  - fixed threshold
+  source_terms:
+  - Figure 7
+  - threshold 1
+  operation: Train the matched 50-unit recurrent classifier at rate 0.01 and batch 20, clipping the global gradient at one
+    with penalty coefficient zero.
+  condition: Under the sparse tanh initialization the successful range extended beyond plain descent. The five-seed criterion
+    counts first hits and has limited resolution.
+  origin: paper-or-release
+  evidence: Figure 7 and supplement Section 3.1.
+  section: train-and-evaluate-the-temporal-order-task
+- id: combined-temporal-order
+  pass: full-report
+  problem: Does adding a directional term to clipping extend the tested delay range?
+  purpose: Use the complete combined temporal-order configuration.
+  keywords:
+  - clipping plus penalty
+  - long delay
+  - sparse initialization
+  source_terms:
+  - Figure 7
+  - coefficient 4
+  operation: Add the directional penalty with coefficient four before clipping at one. Train the 50-unit model at rate 0.01,
+    batch 20 and no momentum for up to five million updates.
+  condition: The sparse tanh comparison extends successful delay further than clipping alone. No penalty-only success fraction
+    is established by this figure.
+  origin: paper-or-release
+  evidence: Figure 7 and supplement Section 3.1.
+  section: train-and-evaluate-the-temporal-order-task
+- id: basic-tanh-initializer
+  pass: full-report
+  problem: What dense tanh initialization forms a control for sparse recurrent initialization?
+  purpose: Use the published dense Gaussian tanh start.
+  keywords:
+  - dense initialization
+  - recurrent baseline
+  - tanh
+  source_terms:
+  - basic tanh
+  - Figure 7
+  operation: Use tanh hidden units, draw input, recurrent and output weights independently with standard deviation 0.1 and
+    initialize biases to zero. Train on the same generated temporal-order problem.
+  condition: Compare update rules within an initializer. The sparse alternative also changes initial scale and connectivity.
+  origin: paper-or-release
+  evidence: Figure 7 and initialization details preceding order_batch.
+  section: train-and-evaluate-the-temporal-order-task
+- id: basic-sigmoid-initializer
+  pass: full-report
+  problem: What sigmoid setup did the temporal-delay comparison test?
+  purpose: Use the alternate activation and initialization scale together.
+  keywords:
+  - sigmoid initialization
+  - recurrent baseline
+  - temporal delay
+  source_terms:
+  - basic sigmoid
+  - Figure 7
+  operation: Instantiate sigmoid units and initialize weights with Gaussian standard deviation 0.01, retaining the same
+    terminal classification and training comparison.
+  condition: This is not a pure activation toggle against the basic tanh arm because the initial scales differ.
+  origin: paper-or-release
+  evidence: Figure 7 and the sigmoid comparison before order_batch.
+  section: train-and-evaluate-the-temporal-order-task
+- id: sparse-tanh-initializer
+  pass: full-report
+  problem: How can a recurrent network start with sparse connections and a prescribed spectral radius?
+  purpose: Apply the smart tanh initialization before unconstrained training.
+  keywords:
+  - sparse recurrent initialization
+  - spectral radius
+  - temporal memory
+  source_terms:
+  - smart tanh
+  - 15 entries per row
+  operation: Draw weights at standard deviation 0.01, retain 15 entries per stored recurrent row and rescale the spectral
+    radius to 0.95. Train the recurrent weights normally afterward.
+  condition: The paper calls these incoming connections; under the released row-vector layout they are outgoing per source
+    unit. Sparsity applies at initialization, not as a training mask.
+  origin: paper-or-release
+  evidence: Figure 7, released RNN.py and the initializer paragraph.
+  section: train-and-evaluate-the-temporal-order-task
+- id: supplement-order-generator
+  pass: full-report
+  problem: How can I reproduce the delayed markers described by the written experiment?
+  purpose: Choose the supplement's marker intervals for the two-memory task.
+  keywords:
+  - synthetic sequence
+  - delayed markers
+  - distractors
+  - terminal classification
+  source_terms:
+  - supplement temporal-order generator
+  operation: Embed two random marker bits among four distractors, placing them at 10–20% and 40–50% of sequence length.
+    Encode their order as one of four end labels.
+  condition: The reconstruction selects integers from inclusive intervals. The released generator places the second marker
+    later, so declare which generator supplies each evaluation.
+  origin: paper-or-release
+  evidence: Supplement Section 3.1 and the worked length-100 example.
+  section: train-and-evaluate-the-temporal-order-task
+- id: release-order-generator
+  pass: full-report
+  problem: How can I reproduce the actual marker delays used by the public generator?
+  purpose: Follow the release's integer draws and varying-length endpoint.
+  keywords:
+  - synthetic sequence
+  - delay distribution
+  - generator mismatch
+  source_terms:
+  - tempOrder.py
+  - temporal order
+  operation: For sequence length 100 use first marker positions 10–19 and second positions 50–59 under zero indexing, following
+    the code's floor-based windows. In varying-length training draw below the upper bound; fixed lengths use that value.
+  condition: Use the same generator during evaluation. Its file header and the written supplement differ from the executed
+    windows.
+  origin: paper-or-release
+  evidence: Released tempOrder.py and the generator comparison.
+  section: train-and-evaluate-the-temporal-order-task
+- id: fixed-length-first-hit
+  pass: full-report
+  problem: How should success across seeds count a transient solution of the temporal-order task?
+  purpose: Count the first passing test during the training budget.
+  keywords:
+  - first-hit criterion
+  - success fraction
+  - learning delays
+  source_terms:
+  - Figure 7
+  - 10,000 fresh sequences
+  operation: At evaluation checks for the chosen fixed length, count a seed once it makes fewer than 100 errors on 10,000
+    fresh sequences. Aggregate five independently trained seeds per length.
+  condition: A later loss of performance does not erase a prior hit. The historical check cadence for every published run
+    is unknown.
+  origin: paper-or-release
+  evidence: Figure 7, Section 4.1 and the intermediate-hit example.
+  section: train-and-evaluate-the-temporal-order-task
+- id: varying-length-generalization
+  pass: full-report
+  problem: Can a recurrent model extrapolate to longer delays than those used for training?
+  purpose: Test a separately trained variable-length model on a fixed length grid.
+  keywords:
+  - length extrapolation
+  - long delay
+  - temporal-order generalization
+  source_terms:
+  - varying-length criterion
+  - coefficient 2
+  operation: Train on lengths around 50–200 with coefficient two and clipping, then stop after zero errors on fresh mixed-length
+    batches. Evaluate on 10,000 fresh examples at each of ten lengths from 50 to 5,000. The model made zero errors at each
+    length.
+  condition: The result concerns this marker generator and test grid. It does not establish arbitrary natural-sequence memory
+    or the Figure 7 fixed-length protocol.
+  origin: paper-or-release
+  evidence: Section 4.1 and supplement Section 3.1.
+  section: train-and-evaluate-the-temporal-order-task
+- id: nottingham-training-comparison
+  pass: full-report
+  problem: Which complete gradient interventions improved polyphonic music modeling?
+  purpose: Compare Nottingham likelihood across separately selected training recipes.
+  keywords:
+  - music prediction
+  - leaky units
+  - negative log likelihood
+  - recurrent clipping
+  source_terms:
+  - Nottingham
+  - Table 1
+  operation: Train the recurrent music predictor using a time-mean cost and threshold eight in clipped arms. Test negative
+    log likelihood per time step was 3.80 for plain descent, 3.48 for clipping alone and 3.36 for clipping plus the directional
+    penalty.
+  condition: Some units were leaky. The scores cover complete selected recipes and do not establish that preserving a particular
+    delay caused the difference.
+  origin: paper-or-release
+  evidence: Conference Table 1, supplement Section 3.2.1 and the cost-reduction paragraph.
+  section: evidence-and-possible-causes
+- id: character-next-training-comparison
+  pass: full-report
+  problem: Which gradient interventions helped predict the next character?
+  purpose: Compare next-character recipes with their actual learning rates and penalty schedule.
+  keywords:
+  - next-character prediction
+  - recurrent clipping
+  - fixed penalty strength
+  - bits per character
+  source_terms:
+  - Penn Treebank
+  - Table 1
+  operation: Use the character host with 500 sigmoid units, zero frozen biases, a 200-step window and time-summed cost.
+    Plain descent at rate 0.001 scored 1.50 bits per character, clipping alone at 0.01 gave 1.42, and clipping plus a constant
+    0.01 penalty at rate 0.05 gave 1.41.
+  condition: The clipped threshold was 45. Learning rates differed across arms; the constant penalty is an exception to
+    a general decay prescription.
+  origin: paper-or-release
+  evidence: Conference Table 1 and supplement Section 3.2.2; Use and adapt gives host details.
+  section: evidence-and-possible-causes
+- id: character-five-training-comparison
+  pass: full-report
+  problem: How should I train a recurrent predictor for a later character in the same stream?
+  purpose: Compare clipping to the separately tuned delayed-target recipe.
+  keywords:
+  - five-character-ahead prediction
+  - decaying recurrent penalty
+  - same-stream targets
+  source_terms:
+  - Penn Treebank
+  - Table 1
+  operation: Align targets five characters ahead in the same stream. Clipping alone at rate 0.1 gave 3.89 bits per character.
+    Adding the penalty at rate 0.05 with coefficient $0.05/(1+n/2800)$ at update $n$ gave 3.74.
+  condition: Table 1 gives no plain-training five-ahead baseline. The compared rates differ and the one-step task used a
+    different coefficient schedule.
+  origin: paper-or-release
+  evidence: Conference Table 1 and supplement Section 3.2.2.
+  section: evidence-and-possible-causes
+- id: published-threshold-selection
+  pass: full-report
+  problem: How can I choose an initial clipping threshold in the units of the host loss?
+  purpose: Inspect typical preclip norms before choosing the threshold.
+  keywords:
+  - clipping threshold selection
+  - gradient norm distribution
+  - sum versus mean reduction
+  source_terms:
+  - preclip norms
+  - supplementary threshold advice
+  operation: Measure preclip norms in the host training configuration. The paper suggested trial thresholds from roughly
+    half to ten times their average; its music time mean and character time sum required different thresholds.
+  condition: Changing reduction, batch size, parameter group or rate changes clipping frequency. The suggested range summarizes
+    the authors' trials.
+  origin: paper-or-release
+  evidence: Supplement Sections 2.1 and 3.2 and the closing threshold discussion.
+  section: use-and-adapt-the-method
+- id: penalty-without-clipping
+  pass: full-report
+  problem: Can I apply the recurrent directional penalty without clipping the resulting gradient?
+  purpose: Isolate the penalty operation from the separate clipping rule.
+  keywords:
+  - penalty only
+  - no clipping
+  - independent gradient intervention
+  - vanishing gradients
+  source_terms:
+  - soft constraint
+  - clipping disabled
+  operation: Add a positive multiple of the immediate recurrent penalty derivative to the recurrent component of the ordinary
+    task gradient. With clipping disabled, pass that complete gradient directly to plain descent.
+  condition: Section 4.1 footnote 4 reports that learning with the penalty alone usually failed through exploding gradients.
+    The paper gives no success fraction for this arm and no corresponding natural-task score.
+  origin: paper-or-release
+  evidence: Sections 3.2–3.3 specify the separate interventions; Section 4.1 footnote 4 supplies the qualitative penalty-only
+    result.
+  section: combine-gradients-then-clip-them-once
+- id: release-mixed-length-monitor
+  pass: full-report
+  problem: How does the public monitor decide whether a generated sequence task is solved?
+  purpose: Apply the release's stopping criterion to draws within its configured training bounds.
+  keywords:
+  - stopping criterion
+  - generated sequences
+  - zero errors
+  - monitoring
+  source_terms:
+  - released monitoring script
+  - finite evaluation cost
+  operation: Generate fresh examples from the configured training lengths and require both finite evaluation cost and percentage
+    error strictly below 0.0001. With the default 10,000 examples this requires zero errors.
+  condition: This differs from the fixed-length Figure 7 first-hit rule and the published varying-length evaluation grid.
+    The repository's default task is memorization with coefficient two.
+  origin: paper-or-release
+  evidence: Released monitor discussed after fit_order; Remaining gaps identifies the default task.
+  section: train-and-evaluate-the-temporal-order-task
+- id: leaky-integration-music-units
+  pass: full-report
+  problem: How can different recurrent units integrate a music sequence over different timescales?
+  purpose: Use a subset of slowly updating hidden units in the music host.
+  keywords:
+  - leaky integration
+  - mixed time constants
+  - polyphonic music
+  - slow recurrent state
+  source_terms:
+  - Bengio et al. 2012
+  - Nottingham
+  - MuseData
+  operation: Use leaky integration in 100 of 400 recurrent units, retaining part of the prior activation when incorporating
+    a new one. Draw their leak factors from 0.02 to 0.2. The remaining units use the ordinary sigmoid update.
+  condition: Used for Nottingham and MuseData together with the respective loss, rate and clipping choices. No isolated
+    score is reported for this inherited operation.
+  origin: paper-or-release
+  evidence: Supplement Section 3.2.1, which credits Bengio et al. (2012), and the report's music comparison.
+  section: evidence-and-possible-causes
+- id: character-state-carry
+  pass: full-report
+  problem: How can a character model retain stream history while taking gradients over a finite training window?
+  purpose: Carry recurrent state through adjacent 200-step character chunks.
+  keywords:
+  - truncated backpropagation
+  - stateful recurrent training
+  - 200-step gradient horizon
+  - character prediction
+  source_terms:
+  - Penn Treebank
+  - state carry
+  - supplement 3.2.2
+  operation: Use 500 sigmoid units with no trainable biases. Train on sequences of 200 steps, retain hidden state between
+    successive chunks, and clip the time-summed gradient at threshold 45 in clipped arms.
+  condition: The forward state can carry information beyond one chunk while direct training credit has a finite horizon.
+    Same-stream padding, alignment and empty-window handling in the report's caller are engineering choices.
+  origin: paper-or-release
+  evidence: Supplement Section 3.2.2, and Character prediction with a finite training window.
+  section: use-and-adapt-the-method
+- id: random-permutation-memory-test
+  pass: full-report
+  problem: Can a model recover the first symbol among unpredictable distractors to predict a much later token?
+  purpose: Test memory without the two-marker order rule.
+  keywords:
+  - long-delay memory
+  - random permutation
+  - predictable final token
+  - seed failure
+  source_terms:
+  - random permutation task
+  - supplement Table 4
+  operation: Generate sequences of varying length where the last symbol repeats the first and intermediate symbols are unpredictable;
+    train a next-symbol predictor. With 100 units, rate 0.001, penalty one and clip six, two of five independent training
+    runs succeeded.
+  condition: Table 4's length-by-length errors describe just one successful run. They do not describe average performance
+    of all five seeds.
+  origin: paper-or-release
+  evidence: Section 4.1 and supplement Section 3.1.5, Table 4.
+  section: evidence-and-possible-causes
+- id: learned-forget-gate
+  pass: full-report
+  problem: How can a stateful recurrent model learn when to clear old information from a continuous stream?
+  purpose: Use a learned gate on the previous memory state.
+  keywords:
+  - selective forgetting
+  - memory reset
+  - long continuous sequence
+  - recurrent gate
+  source_terms:
+  - Gers, Schmidhuber and Cummins
+  - forget gate
+  - Learning to Forget
+  operation: Multiply the carried cell state by a learned forget-gate activation before adding new input. The model can
+    retain or attenuate each cell's stored information in a continuous input stream.
+  condition: This architectural extension changes inference and training. Pascanu et al. tested gradient interventions and
+    gave no isolated score for a forget gate.
+  origin: other-publication
+  evidence: Construction and development discusses selective retention/forgetting. Gers, Schmidhuber and Cummins, Learning
+    to Forget (2000), supplies the forget gate, separately from the 1997 cell.
+  section: construction-and-development
+report_notes:
+- id: checkpoint-toggle
+  pass: full-report
+  problem: How can I test gradient interventions on a trained recurrent model without altering its predictions at conversion?
+  purpose: Enable clipping and the penalty in matched continuations.
+  keywords:
+  - checkpoint transfer
+  - preserve inference
+  - continue training
+  source_terms:
+  - existing recurrent checkpoint
+  - combined rule
+  operation: Copy parameters and relevant optimizer state, preserve inference, and compare ordinary training, clipping and
+    the combined rule on the same schedule, then with equal tuning budgets.
+  condition: Only the recurrent tensor gets the added immediate penalty derivative, but the global multiplier can change
+    all updates. Momentum can move weights even with zero current gradient.
+  origin: report-proposal
+  evidence: Report proposal under Existing recurrent checkpoint.
+  section: use-and-adapt-the-method
+- id: windowed-stream-alignment
+  pass: full-report
+  problem: How can a finite-window trainer predict later characters without crossing streams or credit boundaries?
+  purpose: Carry causal state per stream and align targets to a fixed offset.
+  keywords:
+  - truncated backpropagation
+  - same-stream future targets
+  - state carry
+  - future leakage
+  source_terms:
+  - finite training window
+  - detach hidden state
+  operation: Group aligned complete windows, take target lookahead from the same stream, carry only the last input state
+    and detach at each optimizer boundary. Reset on a new stream. Score held-out bits per predicted character at the same
+    offset.
+  condition: Carry permits influence across windows while gradients stop at detachment. Dropping incomplete windows and
+    the particular unpadded batching are portable choices.
+  origin: report-proposal
+  evidence: Report proposal in Character prediction with a finite training window.
+  section: use-and-adapt-the-method
+- id: isolated-terminal-error-probe
+  pass: full-report
+  problem: Does an actual terminal task error survive a specific delay?
+  purpose: Measure one error direction without contamination from intermediate readouts.
+  keywords:
+  - lag-specific gradient
+  - long-range credit
+  - isolate terminal signal
+  source_terms:
+  - log transport
+  - Jacobian product
+  operation: Start with a held-out terminal cross-entropy gradient, normalize it, transport backward across the chosen lag
+    with no local additions, and accumulate log norms. Track undefined and exactly zero cases and held-out task accuracy.
+  condition: Preserved magnitude need not preserve direction, memory content or label accuracy. This diagnostic changes
+    neither optimizer nor serving path.
+  origin: report-proposal
+  evidence: Report's log_transport proposal and three-step scalar example.
+  section: specific-limits-and-candidate-improvements

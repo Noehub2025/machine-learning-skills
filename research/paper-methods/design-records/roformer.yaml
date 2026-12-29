@@ -1,0 +1,421 @@
+report: ../roformer-2024-rotary-position-embedding.md
+choices:
+  - id: relative-rotation
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can scores depend on signed displacement without learning a table of pairwise offsets?"
+    purpose: "Give attention access to relative order using one transformation per token."
+    keywords: ["relative position", "signed offset", "translation of both positions", "preserve direction", "query dependent score", "use relative displacement in the attention score", "token distance", "relative distance", "distance along a chain"]
+    source_terms: ["rotary position embedding", "RoPE", "Eq. 16"]
+    operation: "In each attention layer, rotate every adjacent pair of each projected query and key according to its logical position, using the same frequency in the matched pairs. For dense attention, scale their dot product by the square root of head width, normalize over allowed keys and mix the unrotated value vectors."
+    condition: "The two positions need a meaningful common axis. Moving both by the same amount preserves a score for fixed content, not necessarily an entire model output after changing context."
+    evidence: "Su et al., Eqs. 12–16 and the original bert4keras implementation; the relative rotation is an algebraic property."
+    section: "where-the-change-enters-attention"
+  - id: frequency-planes
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a positional score respond to displacements at more than one scale?"
+    purpose: "Encode position at multiple angular frequencies without extra learned position weights."
+    keywords: ["multiple distance scales", "long and short offsets", "direction sensitive scores"]
+    source_terms: ["RoPE angular frequency", "base 10000", "two-dimensional rotations"]
+    operation: "Pair adjacent coordinates over the even head width and assign geometrically spaced frequencies; use the same schedule for queries and keys."
+    condition: "The original method uses the full even head width. Larger separation need not produce a smaller score or attention weight."
+    evidence: "Su et al., Eqs. 15–16 and Fig. 2. The plot concerns a bound, not measured attention probabilities."
+    section: "where-the-change-enters-attention"
+  - id: absolute-sinusoid
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can absolute position be supplied without learning a position table?"
+    purpose: "Use a deterministic position signal before the network builds queries, keys and values."
+    keywords: ["absolute token order", "position without extra parameters", "sine cosine input"]
+    source_terms: ["Transformer sinusoidal positions"]
+    operation: "Add a sinusoidal vector to each token representation before the attention projections."
+    condition: "Changes both the content sent into the value branch and the score inputs; no relative-only score identity follows."
+    evidence: "Vaswani et al., Sec. 3.5, identified as a predecessor in this report."
+    section: "where-the-change-enters-attention"
+  - id: clipped-relative-relations
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can an allowed key's compatibility depend on the signed distance from its query?"
+    purpose: "Learn a clipped offset contribution to pair scoring independently of the value payload."
+    keywords: ["relative position", "bounded displacement", "distance clipping", "pairwise relation score", "query dependent bias", "use relative displacement in the attention score"]
+    source_terms: ["Shaw et al.", "relative representations"]
+    operation: "Clip the signed key-minus-query position difference, retrieve its learned key-side relation vector and add the vector to the projected key in the query's dot product. Normalize over allowed keys. A separately selectable value-side term may alter the transmitted content."
+    condition: "Distant offsets can share one clipped entry. The relative value route differs from rotating only queries and keys."
+    evidence: "Shaw et al. §§3.1–3.3 cited in the predecessor paragraph define independent score and value contributions. The present paper rotates queries and keys and uses unrotated values."
+    section: "where-the-change-enters-attention"
+  - id: phase-word-embedding
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "At what stage can position change a discrete input representation?"
+    purpose: "Distinguish modifying the token embedding from modifying projected attention features."
+    keywords: ["position dependent embeddings", "complex phase", "token lookup alternative"]
+    source_terms: ["Wang et al.", "complex word embeddings"]
+    operation: "Represent a word embedding as a function of position using complex phases, before the subsequent network computation."
+    condition: "This predecessor acts on word representations; it does not establish the relative dot-product identity of the later query/key construction."
+    evidence: "Wang et al., identified in the report's comparison of positional mechanisms."
+    section: "where-the-change-enters-attention"
+  - id: warm-start-encoder
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can an encoder acquire another position rule without discarding all pretrained weights?"
+    purpose: "Reuse compatible vocabulary and block weights while changing how positions affect attention."
+    keywords: ["replace learned positions", "reuse pretrained model", "warm start", "remove absolute table"]
+    source_terms: ["WoBERT", "bert4keras", "MLM"]
+    operation: "Load compatible word-level encoder weights; omit the old additive position table and continue training the rotary encoder on masked token targets."
+    condition: "Tokenization, shapes and parameter meanings must match. Conversion changes outputs before fine-tuning."
+    evidence: "The Chinese pretraining release loads WoBERT; no exact function-preserving conversion is claimed."
+    section: "from-masked-inputs-to-a-token-or-case-decision"
+  - id: masked-token-pretraining
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an encoder learn from ordered data without task labels?"
+    purpose: "Train the new positional mechanism through prediction of selected original tokens."
+    keywords: ["masked prediction", "corrupt tokens", "train without labels"]
+    source_terms: ["Chinese MLM release", "WoBERT", "15 percent"]
+    operation: "In the Chinese script select 15% of real tokens, replacing selected tokens by masks, retaining them or drawing a random nonzero vocabulary item under the 80/10/10 mixture. Predict all selected originals via a tied vocabulary head and update the rotary encoder, shared token embedding and readout."
+    condition: "Includes boundary tokens and excludes padding targets in the release. Masked-token inference needs a matching tokenizer, the trained bidirectional encoder, requested mask positions and vocabulary head; the legal-case decision needs a different head."
+    evidence: "Public Chinese pretraining caller and loss linked in the report; not a guarantee of an identical English training run."
+    section: "from-masked-inputs-to-a-token-or-case-decision"
+  - id: pair-supervision
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model rank two candidates relative to the same input?"
+    purpose: "Learn one compatibility score on jointly encoded pairs and compare it across candidates."
+    keywords: ["pair ranking", "shared anchor", "choose between candidates", "compare two sequences"]
+    source_terms: ["Chinese legal case matching", "SCM", "binary cross-entropy"]
+    operation: "Jointly encode the anchor with each candidate in a separate row. Average valid states including special tokens, and fit the shared encoder and sigmoid head with binary cross-entropy on both labelled pairs. At inference score both and return the original candidate identity."
+    condition: "Retain the original candidate IDs, trained tokenizer, encoder and head. The release's labelled evaluation places the positive first and requires a strict greater-than comparison; ties are not labelled wins."
+    evidence: "Author fine-tuning caller and Tables 3–5; task evidence is Chinese legal case matching."
+    section: "from-masked-inputs-to-a-token-or-case-decision"
+  - id: joint-pair-truncation
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can two variable-length inputs fit one encoder without allocating each the full limit?"
+    purpose: "Budget the combined evidence presented to a pairwise predictor."
+    keywords: ["combined length limit", "truncate longer sequence", "pair input budget"]
+    source_terms: ["SCM tokenizer", "joint length cap"]
+    operation: "Reserve the pair separators and trim the longer sequence until the combined pair fits the cap, then encode both segments jointly."
+    condition: "A higher cutoff may expose additional evidence. Within-model length changes cannot alone isolate a position-rule advantage."
+    evidence: "Release input pairs and Table 5. The 1,024-token rotary model has no equally long WoBERT comparator."
+    section: "from-masked-inputs-to-a-token-or-case-decision"
+  - id: rotary-linear-read
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can associative attention keep relative order without materializing every pair score?"
+    purpose: "Compute a relative-position value mixture from a fixed-size matrix and a vector of normalizing features."
+    keywords: ["relative position", "bounded prefix state", "no pairwise matrix", "linear attention"]
+    source_terms: ["RoFormer Eq. 19", "unrotated denominator"]
+    operation: "Apply positive feature maps to each projected query and key. Sum outer products of rotated key features with unrotated values and separately sum unrotated key features. Query the matrix with the rotated query features and divide by the unrotated query's dot product with the unrotated key sum. A causal update includes the current key and value before reading."
+    condition: "Requires strictly positive features with a nonempty full-document or compatible prefix key set. Keep matrix, vector, next position and fixed feature/rotary settings per document during prefix inference. Coefficients can be negative and need not sum to one."
+    evidence: "Su et al. Eq. 19 gives this construction. Fig. 3 reports training loss for a Performer experiment, not exact numerical reproduction or validation accuracy."
+    section: "linear-attention-uses-a-different-denominator"
+  - id: positive-linear-baseline
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can all earlier observations contribute to a read with fixed-size inference state?"
+    purpose: "Replace per-query pair comparisons by sums over mapped keys and values."
+    keywords: ["bounded prefix state", "streaming memory", "associative attention"]
+    source_terms: ["Katharopoulos et al.", "positive feature maps"]
+    operation: "Accumulate a key-value outer-product sum and key-vector sum; obtain the numerator and denominator by querying those two summaries without rotation."
+    condition: "Assumes a factorizing score and compatible mask. A dense softmax score is different."
+    evidence: "Katharopoulos et al. as compared with the rotary numerator in Eq. 19."
+    section: "linear-attention-uses-a-different-denominator"
+  - id: unrotated-linear-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an experiment test whether relative position improves a kernel-based encoder?"
+    purpose: "Compare rotary and unmodified feature-map attention under the same task setup."
+    keywords: ["relative position ablation", "unrotated control", "kernel attention comparison"]
+    source_terms: ["Performer", "enwik8", "Figure 3 right"]
+    operation: "Train the comparison character Performer on enwik8 using its positive random feature attention without rotary feature rotations and compare its training curve to the rotary configuration. It is distinct from the tutorial's deterministic positive feature map."
+    condition: "Original Performer random-feature revision and several reproduction details are unspecified. Training loss does not establish faster runtime or better held-out loss."
+    evidence: "Su et al. Fig. 3 right, enwik8, length 1,024; do not attribute the report's deterministic feature-map example to that run."
+    section: "what-the-figures-and-experiments-establish"
+  - id: staged-length-training
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model train with both long and short examples over the course of pretraining?"
+    purpose: "Expose a model to several maximum sequence lengths under one training history."
+    keywords: ["variable training length", "stage the context", "long sequence pretraining"]
+    source_terms: ["Table 4", "Chinese RoFormer", "1536"]
+    operation: "Use six successive stages with limits 512, 1536, 256, 128, 1536 and 512; the batch size and number of updates change with the stages."
+    condition: "The stages are not independent ablations. The 1,024-token fine-tuning condition is within the longest length seen during pretraining."
+    evidence: "Su et al. Tables 4–5; stage scores confound length with training history and optimization."
+    section: "what-the-figures-and-experiments-establish"
+  - id: same-length-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I distinguish the effect of a positional rule from the effect of reading more input?"
+    purpose: "Separate a same-length model comparison from a change in the visible evidence."
+    keywords: ["match context length", "truncation effects", "more evidence", "relative positions comparison"]
+    source_terms: ["WoBERT 512", "RoFormer 512/1024", "Table 5"]
+    operation: "Compare word-level WoBERT and RoFormer at cutoff 512; separately compare RoFormer at 512 and 1,024 on the same case-selection task."
+    condition: "No 1,024 WoBERT row. The word-level and character-level models also differ in tokenization, so they do not isolate position encoding."
+    evidence: "Table 5 reports both actual comparisons; the missing matched long control limits attribution."
+    section: "what-the-figures-and-experiments-establish"
+  - id: projection-basis-port
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I change the coordinate order used by a position kernel without changing an existing checkpoint's scores?"
+    purpose: "Keep the same rotation planes when moving a checkpoint between implementations."
+    keywords: ["checkpoint compatibility", "reorder channels", "equivalent implementation", "change rotary layout"]
+    source_terms: ["adjacent pairs", "split half", "Llama Q/K conversion"]
+    operation: "Permute each head's query and key projection output coordinates consistently with the new kernel. Leave value and output projections in their existing basis when only query and key layout changes."
+    condition: "Permute corresponding bias coordinates if present. Matching shapes are insufficient; verify score equivalence with the same positions and frequencies."
+    evidence: "Meta's adjacent-pair Llama implementation and the pinned Transformers v4.44.2 converter; the report derives the basis identity."
+    section: "porting-across-coordinate-layouts"
+  - id: recompute-prefix
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can autoregressive prediction run without maintaining state between calls?"
+    purpose: "Provide a reference computation for each successive token prediction."
+    keywords: ["recompute prefix", "no key value cache", "generate next token"]
+    source_terms: ["RoFormer generation example", "full prefix"]
+    operation: "Re-run the causal generation model on the prompt plus all generated tokens and read the last-position prediction."
+    condition: "Needs a trained causal model. This is not generation from a bidirectional masked-token checkpoint alone."
+    evidence: "The inspected RoFormer generation example uses this caller; the cache design in the same section is a distinct later implementation."
+    section: "causal-decoding-with-persistent-keys-and-values"
+  - id: rotated-key-cache
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can repeated prefix computation be avoided when new items cannot affect earlier states?"
+    purpose: "Reuse the attention features of the existing prefix during causal inference."
+    keywords: ["reuse earlier computations", "incremental inference", "prefix cache", "append without recomputing"]
+    source_terms: ["Llama key/value cache", "rotated keys"]
+    operation: "Rotate new queries and keys using their actual stream positions, store rotated keys and unrotated values, and let each new query read allowed past entries and itself."
+    condition: "Requires a trained causal model with matching tokenizer, fixed weights, mask, absolute positions, layout and frequencies. Keep per-layer, per-stream state. Existing bidirectional encoder outputs generally change on append."
+    evidence: "Meta Llama implementation linked here; the portable multi-stream caller in the report adds validation and bookkeeping."
+    section: "causal-decoding-with-persistent-keys-and-values"
+  - id: position-interpolation
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a checkpoint handle a longer ordered input without feeding it entirely unfamiliar positional phases?"
+    purpose: "Initialize an extended-context model by rescaling logical positions, then adapt it."
+    keywords: ["extend context length", "reuse pretrained positions", "long context", "position rescaling"]
+    source_terms: ["position interpolation", "Chen et al.", "LLaMA"]
+    operation: "In each rotary layer scale every position index by old length divided by target length. Continue next-token training of the pretrained causal model on long contexts at fixed scale, then use the selected weights, same scale and fresh compatible cache at inference."
+    condition: "Adjacent positions also become closer. Reuse requires a compatible rotary checkpoint and a host that accepts the longer context; replay a prefix when the position rule changes."
+    evidence: "Chen et al. trained longer-context LLaMA models; not an experiment on the original RoFormer encoder."
+    section: "change-the-supported-context-deliberately"
+  - id: unscaled-context-control
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I test if position rescaling is needed to extend a trained model?"
+    purpose: "Distinguish the intervention from continued long-context training alone."
+    keywords: ["extend context length", "no position scaling", "direct extension", "long-context baseline"]
+    source_terms: ["direct fine-tuning", "LLaMA position interpolation baseline"]
+    operation: "Keep the original frequencies and continue training at the target length; compare against fixed position interpolation."
+    condition: "Chen et al.'s direct-training comparator usually ran more steps. Match tuning and token budgets for a new causal claim."
+    evidence: "The cited extension paper includes direct fine-tuning as a comparator; the report's matched-budget design is a recommendation."
+    section: "change-the-supported-context-deliberately"
+  - id: "relative-value-payload"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can token pairs with different relations transfer different content even if their attention weights agree?"
+    purpose: "Include the learned relation in each transmitted value as a selectable alternative to score-only positions."
+    keywords: ["relative position", "relation dependent payload", "relative value", "edge messages", "pair-specific value"]
+    source_terms: ["Shaw et al.", "value edge vector", "relation-aware self-attention"]
+    operation: "In Shaw et al., add the learned value-width representation of the clipped signed offset to the content value of each allowed key before summing with the query's attention weights. The key-side scoring term can be chosen separately."
+    condition: "A defined relation index is needed for each pair; clipping merges far offsets. RoFormer's own rotation preserves ordinary values and therefore does not supply this operation."
+    evidence: "Report's predecessor paragraph, Shaw et al. §§3.1–3.3, especially Eqs. 3 and 4."
+    section: "where-the-change-enters-attention"
+  - id: "learned-absolute-input"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can each position have its own trainable contribution before token interactions begin?"
+    purpose: "Use the documented original BERT input position table as a comparator to rotary scores."
+    keywords: ["learned absolute position", "position information", "input position embeddings", "token order"]
+    source_terms: ["BERT absolute position table", "embedding_postprocessor"]
+    operation: "Original BERT learns absolute position rows and adds them to token/type inputs before the encoder. Position affects downstream query, key and value projections through that input rather than a score-only rotation."
+    condition: "Needs positions represented in the table. RoFormer's English pretraining prose calls the baseline sinusoidal, in conflict with original BERT code; the actual Figure 3 left baseline is unresolved."
+    evidence: "Report's English translation and language modeling paragraph cites BERT modeling.py lines 485–523 and records this conflict."
+    section: "what-the-figures-and-experiments-establish"
+  - id: "bidirectional-token-read"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can each masked or paired token use context on both sides before a task head reads it?"
+    purpose: "Expose the complete example to the encoder while applying its own rotary position rule."
+    keywords: ["context on both sides", "bidirectional token features", "complete input attention", "masked token context"]
+    source_terms: ["RoFormer encoder", "dense self-attention", "bert4keras"]
+    operation: "For each valid query rotate projected queries and keys at their token positions, score all valid keys in the same example, softmax and aggregate their unrotated projected values. Combine heads and pass contextual states to the masked-token or legal-pair head."
+    condition: "An entire masked sequence or complete jointly encoded pair must be present at prediction. Word segment labels within a pair do not block attention. This release encoder does not supply the model for next-token generation."
+    evidence: "Report's encoder block and the bert4keras encoder and attention code at 73c0e9e; packed example boundaries in the portable reconstruction are a separate condition."
+    section: "implement-the-rotation-and-the-encoder"
+  - id: "post-residual-normalization"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Where can a bidirectional position-aware encoder normalize its attention and feed-forward updates?"
+    purpose: "Preserve the normalization placement of the released masked encoder."
+    keywords: ["normalization placement", "post normalization", "post norm", "residual stack", "token-wise normalization", "normalize after the attention residual addition"]
+    source_terms: ["RoFormer encoder", "bert4keras", "post-residual layer normalization"]
+    operation: "In each layer, add the projected attention output after dropout to its input and apply layer normalization; add the feed-forward output after dropout to that state and normalize again. Use the final contextual sequence for the selected downstream head."
+    condition: "The Chinese warm start must match the donor's hidden width and block convention. This is the released bidirectional encoder; the report's illustrative pre-normalized dense causal host is separate."
+    evidence: "Report's complete encoder pseudocode and final paragraph on host order, pinned bert4keras models.py lines 1095–1192."
+    section: "implement-the-rotation-and-the-encoder"
+  - id: "tied-vocabulary-readout"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can masked vocabulary prediction reuse the weights that represent token identities at the input?"
+    purpose: "Train a common vocabulary table from both input lookup and masked-token classification."
+    keywords: ["shared embedding weights", "tied output weights", "masked token prediction", "vocabulary projection", "weight tying"]
+    source_terms: ["WoBERT", "tied token table", "MLM head"]
+    operation: "Map the selected contextual state through the released masked-token transform, activation and normalization. Score all token IDs using the same table as the encoder input embeddings plus a vocabulary bias. Optimize the shared table from its lookup and prediction paths."
+    condition: "Requires the checkpoint's tokenization, table orientation and trained readout at masked-token inference. The supervised legal-case head instead maps a pooled sequence representation to one score."
+    evidence: "Report's WoBERT conversion paragraph and masked_forward readout, bert4keras models.py lines 642–673."
+    section: "from-masked-inputs-to-a-token-or-case-decision"
+  - id: "valid-token-pooling"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one sample prediction combine both texts of a variable-length pair while excluding padding?"
+    purpose: "Return one vector per anchor-candidate pair without a learned pooling token."
+    keywords: ["whole sample prediction", "global average", "pool element features", "valid token mean", "pair ranking"]
+    source_terms: ["SCM", "GlobalAveragePooling1D", "case matching"]
+    operation: "Mean-pool the valid final states of each jointly encoded case pair, including its classification and separator tokens. A learned affine sigmoid head maps that vector to one compatibility score; train the head and encoder using labelled pairs."
+    condition: "Mask padding while retaining both sentence segments in one encoder example. At deployment score each original candidate with its anchor and return the identity with the larger score. The paper claims no controlled pooling gain."
+    evidence: "Report's legal-case caller and case_scores procedure; release finetune_scm.py lines 53–108."
+    section: "from-masked-inputs-to-a-token-or-case-decision"
+  - id: "mean-translation-checkpoints"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can several late training states yield one translation predictor with no extra decoding passes?"
+    purpose: "Combine trained parameter values before generating from a conditional decoder."
+    keywords: ["checkpoint averaging", "average weights", "single inference model", "late checkpoints"]
+    source_terms: ["average of last five checkpoints", "WMT English–German"]
+    operation: "Average corresponding parameters from the last five translation checkpoints to form one model. Decode with that single model using the trained joint subword vocabulary, observed source and target prefix."
+    condition: "This is the WMT 2014 English–German evaluation for the base Transformer and RoFormer rows. It does not apply to the Chinese case-matching release's validation-selected weights and is not an averaging ablation."
+    evidence: "Su et al. v5 §4.1.2 and Table 1, source p. 9, reproduced in the report's English translation paragraph."
+    section: "what-the-figures-and-experiments-establish"
+  - id: "beam-length-score"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a conditional generator compare candidate sequences of different lengths at prediction time?"
+    purpose: "Keep several target prefixes and apply a length penalty when selecting a translation."
+    keywords: ["length normalized beam search", "candidate decoding", "variable output length", "conditional generation"]
+    source_terms: ["beam size four", "length penalty 0.6", "WMT"]
+    operation: "Use the trained English–German conditional decoder and the source to expand next-token alternatives, with beam width four and length penalty 0.6. Decode using the one checkpoint-averaged model and the 37,000-entry shared tokenization."
+    condition: "Reported for both WMT system rows. The paper describes rotary self-attention changes and gives no rotary alignment rule for source-to-target cross-attention. It does not specify an independent beam-width comparison."
+    evidence: "Su et al. v5 §4.1.2 and Table 1; report's English translation paragraph."
+    section: "what-the-figures-and-experiments-establish"
+  - id: "word-case-input"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a case matcher use word-level units instead of spending one input slot per character?"
+    purpose: "Use the segmentation associated with the word-level checkpoint when scoring a pair."
+    keywords: ["word tokenization", "word-level units", "pair input budget", "case matching"]
+    source_terms: ["WoBERT", "word-level RoFormer", "Table 3"]
+    operation: "Encode Chinese cases with the word-level tokenizer of WoBERT or the related RoFormer; allocate the maximum jointly across anchor and candidate and compute the case score using the matched model. In the released rotary caller the final decision compares both candidate scores."
+    condition: "A word-token cap and a character-token cap need not expose equal amounts of text. Table 5 has word-level WoBERT and RoFormer at 512, but only RoFormer at 1024; use compatible trained weights and tokenizer at inference."
+    evidence: "Tables 3 and 5 and report's Chinese case-matching and tokenization paragraphs."
+    section: "what-the-figures-and-experiments-establish"
+  - id: "character-case-input"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can Chinese cases be compared using character-based input units under a joint cutoff?"
+    purpose: "Keep the actual character-level comparator distinct from a word tokenizer applied to another model."
+    keywords: ["character tokenization", "character-level units", "pair input budget", "case matching"]
+    source_terms: ["BERT-512", "NEZHA", "Table 3", "Table 5"]
+    operation: "Use the character-level Chinese BERT family and its matching encoder for joint case inputs. Table 5 evaluates the BERT-512 classifier; the input representation determines which material fits in the cutoff."
+    condition: "BERT-512 has 67.77% test accuracy versus 68.10% for word-level WoBERT-512 and 68.29% for word-level RoFormer-512. Table 3 lists NEZHA as a methodological comparator only; it has no Table 5 test row. Tokenization and model families both change."
+    evidence: "Su et al. Tables 3–5 and the Chinese case-matching paragraph; the exact BERT caller is not identified by the word-level release."
+    section: "what-the-figures-and-experiments-establish"
+  - id: "interpolation-without-training"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a pretrained rotary model be evaluated immediately at a new context length with no parameter updates?"
+    purpose: "Measure the effect of position rescaling before continued training can compensate."
+    keywords: ["extend context length", "zero training steps", "inference only", "untrained position interpolation"]
+    source_terms: ["Chen et al.", "position interpolation", "step 0", "Table 3"]
+    operation: "Keep all pretrained causal weights. Apply a fixed uniform compression of positional indices before the rotary transformation at the extended length, and evaluate that model directly with fresh caches. Training data and optimizer updates are absent in this arm."
+    condition: "The host and memory must accept the longer sequence, and short distances compress too. Chen et al. give separate PG19 results for 7B at 8192 and 16384; immediate acceptance of a length does not establish useful retrieval."
+    evidence: "Report's interpolation conversion and rejection test cite Chen et al. §§3.1–3.4; Chen et al. Table 3 explicitly evaluates step 0 alongside fine-tuning."
+    section: "change-the-supported-context-deliberately"
+  - id: "nonuniform-long-context"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a rotary checkpoint spare sensitive dimensions or early positions when extending context?"
+    purpose: "Search a nonuniform coordinate rescaling and separately recover short-context quality."
+    keywords: ["extend context length", "nonuniform position scaling", "frequency-dependent interpolation", "short context recovery"]
+    source_terms: ["LongRoPE", "Ding et al.", "evolutionary search"]
+    operation: "Ding et al. search dilation factors by rotary dimension and how many initial token positions to leave unchanged. Use chosen factors to extend a compatible causal model; their progressive regime adds longer-context fine-tuning and a short-length readjustment. Use the fitted scaling for the selected inference range."
+    condition: "Needs a compatible rotary model, calibration/evaluation data and budgets for search, continuation and short-context validation. Its results are downstream decoder evidence, not a tested extension of the Chinese encoder."
+    evidence: "Report's final training-comparison paragraph citing Ding et al. §§2–4; LongRoPE §3 details the searched dimensions and position threshold."
+    section: "change-the-supported-context-deliberately"
+  - id: "task-supervised-transfer"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a pretrained order-aware language encoder be tested on several labelled language decisions?"
+    purpose: "Adapt the backbone for each task under a common bounded fine-tuning protocol."
+    keywords: ["supervised transfer", "downstream task", "fine-tune encoder", "validation comparison"]
+    source_terms: ["English GLUE", "Table 2", "RoFormer fine-tuning"]
+    operation: "Fine-tune the pretrained RoFormer weights on each labelled English task, using its task-specific prediction output. Compare to BERT under each task's validation metric and apply the selected encoder and matching task head at prediction."
+    condition: "The experiment uses three epochs, length 512, batch size 32 and a search over four learning rates. Outcomes depend on the task: three improve and three decline, and uncertainty across seeds is unreported. The Chinese case head does not define these English heads."
+    evidence: "Su et al. v5 §4.3/Table 2, report's English fine-tuning paragraph."
+    section: "what-the-figures-and-experiments-establish"
+report_notes:
+  - id: packed-order
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can independently packed sequences use position-sensitive attention without mixing their histories?"
+    purpose: "Preserve logical sequence identity and position separately from the physical batch slot."
+    keywords: ["packed sequences", "padding", "segment identity", "accidental cross-example attention"]
+    source_terms: ["logical positions", "document mask"]
+    operation: "Assign each real token a logical position and document ID; restrict reads to that document and restore outputs by logical identity."
+    condition: "Segment A/B labels within a pair must not be used as independent-document identifiers."
+    evidence: "Report adaptation; the original encoder generates ordinary positions in right-padded rows."
+    section: "implement-the-rotation-and-the-encoder"
+  - id: distance-bound
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Does a distance-sensitive attention score necessarily get smaller at every longer distance?"
+    purpose: "Avoid assuming a local ordering that the mechanism does not guarantee."
+    keywords: ["decay with distance", "nearby tokens", "monotonicity", "position bias"]
+    source_terms: ["Figure 2", "relative upper bound"]
+    operation: "Separate the plotted aggregate bound from individual scores; check a single occupied frequency plane, whose cosine can rise again at a larger offset."
+    condition: "The result is a counterexample to monotone decay, not a measurement of whether trained heads tend to attend locally."
+    evidence: "Report algebra and boundary example based on Su et al. Fig. 2."
+    section: "what-the-figures-and-experiments-establish"
+  - id: cache-invalidation
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Can I reuse a prefix after changing the position rule midway through a request?"
+    purpose: "Prevent stale deeper-layer states from changing outputs silently."
+    keywords: ["cache invalidation", "change frequency scale", "sliding window offset", "replay history"]
+    source_terms: ["cache signature", "absolute next position"]
+    operation: "Keep absolute stream positions when evicting entries. If model or scale changes, replay the original prefix under the new rule or reject reuse if it is unavailable."
+    condition: "Extending a table at unchanged frequencies is different from changing those frequencies. A larger cache alone does not extend learned behavior."
+    evidence: "Report analysis of dependencies in a causal model; not a measured speed or quality result."
+    section: "causal-decoding-with-persistent-keys-and-values"
+  - id: context-evaluation
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a longer-context model be tested for both retained short-input quality and use of distant evidence?"
+    purpose: "Separate maximum accepted length from successful retrieval at that length."
+    keywords: ["long context evaluation", "distractor evidence", "short context regression"]
+    source_terms: ["rejection test", "fixed-scale continuation"]
+    operation: "Compare unchanged and adapted frequency rules on equal-token runs; plant required evidence at varying distances and check short-task regression as well as target-length performance."
+    condition: "Control tokenization and tuning budget. State any mismatch in continuation steps or compute."
+    evidence: "Report's proposed test; not a result for a RoFormer checkpoint."
+    section: "change-the-supported-context-deliberately"
+  - id: "optimizer-state-basis-port"
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can active training resume consistently after a checkpoint's rotary coordinate basis changes?"
+    purpose: "Carry optimizer state and pending updates through the same coordinate transformation as the weights."
+    keywords: ["checkpoint compatibility", "optimizer slots", "resume training", "equivalent implementation"]
+    source_terms: ["per-output-axis state", "basis permutation"]
+    operation: "For every affected query/key head, apply the output-coordinate permutation to biases, moments, master weights and pending gradients that share that axis. Keep the value and output bases, step counters and aliases, reset inference caches, and compare deterministic logits before publishing the converted state."
+    condition: "Assumes plain dot-product attention and a known layout for all related tensors. The cited public converter establishes the weight permutation, while the full optimizer-state contract is the report's generalization."
+    evidence: "Report's adjacent_to_split procedure and restriction paragraph following the example."
+    section: "porting-across-coordinate-layouts"
+  - id: "globally-weighted-mask-loss"
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can uneven numbers of masked targets in separate microbatches receive equal weight?"
+    purpose: "Aggregate selected-token loss and supervision counts over the completed update."
+    keywords: ["token-weighted training", "gradient accumulation", "unequal supervision counts", "empty targets"]
+    source_terms: ["complete_update", "loss_sum", "selected-token count"]
+    operation: "Sum masked-token losses and selected-token counts across groups and workers and differentiate a single target-count-weighted loss. Skip empty or nonfinite updates without changing model or optimizer state. Use the trained model and relevant head at inference."
+    condition: "The release's four-way accumulation and per-call mean do not guarantee this weighting. This is a portable alternative, not a claim about the published English curves or all Chinese training stages."
+    evidence: "Report's complete_update block and the one-versus-three-token example."
+    section: "from-masked-inputs-to-a-token-or-case-decision"

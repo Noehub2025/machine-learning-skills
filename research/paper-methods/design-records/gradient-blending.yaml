@@ -1,0 +1,597 @@
+report: ../gradient-blending-2020-multimodal-training.md
+choices:
+  - id: fused-only-loss
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can several aligned inputs predict one label without separate supervision of each branch?"
+    purpose: "Use ordinary late fusion as a jointly trained baseline."
+    keywords: ["fused loss only", "joint classification", "no auxiliary supervision", "concatenate features", "multimodal baseline"]
+    source_terms: ["naive late fusion", "Table 2", "Table 5"]
+    operation: "Encode each modality, concatenate its features with the others, and train the encoders and joint classifier from the single fused classification loss. Deploy that joint classifier."
+    condition: "All expected modalities must be aligned and available at prediction. This removes auxiliary losses, rather than merely making their coefficients equal. The report preserves the different naive-fusion values in Tables 2 and 4 instead of treating them as one baseline."
+    evidence: "Opening predecessor paragraph, S1 Eqs. 1–2, Figure 2 and Table 5; the experimental-conditions section distinguishes the 71.7% and 71.4% baselines."
+    section: start-from-the-actual-predecessor
+  - id: independent-modality-training
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can each input branch learn useful features when it does not share a training objective with the other branches?"
+    purpose: "Establish separate modality models as competitors to joint training."
+    keywords: ["train branches separately", "independent encoders", "single modality baseline", "unimodal training", "feature competition"]
+    source_terms: ["visual model", "audio model", "best unimodal model"]
+    operation: "Fit an encoder and label classifier separately for each modality using that modality's own classification loss. Each resulting model can predict without the other input branches."
+    condition: "Separate training does not learn cross-modal interactions inside the encoders. Choosing which single model to deploy is distinct from combining their predictions. The visual Kinetics reference reaches 72.6% in the stated setup."
+    evidence: "Second sentence of the predecessor paragraph and the visual baseline in S1 Table 2, retained in the experimental-conditions table."
+    section: start-from-the-actual-predecessor
+  - id: equal-auxiliary-losses
+    origin: paper-or-release
+    pass: full-report
+    problem: "Do additional branch losses help without estimating their relative weights?"
+    purpose: "Keep the auxiliary classifiers while removing the held-out weighting rule."
+    keywords: ["equal loss weights", "auxiliary supervision", "equal auxiliary baseline", "separate supervision paths", "isolate weight selection"]
+    source_terms: ["equal auxiliary loss", "Table 5"]
+    operation: "Attach one label classifier to every encoder and a joint classifier to concatenated features; train with equal coefficients on all classification losses. Each branch receives its own auxiliary gradient and the joint gradient. Prediction uses the joint head."
+    condition: "This preserves the extra heads, unlike fused-only training. Kinetics top-1 is 70.8% versus 74.7% for estimated weights; mini-AudioSet is nearly tied and its area-under-curve result favors equal auxiliary supervision. Neither comparison establishes a universal ranking."
+    evidence: "Predecessor section, second paragraph; S1 Table 5 rows reproduced under Preserve the experimental conditions."
+    section: start-from-the-actual-predecessor
+  - id: held-out-gain-weights
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I weight several supervision paths using their held-out improvement and excess fitting?"
+    purpose: "Give training losses coefficients informed by generalization rather than only their current sizes."
+    keywords: ["balance supervision", "held-out improvement", "overfitting gap", "loss weighting", "multimodal learning"]
+    source_terms: ["Gradient-Blending", "OGR", "generalization gain", "Algorithm 1"]
+    operation: "Measure each head's held-out loss reduction and change in the validation-minus-training loss gap during an isolated probe. Divide the signed gain by the squared gap change and normalize the resulting scores to sum one. Hold these coefficients constant while training the original shared model with the weighted auxiliary and joint losses."
+    condition: "Every head predicts the same target from aligned inputs; the weight holdout is disjoint from fitting. All expected inputs remain available to the fitted joint head at deployment. Include auxiliary heads plus the joint head. These are training coefficients, not prediction-mixture weights. The signed formula requires nonzero individual denominators, a nonzero normalizing sum and valid descent orientation; nonnegative safeguards are a separate proposal."
+    evidence: "S1 Eq. 3, Algorithm 1 and Appendices B–C; the report defines the signed differences and reconciles printed normalizer/index inconsistencies."
+    section: what-the-ratio-measures
+  - id: isolated-counterfactual-probes
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I estimate the effect of each training signal from the same current model?"
+    purpose: "Measure comparable supervision paths without letting one probe alter the next."
+    keywords: ["same starting checkpoint", "isolated probes", "counterfactual training", "measure individual losses", "held-out weighting"]
+    source_terms: ["Algorithm 1", "PROBE_DELTAS", "unimodal and joint probes"]
+    operation: "For each auxiliary head and the joint head, copy the common boundary model, measure training and held-out loss, train only that head's required paths for the probe duration, and measure both losses again. Discard each probe model and use its differences to set coefficients for the retained main model."
+    condition: "The holdout does not supply fitting gradients. A joint-only probe updates all encoders, whereas a unimodal probe uses only its encoder and classifier. Zero probe momentum, deterministic measurement views and other recovery policies in the tutorial are explicit completions, not recovered historical settings."
+    evidence: "S1 Algorithm 1 reconstructed by PROBE_DELTAS and the paragraph after EVAL_CLASS_ERROR that rules out sequentially continued or jointly fitted probes."
+    section: measure-a-probe-and-compute-weights
+  - id: offline-weight-estimation
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I choose supervision weights once and avoid changing them during the final training run?"
+    purpose: "Use one full-horizon estimate followed by fixed-weight main training."
+    keywords: ["fixed supervision weights", "offline weight estimation", "one-time probes", "constant loss coefficients"]
+    source_terms: ["offline Gradient-Blending", "Algorithm 2"]
+    operation: "From initialization, run each isolated head probe over the chosen full training horizon, derive its weight, discard the probes, and train the original initialized model for that horizon with fixed weights. Return the fitted joint predictor."
+    condition: "The heads share one target and aligned inputs; all expected inputs are needed by the deployed joint classifier. Probe fitting excludes the weight holdout. Extra probe work counts toward development cost. Kinetics top-1 is 74.7% in Table 2. The sources do not fully recover whether the internal holdout was later returned to final fitting; the tutorial leaves it excluded."
+    evidence: "TRAIN_GBLEND and CONTINUE_GBLEND offline branch; paragraph beginning The first 10-epoch segment; S1 Algorithm 2 and Table 2."
+    section: offline-and-online-callers-checkpointing-and-deployment
+  - id: online-weight-estimation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can supervision weights change as different branches learn at different rates?"
+    purpose: "Re-estimate coefficients from the current main-model boundary."
+    keywords: ["adaptive loss weights", "periodic weight estimation", "changing modality contribution", "online supervision weighting"]
+    source_terms: ["online Gradient-Blending", "Algorithm 3", "10 then 5 epochs"]
+    operation: "At each segment boundary, probe all supervision paths from independent copies of the current main model, update the loss coefficients, and continue main training for that segment. The published setting uses ten epochs initially and five thereafter; the reconstruction clips the last duration to the remaining horizon."
+    condition: "The heads share one target and aligned inputs, fitting excludes the weight holdout, and all expected inputs are needed by the deployed joint classifier. Probe duration is an additional interval, not an absolute endpoint. Main optimizer state survives across segments in the reconstruction. The 75.8% Kinetics result exceeds offline by 1.1 points in the stated setup without pricing extra measurement and checkpoint work."
+    evidence: "S1 Algorithm 3 and Table 2; CONTINUE_GBLEND duration branch and source-inconsistency discussion."
+    section: offline-and-online-callers-checkpointing-and-deployment
+  - id: loss-based-probe-measurement
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which continuous training signal can measure improvement and excess fitting for supervision weights?"
+    purpose: "Use the same unweighted loss at both probe endpoints."
+    keywords: ["loss based measurement", "validation loss reduction", "continuous probe score", "training validation gap"]
+    source_terms: ["Eq. 3", "training loss", "validation loss"]
+    operation: "Evaluate a head's unweighted training and held-out losses before and after its probe, using positive held-out reduction as gain and the change in the validation-minus-training gap as excess fitting. Feed those differences to the weighting rule."
+    condition: "All endpoints must use comparable loss units and reductions. A final gap alone is insufficient, and taking the absolute value of held-out gain changes the rule. Object/view averaging in EVAL_MEAN is a portable measurement convention."
+    evidence: "Definitions of the two differences, S1 Eq. 3 and Figure 3 sign reconciliation."
+    section: what-the-ratio-measures
+  - id: accuracy-based-probe-measurement
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can supervision weights be estimated from classification accuracy while still fitting with cross-entropy?"
+    purpose: "Separate the measurement statistic from the differentiable training loss."
+    keywords: ["accuracy based weighting", "classification error probe", "measurement metric", "discrete validation score"]
+    source_terms: ["classification accuracy", "EVAL_CLASS_ERROR"]
+    operation: "Measure training and held-out classification error at every before/after endpoint instead of cross-entropy. Positive gain then equals held-out accuracy increase; excess fitting is training accuracy increase minus that held-out increase. Continue differentiating cross-entropy during fitting."
+    condition: "The paper reports accuracy measurement. The complete per-view evaluation and tie policy are tutorial completions. This binding covers single-label classification only and does not invent a multi-label accuracy definition; denominator stabilization must use the new units."
+    evidence: "Paragraph introducing EVAL_CLASS_ERROR and its explicit binding to every probe measurement call."
+    section: measure-a-probe-and-compute-weights
+  - id: reduced-probe-data
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I estimate supervision weights with fewer fitting examples?"
+    purpose: "Reduce the data used for probing before considering full-data estimation."
+    keywords: ["cheaper probes", "small probe subset", "reduce estimation cost", "less data for loss weights"]
+    source_terms: ["Figure 7", "25 percent", "50 percent", "75 percent"]
+    operation: "Estimate blending weights on different fractions of Kinetics training data, including one quarter, one half, three quarters and all data, and compare the resulting head coefficients."
+    condition: "The figure shows broadly similar weights in that setup, not arbitrary small-sample reliability or measured end-to-end time savings. A smaller subset reduces updates only when epochs traverse that subset rather than retaining the original update count. The report's acceptance-and-continuation procedure is a separate proposal."
+    evidence: "Figure 7 and supplement Figure 1 row; Improvement B identifies the published observation and the proposed extension."
+    section: what-the-diagrams-establish
+  - id: nonlinear-feature-fusion
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a joint classifier learn interactions after each input has been encoded separately?"
+    purpose: "Combine aligned feature vectors through a nonlinear shared prediction path."
+    keywords: ["nonlinear fusion", "concatenate feature vectors", "cross-modal interaction", "joint classifier"]
+    source_terms: ["two fully connected layers", "ReLU", "fusion classifier"]
+    operation: "Concatenate all modality features, apply two affine hidden layers with rectified linear unit activations, and apply a final affine classifier. The joint loss trains this head and all input encoders."
+    condition: "The reported architecture uses equal encoder feature widths and joint hidden width of the same size. The tutorial's differing widths and disabled dropout are disclosed choices. This head is used with both the fused-only and auxiliary-supervision comparisons; its performance is not isolated from the training objective."
+    evidence: "Main ablation recipe in S1 §3.1 and Appendix F.1; FORWARD gives the two hidden layers and final logits."
+    section: preserve-the-experimental-conditions
+  - id: visual-average-pooling
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does the released visual branch summarize its final feature map for classification?"
+    purpose: "Preserve the visual encoder's pooling when reconstructing the host network."
+    keywords: ["visual feature pooling", "average pool", "encoder summary", "host architecture"]
+    source_terms: ["create_av_resnet", "visual average pooling"]
+    operation: "Use the released visual branch's average pooling to produce the fixed-width feature vector supplied to its auxiliary classifier and the joint concatenation."
+    condition: "This is an inherited release operation, not a separately measured contribution of the weighting rule. Replacing both branches by a common pooling convention would change the host architecture."
+    evidence: "Encoder-shape paragraph explicitly contrasts visual average pooling with audio max pooling, citing S6 create_av_resnet."
+    section: inputs-state-and-explicit-conventions
+  - id: audio-max-pooling
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does the released audio branch summarize its final feature map for classification?"
+    purpose: "Retain the audio branch's distinct pooling operation."
+    keywords: ["audio feature pooling", "max pool", "encoder summary", "host architecture"]
+    source_terms: ["create_av_resnet", "audio max pooling"]
+    operation: "Use max pooling in the released audio branch to obtain the feature vector consumed by its auxiliary classifier and the joint concatenation."
+    condition: "The report does not establish that max pooling is superior to averaging. This is a source-specific architecture choice and can be changed separately from loss weighting only as a new host comparison."
+    evidence: "Encoder-shape paragraph, S6 create_av_resnet, identifies audio max pooling independently of the visual pooling."
+    section: inputs-state-and-explicit-conventions
+  - id: multilabel-classification-loss
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the same auxiliary and joint supervision scheme predict several labels for one object?"
+    purpose: "Use multi-label outputs without making classes mutually exclusive."
+    keywords: ["multiple positive labels", "binary label vector", "multi-label prediction", "independent class scores"]
+    source_terms: ["mini-AudioSet", "AudioSet", "binary cross-entropy", "sigmoid"]
+    operation: "Give every head one logit per class, fit binary label targets with binary cross-entropy, and return sigmoid scores from the joint head for ranking or downstream thresholding. Estimate weights in consistent loss units across heads."
+    condition: "Unknown labels are not negative labels. The tutorial averages over classes and examples but does not attribute that reduction to undocumented Caffe2 defaults. The paper's full-AudioSet mean average precision comparison is 0.402 for naive fusion and 0.418 for the blended system."
+    evidence: "Inputs target contract, ROW_LOSS multi_label branch and PREDICT sigmoid branch; S1 Table 7 result in the experimental table."
+    section: forward-pass-loss-and-one-complete-update
+  - id: multi-view-prediction
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can several aligned views of one object supply a single prediction?"
+    purpose: "Aggregate joint-head scores without reusing the training loss weights as mixture weights."
+    keywords: ["average clip predictions", "test-time views", "one prediction per object", "prediction averaging"]
+    source_terms: ["ten center-crop clips", "30 views", "PREDICT"]
+    operation: "Evaluate the joint classifier on aligned deterministic views, average their class probabilities or multi-label sigmoid scores per original object, and return one object-level prediction. The main ablation uses ten uniformly sampled center-crop clips; the larger comparison uses thirty views."
+    condition: "View count changes inference cost. Training coefficients do not enter this average. The report makes aggregation by identifier, exact ties and threshold equality explicit as portable implementation conventions. Auxiliary heads need not be served."
+    evidence: "S1 §§3.1 and 4; PREDICT and the following probability examples distinguish ten-view from thirty-view evaluation."
+    section: offline-and-online-callers-checkpointing-and-deployment
+  - id: release-fixed-loss-coefficients
+    origin: paper-or-release
+    pass: full-report
+    problem: "What part of the archived implementation can train from already chosen supervision coefficients?"
+    purpose: "Use the documented weighted-loss route without mistaking it for the estimator."
+    keywords: ["fixed supplied loss weights", "released weighted objective", "offline coefficients", "training controller"]
+    source_terms: ["VMZ", "add_weighted_loss", "audio visual joint", "0.014 0.630 0.356"]
+    operation: "Supply fixed audio, visual and joint coefficients to the release's Train controller; build the three logits, scale their losses and sum them before updating the model. The tutorial's Kinetics R3D-50 example gives 0.014, 0.630 and 0.356 in that order."
+    condition: "Those values belong to the cited setup, not a new dataset's default. The inspected release lacks the probe estimator and online outer loop, and its prefix versus loss_prefix argument mismatch prevents treating this route as an executed baseline."
+    evidence: "S6 revision 35cdbd7, tutorial, create_av_resnet, model_builder and loss_creator; both capability and concrete call defect are stated here."
+    section: what-the-official-implementation-confirms-and-what-it-does-not
+  - id: release-nesterov-momentum
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which optimizer behavior belongs to the public weighted-loss trainer?"
+    purpose: "Distinguish the release trajectory from the tutorial's simpler momentum update."
+    keywords: ["Nesterov momentum", "optimizer state", "weighted gradient update", "release optimizer"]
+    source_terms: ["AddMomentumParameterUpdate", "momentum 0.9"]
+    operation: "The release applies Nesterov momentum with coefficient 0.9 to the weighted-loss training path. Its optimizer state participates in subsequent parameter updates."
+    condition: "This confirms the release's update family, not the complete historical learning-rate and decay recipe or probe-state inheritance. Substituting classical momentum changes the trajectory even when the weighted data gradient is identical."
+    evidence: "S6 training controller and the paragraph after UPDATE comparing classical momentum with the inspected Nesterov implementation."
+    section: what-the-official-implementation-confirms-and-what-it-does-not
+  - id: nonlocal-fusion-gate
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can one branch selectively read information from fused features before its residual update?"
+    purpose: "Use a non-local fusion architecture as an alternative to changing supervision weights."
+    keywords: ["attention fusion", "visual queries", "fused keys and values", "cross-modal attention", "fusion architecture control"]
+    source_terms: ["non-local gate", "Figure 8", "supplement Figure 2"]
+    operation: "Construct queries from the visual feature path, keys and values from fused features, perform the non-local read, and add the result through a residual path."
+    condition: "This is a comparison architecture, not a required Gradient-Blending component. The report locates the topology but does not reproduce its full layer dimensions or establish an isolated superiority over the weighting rule."
+    evidence: "Visually inspected Figure 8, supplied p. 14, and supplement Figure 2 row."
+    section: what-the-diagrams-establish
+  - id: frozen-encoder-linear-probes
+    origin: paper-or-release
+    pass: full-report
+    problem: "Did a training intervention improve the learned representation or only its existing classifier?"
+    purpose: "Refit classifiers on fixed backbones to compare representation quality."
+    keywords: ["frozen feature probe", "new linear classifier", "new classifier", "representation quality", "unimodal feature quality"]
+    source_terms: ["Figure 5", "fixed backbones", "linear classifiers"]
+    operation: "Freeze the compared encoders and fit classifiers on their retained features, then evaluate those classifiers instead of relying only on the jointly trained heads."
+    condition: "S1's local continuation experiment tests representations along one selected trajectory. S5 later applies new linear classifiers to jointly trained encoders and finds unimodal deficits; its VGG-Sound protocol is not a matched explanation of the earlier Kinetics result."
+    evidence: "Figure 5 discussion and the following S5 §§3.1–3.3, Table 1 paragraph, including visual scores 17.69% versus 23.17%."
+    section: explanation-alternatives-and-discriminating-comparisons
+  - id: paired-checkpoint-continuations
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I compare two training updates without changing the model they start from?"
+    purpose: "Use a common checkpoint for a local continuation comparison."
+    keywords: ["same checkpoint control", "paired training continuation", "control initialization", "local update comparison"]
+    source_terms: ["Figure 5", "same Gradient-Blending checkpoint"]
+    operation: "Start the two compared continuations from the same Gradient-Blending checkpoint and examine their subsequent fitting and held-out behavior; use fixed-backbone classifier fits for the representation comparison."
+    condition: "This controls the starting model for that local segment. It is not an independent full-trajectory comparison and does not empirically prove the proposition for all model states."
+    evidence: "Figures 4–5 visual row and the paragraph beginning The paper's local comparison in Figure 5."
+    section: explanation-alternatives-and-discriminating-comparisons
+  - id: shorter-training-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a smaller training budget alleviate overfitting without changing the fusion mechanism?"
+    purpose: "Treat shortened fitting as a distinct comparison rather than assume all weak validation results need loss reweighting."
+    keywords: ["shorten training", "iteration budget", "underfitting versus overfitting", "training duration control"]
+    source_terms: ["Figure 9", "three iteration budgets"]
+    operation: "Train the compared model under three iteration budgets and inspect both fitting and validation curves."
+    condition: "The inspected figure shows that shorter training can underfit. The report does not recover a universal stopping rule or a complete comparison against modern schedules and regularizers."
+    evidence: "Visually inspected Figure 9, supplied p. 15, row and its stated interpretation boundary."
+    section: what-the-diagrams-establish
+  - id: larger-visual-backbone
+    origin: paper-or-release
+    pass: full-report
+    problem: "Does the supervision procedure remain usable with a larger visual backbone?"
+    purpose: "Consider a stronger host model separately from the loss-weight estimator."
+    keywords: ["larger backbone", "scale host architecture", "ip-CSN-152", "training from scratch"]
+    source_terms: ["Table 6", "ip-CSN-152"]
+    operation: "Use the larger ip-CSN-152 visual backbone in the audio-video training system and compare visual-only training with Gradient-Blending. The from-scratch comparison reports 77.8% and 79.1% top-1."
+    condition: "This supports use within those larger trained systems; it does not isolate every architecture difference. The separate pretrained comparison also adds audio pretraining, so its 82.5% versus 83.3% result must not be credited solely to visual initialization."
+    evidence: "S1 Table 6 row in the preserved experimental conditions."
+    section: preserve-the-experimental-conditions
+  - id: gradnorm-training-rate-balance
+    origin: other-publication
+    pass: full-report
+    problem: "Can I balance supervision using training progress without running held-out training probes?"
+    purpose: "Adapt loss weights from gradient norms and relative training rates."
+    keywords: ["balance task gradients", "training loss progress", "no held-out probes", "shared parameter gradients"]
+    source_terms: ["GradNorm", "relative training rate", "target gradient norms"]
+    operation: "GradNorm adjusts loss weights toward target gradient norms based on relative training-loss progress, measuring gradients at a shared parameter subset."
+    condition: "This is Chen et al. 2018, not an implementation of the held-out gain rule. Disjoint modality trunks complicate selection of a common subset; the report supplies the mechanism comparison, not an isolated performance ranking for the present host."
+    evidence: "Final paragraph of the alternatives section, S3 §§3.1–3.2 and Algorithm 1."
+    section: explanation-alternatives-and-discriminating-comparisons
+  - id: score-driven-gradient-modulation
+    origin: other-publication
+    pass: full-report
+    problem: "How can I adjust branch learning from the current training batch instead of running separate probes?"
+    purpose: "Use an online score-driven gradient controller as a cheaper mechanism alternative."
+    keywords: ["no held-out probes", "balance branch gradients", "strong modality attenuation", "add gradient noise"]
+    source_terms: ["OGM-GE", "On-the-fly Gradient Modulation", "Generalization Enhancement"]
+    operation: "Peng et al. 2022 use training-batch modality scores to attenuate the stronger encoder's gradient and add noise. This edits the training update instead of estimating a held-out gain for every loss."
+    condition: "The scores are not generalization-gain estimates. This report describes the combined method and does not independently specify its noise-free or noise-only controls. Applying the controller after Gradient-Blending would alter the updates its probes characterize."
+    evidence: "Final alternatives paragraph citing S4 §§3.1–3.3, and the final operational-boundaries paragraph about combining controllers."
+    section: explanation-alternatives-and-discriminating-comparisons
+  - id: fixed-unimodal-teachers
+    origin: other-publication
+    pass: full-report
+    problem: "Can independently learned branch features supervise joint encoders that would otherwise learn weak representations?"
+    purpose: "Add a feature-learning signal beyond the shared classification objective."
+    keywords: ["unimodal teacher", "feature supervision", "preserve branch representations", "joint training competition"]
+    source_terms: ["Uni-Modal Teacher", "UMT", "Du et al. 2023"]
+    operation: "Train modality-specific teachers separately, freeze them, and use their features to supervise corresponding student branches during joint learning. The jointly trained student supplies the deployed prediction."
+    condition: "This report documents the teacher mechanism and the later representation failure motivating it, not a matched causal account of the 2020 results or the complete teacher-loss recipe. Combining it with blending requires defining the additional supervision directions and loss units."
+    evidence: "S5 §§3.1–3.3, Table 1 and Algorithm 1 discussion; final paragraph warns against reusing unchanged weights after teacher losses are added."
+    section: explanation-alternatives-and-discriminating-comparisons
+  - id: independent-prediction-ensemble
+    origin: other-publication
+    pass: full-report
+    problem: "Can I use complementary inputs while keeping their encoders independently trained?"
+    purpose: "Combine independent modality predictions instead of learning their feature interaction jointly."
+    keywords: ["combine independent predictions", "unimodal ensemble", "combine separately trained models", "prediction mixture"]
+    source_terms: ["Du et al. 2023", "ensemble alternative"]
+    operation: "Fit each modality model separately, then combine its prediction with those of the other independent models."
+    condition: "S5 supplies the ensemble alternative. It keeps multiple encoders and does not learn new cross-modal interactions inside them; training-loss weights are not automatically the ensemble coefficients. Exact calibration and weighting details are outside this report's narrower description."
+    evidence: "S5 paragraph in the alternatives section establishes the independent-prediction combination; the separately proposed averaging control appears in the report's training-settings section."
+    section: explanation-alternatives-and-discriminating-comparisons
+  - id: correlated-second-moment-direction
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can loss-weight selection account for correlated excess fitting across supervision paths?"
+    purpose: "Retain cross terms instead of assuming independent fitting errors."
+    keywords: ["correlated supervision errors", "cross terms", "second moment weighting", "shared encoder gradients"]
+    source_terms: ["Appendix C", "correlated direction", "uncentered second moment"]
+    operation: "Use the uncentered second-moment matrix of excess-fitting directions and solve its linear system with the generalization direction to obtain the unconstrained stationary weight direction. Normalize only when the resulting sum and descent orientation permit it."
+    condition: "The report algebraically reconciles Appendix C's index error. Positive definiteness and a usable gain direction are required; signed coefficients and a zero normalizing sum can preclude ordinary nonnegative losses. The finite repeated-probe grid is a report proposal, not the paper's recovered estimator."
+    evidence: "S1 Appendix C and the opening paragraphs of Improvement A; the earlier ratio derivation defines the uncentered matrix objective."
+    section: improvement-a-use-repeated-probes-to-account-for-correlated-excess-fitting
+  - id: multilabel-subset-sampler
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I construct a smaller multi-label dataset while favoring underrepresented retained labels?"
+    purpose: "Use a stochastic greedy sampling rule without dropping other positive labels on an accepted object."
+    keywords: ["multi-label subset", "rare labels", "underrepresented label sampling", "retain object identity", "balanced subset construction"]
+    source_terms: ["mini-AudioSet", "Appendix E", "Algorithm 4"]
+    operation: "Remove labels below a minimum occurrence count, traverse shuffled examples, choose each example's least-filled retained label, and stochastically accept the example using that label's remaining target room and original count minus selected count. When accepted, retain the object once and increment every retained positive label it carries."
+    condition: "This supporting data procedure is optional. The source lacks exact count thresholds, seed and integer endpoint conventions. It can overshoot targets because examples have several labels, and it is not uniform subset sampling or guaranteed exact balancing. The tutorial's inclusive draw and ties are separate completions."
+    evidence: "S1 Appendix E Algorithm 4; SUBSAMPLE_MULTILABEL and the two-label and one-example examples identify source behavior and completion limits."
+    section: optional-supporting-procedure-multi-label-dataset-subsampling
+  - id: mid-level-fusion-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should input branches exchange information before their final feature representations?"
+    purpose: "Compare intermediate feature fusion with late fusion."
+    keywords: ["mid-level fusion", "intermediate feature exchange", "fusion location", "architecture control"]
+    source_terms: ["mid-level fusion", "Table 1", "Table 5"]
+    operation: "Move information exchange into intermediate branch features instead of fusing only the final encoder representations, then train and evaluate the resulting classifier."
+    condition: "The report identifies this published comparison but does not recover its exact insertion stage or transformation. The change reduces parameter count and changes information exchange together, so the outcome does not isolate parameter count. The separately indexed non-local gate is not this control."
+    evidence: "Method coverage comparison row and the first paragraph of Explanation, alternatives, and discriminating comparisons, citing S1 Figure 1 and Tables 1 and 5."
+    section: explanation-alternatives-and-discriminating-comparisons
+  - id: pretrained-host-combination
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I initialize the multimodal host with pretrained encoders instead of training it from scratch?"
+    purpose: "Preserve the evaluated pretraining combination as a distinct initialization choice."
+    keywords: ["pretrained host", "encoder initialization", "pretraining versus scratch", "initialize multiple branches"]
+    source_terms: ["IG-65M", "ip-CSN-152", "audio pretraining", "Table 6"]
+    operation: "Initialize the larger visual backbone from IG-65M pretraining and include the accompanying audio pretraining in the reported multimodal system, then fit the task classifier with Gradient-Blending. Compare the resulting system with the corresponding visual model."
+    condition: "The pretrained comparison reports 82.5% visual and 83.3% blended top-1. This is a combination, not an isolated visual-initialization effect. The saved report does not supply a complete audio or visual pretraining recipe; its from-scratch comparison is a separately selectable initialization regime."
+    evidence: "S1 Table 6 row explicitly names visual IG-65M pretraining and notes additional audio pretraining."
+    section: preserve-the-experimental-conditions
+  - id: modality-set-selection
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which available input sources should I train together for a shared prediction target?"
+    purpose: "Treat the modality tuple as a design choice rather than assume every extra source helps."
+    keywords: ["choose input modalities", "complementary inputs", "available sensor combination", "more than two modalities"]
+    source_terms: ["Table 4", "audio plus RGB", "audio plus optical flow"]
+    operation: "Choose an aligned modality set, construct one encoder and auxiliary classifier per source plus a joint classifier, and train the combined model. The report names audio plus RGB and audio plus optical flow and records support for more than two modalities."
+    condition: "All selected inputs must be available at inference and share the prediction target. Table 4 reports offline blending above the best unimodal model for its four combinations; audio plus optical flow rises from 62.1% to 66.3%. This is setup-specific evidence and does not identify the unnamed combinations or guarantee benefit from another input."
+    evidence: "Table 4 row and Inputs, state, and explicit conventions, which defines an arbitrary number of aligned modalities."
+    section: preserve-the-experimental-conditions
+report_notes:
+  - id: prediction-averaging-control
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a simple average of separately trained modality predictions compete with adapted feature fusion?"
+    purpose: "Test a deployment alternative that avoids joint representation learning."
+    keywords: ["independent prediction averaging", "average modality predictions", "conversion competitor", "late decision combination"]
+    source_terms: ["independent modality prediction averaging"]
+    operation: "Train the modality models separately and compare averaging their predictions with joint-only fine-tuning, equal auxiliary supervision and frozen-encoder fusion, using the same data and accounting for all training work."
+    condition: "This averaging comparison is the report's proposed conversion control. The S5 summary in this report establishes an independent ensemble but does not recover its exact weights or calibration. Prediction averaging retains all chosen models and does not learn new feature interactions."
+    evidence: "Final sentence of Training settings follow the intervention."
+    section: training-settings-follow-the-intervention
+  - id: positive-gain-stabilization
+    origin: report-proposal
+    pass: full-report
+    problem: "How should blending behave when an estimated gain is negative or the excess-fitting denominator is nearly zero?"
+    purpose: "Provide an explicit nonnegative finite policy instead of silently applying an undefined formula."
+    keywords: ["negative gain", "zero denominator", "stable loss weights", "retain previous weights", "log space normalization"]
+    source_terms: ["SAFE_WEIGHTS", "denominator floor", "binary64"]
+    operation: "Keep positive gains only, floor the absolute gap difference in loss units, compute normalized scores through a log-space offset, and retain the previous valid weight vector when no usable gain or a nonfinite estimate remains. Start a fresh run from uniform weights."
+    condition: "This changes the unconstrained theorem. Zero auxiliary weight does not freeze an encoder that still receives joint gradients. Set the floor using measured endpoint variation and inspect sensitivity on tuning data; a universal machine epsilon is not an uncertainty estimate."
+    evidence: "SAFE_WEIGHTS, numerical examples and the denominator-floor discussion; the inputs section specifies binary64 sum checks."
+    section: measure-a-probe-and-compute-weights
+  - id: fresh-probe-momentum
+    origin: report-proposal
+    pass: full-report
+    problem: "Which optimizer state should an isolated probe inherit from the main training run?"
+    purpose: "Make the counterfactual starting state explicit."
+    keywords: ["probe optimizer state", "zero probe momentum", "main state isolation", "matched probe schedule"]
+    source_terms: ["PROBE_DELTAS", "private copies"]
+    operation: "Copy boundary parameters and normalization buffers into every private probe, set its momentum to zero, use the schedule at the current absolute epoch, and leave the main model's own momentum untouched. Seed the compared probes consistently."
+    condition: "The historical probe-state inheritance is not recoverable. Copying main momentum instead is a separate estimator policy, and both differ from restarting the schedule. The report's rule must be kept consistent across candidate supervision paths."
+    evidence: "Inputs policy paragraph and PROBE_DELTAS copy, velocity and random-generator assignments."
+    section: inputs-state-and-explicit-conventions
+  - id: object-balanced-measurement
+    origin: report-proposal
+    pass: full-report
+    problem: "How can probe measurements remain comparable when each object has several views or workers have unequal batches?"
+    purpose: "Define the weighting unit before interpreting a change in held-out loss."
+    keywords: ["one vote per object", "average view losses", "fixed measurement views", "unequal worker batches", "loss reduction"]
+    source_terms: ["EVAL_MEAN", "Tmeasure", "Vweight"]
+    operation: "Freeze nonempty aligned views by object identifier, evaluate without gradients or normalization-buffer writes, average view losses within each object and then average objects. Distributed evaluation sums numerators and counts instead of averaging unequal worker means."
+    condition: "This is a disclosed measurement convention. It is not the loss of averaged probabilities, and changing the convention or loss units requires new estimates. The measurement set is fixed inside the fitting set; the weight holdout is disjoint."
+    evidence: "EVAL_MEAN and its opening paragraph; final paragraph of Inputs, state, and explicit conventions gives distributed reduction."
+    section: measure-a-probe-and-compute-weights
+  - id: portable-momentum-update
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I implement the weighted loss with explicit parameter ownership and optimizer behavior?"
+    purpose: "Make one complete portable update reproducible."
+    keywords: ["weighted backward pass", "classical momentum", "inactive parameters", "decay partition", "encoder gradient ownership"]
+    source_terms: ["UPDATE", "rate_multiplier", "decay_set"]
+    operation: "Execute each needed encoder once, sum weighted head means, differentiate the executed paths, add decay to the declared weights, update classical momentum and parameters, and commit only finite results. Leave unused head state and decay untouched; frozen encoders use detached evaluation features."
+    condition: "The portable default excludes biases and normalization parameters from decay and uses unit rate multipliers. It is not the release's Nesterov rule. Two backward calls are equivalent only with the same graph, reductions and coefficients and no intermediate update."
+    evidence: "UPDATE and the gradient example yielding 2.1; following paragraphs distinguish inactivity, freezing and zero learning rate."
+    section: forward-pass-loss-and-one-complete-update
+  - id: segment-resume-state
+    origin: report-proposal
+    pass: full-report
+    problem: "How can interrupted adaptive-weight training resume without rerunning successful probes or changing its trajectory?"
+    purpose: "Restore the exact boundary phase and its dependent state."
+    keywords: ["resume adaptive training", "checkpoint phases", "avoid duplicate probes", "restore random streams", "segment recovery"]
+    source_terms: ["CHECK_STATE", "RESUME_GBLEND", "needs_weights", "main_segment"]
+    operation: "Save model parameters and buffers, optimizer slots, counters, generators, weights, phase, segment endpoint and the exact data/view and recipe contract. Validate them before use; resume a pending main segment from its saved start, or estimate weights when the saved phase requests them. Return completed states without training."
+    condition: "This design saves segment boundaries only. A failure within a segment repeats its main updates from the saved start; it does not claim arbitrary mid-step replay. Temporary probe states and main states are distinct, and a failure record is not passed to prediction."
+    evidence: "CHECK_STATE through RESUME_GBLEND and the three epoch-10 recovery examples below them."
+    section: offline-and-online-callers-checkpointing-and-deployment
+  - id: multilabel-threshold-policy
+    origin: report-proposal
+    pass: full-report
+    problem: "How can joint multi-label scores become a set of returned labels?"
+    purpose: "Keep score aggregation separate from decision thresholds."
+    keywords: ["multi-label thresholds", "return label set", "threshold calibration", "ranking versus decisions"]
+    source_terms: ["PREDICT", "per-class thresholds"]
+    operation: "Average joint sigmoid scores across views, compare each averaged score with its preselected class threshold, and include equality in the returned label set. Preserve the averaged scores for ranking metrics."
+    condition: "Choose thresholds without test labels. Ranking metrics do not require thresholds, and training loss weights do not become thresholds or prediction weights. The equality convention is a tutorial choice."
+    evidence: "PREDICT multi_label branch and the numerical example with averaged scores 0.7 and 0.4."
+    section: offline-and-online-callers-checkpointing-and-deployment
+  - id: preserve-state-auxiliary-addition
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I add branch supervision to an existing fused model without changing its initial prediction?"
+    purpose: "Preserve the trained joint forward path and its continuation state while introducing new heads."
+    keywords: ["add auxiliary heads", "preserve initial outputs", "continue optimizer state", "new supervision branches"]
+    source_terms: ["ADD_AUXILIARY_HEADS_AND_CONTINUE", "Xavier initialization"]
+    operation: "Copy the existing encoders, joint head, buffers, velocities, counters and random generators; add independently seeded Xavier auxiliary heads with zero biases and zero new optimizer slots. Begin estimation and continue from the retained absolute epoch."
+    condition: "The host already has the same fused architecture and compatible classical-momentum state at an epoch boundary. New heads preserve evaluation logits before training but immediately add gradients when weighted positively. Replacing existing trained heads is a different intervention."
+    evidence: "Constructor and the retained-velocity numerical example under Add auxiliary heads to an existing fused classifier."
+    section: add-auxiliary-heads-to-an-existing-fused-classifier
+  - id: restart-optimizer-control
+    origin: report-analysis
+    pass: full-report
+    problem: "Does an observed change after adding supervision come from new losses or from resetting the optimizer?"
+    purpose: "Keep state restart distinct from adding auxiliary heads."
+    keywords: ["optimizer restart control", "preserve momentum", "identical initial predictions", "continuation comparison"]
+    source_terms: ["retained scalar example", "fresh initializer"]
+    operation: "Compare continuation with retained optimizer slots against a disclosed restart of all relevant optimizer state while keeping the same copied model and new heads. Track the different first updates as well as later quality."
+    condition: "This is a report-derived control, not a published ablation. The report's example produces parameters 0.7 and 0.9 from identical initial predictions, showing why function preservation alone does not establish update preservation."
+    evidence: "Opening preservation paragraph and scalar momentum example after the auxiliary-head constructor."
+    section: add-auxiliary-heads-to-an-existing-fused-classifier
+  - id: zero-new-modality-columns
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I introduce another input branch while initially preserving an existing classifier's predictions?"
+    purpose: "Construct a function-preserving affine fusion initialization."
+    keywords: ["add a modality", "preserve pretrained output", "zero new fusion columns", "new branch initial gradients"]
+    source_terms: ["CONVERT_VISUAL_MODEL", "FORWARD_LINEAR_VARIANT"]
+    operation: "Copy the old encoder, normalization buffers and affine classifier, initialize the new encoder and its auxiliary head independently, and concatenate zero columns for the new features onto the old joint weight matrix. Use the affine forward binding for training, probes and prediction with fresh optimizer state."
+    condition: "The old head must be affine with unchanged labels and preprocessing and no cross-branch normalization. Initially the joint loss updates the zero columns but cannot reach the new encoder through them; a positive new auxiliary loss can train that encoder immediately. This is not a conversion into the paper's nonlinear fusion head."
+    evidence: "Complete conversion and caller, followed by first-update gradient and preservation conditions."
+    section: convert-a-visual-only-affine-classifier-while-preserving-its-current-prediction
+  - id: frozen-encoder-fusion-control
+    origin: report-proposal
+    pass: full-report
+    problem: "Can supervision weighting help a fusion classifier when the input representations must stay fixed?"
+    purpose: "Compare head learning with full encoder adaptation."
+    keywords: ["frozen encoders", "train fusion head only", "fixed pretrained features", "head-only baseline"]
+    source_terms: ["frozen pretrained encoders", "frozen_encoders"]
+    operation: "Run encoders in evaluation mode, detach their features, and train only the auxiliary and fused heads. Probe these head-learning paths and keep all encoder parameters, buffers, optimizer state and decay unchanged."
+    condition: "This restricted report proposal cannot repair encoder representations. Its useful probe horizon can be shorter than full-network training because only heads learn. Setting a rate to zero alone does not enforce the stated freezing behavior."
+    evidence: "Frozen pretrained encoders row and FORWARD/UPDATE freezing semantics; Training settings lists it as a comparison."
+    section: map-the-required-information-before-selecting-it
+  - id: retained-versus-new-learning-rates
+    origin: report-proposal
+    pass: full-report
+    problem: "Should retained encoders and newly added heads update at the same rate?"
+    purpose: "Bound a fine-tuning rate comparison after adding supervision or a modality."
+    keywords: ["new versus old learning rates", "parameter groups", "pretrained encoder fine-tuning", "new head learning"]
+    source_terms: ["0.1 and 1 times host rate", "rate_multiplier"]
+    operation: "Compare retained-encoder rates at one tenth and one times the host's known stable fine-tuning rate, with new heads at that host rate; use the corresponding parameter-group recipe in every probe."
+    condition: "These are conditional report starting candidates, not paper settings. A zero new-head rate can prevent new fusion columns from opening, while a tiny retained rate can make generalization appear slow for schedule reasons. Compare outcomes within a disclosed tuning budget."
+    evidence: "Second paragraph of Training settings follow the intervention."
+    section: training-settings-follow-the-intervention
+  - id: conditional-new-head-warmup
+    origin: report-proposal
+    pass: full-report
+    problem: "What can I change when new heads cause a large initial loss or update jump?"
+    purpose: "Test a short rate transition separately from parameter-group rate choices."
+    keywords: ["new head warmup", "initial update jump", "stabilize adaptation", "warm-up duration"]
+    source_terms: ["5 percent warmup"]
+    operation: "When the new heads produce a large initial loss or update jump, compare a warmup lasting five percent of the selected training duration, keeping the resulting schedule consistent in the probes and main run."
+    condition: "This is a conditional proposal, not evidence that warmup is always necessary or sufficient. It is separately selectable from reducing retained-encoder rates. Any changed schedule alters the trajectory whose weights are estimated."
+    evidence: "Bounded pretrained-conversion proposal in the second training-settings paragraph."
+    section: training-settings-follow-the-intervention
+  - id: global-rate-control
+    origin: report-proposal
+    pass: full-report
+    problem: "Did auxiliary supervision change the effective update scale enough to require a different global rate?"
+    purpose: "Separate objective changes from avoidable optimizer-scale mismatch."
+    keywords: ["auxiliary gradient scale", "global learning rate", "unchanged recipe control", "joint head underfitting"]
+    source_terms: ["encoder update norms", "inverse joint weight"]
+    operation: "Begin with the host's stable recipe and alter supervision coefficients. If encoder update norms grow substantially, compare a lower peak rate with the unchanged-rate run; inspect joint-head fitting when its weighted gradient becomes too small."
+    condition: "Do not automatically divide the global rate by the joint coefficient because that also amplifies auxiliary updates. Re-estimate weights after consequential changes to optimizer, schedule, initialization, loss units or population. No measured benefit for this tuning policy is claimed."
+    evidence: "First and second paragraphs of Training settings follow the intervention."
+    section: training-settings-follow-the-intervention
+  - id: fixed-weight-search-control
+    origin: report-proposal
+    pass: full-report
+    problem: "Does a held-out estimator outperform an ordinary search for fixed loss coefficients?"
+    purpose: "Control for the additional selection effort used to choose the weights."
+    keywords: ["fixed weight search", "loss coefficient search", "selection budget control", "estimator attribution"]
+    source_terms: ["similarly budgeted fixed-weight search"]
+    operation: "Keep architecture and data splits fixed and compare estimated weights with a disclosed fixed-weight search receiving a similar development budget. Retain fused-only and equal-auxiliary runs as separate controls."
+    condition: "This is a proposed discriminating comparison, not a published search win. The report does not specify a universal candidate grid; its point is to avoid crediting all extra tuning effort to the estimator mechanism."
+    evidence: "First paragraph of Explanation, alternatives, and discriminating comparisons."
+    section: explanation-alternatives-and-discriminating-comparisons
+  - id: equal-main-update-control
+    origin: report-analysis
+    pass: full-report
+    problem: "How can I compare objectives while holding final-model fitting duration fixed?"
+    purpose: "Separate the main model's update horizon from the estimator's development cost."
+    keywords: ["equal final model updates", "matched training horizon", "objective comparison", "main training budget"]
+    source_terms: ["equal final-model updates"]
+    operation: "Compare fused-only, equal-auxiliary, estimated-weight and fixed-weight-search candidates with the same final-model update count and data splits, while separately reporting all probe and selection work."
+    condition: "This report-derived comparison does not equalize total training work. Its result answers a different question from allocating the same overall compute to each candidate."
+    evidence: "First alternatives paragraph explicitly requests both equal final-model updates and equal total work."
+    section: explanation-alternatives-and-discriminating-comparisons
+  - id: equal-total-work-control
+    origin: report-analysis
+    pass: full-report
+    problem: "Is probing worth its cost when another model could use the same overall training budget?"
+    purpose: "Evaluate the complete development investment rather than only the retained model's updates."
+    keywords: ["equal total training work", "compute matched control", "include probe cost", "development budget"]
+    source_terms: ["probe and main work", "measurement passes"]
+    operation: "Account for every modality probe, joint probe, endpoint measurement and main-model update, then compare against alternatives receiving comparable total work. Include parallel memory and inference cost separately."
+    condition: "Equal counts are not necessarily equal operation costs or wall-clock time. The report's approximate three-joint-equivalent offline cost assumes cheap fusion/heads and similar-sized trunks; it is not a measured universal multiplier."
+    evidence: "Alternatives paragraph and full cost section, including four endpoint passes per head and sequential versus parallel storage."
+    section: cost-is-dominated-by-repeated-training-not-by-three-scalar-weights
+  - id: repeated-correlated-grid
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I implement nonnegative weights when different supervision paths have correlated excess fitting?"
+    purpose: "Make the paper's correlated direction usable with bounded finite-data search."
+    keywords: ["correlated loss weights", "repeated paired probes", "nonnegative simplex search", "ridge second moment"]
+    source_terms: ["CORRELATED_WEIGHTS", "finite-grid estimate", "uncentered outer products"]
+    operation: "Repeat paired probes from the same boundary with different training seeds, average gains and uncentered outer products of gap changes, add a positive ridge, and evaluate a finite grid of sum-one nonnegative coefficients plus previous and uniform weights. Minimize the second-moment numerator divided by squared positive gain and retain a fallback if none qualifies."
+    condition: "This is a report proposal; finite-window moments approximate the local theory. Conditional starts of three repeats and grid denominator twenty apply to small head counts. Sign cancellation can be fragile under distribution shift, and the grid is not an exact constrained optimizer."
+    evidence: "CORRELATED_WEIGHTS and its complete training caller, correlation examples and conditional starting values."
+    section: improvement-a-use-repeated-probes-to-account-for-correlated-excess-fitting
+  - id: matched-repeat-diagonal-control
+    origin: report-proposal
+    pass: full-report
+    problem: "Did correlated weighting help because it used cross terms or because it averaged more probes?"
+    purpose: "Keep repeated measurements separate from the matrix-modeling intervention."
+    keywords: ["same repeated probes", "diagonal control", "cross-term ablation", "matched estimator noise"]
+    source_terms: ["diagonal rule", "same total compute"]
+    operation: "Feed the same repeated probe observations to a diagonal weighting comparator and the correlated estimator, with comparable total work, then compare selected-weight stability and held-out improvement."
+    condition: "A noisier one-probe diagonal baseline confounds cross terms with repeated-measurement averaging. The report recommends rejecting extra complexity if its weights or benefits are unstable or if equivalent base-model compute is more useful."
+    evidence: "Final paragraph of Improvement A after the three-head grid example."
+    section: improvement-a-use-repeated-probes-to-account-for-correlated-excess-fitting
+  - id: probe-subset-acceptance
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I decide whether cheaper probe data preserves the resulting main-model behavior?"
+    purpose: "Test reduced estimation data without also changing final-model fitting."
+    keywords: ["select probe subset", "cheap weight estimation", "matched main data", "subset acceptance threshold"]
+    source_terms: ["COMPARE_PROBE_SUBSETS", "SELECT_SUBSET_AND_FINISH", "Vchoose"]
+    operation: "Probe nested small and large fitting subsets from the same boundary, train corresponding main continuations on the same main set, and evaluate their joint losses on a separate selection holdout. Select the small subset only within a declared nonnegative loss tolerance; continue the selected trained state with its fixed weights and count both candidates' work."
+    condition: "The weight holdout and selection holdout remain disjoint from fitting and from each other. This is an offline adaptation, not silent online estimation. Fixed epochs mean differing probe update counts, and rare-class coverage still matters."
+    evidence: "Both complete Improvement B procedures and the 13-update comparison plus four-update continuation example."
+    section: improvement-b-spend-less-on-probes-without-silently-changing-their-meaning
+  - id: same-label-aligned-input-transfer
+    origin: report-analysis
+    pass: full-report
+    problem: "Can this supervision procedure transfer to another kind of aligned multi-input classifier?"
+    purpose: "Judge transfer from the information relationship rather than the original sensor names."
+    keywords: ["image and metadata", "multiple views", "shared prediction target", "aligned branches", "cross-domain transfer"]
+    source_terms: ["information and representation mapping", "same object"]
+    operation: "Map each available input to an encoder feature, require every auxiliary and joint head to predict the same target for the same object, and use the joint feature tuple at deployment. Evaluate usefulness and probe cost on the new task."
+    condition: "Image plus metadata and multiple views are proposed mappings, not demonstrated transferred gains. Relation-only targets can make individual auxiliary prediction uninformative; different target spaces require a newly defined multi-task problem, and missing inference modalities invalidate the base path."
+    evidence: "All rows of the mapping table and the task-agnostic clarification immediately below it."
+    section: map-the-required-information-before-selecting-it
+  - id: subgroup-benefit-check
+    origin: report-analysis
+    pass: full-report
+    problem: "Can one global supervision weight hide harm to classes that need a different input source?"
+    purpose: "Inspect heterogeneous outcomes before treating an aggregate improvement as universal."
+    keywords: ["class-specific modality relevance", "minority class benefit", "subgroup errors", "aggregate gain hides harm"]
+    source_terms: ["Figure 6", "Figures 10–12", "global weight"]
+    operation: "Report per-class and subgroup outcome changes beside the target aggregate metric, relating them cautiously to which modalities contain useful information."
+    condition: "Selected class bars do not establish causal relevance or protect every class. A class-dependent controller would require a separate supported construction; the report does not derive one from global blending."
+    evidence: "Figures 6 and 10–12 visual row; class-specific relevance row in Other operational boundaries."
+    section: other-operational-boundaries
+  - id: combined-controller-redefinition
+    origin: report-analysis
+    pass: full-report
+    problem: "Can I add gradient modulation or teacher losses while reusing previously estimated blending weights?"
+    purpose: "Identify when an added learning operation invalidates the estimator's original meaning."
+    keywords: ["combine gradient controllers", "add teacher loss", "re-estimate weights", "objective changed", "component controls"]
+    source_terms: ["OGM-GE after weighted sum", "teacher feature losses"]
+    operation: "Before combining methods, redefine which supervision directions and actual parameter updates the probes represent, including any subsequent gradient scaling or added feature loss, and compare component-only candidates under matched conditions."
+    condition: "This is a report-derived requirement, not a supplied combined algorithm. Post-backward modulation changes the update characterized by original probes, while teacher losses add directions and units; unchanged old coefficients are not justified."
+    evidence: "Final paragraph of Other operational boundaries."
+    section: other-operational-boundaries

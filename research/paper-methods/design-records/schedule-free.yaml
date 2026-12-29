@@ -1,0 +1,333 @@
+report: ../schedule-free-2024-the-road-less-scheduled.md
+choices:
+  - id: interpolated-gradient
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a training run produce a single usable model after every update when the end time is unknown?"
+    purpose: "Train from one weight state and maintain another for predictions without selecting a decay endpoint."
+    keywords: ["unknown stopping time", "interruptible training", "anytime training", "single forward", "averaged model", "stop training early", "unknown horizon"]
+    source_terms: ["Schedule-Free SGD", "interpolation", "Equations 3–5"]
+    operation: "Evaluate gradients between the moving base and its running average. Update the base and then fold the updated base into the average returned for predictions."
+    condition: "The average and base both influence future training. A constant peak can be tuned without fixing the final stopping step, although a warmup still has a duration."
+    evidence: "Equations 3–5 and Figures 1 and 3. At 100 epochs ImageNet top-1 was 76.90% for both tuned recipes, although the continuing schedule-free trajectory improved faster at intermediate stops. NanoGPT loss was 2.831 versus 2.853 for cosine. Neither comparison isolates interpolation."
+    section: "what-changes"
+  - id: uniform-average
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should successive parameter states contribute equally to a single returned model?"
+    purpose: "Provide a horizon-independent running average with an explicit initial-point convention."
+    keywords: ["equal weight averaging", "running average", "one prediction per input"]
+    source_terms: ["uniform averaging", "Equations 3–5"]
+    operation: "Give the initial point and every updated base equal weight in the average. Return that average for prediction. Its separate mixing coefficient controls whether or how much it also affects the next gradient location."
+    condition: "The convex theorem assumes independent samples, Lipschitz losses and a step depending on the analysis horizon. Its bound does not transfer to arbitrary neural objectives."
+    evidence: "Sections 2 and 2.1 define and analyze this averaging convention."
+    section: "what-changes"
+  - id: base-gradient-average
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can one average iterates for prediction while taking every gradient at the current base?"
+    purpose: "Keep the returned average out of future gradient evaluations."
+    keywords: ["average weights", "gradient at live weights", "constant step"]
+    source_terms: ["Polyak–Ruppert averaging", "b = 0"]
+    operation: "Take the gradient at the base, step from that base and update a separate average for prediction."
+    condition: "The endpoint requires a separate average if the trainer only stores a gradient-point buffer. Some released constructors exclude it."
+    evidence: "Section 2 identifies this inherited Polyak–Ruppert endpoint. Appendix I also tests Polyak averaging using momentum at the base and the same averaging-weight sequence as its schedule-free comparator. Its 200,000-step NanoGPT run developed rising test loss. The shorter budget differs from the main run."
+    section: "what-changes"
+  - id: average-gradient
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can the deployed average itself determine where to measure every gradient?"
+    purpose: "Use the averaged point throughout the forward pass while maintaining a separate base for updates."
+    keywords: ["gradient at average", "weight averaging", "optimizer endpoints"]
+    source_terms: ["primal averaging", "b = 1"]
+    operation: "Evaluate the gradient at the current average, step from the base, then average the updated base."
+    condition: "This is an endpoint of the explicit-state rules. Constructor restrictions can differ from the mathematical domain."
+    evidence: "Section 2 identifies the inherited primal-averaging endpoint. Appendix I also evaluates it with the common weighting sequence and separately tuned rates; Figure 8 reports 69.78% image top-1 versus 76.90% schedule-free on ResNet-50. This compares complete configurations."
+    section: "what-changes"
+  - id: squared-step-weights
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can early warmup updates contribute less to the model prepared for evaluation?"
+    purpose: "Weight iterates by effective step size rather than averaging all steps equally."
+    keywords: ["warmup contribution", "weighted running average", "anytime prediction"]
+    source_terms: ["squared learning rate", "Algorithm 1"]
+    operation: "Start from the first updated base and give each updated state weight proportional to its squared effective rate. Normalize by accumulated weight."
+    condition: "The released default uses a running maximum rate, which agrees with the stated rule under monotone warmup and a constant peak. Adaptive correction differs between versions."
+    evidence: "Paper Section 4.3, Algorithm 1 and the pinned implementation explain the weighting and its clock."
+    section: "build-one-update"
+  - id: sgd-direction
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can ordinary dense stochastic gradients update an averaged network without conventional velocity?"
+    purpose: "Use a common step size across coordinates while changing the point at which gradients are taken."
+    keywords: ["shared scalar step", "no adaptive denominator", "averaged SGD"]
+    source_terms: ["Schedule-Free SGD", "SGD branch"]
+    operation: "Evaluate the gradient at the interpolated state and move the base by a scalar multiple of that gradient, with the configured decay at the gradient point."
+    condition: "Use the last averaged state for prediction. The pinned compact SGD path restricts the mixing coefficient."
+    evidence: "The release and the update equations supply the implementation. Performance comparisons involve a whole optimizer configuration."
+    section: "build-one-update"
+  - id: adam-paper-direction
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should an adaptive update reproduce the originally published weighting and regularization?"
+    purpose: "Match the paper's second-moment correction in both the step and averaging weights."
+    keywords: ["bias correction", "adaptive step", "decoupled weight decay", "reproduce optimizer"]
+    source_terms: ["Algorithm 1", "paper-compatible AdamW"]
+    operation: "At the pre-update mixed weights, estimate the second moment v and divide the current gradient by sqrt(v) plus epsilon. Add decay times those mixed weights outside this denominator. Multiply the nominal step by the square root of the bias correction, move the base, and weight its contribution to the prediction average by the squared effective step."
+    condition: "The effective step changes even with a fixed nominal rate. Use this version when reproducing paper arithmetic."
+    evidence: "Algorithm 1 and the linked paper-compatible release establish the operation. The report supplies a scalar check."
+    section: "build-one-update"
+  - id: adam-release-direction
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an adaptive update correct its second moment without changing the decay multiplier or warmup weights?"
+    purpose: "Use the released adaptive optimizer's normalization convention."
+    keywords: ["bias correction", "adaptive denominator", "decoupled weight decay", "implementation version"]
+    source_terms: ["released AdamW", "v1.3"]
+    operation: "Divide the gradient by the square root of the bias-corrected second moment plus epsilon. Apply separate decay at the gradient point with the warmup-scaled nominal rate. Step the base by that direction and use the normalized squared warmup-rate weight for the returned average under monotone warmup and default exponents."
+    condition: "This entry covers the release with optional inner momentum disabled. Its first update can differ from the paper-compatible version."
+    evidence: "The pinned released implementation specifies this convention. No matched quality advantage between implementations is claimed."
+    section: "build-one-update"
+  - id: late-trajectory-average
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a completed training trajectory be averaged for one-model inference without feeding that average back into training?"
+    purpose: "Reduce serving to one set of weights using late states of a run."
+    keywords: ["single forward", "late weight averaging", "single model from checkpoints", "average weights", "serving one model"]
+    source_terms: ["stochastic weight averaging", "SWA"]
+    operation: "Average weights sampled late under a constant or cyclical rate and export the averaged network. Training gradients continue to use the base trajectory."
+    condition: "A suitable late trajectory must be available. This schedule differs from averaging from the first update."
+    evidence: "The report attributes the scheme to Izmailov and colleagues, Section 3."
+    section: "build-one-update"
+  - id: compact-switch
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training and prediction use different weight states without storing three persistent weight copies?"
+    purpose: "Recover the averaged model in the active parameter buffer and switch back for training."
+    keywords: ["memory for optimizer states", "train eval switch", "single buffer", "average weights"]
+    source_terms: ["compact parameterization", "optimizer.eval", "optimizer.train"]
+    operation: "Keep the base and a second buffer. Interpret the buffer as the interpolated point in training and transform it relative to the base to recover the average for evaluation."
+    condition: "The compact inverse requires nonzero mixing. Refresh forward caches after switching and preserve the optimizer's mode through checkpoints."
+    evidence: "The official implementation and checkpoint guidance specify the mode switch. The report derives the inverse and illustrates precision limits."
+    section: "validate-and-restart-the-right-model"
+  - id: refresh-batch-statistics
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an averaged network use normalization statistics appropriate to its evaluation weights?"
+    purpose: "Refresh running moments after switching to the exported average."
+    keywords: ["batch normalization recalibration", "average weights", "stale running statistics", "refresh normalization statistics"]
+    source_terms: ["BatchNorm refresh", "optimizer.eval"]
+    operation: "Switch optimizer weights to the prediction average and run up to 50 training batches in model training mode to refresh running normalization statistics before evaluation."
+    condition: "Only layers with running statistics require refresh. The result depends on the number of batches and previous moments."
+    evidence: "The authors' example uses up to 50 training batches. Their explanation of weaker speech results is a hypothesis."
+    section: "validate-and-restart-the-right-model"
+  - id: cosine-horizon-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What optimizer serves as a comparison when the final training budget is known?"
+    purpose: "Compare an interruptible averaged classifier with a single image classifier tuned to a fixed training horizon."
+    keywords: ["fixed deadline", "known stopping time", "horizon-dependent decay", "single final model", "train with a known deadline", "planned horizon"]
+    source_terms: ["cosine decay", "Figure 1", "Figure 3"]
+    operation: "On the same ImageNet ResNet-50 task, tune the baseline optimizer with a cosine decline ending at each chosen horizon. At that horizon compare classification accuracy with the continuing schedule-free run at averaged weights."
+    condition: "A different horizon requires a different baseline trajectory. Peak rate and decay were tuned by method."
+    evidence: "Figures 1 and 3: at the 100-epoch endpoint both give 76.90% top-1. Reported standard errors are 0.03 and 0.06 percentage points for schedule-free and cosine. Intermediate points differ. Scaling the horizon changes the baseline trajectory."
+    section: "evidence-and-engineering-choices"
+  - id: mixing-gradient-location
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How strongly should the evaluation average affect the weights used for backpropagation?"
+    purpose: "Control the distance between the gradient point and the two optimizer states."
+    keywords: ["interpolation strength", "loss rising", "gradient location", "mixing coefficient"]
+    source_terms: ["beta", "NanoGPT", "0.98"]
+    operation: "Tune the coefficient applied to the average in the training forward. Increasing it moves the gradient point toward that average."
+    condition: "The reported language-model run also uses a particular peak rate, weight decay and clipping policy. Tune in that context."
+    evidence: "The report documents rising loss at 0.9 and the selected 0.98 language configuration. These figures do not establish a general optimum."
+    section: "evidence-and-engineering-choices"
+  - id: warmup-constant
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training stabilize its first updates without committing to a future decay date?"
+    purpose: "Reach a chosen peak and keep it through an open-ended run."
+    keywords: ["unknown stopping time", "fixed warmup", "constant learning rate", "early steps"]
+    source_terms: ["linear warmup", "peak learning rate"]
+    operation: "Increase the step linearly through the configured warmup and retain the peak thereafter. Tune the peak and decay for the optimizer."
+    condition: "A fractional warmup in a replication presupposes a known horizon. An interruptible deployment must decide how many steps to allocate to warmup."
+    evidence: "The official implementations and Appendix G give specific warmup and peak settings. The report suggests translating a percentage to steps for open-ended use."
+    section: "build-one-update"
+  - id: language-no-clipping
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How was gradient clipping handled when matching an averaged optimizer to a language-training baseline?"
+    purpose: "Preserve a consequential companion setting when comparing update rules."
+    keywords: ["gradient clipping", "language training stability", "optimizer comparison"]
+    source_terms: ["NanoGPT", "no clipping"]
+    operation: "Disable gradient clipping in the documented language training configuration. Keep the token stream and objective fixed in comparisons."
+    condition: "This is a setting of the reported experiment. It was not independently shown to cause the observed loss change."
+    evidence: "The evidence section identifies the language run and Appendix G gives its configuration."
+    section: "evidence-and-engineering-choices"
+  - id: live-sgd
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can one train and serve the same parameter state without storing an average?"
+    purpose: "Use a baseline where the model doing the training forward is also the model returned for prediction."
+    keywords: ["gradient at live weights", "no averaged model", "single weight state", "stochastic gradient descent"]
+    source_terms: ["SGD", "ordinary stochastic gradient descent"]
+    operation: "Evaluate the minibatch loss at the current weight vector, take the scalar gradient step from that same vector, then use the resulting live vector for future forward passes and prediction."
+    condition: "Unlike a base-gradient method that exports an average, this control has no independent prediction-weight history. It is a construction comparison. The tuned image baseline additionally uses its published optimizer and rate schedule."
+    evidence: "The ordinary stochastic gradient descent rule opens What changes. The report contrasts it with Polyak–Ruppert and primal averaging. It assigns no standalone image endpoint to this plain rule."
+    section: "what-changes"
+  - id: explicit-average-and-base
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a trainer handle both endpoint choices for where to take gradients?"
+    purpose: "Keep the prediction average and fast weights independently addressable."
+    keywords: ["two weight states", "zero mixing", "explicit average", "training and evaluation weights"]
+    source_terms: ["x and z", "released explicit reference", "b = 0 or 1"]
+    operation: "Keep distinct average and base tensors, form the training weights by interpolation, step the base first, then update the average with the new base. Export the latest average."
+    condition: "Explicit states can represent both mixing endpoints. The compact buffer cannot recover an independent average at zero mixing. The pinned compact SGD constructor restricts mixing to the open interval. Additional staged tensors affect peak memory."
+    evidence: "Paper equations and the linked reference implementations distinguish explicit storage from the compact update. Finite successful updates with dense gradients are the report's equivalence scope."
+    section: "build-one-update"
+  - id: release-averaging-exponents
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can later iterates receive different influence even when the learning rate has stopped rising?"
+    purpose: "Control the running average through separate powers of elapsed steps and maximum rates."
+    keywords: ["late weight averaging", "time weighted average", "adjust averaging weights", "warmup contribution"]
+    source_terms: ["weight_lr_power", "polynomial weighting", "running maximum learning rate"]
+    operation: "In the pinned release, give each updated base weight proportional to the one-based step raised to a time exponent times the largest rate seen so far raised to a rate exponent. Normalize by the sum of weights."
+    condition: "Defaults zero and two reduce to squared-step weighting only under the stated rate convention. A falling external rate can leave the maximum unchanged. No measured gain from changing the exponents is claimed."
+    evidence: "The Build one update paragraph links the released AdamW code at 70785b5, lines 125–145, which specify the two exponents and normalization."
+    section: "build-one-update"
+  - id: inner-gradient-momentum
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can an adaptive direction average recent gradients in addition to interpolating the training weights?"
+    purpose: "Distinguish a gradient-history first moment from the coefficient that sets the forward weights."
+    keywords: ["smooth gradients", "inner momentum", "Adam first moment", "additional optimizer memory"]
+    source_terms: ["inner_momentum", "exp_avg", "released AdamW"]
+    operation: "When enabled in the pinned released AdamW, keep an exponential mean of gradients, bias-correct it and divide by the adaptive denominator. Apply decay at the mixed weights and use this direction for the base and average update."
+    condition: "Default zero omits this state and uses the current gradient. Enabling it costs an extra weight-sized buffer. The article's finite arithmetic and comparisons cover the default unless stated otherwise."
+    evidence: "Build one update names optional inner momentum. Its linked released AdamW implementation at 70785b5, lines 134–155 and 168–189, gives the operation and extra state. No isolated quality comparison."
+    section: "build-one-update"
+  - id: language-cosine-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should a known token-training deadline be used to compare against an optimizer that can stop at any step?"
+    purpose: "Train a conventional adaptive next-token model to its chosen horizon and compare its final test loss."
+    keywords: ["known stopping time", "fixed deadline", "token budget", "single final model", "horizon-dependent decay", "train with a known deadline"]
+    source_terms: ["NanoGPT", "AdamW", "cosine decay", "124M language model"]
+    operation: "Train the decoder on the next-token task with the baseline first and second moments, separate weight decay, warmup and a cosine decline to the chosen horizon. Return the baseline's trained weights and compare token loss to the schedule-free prediction average."
+    condition: "This control uses an adaptive optimizer and token loss, while the image control produces class accuracy. Peak and decay were tuned separately. The language-model setup used layer normalization and disabled clipping."
+    evidence: "Figures 1 and 3 and Appendix G.7: cosine baseline peak 0.0005 versus schedule-free 0.005, with test losses 2.853 versus 2.831 and reported standard errors 0.004 versus 0.008."
+    section: "evidence-and-engineering-choices"
+  - id: image-stepwise-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a classifier retain its familiar milestone-based learning-rate plan as a control?"
+    purpose: "Compare discontinuous rate drops with smooth decay and an anytime prediction average."
+    keywords: ["fixed milestones", "learning rate drops", "step decay", "image training baseline", "train with a known deadline"]
+    source_terms: ["step-wise schedule", "Figure 3", "Appendix G"]
+    operation: "Train the same image classifier with the inherited momentum optimizer, hold its rate between scheduled drops and return the trained endpoint. Tune baseline rate and decay for this route."
+    condition: "The paper uses the stepwise arm where customary, including its CIFAR comparisons. Do not transfer milestones or the 100-epoch ImageNet cosine endpoint to this control."
+    evidence: "The evidence section links Figures 1–6 and Appendix G. Section 4 and Appendix G.2–4 identify separate stepwise baseline and cosine peak settings in the image comparisons."
+    section: "evidence-and-engineering-choices"
+  - id: decay-at-gradient-point
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which weights should regularization act on when the gradient is evaluated away from the fast weights?"
+    purpose: "Apply decay to the parameter state that produced the training forward."
+    keywords: ["where to apply weight decay", "regularize training weights", "mixed weights", "decoupled weight decay"]
+    source_terms: ["decay at y", "Schedule-Free SGD", "Schedule-Free AdamW"]
+    operation: "Add decay times the pre-update interpolated weights to the direction used to step the base. Keep the decay outside the adaptive denominator in AdamW. The updated base enters the average delivered for prediction."
+    condition: "The paper and released AdamW have different bias-correction placement, so the multiplier on this same decay term can differ. Compare against applying decay to the base if testing this choice."
+    evidence: "Build one update identifies the decay point. Paper §4.3 reports using the interpolated weights and better performance on some ImageNet and NanoGPT runs than using the base. No numerical isolated gain is supplied there."
+    section: "build-one-update"
+  - id: decay-at-base-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can the fast optimizer state be regularized separately from the mixed weights used to evaluate gradients?"
+    purpose: "Provide the paper's alternative decay location as a usable control."
+    keywords: ["where to apply weight decay", "regularize base weights", "fast weight decay", "decay location"]
+    source_terms: ["decay at z", "Schedule-Free regularization"]
+    operation: "Keep the gradient at the interpolation, but use decay times the pre-update base instead of the mixed weights in the regularizing part of the base update. Continue averaging the new base for prediction."
+    condition: "Keep the step convention, mixing, averaging and decay coefficient matched when isolating this location. This is separate from moving the gradient query to the base."
+    evidence: "The Build one update discussion gives the usual decay at the mixed weights and cites the paper; §4.3 states the base alternative and reports favoring the mixed location on some tasks."
+    section: "build-one-update"
+  - id: benchmark-reference-update
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What reference optimizer should be compared when the goal is time to a task-specific target?"
+    purpose: "Preserve the benchmark's reference update and its per-task measurement rule."
+    keywords: ["time to target", "reference optimizer", "normalized time", "adaptive momentum baseline"]
+    source_terms: ["AlgoPerf", "NAdamW", "self-tuning track"]
+    operation: "Run the AlgoPerf reference optimizer, Nesterov Adam with decoupled weight decay, on the same benchmark tasks and compare normalized progress to the target against schedule-free AdamW across seeds."
+    condition: "Time-to-target and the task metric are separate from fixed-duration image accuracy and token loss. ResNet-50 was excluded because neither reached target. The report supplies no complete replication of the competition harness."
+    evidence: "The evidence section links §4.1 and Fig. 4: ten seeds per optimizer on seven plotted tasks. The authors report parity on some and slightly weaker DeepSpeech results and offer missing normalization refresh as a hypothesis."
+    section: "evidence-and-engineering-choices"
+report_notes:
+  - id: theorem-scope
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "When does a convergence argument for averaged gradient updates apply?"
+    purpose: "Separate a proof about convex objectives from empirical performance in a neural model."
+    keywords: ["unknown horizon", "convex convergence", "step size assumptions"]
+    source_terms: ["Theorems 1 and 2"]
+    operation: "Track whether the chosen theorem assumes an independent stream, convex expected objective, a Lipschitz bound and a step chosen using the horizon."
+    condition: "The horizon-dependent theoretical step is distinct from tuning a fixed practical peak."
+    evidence: "The report states the assumptions and what the theorems bound."
+    section: "what-changes"
+  - id: transactional-update
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "What must move together for an exact retry after a failed step?"
+    purpose: "Prevent inconsistent optimizer state after a nonfinite update."
+    keywords: ["failed update", "optimizer counters", "rollback"]
+    source_terms: ["explicit-state reconstruction"]
+    operation: "Stage all parameter groups and their accumulated weights. Commit the new state together only for an accepted step."
+    condition: "The report's example assumes every dense parameter gets a gradient. Recovering mutated forward state requires additional handling."
+    evidence: "This engineering construction differs from the released in-place update."
+    section: "build-one-update"
+  - id: isolated-calibration
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a validation refresh leave a continuing training trajectory unchanged?"
+    purpose: "Protect training normalization buffers during validation."
+    keywords: ["normalization leakage", "isolated calibration", "resume training"]
+    source_terms: ["inference copy"]
+    operation: "Calibrate running normalization moments using training batches on a separate copy at the average. Restore the original training state to continue."
+    condition: "A separate model copy increases peak memory. Exact continuation also needs data and random state."
+    evidence: "The report extends the official refresh to an isolated copy. The isolation has no separate performance result."
+    section: "validate-and-restart-the-right-model"
+  - id: warm-start-fresh-state
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can pretrained weights start a new averaged-optimizer run?"
+    purpose: "Preserve initial predictions while creating a new optimizer trajectory."
+    keywords: ["warm start", "weights only", "optimizer reset"]
+    source_terms: ["new local warmup"]
+    operation: "Initialize base and average from the same pretrained weights and reset counters. Establish a local warmup on newly active groups."
+    condition: "A weights-only export omits the previous base and history and cannot resume its exact trajectory."
+    evidence: "The report proposes the initialization and names the required state."
+    section: "evidence-and-engineering-choices"
+  - id: checkpoint-for-resume
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Which training state does an interrupted averaged optimizer need beyond the model it serves?"
+    purpose: "Preserve the next mixed-gradient forward and its update when resuming."
+    keywords: ["resume checkpoint", "training cursor", "weights-only export", "model and optimizer state"]
+    source_terms: ["compact parameter buffer", "evaluation flag", "weight sum"]
+    operation: "At a clean boundary retain model configuration and buffers, base and evaluation weights or their equivalent compact encoding, group mode, moments, weight sum, counters and trainer cursor/random state. Restore and switch to training before the next batch."
+    condition: "A compact inverse at very small mixing can amplify finite-precision errors. Matching caches and stochastic state matters for exact continuation. Calibration performed only on a deployment copy should stay there."
+    evidence: "The report derives restart requirements in Validate and restart the right model and distinguishes the official optimizer train/eval checkpoint guidance from its proposed isolated copy."
+    section: "validate-and-restart-the-right-model"
+  - id: match-stopping-budget
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Which experiment would distinguish better intermediate predictions from a better tuned final checkpoint?"
+    purpose: "Compare under real stopping times and equal tuning and measurement budgets."
+    keywords: ["unknown stopping time", "equal tuning allowance", "intermediate quality", "checkpoints", "calibration cost", "compare models when you must stop training early"]
+    source_terms: ["AlgoPerf", "matched horizons", "stopping rule"]
+    operation: "Set stopping points before validation, independently tune candidates within equal budgets, and measure intermediate and final quality plus time including calibration. Compare average and interpolation at equal budgets if seeking their causal roles."
+    condition: "AlgoPerf plots ten seeds for seven tasks and excluded ResNet-50 after neither optimizer reached target. The speech normalization explanation requires recalibrating identical weights to test it."
+    evidence: "The report's actual-stopping-rule paragraph proposes the comparison. Figures 1, 3 and 4 provide task-dependent examples without a causal isolation of interpolation."
+    section: "evidence-and-engineering-choices"

@@ -1,0 +1,751 @@
+report: ../dino-2021-self-supervised-vision-transformers.md
+choices:
+  - id: global-local-crops
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a broad view teach a learner what to recognize from a smaller part of the same example?"
+    purpose: "Use broader views to teach the student what a smaller view has in common with the image."
+    keywords: ["different crop sizes", "global context", "learn from partial views", "local and global views", "partial observation", "unlabeled images", "crop removes the target", "crop can miss the object"]
+    source_terms: ["DINO","multi-crop","local-to-global correspondence"]
+    operation: "Draw two large crops from each original image for both networks and additional small crops for the student. The release defaults to two 224-by-224 views and eight 96-by-96 views, with area fractions 0.4–1 and 0.05–0.4 respectively."
+    condition: "The loss pairs views of the same original image. If small crops often omit the only relevant object, agreement can erase the feature the later task needs."
+    evidence: "The pinned release supplies these crop defaults. DINO inherits multi-crop from SwAV. In the 300-epoch Small/16 comparison, adding six local crops raised linear accuracy from 72.5% to 75.9% for DINO, 71.6% to 73.4% for MoCo-v2 and 68.5% to 71.8% for SwAV, while BYOL fell from 71.4% to 64.8%. [DINO v2, Appendix E, multi-crop comparison](https://arxiv.org/pdf/2104.14294v2#page=18)"
+    section: 1-choose-an-explicit-recipe-and-preserve-image-identity
+  - id: two-global-views
+    origin: paper-or-release
+    pass: full-report
+    problem: "When are two broad views per example enough for training if processing extra local views costs more?"
+    purpose: "Use two large views per image as a lower-cost comparison for local-to-global training."
+    keywords: ["two views only","two global crops","omit small crops","training time","no local views"]
+    source_terms: ["two-global baseline","Table 8"]
+    operation: "Give both branches the two global crops and match each teacher view to the student's other view. Omit local crops."
+    condition: "At 300 epochs, adding ten locals changes both the pair population and the work per update. The shorter multi-crop run answers a different budget question."
+    evidence: "Table 8 compares 72.5% at 45.9 hours with two globals and 76.1% at 72.6 hours with ten additional locals on the stated two-server setup."
+    section: evidence-and-possible-causes
+  - id: view-appearance
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which changes in image appearance should two crops of the same example learn to tolerate?"
+    purpose: "Vary color and texture within the positive image pair while preserving its useful content."
+    keywords: ["color variation","texture variation","photometric augmentation","blur","different views of the same image"]
+    source_terms: ["DataAugmentationDINO","color jitter","Gaussian blur","solarization"]
+    operation: "Draw flips, color jitter and grayscale changes for each crop. Apply blur with probabilities 1, 0.1 and 0.5 for the first global, second global and local views, respectively. Only the second global receives solarization, with probability 0.2."
+    condition: "The branches consume these same augmented global views. An intensity-sensitive task needs evidence that these transformations preserve its signal."
+    evidence: "The pinned author release defines this policy in DataAugmentationDINO and utils.py. The report gives the settings without attributing a gain to any one transformation."
+    section: 1-choose-an-explicit-recipe-and-preserve-image-identity
+  - id: patch-projection
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an image become an ordered sequence of vectors that a transformer can process?"
+    purpose: "Embed nonoverlapping image regions into a common feature width while preserving their spatial order."
+    keywords: ["tokenize an image","patch embedding","split image into tokens","nonoverlapping regions","edge pixels"]
+    source_terms: ["Vision Transformer","patch convolution","kernel equals stride"]
+    operation: "Use a learned convolution with kernel and stride equal to patch side P. Flatten the patch grid in row-major order, producing H×W/P² vectors for divisible height H and width W."
+    condition: "At other sizes the release can drop edge pixels. The report's reconstruction requires divisible dimensions. Patch size determines which pixels enter each vector."
+    evidence: "The pinned vision_transformer.py implements this inherited transformer input stage. The report traces the shape for the Small backbone."
+    section: 2-build-the-backbone-and-head
+  - id: patch-size
+    origin: paper-or-release
+    pass: full-report
+    problem: "How fine should the spatial grid be if the model needs image detail but throughput matters?"
+    purpose: "Compare smaller input patches with a coarser grid at the same image resolution."
+    keywords: ["finer image detail","patch size","spatial resolution","throughput","more tokens","attention cost"]
+    source_terms: ["ViT-S/5","ViT-S/8","ViT-S/16","Figure 5"]
+    operation: "Compare a patch side of 16, 8 or 5 for the Small transformer and 16 or 8 for Base. At fixed divisible resolution, halving the side quadruples the patch count and increases the quadratic attention-score term about sixteenfold."
+    condition: "Table 1 reports 1,007 and 180 images per second for Small with sides 16 and 8 on a V100 at batch 128. Figure 5 gives 44 images per second for side 5. Backbone throughput excludes the full multi-crop training update. The report's divisible-size tutorial does not specify preprocessing for side 5."
+    evidence: "Figure 5 and Section 5.1 compares nearest-neighbor accuracy and throughput after 300 epochs. In the separate Table 2 comparison, Small/8 obtained 79.7% linear and 78.3% nearest-neighbor accuracy versus 77.0% and 74.5% for Small/16. [DINO v2, Figure 5 and Section 5.1](https://arxiv.org/pdf/2104.14294v2#page=8)"
+    section: what-the-diagrams-establish
+  - id: varying-grid-positions
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can one transformer locate patches in both large and small crops with different grid sizes?"
+    purpose: "Reuse a learned spatial position table across view resolutions."
+    keywords: ["different resolutions","different crop sizes","positional embeddings","spatial grid","position interpolation","resize a learned position grid"]
+    source_terms: ["bicubic interpolation","class position","learned absolute positions"]
+    operation: "Keep the class-position vector, reshape the patch-position table to its training grid, interpolate that grid bicubically to the crop grid and add positions to the tokens."
+    condition: "The Small/16 starting table has a 14-by-14 patch grid. The release uses a scale-factor offset of 0.1 to avoid rounding errors. Exact interpolation samples can differ from the report's explicit-size implementation."
+    evidence: "The pinned author backbone implements this inherited position handling. The report identifies which vectors are interpolated and which are retained."
+    section: 2-build-the-backbone-and-head
+  - id: class-token
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a learned token collect information from local features into one vector for a whole sample?"
+    purpose: "Use the final state of a learned summary token as the feature for a whole input."
+    keywords: ["one vector per image","whole image representation","one feature per example","pool patches","aggregate local features","global representation","pool local features","read a summary token","class token for transfer"]
+    source_terms: ["class token","CLS","final layer normalization"]
+    operation: "Prepend a learned class token to the ordered patches. Let it participate in the transformer blocks, then read its row after the final layer normalization. The comparison head consumes that vector during training."
+    condition: "The class token is present in every view. Its feature width is the trunk width, 384 for Small. Per-patch outputs remain available for other uses."
+    evidence: "The pinned Vision Transformer backbone supplies the inherited readout. Figures 1–2 and the report distinguish the backbone feature from the learned head coordinates."
+    section: 2-build-the-backbone-and-head
+  - id: global-attention
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can each token draw on every other token in the same input?"
+    purpose: "Let several attention heads weight all tokens according to the current query."
+    keywords: ["whole crop","all patch pairs","content-dependent interactions","long-range spatial context","number of attention heads"]
+    source_terms: ["multi-head self-attention","scaled dot-product attention","class query"]
+    operation: "Project each token to queries, keys and values. Within each head, scale query–key products by the square root of head width, apply softmax over all keys and take the weighted sum of values. Concatenate heads and project back to the trunk width."
+    condition: "There is no causal mask. The Small backbone uses six heads across 384 channels. The number of heads is distinct from the number of comparison coordinates in the output layer."
+    evidence: "The author backbone supplies the inherited self-attention operation. Figures 3–4 visualize class queries. Figure 8 visualizes patch reference points. Appendix D varies the head count at fixed width. [DINO v2, Figure 8](https://arxiv.org/pdf/2104.14294v2#page=15)"
+    section: 2-build-the-backbone-and-head
+  - id: pre-normalized-residual
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a transformer block refine each token while preserving an identity path through attention and feed-forward layers?"
+    purpose: "Use an identity path through both sublayers and normalize each branch input separately."
+    keywords: ["retain earlier features","residual connection","normalization before attention","preserve identity path","no batch statistics"]
+    source_terms: ["pre-layer normalization","residual addition","Vision Transformer"]
+    operation: "Normalize each token over its channels before attention, add the branch output to its input, then normalize before a two-layer perceptron and add its output to that intermediate state. Apply shared final layer normalization at readout."
+    condition: "The Small recipe uses a fourfold perceptron expansion and Gaussian error linear unit activation. Its normalization uses no statistics from other crops or examples."
+    evidence: "The pinned backbone implements these inherited blocks. The report gives the two residual updates and the axes for layer normalization. No independent DINO ablation is attributed to their placement."
+    section: 2-build-the-backbone-and-head
+  - id: student-stochastic-depth
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I regularize the student without adding random branch deletion to the teacher's targets?"
+    purpose: "Perturb the student's residual branches while keeping the teacher's forward path deterministic for a given crop."
+    keywords: ["drop residual branches","stochastic student","deterministic teacher","regularize student","drop probability"]
+    source_terms: ["stochastic depth","DropPath"]
+    operation: "For each student residual branch draw a per-example keep mask shared by its tokens and channels, and rescale surviving outputs. Increase drop probabilities from zero to 0.1 over the Small blocks. Set teacher and inference drop probabilities to zero."
+    condition: "Even when the teacher starts with identical weights, it can produce different features because it does not draw the student's masks. The rest of the release recipe also affects quality."
+    evidence: "The pinned backbone and training setup supply these settings. The report describes the two networks' different stochastic-depth behavior."
+    section: 2-build-the-backbone-and-head
+  - id: normalized-comparison-head
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an encoder compare unlabeled examples against learned output directions during pretraining?"
+    purpose: "Give the pretraining loss a comparison space separate from the representation used at inference."
+    keywords: ["unlabeled comparison space","projection head","cosine prototypes","normalize features","learned directions","discard training head","training-only projection"]
+    source_terms: ["DINOHead","weight normalization","unit bottleneck","SwAV prototype layer"]
+    operation: "Pass the class feature through a three-layer perceptron with widths 2048, 2048 and 256. Normalize the 256-vector to unit length, then take its dot product with each normalized, bias-free output direction times its scale. Train distributions over these coordinates without a student-only predictor."
+    condition: "Coordinates need no class labels. The head uses no batch normalization on this transformer route. With unit scales the logits depend on angles. Learning the scales also changes the logits used to form the teacher and student distributions."
+    evidence: "The paper credits SwAV's prototype layer as the inspiration for the head. The public implementation has four linear operations in total. Appendix C, Figure 9 and adjacent unnumbered comparisons compares bottleneck design, depth, output width, normalization and activation. [DINO v2, Appendix C, Figure 9 and adjacent unnumbered comparisons](https://arxiv.org/pdf/2104.14294v2#page=16)"
+    section: 2-build-the-backbone-and-head
+  - id: output-direction-scales
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should all learned comparison directions have the same logit scale or should each learn its own?"
+    purpose: "Control how direction length and angle contribute to the teacher and student distributions."
+    keywords: ["learnable prototype scale","fix output scales","normalized final layer","separate direction and magnitude"]
+    source_terms: ["norm_last_layer","weight normalization","DINOHead"]
+    operation: "Parameterize each output row as a normalized direction times a scale initialized to one. Keep the scales fixed or let them train. Both settings retain weight normalization."
+    condition: "The boosted 300-epoch release command makes the scales trainable. The report's selected recipe fixes them. The teacher averages stored parameters, including active scales, rather than reconstructed weight rows."
+    evidence: "The pinned release's final layer, training command and optimizer grouping document these alternatives. The command changes other settings, so the reported score does not isolate scale learning."
+    section: 2-build-the-backbone-and-head
+  - id: comparison-width
+    origin: paper-or-release
+    pass: full-report
+    problem: "How many learned outputs can I afford if the pretraining head is discarded at deployment?"
+    purpose: "Choose the number of comparison coordinates independently of the trunk width and the number of annotated classes."
+    keywords: ["pretraining memory","reduce comparison dimensions","large training head","number of prototypes","logit storage","training-only projection"]
+    source_terms: ["output dimension","DINO head width","65,536 prototypes"]
+    operation: "Choose K output directions of width 256 to form the teacher and student distributions. Appendix C compares output dimensions. At K = 65,536 each copy has about 16.8 million direction parameters."
+    condition: "Larger K adds parameters, optimizer state and logits for the views. Omitting this head for deployment leaves the trunk size unchanged. Reducing K also changes the probability normalization and maximum entropy."
+    evidence: "The report cites Appendix C, unnumbered output-dimension table. At K = 1,024, 4,096, 16,384, 65,536 and 262,144, nearest-neighbor accuracy was 67.8%, 69.3%, 69.2%, 69.7% and 69.1%, respectively. A larger K did not always improve accuracy. The report derives parameter cost and separately proposes slicing an existing head. [DINO v2, Appendix C, unnumbered output-dimension table](https://arxiv.org/pdf/2104.14294v2#page=16)"
+    section: reduce-comparison-head-width
+  - id: paired-cross-entropy
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can two augmentations of an unlabeled example teach each other without contrasting against other examples?"
+    purpose: "Train a student to match a teacher's predicted distribution on corresponding examples across different views."
+    keywords: ["no negative examples", "no negative pairs", "no labels", "soft targets", "same image across views", "exclude identical view", "cross-view consistency", "no persistent example storage", "predict a distribution across views"]
+    source_terms: ["self-distillation with no labels","DINO","stop-gradient","cross-entropy"]
+    operation: "For each of the two teacher global slots, take a detached soft distribution from its centered, sharpened logits. Match it by cross-entropy to the student's predictions for the same image in every other slot. Each local student view matches both teacher globals."
+    condition: "Exclude only the same slot. Keep image identity aligned across slots. Average the 2(L+1)B image–view pairs for L local slots and B images. There is no negative-example denominator, feature queue or student-only predictor."
+    evidence: "Paper Section 3 and Algorithm 1 define the student and detached target. The pinned DINOLoss and the report's loss equation specify the multi-crop pairing and denominator."
+    section: 3-form-the-exact-view-loss
+  - id: moving-teacher
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a learner supply stable targets from its own training history without a pretrained labeled teacher?"
+    purpose: "Separate the parameters that receive gradients from the slower parameters that supply targets."
+    keywords: ["slow targets","averaged teacher","exponential moving average","momentum encoder","stop gradients","unlabeled targets","teacher update order","average weights for training targets"]
+    source_terms: ["momentum teacher","DINO","weight averaging","Mean Teacher"]
+    operation: "Copy the initialized student, stop teacher gradients and update matching teacher trunk and head parameters after the student step. Mix old teacher weights with updated student weights. The standard retention schedule starts at 0.996 and approaches one."
+    condition: "The target also depends on its center, temperature and global input views. Averaging weights gives a different operation from averaging predictions. Table 7 also finds a working balanced-assignment alternative without momentum."
+    evidence: "Algorithm 1 defines averaging and the pinned trainer supplies the update order. Section 5.2, Figure 6 compares four target networks at 300 epochs. ImageNet nearest-neighbor accuracy was 72.8% with averaging, 66.6% with the previous epoch, and 0.1% with either the previous update or a current student copy. [DINO v2, Section 5.2, Figure 6](https://arxiv.org/pdf/2104.14294v2#page=9)"
+    section: 4-update-every-state-on-one-declared-clock
+  - id: center-teacher-coordinates
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a teacher avoid favoring the same output coordinate across many unlabeled examples?"
+    purpose: "Adjust each teacher coordinate for its recent mean before constructing the next target."
+    keywords: ["avoid dominant output","subtract mean logits","center targets","class collapse","which examples update the center","running average","unlabeled images"]
+    source_terms: ["teacher centering","center momentum","update_center"]
+    operation: "Start a center vector at zero. Subtract the previous center from the current teacher logits. Update it toward the mean raw logits from the two global teacher views of every participating image, using retention 0.9 in the reported recipe."
+    condition: "Local student views do not count. Use old-teacher logits, not sharpened probabilities or updated student scores. The subsequent softmax temperature affects whether the centered targets discriminate among images."
+    evidence: "Algorithm 1 and DINOLoss.update_center define the running center. Appendix D, Online centering reports 69.1%, 69.7%, 69.4% and 0.1% nearest-neighbor accuracy at retention 0, 0.9, 0.99 and 0.999. In Table 15 the centered targets give 76.1% linear accuracy with a momentum teacher and 0.1% with a detached current copy. [DINO v2, Appendix D, Online centering](https://arxiv.org/pdf/2104.14294v2#page=17)"
+    section: 4-update-every-state-on-one-declared-clock
+  - id: sharpen-teacher-distribution
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I keep teacher targets informative when predictions become nearly uniform?"
+    purpose: "Control the sharpness of the detached target independently of the student's prediction scale."
+    keywords: ["avoid uniform targets","soft target temperature","sharpen distribution","temperature warmup","flat predictions","training subperiod"]
+    source_terms: ["teacher temperature","student temperature","sharpening","warmup_teacher_temp"]
+    operation: "Divide centered teacher logits by a positive temperature before softmax. The paper recipe raises it from 0.04 to 0.07 over 30 epochs and then holds it fixed. The release defaults to constant 0.04. The student uses a separate temperature of 0.1."
+    condition: "Sharper targets interact with centering, which counters coordinate dominance. Temperature changes target entropy directly, so comparing entropy curves across different temperatures needs care."
+    evidence: "Appendix D, Sharpening reports nearest-neighbor accuracy of 69.6% at constant 0.04, 68.7% at 0.06 and 0.1% at 0.08. Starting at 0.04 and warming to 0.07 over 30 epochs gave 69.7%. A high temperature reached after warm-up differs from a high starting temperature. Figure 7 examines the interaction with centering. [DINO v2, Appendix D, Sharpening](https://arxiv.org/pdf/2104.14294v2#page=17)"
+    section: 1-choose-an-explicit-recipe-and-preserve-image-identity
+  - id: freeze-output-directions
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the trunk learn from a new comparison head before its output directions start moving?"
+    purpose: "Protect the initial output layer during early training while keeping its gradient path into earlier layers."
+    keywords: ["freeze first epoch","freeze output layer","first update after unfreezing","train earlier layers","early training instability","warm up head"]
+    source_terms: ["freeze_last_layer","last-layer gradients","AdamW"]
+    operation: "During the first epoch, run the full head forward and backpropagate through it, then omit the final layer's gradients from the optimizer step. Unfreeze its trainable parameters afterward. Fixed output scales stay excluded throughout the selected configuration."
+    condition: "Omitted parameters receive no decay, moment updates or age increments. The first active update therefore uses the parameter's own first-step bias correction. A zero gradient would still permit some updates."
+    evidence: "The pinned trainer's last-layer gradient cancellation is a release choice. The report derives its first active update from the Adam optimizer with decoupled weight decay."
+    section: 4-update-every-state-on-one-declared-clock
+  - id: crop-grouped-forward
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I reduce repeated backbone calls for differently sized views while keeping image pairs aligned?"
+    purpose: "Process crops with a common shape together and recover the order expected by the loss."
+    keywords: ["batch crops by resolution","fewer forward calls","same image order","multi-resolution batch","grouping views"]
+    source_terms: ["MultiCropWrapper","grouped forwards","view-major order"]
+    operation: "The author wrapper groups consecutive crops by width, runs the backbone on each group and splits outputs in view order. The original crops are square, so width identifies their spatial shape."
+    condition: "Grouping by width alone is insufficient for rectangular views. Preserve view and image order. On the transformer route there are no batch-normalization populations to alter, but changed random-mask assignment can change an individual forward."
+    evidence: "The report traces the pinned wrapper and the 2-image pairing example. Its extension to arbitrary rectangles is to group by both dimensions."
+    section: 3-form-the-exact-view-loss
+  - id: student-gradient-clipping
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can one large gradient be limited without shrinking every other parameter's update?"
+    purpose: "Bound the student gradient separately for each tensor before the optimizer uses it."
+    keywords: ["one large gradient","per-parameter clipping","per-tensor gradient norm","gradient clipping","unstable student updates"]
+    source_terms: ["clip_gradients","AdamW","tensor norm"]
+    operation: "Compute the normalized student gradient, then multiply each active tensor's gradient by min(1, 3/(norm + 0.000001)) before applying the optimizer. Skip the frozen last layer's update during epoch zero."
+    condition: "A single norm across the whole model would couple unrelated tensors. If accumulating gradients across workers or microbatches, equivalent clipping requires their final combined gradient."
+    evidence: "The report reconstructs the release's per-tensor clipping rule and distinguishes it from global clipping. It gives no component performance comparison for the clipping rule."
+    section: 4-update-every-state-on-one-declared-clock
+  - id: logical-batch-comparison
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I use a much smaller batch when the objective uses no negative examples?"
+    purpose: "Check how the full training recipe responds to fewer distinct images per update."
+    keywords: ["small batch","few images per update","no negative examples","batch size dependence","training duration"]
+    source_terms: ["batch-size ablation","Table 9","no multi-crop"]
+    operation: "Vary the number of images per update in the two-global-view training setup. Changing batch size changes the students' gradients and the observations used by each teacher and center update."
+    condition: "The main Table 9 comparison uses 100 epochs without multi-crop. Very small-batch runs use other durations. Matched epochs do not imply matched update counts."
+    evidence: "Table 9 and the report's budget comparison concern complete batch-size configurations. They do not establish independence from batch size or the effect of changing batch size at fixed update count."
+    section: evidence-and-possible-causes
+  - id: teacher-trunk-export
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which part of a moving teacher should supply features when the training head is discarded?"
+    purpose: "Deliver a single frozen feature extractor without the pretraining head or training state."
+    keywords: ["which weights to deploy","frozen backbone","teacher or student","discard projection head","one embedding per image","training-only parameters"]
+    source_terms: ["DINO","teacher backbone","class token"]
+    operation: "Use the teacher trunk in evaluation mode and take its normalized class-token row before the comparison head as the usual image feature. The projection head, second network, center and optimizer are only needed for training or resumption."
+    condition: "Downstream readouts can choose other block outputs or patch tokens. Feature extraction must match the selected teacher architecture and preprocessing. The head coordinates have no annotated class meaning."
+    evidence: "Paper Sections 3–4 and the report's construction identify the usual teacher export. The BYOL comparison in the report instead uses the online encoder."
+    section: conclusion-and-scope
+  - id: cosine-retrieval
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a frozen encoder rank an unlabeled gallery by similarity to a query?"
+    purpose: "Rank stored gallery features by similarity to a query."
+    keywords: ["nearest image","nearest neighbors","rank images without labels","image retrieval","cosine similarity","unlabeled gallery","rank an unlabeled gallery"]
+    source_terms: ["class-token embeddings","cosine ranking","eval_knn.py"]
+    operation: "Extract the selected teacher's final class-token feature with fixed preprocessing, normalize it to unit length and compare it with unit-normalized gallery features by dot product. Use the similarity order to retrieve gallery images."
+    condition: "Features must be comparable and nonzero. Exact lookup stores a feature per gallery image and compares the query with each one. Classification requires an extra labeled vote. Historical retrieval pipelines in Tables 3–6 can add task-specific steps."
+    evidence: "The pinned nearest-neighbor implementation supplies the feature and similarity construction. The report spells out returning ranked IDs and scores and distinguishes it from the inherited benchmark pipelines."
+    section: 5-produce-actual-downstream-outputs
+  - id: weighted-neighbor-classification
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a query receive a class from labeled neighbors without fitting a prediction head?"
+    purpose: "Convert similarities to votes by labeled neighbors of the frozen query feature."
+    keywords: ["classify without fitting","few labels","labeled reference set","nearest neighbor vote","frozen image features","nonparametric classifier","classify from labeled neighbors","labeled gallery"]
+    source_terms: ["weighted k-nearest neighbors","k-NN","eval_knn.py"]
+    operation: "Use the unit-normalized final teacher class-token features. Rank gallery images by cosine similarity, take 20 neighbors if available and sum exp(similarity/0.07) by their class. Predict the class with the largest total."
+    condition: "Training the encoder consumes no labels, but predicting class labels this way requires labeled gallery images and consistent classes. Temperature affects the vote. A vote total is not a calibrated class probability."
+    evidence: "Appendix F.1 attributes temperature-weighted neighbor voting and the 0.07 temperature to Wu et al. DINO evaluated the neighbor count and used 20. See Table 2 and the release's eval_knn.py. The report adds explicit behavior for small galleries, ties and stable exponentiation."
+    section: 5-produce-actual-downstream-outputs
+  - id: small-probe-features
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a linear classifier use separate summaries from several depths of a frozen encoder?"
+    purpose: "Expose several late summary tokens to a labeled readout on the Small architecture."
+    keywords: ["combine layers","frozen linear classifier","intermediate features","multiple depths","concatenate class tokens","fit linear probe","read a summary token","linear classifier on frozen features","combine frozen layers","pretrained layer summaries"]
+    source_terms: ["ViT-S","last four blocks","linear evaluation"]
+    operation: "Take the class token from each of the last four Small blocks, apply the same final layer normalization to each and concatenate them. Fit a supervised linear head to the resulting 1,536 coordinates while the trunk remains frozen."
+    condition: "The 1,536 inputs assume Small width 384. This construction omits the unit-vector normalization used for nearest-neighbor voting. A trained head depends on the feature order and normalization."
+    evidence: "The pinned eval_linear.py provides the Small linear-evaluation feature construction. The reported classification scores evaluate the complete representation and probe."
+    section: 5-produce-actual-downstream-outputs
+  - id: base-probe-features
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a frozen classifier use both a learned summary token and the mean of its local features?"
+    purpose: "Combine the final class token with the mean patch representation as the Base probe input."
+    keywords: ["pool patches","mean patch tokens","whole image representation","class token plus average","frozen linear classifier","spatial average","pool local features","read a summary token","linear classifier on frozen features"]
+    source_terms: ["ViT-B","average patch tokens","linear evaluation"]
+    operation: "For the Base backbone concatenate its final class token and the mean of the final patch tokens, using the normalized final-block features. Feed this 1,536-wide vector to a supervised linear classifier."
+    condition: "Base width is 768. Feature width alone does not make this interchangeable with the four-block Small readout. The probe needs its own labels and the same feature construction at inference."
+    evidence: "The author eval_linear.py route specifies this inherited readout for Base. The report contrasts Small and Base and provides no comparison holding the backbone fixed."
+    section: 5-produce-actual-downstream-outputs
+  - id: augmented-linear-probe
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should I train a shallow classifier on frozen features when augmentations should still vary between epochs?"
+    purpose: "Measure supervised linear separability while allowing each training image to present different views."
+    keywords: ["fit linear head","augmented linear evaluation","frozen feature extractor","labeled downstream task","train only classifier","linear classifier on frozen features"]
+    source_terms: ["eval_linear.py","linear probe","supervised cross-entropy"]
+    operation: "Freeze the teacher backbone in evaluation mode. Extract features for random resized and horizontally flipped training crops and fit a biased linear head by supervised cross-entropy with momentum. Use deterministic center-crop preprocessing for validation."
+    condition: "Only the classifier learns. It needs the Small or Base feature construction matching the trunk. Appendix A uses a different fixed-feature logistic-regression benchmark. The release reports its best validation accuracy while saving the current head."
+    evidence: "The release's eval_linear.py supplies the augmented linear-evaluation route. The report's proposed checkpoint rule explicitly saves the head achieving the chosen validation result."
+    section: 5-produce-actual-downstream-outputs
+  - id: fixed-feature-probe
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I evaluate a frozen representation when classifier fitting should reuse fixed features?"
+    purpose: "Fit a labeled classifier to a fixed set of features without recomputing randomly augmented training views each epoch."
+    keywords: ["fixed feature matrix","cached embeddings","frozen classification","logistic regression","fixed-feature benchmark","linear classifier on frozen features"]
+    source_terms: ["Appendix A","fixed-feature logistic regression"]
+    operation: "Keep the pretrained feature extractor fixed and fit logistic regression on extracted features under the Appendix A benchmark protocol."
+    condition: "This differs from the released augmented probe, which changes training crops during head fitting. Use the original protocol when interpreting its score. The report does not reconstruct its entire benchmark pipeline."
+    evidence: "The report's frozen linear-classification section distinguishes the fixed-feature route. Appendix A, Table 12 reports 64.5% and 72.2% ImageNet validation accuracy from logistic regression on frozen Small/16 features using 1% and 10% of labels respectively, without data augmentation or fine-tuning. [DINO v2, Appendix A, Table 12](https://arxiv.org/pdf/2104.14294v2#page=14)"
+    section: 5-produce-actual-downstream-outputs
+  - id: class-attention-maps
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I inspect which image regions each head attends to without training a segmentation model?"
+    purpose: "Expose a separate spatial map from the class-query attention of each head."
+    keywords: ["inspect weights","display spatial attention","which image regions","per-head heatmap","class-token attention","unlabeled object localization"]
+    source_terms: ["last-block self-attention","class-to-patch attention","Figure 4"]
+    operation: "Read the final block's attention probabilities before value aggregation, take the class-query row, omit the class-key column and reshape patch weights to the crop grid. For a binary display retain a chosen fraction of total patch attention mass."
+    condition: "Keep head and threshold selection explicit. Figure 4 reports 60% mass and best-head evidence. Appendix D gives 80% for the same scores. Using the best head for each labeled test mask requires an oracle and yields no deployable selector."
+    evidence: "Figures 3–4 show class-query attention and thresholded regions. The report gives the heatmap construction and distinguishes visual inspection from learned object masks."
+    section: 5-produce-actual-downstream-outputs
+  - id: patch-attention-maps
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I inspect which other parts of an image a particular patch attends to?"
+    purpose: "Use a local query to show spatial interactions for that region separately from the image summary."
+    keywords: ["local patch query","which regions interact","spatial relationship","inspect attention","patch-to-patch attention"]
+    source_terms: ["patch-query attention","spatial reference points","Figure 8"]
+    operation: "Choose a patch as the attention query and inspect its weights on the other patch positions rather than reading the class-token query row."
+    condition: "The query index has to identify the intended patch on that crop grid. A query's map shows attention weights and supplies neither pixel labels nor a dense-training objective."
+    evidence: "Figure 8 visualizes last-block self-attention from selected reference patches of Small/8. Figures 3–4 show class-query maps. Figure 9 instead depicts projection heads with and without the normalized bottleneck. [DINO v2, Figure 8](https://arxiv.org/pdf/2104.14294v2#page=15)"
+    section: what-the-diagrams-establish
+  - id: video-label-propagation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a frozen image encoder propagate a supplied object mask across video frames?"
+    purpose: "Use patch correspondence to transfer instance labels from observed frames to new ones."
+    keywords: ["first-frame mask","track object through video","video segmentation","propagate labels","recent frames","no inference-time training"]
+    source_terms: ["DAVIS","patch-feature correspondence","recent-frame memory"]
+    operation: "Use the first frame's instance mask and match patch features with recent-frame memory to propagate labels to subsequent frames without training parameters at inference."
+    condition: "Requires a labeled initial frame and the task's feature preprocessing and normalization. A thresholded spatial attention map cannot supply the same benchmark output by itself."
+    evidence: "The report's downstream-output section identifies the DAVIS evaluation and the public script's dependence on correspondence, memory and annotations. It does not reconstruct the complete scoring pipeline."
+    section: 5-produce-actual-downstream-outputs
+  - id: labeled-class-means
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I inspect relationships between known classes in the learned feature space?"
+    purpose: "Visualize class representatives rather than presenting a labeled summary as evidence of unsupervised cluster recovery."
+    keywords: ["class-level visualization","class centroids","average by label","dimensionality reduction","representation structure"]
+    source_terms: ["Figure 11","class means"]
+    operation: "Group representations by class label, average each group and reduce the dimension of the class means to plot them."
+    condition: "Requires labels before projection. The visualization concerns relationships between class summaries and supplies no label-free clustering accuracy."
+    evidence: "Figure 11 uses labeled class means before dimensionality reduction. This is a visualization protocol separate from the unlabeled training objective."
+    section: what-the-diagrams-establish
+  - id: mean-teacher-predecessor
+    origin: other-publication
+    pass: full-report
+    problem: "Can unlabeled examples in a partly labeled task get consistency targets from a smoother version of the learner?"
+    purpose: "Use an averaged teacher to reduce how quickly target predictions follow current student updates."
+    keywords: ["semi-supervised learning","stable teacher","averaged weights","unlabeled consistency targets","average weights for training targets"]
+    source_terms: ["Mean Teacher","weight-averaged consistency targets"]
+    operation: "Maintain teacher weights as a moving average of student weights and use teacher predictions as consistency targets during semi-supervised learning."
+    condition: "Mean Teacher is a predecessor for weight averaging. DINO combines that idea with its own head, cross-view loss, centering, sharpening and label-free setup."
+    evidence: "The cited Mean Teacher publication supplies the predecessor. The report compares its role in semi-supervised consistency with DINO's recipe."
+    section: construction-and-development
+  - id: swav-swapped-assignments
+    origin: other-publication
+    pass: full-report
+    problem: "How can a group assignment from one view supervise another view of the same unlabeled example?"
+    purpose: "Use cross-view assignment prediction to relate views at different scales."
+    keywords: ["predict group assignment","swapped assignments","multiple crop sizes","cross-view prediction","unlabeled image groups","predict a distribution across views"]
+    source_terms: ["SwAV","multi-crop","assignment prediction"]
+    operation: "Construct assignments from one view and train another view of the same image to predict those assignments. SwAV also uses multiple crop sizes."
+    condition: "DINO inherits the cross-view and multi-crop ideas. Its own targets come from centered, sharpened logits of an averaged teacher. The report does not give complete SwAV assignment-solver settings."
+    evidence: "The cited SwAV paper supplies the predecessor construction. The report identifies the adopted ingredients without crediting DINO's results to that predecessor recipe."
+    section: construction-and-development
+  - id: byol-regression
+    origin: other-publication
+    pass: full-report
+    problem: "Can two unlabeled views teach each other without predicting a probability distribution?"
+    purpose: "Regress one representation against another using a predictor on only the trainable branch."
+    keywords: ["normalized regression","no class targets","no negative examples","asymmetric predictor","two views of same image","vector targets","predict a vector across views"]
+    source_terms: ["Bootstrap Your Own Latent","BYOL","online predictor"]
+    operation: "Train the online branch's predictor by normalized regression against the target branch's representation of the other view. Use a predictor only on the online side."
+    condition: "This changes the loss and branch asymmetry together. DINO uses no predictor in its main recipe and instead learns centered and sharpened distributions. Appendix D records unequal training durations across methods."
+    evidence: "The report reuses the accepted BYOL construction and compares it with DINO. DINO's Table 2 is not an equal-budget ablation of the predictor or the loss."
+    section: construction-and-development
+  - id: byol-online-export
+    origin: other-publication
+    pass: full-report
+    problem: "When two branches train without labels, can the online branch supply the features I deploy?"
+    purpose: "Use a trained encoder directly while discarding the training predictor and target branch."
+    keywords: ["which weights to deploy","online encoder","student or teacher","discard training predictor","frozen representation"]
+    source_terms: ["Bootstrap Your Own Latent","BYOL","online export"]
+    operation: "BYOL normally exports its online encoder after optimizing the online predictor against normalized target representations. Use the online encoder features before both the projector and the predictor."
+    condition: "This selection belongs to BYOL's normalized-regression recipe. DINO normally exports its moving teacher. The comparison concerns those two pretraining recipes."
+    evidence: "The retained BYOL report is the cited source for this predecessor's export convention. The DINO report explicitly contrasts the two deliveries."
+    section: construction-and-development
+  - id: ibot-masked-patches
+    origin: other-publication
+    pass: full-report
+    problem: "How can a learner train features at hidden locations as well as a representation of the whole sample?"
+    purpose: "Teach the student to predict an unmasked teacher's patch target at a hidden location."
+    keywords: ["train patch features","masked patches","local token targets","dense correspondence","local learning signal","same spatial index","masked image modeling"]
+    source_terms: ["iBOT","online tokenizer","masked patch distillation","class-token self-distillation"]
+    operation: "Use an unmasked teacher and masked student global views. Couple class-token self-distillation to supervision of masked patch tokens using corresponding teacher locations. iBOT shares the class and patch head parameters."
+    condition: "The two branches must refer to corresponding locations. The original DINO class-token loss supplies no direct patch-level target. Using a dedicated patch head and retaining unmasked class training is the report's separate proposal."
+    evidence: "The cited iBOT Sections 3.1–3.2 supply the follow-up design and its shared heads. The DINO report makes no masked-patch performance claim for the original method or for its proposed modified recipe."
+    section: specific-limits-and-candidate-improvements
+  - id: register-tokens
+    origin: other-publication
+    pass: full-report
+    problem: "What can I change when a few image patches acquire unusually large feature norms and produce spatial artifacts?"
+    purpose: "Provide extra transformer tokens when the intended use needs cleaner spatial features."
+    keywords: ["spatial artifacts","high-norm tokens","dense features","outlier patches","clean spatial maps","extra non-image tokens"]
+    source_terms: ["Vision Transformers Need Registers","register tokens","DINOv2"]
+    operation: "Add register tokens alongside the image tokens in the transformer and evaluate the resulting spatial maps and task metrics."
+    condition: "The follow-up found artifacts in several families, especially DINOv2. Its original DINO comparison lacked the same artifacts. Verify that the problem exists on the intended backbone before attributing a benefit."
+    evidence: "Sections 2–3 of the cited register study compare spatial features and the effect of added tokens. The evidence concerns the studied models and tasks."
+    section: construction-and-development
+  - id: no-momentum-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Does averaging the teacher matter if the target is built a different way?"
+    purpose: "Test whether the current model can supply targets without a history of parameter values."
+    keywords: ["no moving teacher","no momentum encoder","current model targets","balanced assignments","collapse controls"]
+    source_terms: ["Table 7","Table 15","detached student copy","no-momentum teacher"]
+    operation: "Use a hard copy of the current student as the teacher and detach its predictions. Compare it against the moving teacher with the same teacher-output normalization. Repeat for running centering, a batch-axis softmax and iterative balanced assignments."
+    condition: "The current copy's behavior depends on the operation that produces its targets. It also differs from keeping the previous epoch's student fixed across the current epoch."
+    evidence: "The report describes this dependence in its Table 7 discussion. Appendix B, Table 15 reports 300-epoch Small/16 linear accuracy with the copy as 0.1% for centering, 72.2% for batch softmax and 71.8% for Sinkhorn–Knopp. With averaging the corresponding values are 76.1%, 75.8% and 76.0%. [DINO v2, Appendix B, Table 15](https://arxiv.org/pdf/2104.14294v2#page=15)"
+    section: evidence-and-possible-causes
+  - id: ibot-shared-head
+    origin: other-publication
+    pass: full-report
+    problem: "Can one prediction head supervise a whole sample and its masked parts?"
+    purpose: "Reuse the same projection for whole-sample and masked-part predictions when their features and output coordinates match."
+    keywords: ["share class and patch heads","parameter tying","two prediction heads","masked region and image supervision","joint representation","whole sample and its parts","shared prediction head"]
+    source_terms: ["iBOT","shared class and patch projection head"]
+    operation: "Apply a shared head to class-token and patch-token features in iBOT's combined class self-distillation and masked-patch training. Use masked student global views for both losses."
+    condition: "Sharing requires compatible token features and output coordinates. The report proposes separate heads and an additional student forward, which changes more than parameter sharing alone."
+    evidence: "The cited iBOT Section 3 supplies the follow-up's shared-head construction. No comparison in this report isolates the effect of tying the heads."
+    section: specific-limits-and-candidate-improvements
+  - id: oracle-head-localization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should I compare localization by several attention heads when a labeled mask is available only during evaluation?"
+    purpose: "Measure how well any single head can localize a region while recording the information used for head selection."
+    keywords: ["choose attention head","best head","test mask required","label-free localization","oracle head","spatial attention"]
+    source_terms: ["Figure 4","best-head comparison","attention mass threshold"]
+    operation: "Threshold attention by retained mass and compare heads against reference masks in the reported best-head evaluation. Keep this oracle score distinct from a fixed head or a head-selection rule chosen on validation data."
+    condition: "The labeled test mask is unavailable for ordinary unlabeled deployment. Figure 4 specifies 60% retained mass and Appendix D states 80% with the same scores, leaving the historical threshold unresolved."
+    evidence: "Figure 4 and Appendix D document the paper comparison. The report supplies separately a deployable selection procedure, whose accuracy requires independent evaluation."
+    section: what-the-diagrams-establish
+  - id: release-state-update-clocks
+    origin: paper-or-release
+    pass: full-report
+    problem: "If a mixed-precision optimizer skips a student step, which parts of the original training run can still advance?"
+    purpose: "Distinguish state updates triggered by evaluating a batch from updates triggered by a change in student parameters."
+    keywords: ["skipped student update", "overflow", "teacher advances", "center update timing", "mixed precision", "match release behavior"]
+    source_terms: ["DINOLoss.forward", "update_center", "momentum teacher", "gradient scaler"]
+    operation: "The release updates the center inside loss evaluation from the old teacher's global-view logits. Its trainer then applies the teacher averaging rule even when the mixed-precision scaler skips the student step."
+    condition: "On a skipped student step the teacher can still move toward the existing student if the two weights differ. Committing the teacher and center only on accepted student steps changes failure behavior."
+    evidence: "The report compares the pinned loss and trainer with its own full-precision transactional procedure. This entry describes release behavior and makes no claim that one policy improves representation quality."
+    section: 4-update-every-state-on-one-declared-clock
+  - id: previous-epoch-teacher
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I get stable training targets without maintaining an average of past student weights?"
+    purpose: "Use a student snapshot that remains fixed long enough to provide a distinct target."
+    keywords: ["previous epoch","epoch snapshot","frozen teacher for one epoch","periodic teacher refresh","no moving average","teacher update interval"]
+    source_terms: ["previous-epoch teacher","Figure 6"]
+    operation: "At each new epoch use the previous epoch's student parameters as the teacher and hold them fixed for the duration of that epoch. Stop the target gradient and retain the cross-view objective."
+    condition: "This periodically refreshed copy differs from updating the teacher every step or copying the student from one update ago. An epoch must correspond to a known training interval."
+    evidence: "The report points to Section 5.2 and Figure 6. On the 300-epoch ImageNet comparison the previous-epoch teacher gave 66.6% nearest-neighbor accuracy, the moving average 72.8%, and both more recent copies 0.1%. The epoch snapshot avoided collapse in this test. [DINO v2, Section 5.2 and Figure 6](https://arxiv.org/pdf/2104.14294v2#page=9)"
+    section: evidence-and-possible-causes
+  - id: previous-step-teacher
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the student from one update ago provide a sufficiently different target for the next view?"
+    purpose: "Compare a one-update delay with longer teacher intervals and with weight averaging."
+    keywords: ["previous update","previous iteration","one-step delay","recent teacher snapshot","teacher too close to student","target staleness"]
+    source_terms: ["previous iteration teacher","Figure 6"]
+    operation: "Use the preceding training iteration's student as the detached target network for the current iteration. This substitutes a single previous model for the exponential average or the epoch snapshot."
+    condition: "The delay requires access to that earlier parameter state. The Figure 6 test uses the DINO target construction. Its outcome does not cover all ways to normalize a target."
+    evidence: "The report identifies the teacher-construction comparison in Section 5.2, Figure 6. The prior-update teacher and current copy both gave 0.1% nearest-neighbor accuracy. The prior-epoch and averaged teachers gave 66.6% and 72.8%. [DINO v2, Section 5.2, Figure 6](https://arxiv.org/pdf/2104.14294v2#page=9)"
+    section: evidence-and-possible-causes
+  - id: batch-normalized-assignments
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a batch supply balanced soft targets when a detached copy of the student would collapse with centering alone?"
+    purpose: "Give each output coordinate a distribution over examples before normalizing the assignment for each example."
+    keywords: ["no moving teacher","balance output coordinates","normalize across examples","batch-axis softmax","per-example target sums to one","one balancing pass"]
+    source_terms: ["Softmax(batch)","single Sinkhorn–Knopp iteration","Table 15"]
+    operation: "For a batch-by-coordinate teacher score matrix, apply a temperature-scaled softmax down each column across examples. Divide each resulting row by its sum across coordinates. Detach those per-example distributions for student cross-entropy."
+    condition: "A sample's target depends on the other batch members. This differs from a feature softmax applied independently to each sample and from subtracting a running coordinate mean. The paper tests both a momentum teacher and a detached student copy."
+    evidence: "The report's balanced-assignment discussion leads to Appendix B, Table 15 and Softmax(batch) pseudocode. At 300 epochs on Small/16, the one-pass variant reached 75.8% linear accuracy with momentum and 72.2% with a copy. Running centering yielded 76.1% and 0.1%. [DINO v2, Appendix B, Table 15 and Softmax(batch) pseudocode](https://arxiv.org/pdf/2104.14294v2#page=15)"
+    section: evidence-and-possible-causes
+  - id: iterative-balanced-assignments
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I prevent collapse by balancing target assignments over both examples and output coordinates?"
+    purpose: "Use repeated normalization to make target coordinates compete for examples while retaining one distribution per example."
+    keywords: ["balanced assignments","balance prototype usage","normalize columns and rows","unlabeled groups","no momentum encoder","iterative normalization"]
+    source_terms: ["SwAV","Sinkhorn–Knopp","Table 15"]
+    operation: "Exponentiate the batch-by-coordinate scores divided by a positive regularization temperature. Repeatedly normalize each coordinate by its total across examples, then each example by its total across coordinates. Use the resulting detached rows as cross-view targets."
+    condition: "SwAV supplies this assignment mechanism. DINO's experiments use it with a detached current copy and with a momentum teacher. It couples target assignments across a batch. The authors also tested a single normalization pass."
+    evidence: "The report mentions balanced assignments in Table 7. Appendix B, Table 15 and Sinkhorn–Knopp pseudocode gives the operation and comparison. On 300-epoch Small/16, iterative balancing reached 71.8% linear accuracy with a copy and 76.0% with momentum. [DINO v2, Appendix B, Table 15 and Sinkhorn–Knopp pseudocode](https://arxiv.org/pdf/2104.14294v2#page=15)"
+    section: evidence-and-possible-causes
+  - id: student-predictor-ablation
+    origin: paper-or-release
+    pass: full-report
+    problem: "Does only the student need an extra prediction head to learn from another view of an unlabeled example?"
+    purpose: "Test the effect of a student-only predictor within each training objective."
+    keywords: ["student-only predictor","predictor necessary","remove predictor","asymmetric heads","collapse","same architecture student and teacher"]
+    source_terms: ["DINO predictor ablation","BYOL","Tables 7 and 14"]
+    operation: "Add a predictor after the student's projection head while retaining DINO's moving teacher, centered and sharpened targets, cross-entropy and multi-crop. In the separate BYOL control, remove the predictor while retaining the BYOL regression setup."
+    condition: "Loss, output normalization and crop policy differ between DINO and BYOL. A predictor's effect within one recipe cannot be assigned to the other recipe."
+    evidence: "The report contrasts the two architectures. Appendix B, Table 14, rows 1/3 and 7/8 gives the direct Small/16 contrasts at 300 epochs. Adding the predictor to DINO changed linear accuracy from 76.1% to 75.6%. Removing it from BYOL changed 71.4% to 0.1%. Table 7 reports the DINO nearest-neighbor scores as well. [DINO v2, Appendix B, Table 14, rows 1/3 and 7/8](https://arxiv.org/pdf/2104.14294v2#page=15)"
+    section: construction-and-development
+  - id: normalized-regression-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I match vectors across two views directly without sharpening them into target probabilities?"
+    purpose: "Compare squared error on normalized outputs with cross-entropy on sharpened distributions inside the same image pretraining setup."
+    keywords: ["normalized regression","no sharpening","mean squared error","match vectors directly","continuous vector target","replace cross entropy","predict a vector across views"]
+    source_terms: ["DINO MSE ablation","L2-normalized outputs","Tables 7 and 14"]
+    operation: "Replace DINO's cross-entropy on sharpened softmax outputs with mean squared error on Euclidean-unit-normalized outputs, without sharpening. Retain multi-crop, centering, the momentum teacher and the absence of a student predictor for the matched control."
+    condition: "This directly compares the two loss-and-output constructions. Changing the objective also changes output normalization and the treatment of temperature. The DINO mean-squared-error control is distinct from the full BYOL recipe."
+    evidence: "The report gives the original view loss and contrasts BYOL's regression. Appendix B, Table 14, rows 1–2 and Table 7 report that at 300 epochs the DINO Small/16 intervention reduced linear accuracy from 76.1% to 62.4% and nearest-neighbor accuracy from 72.8% to 52.6%. [DINO v2, Appendix B, Table 14, rows 1–2](https://arxiv.org/pdf/2104.14294v2#page=15)"
+    section: 3-form-the-exact-view-loss
+  - id: head-batch-normalization
+    origin: paper-or-release
+    pass: full-report
+    problem: "Must the projection head share statistics across examples when the backbone normalizes each token independently?"
+    purpose: "Test whether the teacher and student heads can learn useful comparisons without batch normalization."
+    keywords: ["batch normalization in head","batch independent projection","avoid synchronized statistics","no batch statistics","projection head normalization"]
+    source_terms: ["BN-free system","projection head with BN","Appendix C"]
+    operation: "Use the transformer without batch normalization in the trunk. Compare adding batch normalization in the projection heads with leaving it out of those heads. Keep the head's normalized bottleneck distinct from the batch-normalization option."
+    condition: "Across-image statistics make the projections depend on which examples share training statistics. The transformer results do not settle how to manage the running normalization buffers of a convolutional backbone."
+    evidence: "The report gives the batch-independent head. Appendix C, BN-free system, unnumbered table reports 69.7% nearest-neighbor top-1 without head batch normalization and 68.6% with it on Small after 100 epochs. [DINO v2, Appendix C, BN-free system, unnumbered table](https://arxiv.org/pdf/2104.14294v2#page=16)"
+    section: 2-build-the-backbone-and-head
+  - id: head-depth-bottleneck
+    origin: paper-or-release
+    pass: full-report
+    problem: "How deep can the projection head be before its training becomes unstable, and does a normalized bottleneck change that limit?"
+    purpose: "Evaluate head depth and the interface to the final output layer together."
+    keywords: ["deeper projection head","normalize bottleneck vector","unit-length bottleneck","remove bottleneck","collapse at greater depth","number of head layers","training-only projection"]
+    source_terms: ["Figure 9","L2-normalization bottleneck","SwAV prototype layer"]
+    operation: "Compare a perceptron that maps directly to K outputs with a perceptron ending in a unit-normalized bottleneck followed by a weight-normalized output layer. Count all linear layers, including that final layer on the bottleneck route."
+    condition: "At equal total depth the two heads differ in bottleneck and final-layer parameterization. The depth table fixes K at 4,096 and tests Small/16 for 100 epochs. These results need not hold for another head size or training period."
+    evidence: "The report describes the four linear operations. Appendix C, Figure 9 and unnumbered depth table shows that at total depths 2, 3 and 4 the normalized design obtained 62.2%, 68.0%, 69.3% nearest-neighbor accuracy. Without it the respective results were 62.9%, 0.1%, 0.1%. A single linear layer without a bottleneck reached 61.6%. [DINO v2, Appendix C, Figure 9 and unnumbered depth table](https://arxiv.org/pdf/2104.14294v2#page=16)"
+    section: 2-build-the-backbone-and-head
+  - id: head-activation
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should a training-only projection head use the same activation as the backbone?"
+    purpose: "Check whether switching only the head nonlinearity materially changes the learned features."
+    keywords: ["projection head nonlinearity","replace activation","rectified linear unit","Gaussian error linear unit","head activation choice"]
+    source_terms: ["GELU","ReLU","Appendix C"]
+    operation: "Use Gaussian error linear units between hidden head layers, as in the backbone, or replace those head activations with rectified linear units. Keep the last perceptron layer unactivated before the bottleneck."
+    condition: "This is a head-level intervention. It does not change the backbone's activations. The reported difference is a single comparison in the stated transformer setting."
+    evidence: "The report describes the default head. Appendix C, GELU activations, unnumbered table reports 69.7% nearest-neighbor top-1 with Gaussian error linear units and 68.9% with rectified linear units for Small after 100 epochs. [DINO v2, Appendix C, GELU activations, unnumbered table](https://arxiv.org/pdf/2104.14294v2#page=16)"
+    section: 2-build-the-backbone-and-head
+  - id: crop-area-boundary
+    origin: paper-or-release
+    pass: full-report
+    problem: "What portion of an image should count as a local view rather than a global one?"
+    purpose: "Tune the boundary between crop area ranges separately from the number and final pixel size of the crops."
+    keywords: ["crop area boundary","local and global scale","minimum global crop","maximum local crop","nonoverlapping area ranges","partial object evidence"]
+    source_terms: ["RandomResizedCrop","multi-crop scale s","Appendix E"]
+    operation: "Draw two 224-by-224 global views from area fractions s to 1 and six 96-by-96 local views from 0.05 to s. Compare s values 0.08, 0.16, 0.24, 0.32 and 0.48. This varies the scale of both populations while fixing their count and output sizes."
+    condition: "The scale ranges have no interior overlap by design, following SwAV. The best tested value is recipe-specific. The release default boundary of 0.4 and eight local views are a different configuration."
+    evidence: "The report points to Appendix E, Range of scales in multi-crop. The corresponding nearest-neighbor accuracies were 65.6%, 68.0%, 69.7%, 69.8% and 69.5%. The authors identify 0.14 as the original SwAV boundary. [DINO v2, Appendix E, Range of scales in multi-crop](https://arxiv.org/pdf/2104.14294v2#page=18)"
+    section: what-the-diagrams-establish
+  - id: attention-head-count
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I split the same transformer width into more attention heads without adding parameters, and what does that cost at inference?"
+    purpose: "Compare head count and width per head at fixed total width."
+    keywords: ["more attention heads","fixed parameter count","throughput tradeoff","narrower per-head dimension","inference speed"]
+    source_terms: ["DeiT-S","ViT-S","number of heads","Appendix D"]
+    operation: "At trunk width 384, use 6, 8, 12 or 16 attention heads, giving 64, 48, 32 or 24 dimensions per head. Each model has about 21 million parameters."
+    condition: "This changes attention structure inside the trunk, independently of comparison-head width K. Measure on the target hardware. The main Small recipe retains six heads."
+    evidence: "The report points to Appendix D, Impact of the number of heads. From 6 to 16 heads the single-V100 inference rate fell from 1,007 to 860 images/s while nearest-neighbor top-1 rose from 72.8% to 73.8%. Intermediate rates were 971 and 927 images/s. [DINO v2, Appendix D, Impact of the number of heads](https://arxiv.org/pdf/2104.14294v2#page=17)"
+    section: what-the-diagrams-establish
+  - id: pretraining-duration
+    origin: paper-or-release
+    pass: full-report
+    problem: "How long should self-supervised training run when frozen features will be compared across methods?"
+    purpose: "Measure the trajectory of downstream quality and identify unequal training lengths in benchmark comparisons."
+    keywords: ["longer pretraining","training duration","epochs","equal-budget comparison","frozen features","long training hurts"]
+    source_terms: ["DINO ViT-S","BYOL","Table 2","Longer training"]
+    operation: "Compare nearest-neighbor top-1 for Small after 100, 300 and 800 epochs of DINO pretraining. The authors report BYOL for 300 epochs because their longer BYOL runs performed worse. They report DINO, SwAV and MoCo-v2 at 800 epochs in Table 2."
+    condition: "Extending the run changes compute and image exposure. Rankings at these separately chosen budgets cannot isolate the objective. The separate release default of 100 epochs is not a statement about the best training length."
+    evidence: "The report flags the unequal Table 2 budgets. Appendix D, Longer training gives DINO nearest-neighbor accuracies of 70.9%, 72.8% and 74.5% at 100, 300 and 800 epochs. [DINO v2, Appendix D, Longer training](https://arxiv.org/pdf/2104.14294v2#page=17)"
+    section: evidence-and-possible-causes
+  - id: hard-prototype-target
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a learner use a single self-generated label for each view without an external classifier?"
+    purpose: "Test the effect of replacing soft prototype probabilities with a hard assignment."
+    keywords: ["single pseudo-label","hard teacher target","unlabeled examples","target uncertainty"]
+    source_terms: ["argmax","zero-temperature limit"]
+    operation: "Choose the teacher's highest-scoring prototype and give that coordinate all target mass. Compare with a soft teacher distribution for the same cross-view task."
+    condition: "Prototype coordinates are learned and do not identify named downstream classes. Zero temperature here means an argmax operation, not numerical division by zero."
+    evidence: "The report's teacher-temperature passage leads to DINO v2 Appendix D, Sharpening. That comparison reports 43.9% nearest-neighbor accuracy with a hard assignment and 69.6% with constant temperature 0.04 under the tested training recipe."
+    section: "1-choose-an-explicit-recipe-and-preserve-image-identity"
+report_notes:
+  - id: agreement-collapse-check
+    origin: report-analysis
+    pass: full-report
+    problem: "How can I tell uniform or constant features apart from useful agreement across views?"
+    purpose: "Check for variation between images and concentration in a few feature directions when distillation loss is low."
+    keywords: ["same prediction for every image","constant outputs","representation collapse","low loss","check feature rank","low-rank features"]
+    source_terms: ["conditional entropy","marginal entropy","covariance spectrum","teacher–student KL divergence"]
+    operation: "On fixed held-out images and transformations compare mean per-image target entropy with entropy of the marginal target. Check backbone feature variance and its covariance spectrum separately."
+    condition: "Both image-dependent and constant distributions can yield zero cross-view divergence. Fix temperature and head width across curves. These diagnostics cannot by themselves establish downstream usefulness."
+    evidence: "The report derives a counterexample to an interpretation of Figure 7 and proposes these complementary diagnostics."
+    section: evidence-and-possible-causes
+  - id: accepted-update-clock
+    origin: report-proposal
+    pass: full-report
+    problem: "How should a skipped or failed student step affect the teacher, center and training schedules?"
+    purpose: "Keep all training states and the next batch aligned when an update fails or is retried."
+    keywords: ["skipped optimizer step","mixed precision overflow","update teacher once","resume exact training","failed batch","gradient accumulation"]
+    source_terms: ["transactional update","old teacher logits","checkpoint cursors"]
+    operation: "Form the student candidate, the teacher averaged from that candidate and the center from pre-update teacher logits. Check candidates and commit them together once, or restore the previous state, data position and randomness. Unscale mixed-precision gradients before clipping."
+    condition: "The release updates its center inside the loss and can update the teacher even when a scaled student step is skipped. The proposal changes those failure trajectories. Exact replay also needs data and random-number states."
+    evidence: "Report recovery procedure and explicit comparison with DINOLoss.forward and the author trainer. The complete atomic commit and replay policy belong to the report."
+    section: 4-update-every-state-on-one-declared-clock
+  - id: selected-feature-extractor
+    origin: report-proposal
+    pass: full-report
+    problem: "Which pretrained checkpoint should I deploy if loss keeps falling but useful representations are uncertain?"
+    purpose: "Deliver the completed candidate that does best on the declared downstream validation task."
+    keywords: ["best checkpoint","model selection","feature quality","validation labels","exclude incomplete runs","downstream metric"]
+    source_terms: ["completed teacher trunk","held-out downstream measure"]
+    operation: "Select among completed recipes using a predeclared held-out downstream score, returning the corresponding teacher trunk. Record an exact tie rule and keep the final test labels separate. Return no selected model if none completed."
+    condition: "An incomplete state can support diagnosis or explicit continuation. A low self-distillation loss or a visually appealing attention map alone cannot identify a useful representation."
+    evidence: "The report proposes this selection and completion contract. No historical DINO result is attributed to this rule."
+    section: 4-update-every-state-on-one-declared-clock
+  - id: best-probe-head
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I deliver the frozen classifier whose weights actually achieved the best recorded validation score?"
+    purpose: "Match the exported head to the score used for selection."
+    keywords: ["best logged accuracy","last checkpoint","save best classifier","validation-selected weights","frozen readout"]
+    source_terms: ["eval_linear.py","best validation head"]
+    operation: "After each completed epoch, evaluate on a fixed deduplicated validation set and save the corresponding head when the score improves. Export the selected head with its teacher trunk, class map and feature definition."
+    condition: "The author release reports its best accuracy but saves the current head. A last checkpoint may therefore differ from the head that achieved the historical best. A failed run needs an explicit completion status."
+    evidence: "The report's frozen linear classification procedure proposes saving the selected weights and compares that behavior with the release."
+    section: 5-produce-actual-downstream-outputs
+  - id: smaller-patches-restart
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I continue pretraining with finer patches while retaining most of a learned transformer?"
+    purpose: "Rebuild the patch input and spatial table while retaining compatible features from a full checkpoint."
+    keywords: ["smaller patches","change patch size","retain trunk","new patch projection","initial gradient","fine detail"]
+    source_terms: ["patch-16 to patch-8 conversion","controlled restart"]
+    operation: "Replace the student patch convolution with a randomly initialized patch-8 projection. Interpolate the stored 14-by-14 patch positions to 28-by-28, keep the class position, trunk and head, then copy that student to the teacher. Reset center, optimizer moments, ages and schedules."
+    condition: "The new input projection can learn at the first positive learning rate even while output directions are frozen. The conversion changes the input function and discards old teacher lag. Compare with scratch, interpolated kernels and a higher-resolution same-patch control."
+    evidence: "The report proposes this conversion and separate learning-rate groups. The paper's finer-patch measurements do not test the conversion."
+    section: change-resolution-or-patch-size
+  - id: new-resolution-restart
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I use a trained backbone on a different image grid, and what changes if I resume learning?"
+    purpose: "Separate frozen resolution adaptation from restarting the teacher–student training states."
+    keywords: ["change input resolution","resize grid","frozen inference","resume training","preserve positions"]
+    source_terms: ["runtime position interpolation","full DINO checkpoint"]
+    operation: "At fixed patch size, interpolate stored patch positions to the new spatial grid for frozen inference and keep the selected teacher trunk in evaluation mode. For the proposed training restart, retain the student and head, copy them to the teacher, zero the center and restart the update schedules."
+    condition: "New resolution can change attention and results even with unchanged parameter shapes. Changing the resolution for training requires full training weights in this proposal. A frozen inference export needs only the teacher trunk."
+    evidence: "The report builds the two transfer routes on the release's position interpolation and explicitly discards prior teacher lag in the restart."
+    section: change-resolution-or-patch-size
+  - id: slice-prototypes
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I make a pretrained comparison head smaller without changing the retained raw output coordinates?"
+    purpose: "Reduce the cost of continuing pretraining while retaining a defined subset of comparison logits."
+    keywords: ["reduce pretraining memory","smaller output layer","retain logits","select prototypes","changed softmax denominator"]
+    source_terms: ["ordered prototype subset","center slicing","fixed-temperature renormalization"]
+    operation: "Choose a seeded, training-independent subset and keep the same ordered rows of both heads' directions and scales and the center. Keep the old teacher lag and restart optimizer state, schedules and freeze period."
+    condition: "At fixed temperature and the same backbone realization, retained raw and centered logits are unchanged and probabilities renormalize over retained coordinates. Restarting the teacher temperature changes the first target again. The deployed backbone is no smaller."
+    evidence: "The report proposes the conversion and derives its fixed-temperature consequence. Appendix C's dimension experiment does not test checkpoint slicing."
+    section: reduce-comparison-head-width
+  - id: logical-batch-accumulation
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I fit a logical training batch into memory without changing the weight of individual views or moving the teacher mid-batch?"
+    purpose: "Accumulate the intended full-batch loss and target statistics across smaller forwards."
+    keywords: ["microbatch","unequal workers","gradient accumulation","same full-batch objective","actual sample counts","one teacher update"]
+    source_terms: ["logical batch","global pair denominator","teacher center"]
+    operation: "Keep teacher, center, temperature and schedule fixed across microbatches. Sum the gradients of allowed pair losses, divide once by the true global pair count, clip once and update the student once. Average raw teacher rows over two global crops per real image for one center update and update the teacher once."
+    condition: "Equivalent objectives require the same realized views and masks and no cross-example normalization. Floating-point order can differ. Unequal workers require sums and counts, with padded duplicates excluded."
+    evidence: "The report derives this accumulation from the original loss and old-teacher center update. It specifies worker averaging corrections and restoring the entire logical batch after failure."
+    section: change-crops-forward-batch-or-accumulated-batch
+  - id: teacher-age-in-images
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I keep the teacher's memory about as long in images when changing the logical batch size?"
+    purpose: "Translate per-update retention into an approximate exposure span separately from the number of optimizer steps."
+    keywords: ["change batch size","teacher memory horizon","center age","images per update","equal exposure budget"]
+    source_terms: ["retention exponent","teacher momentum","center retention"]
+    operation: "As a starting comparison replace each old retention r by r raised to the power of new batch size divided by old batch size. Apply separately to teacher and center, and rebuild schedules for an explicit image or update budget."
+    condition: "This preserves constant-coefficient retention over equal image counts. It does not exactly transform a cosine schedule, match gradient noise or guarantee the same optimization trajectory."
+    evidence: "The report derives the constant-coefficient property and proposes the conversion as a starting point following Table 9."
+    section: change-crops-forward-batch-or-accumulated-batch
+  - id: local-pair-weight
+    origin: report-analysis
+    pass: full-report
+    problem: "What changes in the objective if I add more small crops but keep the number of images fixed?"
+    purpose: "Separate the importance of local-to-global matches from the number of examples contributing to the center."
+    keywords: ["local crop count","fraction of training targets","class loss weight","center denominator","increasing views"]
+    source_terms: ["L/(L+1)","2B teacher rows","multi-crop"]
+    operation: "Count two directed global–global pairs and two global–local targets per local crop per image. With L locals the fraction involving locals is L/(L+1). Only the two teacher globals contribute raw logits to the center."
+    condition: "For any fixed image batch B the center sees 2B rows, independent of L. Extra local matching adds student forwards. Its utility depends on whether the small crops still contain the target-relevant evidence."
+    evidence: "The report derives pair weights and update counts from DINO's loss and uses Table 8 to distinguish a change in views from a change in training time."
+    section: change-crops-forward-batch-or-accumulated-batch
+  - id: grayscale-transfer
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I adapt an image encoder to unlabeled inspection images when intensity or defect location carries the signal?"
+    purpose: "Reuse a teacher trunk while redefining the positive views for a new sensor and task."
+    keywords: ["grayscale industrial inspection","retain defect identity","single-channel input","few labels","intensity-sensitive features"]
+    source_terms: ["teacher-trunk restart","grayscale channel replication","part-level split"]
+    operation: "Load a compatible teacher trunk as the student, add a newly initialized head, copy the result to the teacher and zero the center. For 8-bit grayscale, replicate the channel and start with the recorded normalization. Choose crops and transformations that preserve defect identity."
+    condition: "Calibrated sensors need a recorded physical-range conversion. Omit color jitter and solarization when intensity matters, and use part- or session-level splits to keep related captures together. The natural-image evidence does not establish performance here."
+    evidence: "The report proposes this transfer and its restart settings. DINO did not evaluate the proposed defect-inspection pipeline."
+    section: map-the-method-to-another-setting
+  - id: separate-masked-patch-head
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I add direct local supervision while preserving the existing unmasked whole-image training path?"
+    purpose: "Train a distinct patch head on hidden positions without changing which class-level views the base loss receives."
+    keywords: ["masked patch targets","separate heads","retain original class loss","patch correspondence","unequal masked counts","dense transfer"]
+    source_terms: ["separate-head masked auxiliary loss","patch center","iBOT alternative"]
+    operation: "Keep the original unmasked class loss. Copy each network's class head into a separate patch head. Add a masked student global forward paired with the same unmasked teacher crop. Supervise only selected corresponding positions, normalize each loss by its own global count, then combine gradients before clipping."
+    condition: "The teacher sees no mask token. The two centers have distinct participants. Keep the original teacher lag, start the patch center at zero and freeze both heads' output directions for the first new epoch. Extra global forwards and patch logits cost compute."
+    evidence: "The report proposes this separate-head extension. iBOT instead shares heads and uses masked student globals for both losses. The proposed comparison weighs dense performance, global feature quality and added work."
+    section: specific-limits-and-candidate-improvements
+  - id: incomplete-historical-recipes
+    origin: report-analysis
+    pass: full-report
+    problem: "What evidence would I need to reproduce an exact historical result from these weights or diagrams?"
+    purpose: "Identify where the report supports a design choice but leaves a benchmark implementation unresolved."
+    keywords: ["exact checkpoint arguments","benchmark reproduction","visualization threshold","historical pipeline","unverified settings"]
+    source_terms: ["Figure 4","checkpoint args","PIL interpolation"]
+    operation: "Keep the supplied paper recipe, pinned release defaults and the report's combined configuration identified separately. Consult the original task pipeline before assigning its reported score to simpler feature extraction."
+    condition: "The public checkpoint-specific arguments remain unknown. The manuscript disagrees on the attention threshold. Library interpolation equivalence and full copy-detection, video propagation and supervised fine-tuning pipelines are outside the reconstruction."
+    evidence: "The report's remaining gaps and method coverage identify these limits. No model was trained or evaluated in this extraction."
+    section: remaining-gaps-and-sources

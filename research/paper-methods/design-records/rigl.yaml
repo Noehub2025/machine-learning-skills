@@ -1,0 +1,586 @@
+report: ../rigl-2020-dynamic-sparse-training.md
+choices:
+  - id: dense-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What should sparse training be compared with when the original model fits the budget?"
+    purpose: "Train and evaluate all weights of the same architecture as the reference."
+    keywords: ["dense baseline", "all connections", "no pruning", "unrestricted training"]
+    source_terms: ["dense ResNet-50", "Figure 2"]
+    operation: "Train the standard dense ResNet-50 on ImageNet, updating all eligible weights on the task and predicting with the trained dense graph. Compare held-out accuracy and both training and inference arithmetic."
+    condition: "Use the same cost denominator for every row. Dense parameters, width, number of updates and measured wall time are separate comparison dimensions."
+    evidence: "Figure 2: 76.8 ± 0.09% top-1 across three runs at 1.00/1.00 normalized training/inference arithmetic. Sparse costs in the figure are estimates."
+    section: "what-the-comparisons-establish"
+  - id: fixed-random-mask
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a randomly chosen set of connections be trained once without ever scoring absent weights?"
+    purpose: "Train only the initial sparse support and keep it for prediction."
+    keywords: ["fixed mask", "static topology", "no rewiring", "sparse from scratch", "fixed number of weights", "sparse from initialization", "sparse mask initialization"]
+    source_terms: ["static sparse training", "uniform fixed mask"]
+    operation: "Sample the active positions under the chosen per-layer allocation, train the allowed weights with the supervised loss and leave every layer's mask unchanged through inference."
+    condition: "Mask count includes a supported weight even if it becomes zero. The published comparison uses the uniform allocation with protected dense components."
+    evidence: "Figure 2: 80%-sparse ImageNet ResNet-50, 70.6 ± 0.06% top-1 at 0.23/0.23 relative arithmetic, versus 72.9% random growth and 74.6% instantaneous gradient growth."
+    section: "what-the-comparisons-establish"
+  - id: random-growth-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can sparse training explore new connections without scoring gradients at every dormant position?"
+    purpose: "Test random replacement as a directly usable alternative to targeted growth."
+    keywords: ["random rewiring", "no dense candidate gradients", "random replacement", "learn connectivity", "fixed number of weights", "sparse from initialization"]
+    source_terms: ["random growth", "Sparse Evolutionary Training", "SET"]
+    operation: "At an event, drop weak weights and randomly replace them within the same layer, retaining its budget. Train active weights between events and use the final mask to predict."
+    condition: "The paper's uniform random-growth control shares the nominal schedule and allocation with RigL. In the pinned implementation it rewires after an ordinary optimizer step rather than consuming a separate mask-only step."
+    evidence: "Figure 2 reports 72.9 ± 0.39% top-1 for 80% uniform sparsity, 0.23/0.23 estimated arithmetic. The paragraph following the table documents the extra timing distinction and the release call."
+    section: "what-the-comparisons-establish"
+  - id: longer-sparse-training
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can I spend more training work to improve a model with the same sparse inference budget?"
+    purpose: "Stretch both training and rewiring schedules while keeping the serving graph's density fixed."
+    keywords: ["more updates", "five times longer", "fixed inference cost", "training budget", "scale milestones"]
+    source_terms: ["RigL 5x", "extended training", "scaled mask stop"]
+    operation: "Train the same sparse network longer, scaling learning-rate milestones and the mask stop with duration, and predict with its final learned mask."
+    condition: "Hold architecture, per-layer allocation and density fixed for the duration comparison. Equal parameter count across allocations does not imply equal arithmetic."
+    evidence: "Figure 2: uniform 80% goes from 74.6% at 0.23 train/0.23 inference to 76.6% at 1.14/0.23. Fivefold ERK at 80% gives 77.1% at 2.09/0.42. These are estimated costs."
+    section: "what-the-comparisons-establish"
+  - id: continue-with-rewiring
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can an already trained sparse model improve if its topology is allowed to change?"
+    purpose: "Resume sparse training and replace connections from a common fixed-mask checkpoint."
+    keywords: ["continue from a sparse checkpoint", "stagnant fixed topology", "learn connectivity", "warm start sparse training"]
+    source_terms: ["static solution", "RigL continuation", "Figure 6"]
+    operation: "From the trained static sparse solution, keep updating active values and introduce magnitude removal plus instantaneous gradient growth at fixed per-layer counts. Return the final rewired checkpoint."
+    condition: "Compare against continued training from the same starting weights and topology with the mask fixed. Barriers along selected loss paths do not establish a global optimum."
+    evidence: "Figure 6, §4.4: from the same static solution the rewiring continuation reached 76% versus 73% for continued fixed-topology training."
+    section: "what-the-comparisons-establish"
+  - id: continue-fixed-topology
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a trained sparse solution improve just by continuing to train its current weights?"
+    purpose: "Measure extra training alone after a fixed sparse solution has been obtained."
+    keywords: ["continue from a sparse checkpoint", "fixed mask", "extra fine tuning", "no topology changes", "train only the surviving connections"]
+    source_terms: ["static continuation", "Figure 6"]
+    operation: "Starting from the same trained static sparse solution as the rewiring arm, continue optimizing only the allowed weights with the mask unchanged, then evaluate that sparse model."
+    condition: "This control starts from a trained checkpoint, unlike a static random mask trained from scratch. It does not test whether any earlier initialization will succeed."
+    evidence: "Figure 6, §4.4: continued fixed topology attained 73% versus 76% with rewiring from the same solution."
+    section: "what-the-comparisons-establish"
+  - id: reuse-discovered-mask
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can the learned connection pattern be retrained from its original initialization with no further topology changes?"
+    purpose: "Test whether a discovered support alone provides a reusable sparse model."
+    keywords: ["retrain learned mask", "reuse sparse topology", "initial weights", "sparse initialization"]
+    source_terms: ["Lottery Static", "Appendix E", "learned mask", "lottery ticket"]
+    operation: "Discover a mask in a first RigL run, reload its original initialized weights on that support and train those weights under a fixed mask. Predict with this fixed discovered topology."
+    condition: "The particular initialization, training schedule and discovery cost are material. This does not establish success for arbitrary starts or tasks."
+    evidence: "RigL supplement App. E Table 3 via the Fig. 6 paragraph: Lottery Static 70.82% versus Lottery RigL 73.93% at 0.46 relative training arithmetic including discovery. Original random RigL 74.55% at 0.23."
+    section: "what-the-comparisons-establish"
+  - id: widen-sparse-model
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can extra channels be used while staying near a dense model's inference arithmetic?"
+    purpose: "Spend a sparse connection budget across a wider architecture."
+    keywords: ["wider sparse model", "capacity at fixed compute", "more channels", "inference budget"]
+    source_terms: ["wide sparse MobileNet-v1", "protected depthwise convolutions"]
+    operation: "Widen MobileNet-v1, protect the first and depthwise layers, then train the remaining layers sparsely for the extended budget and predict with their final masks."
+    condition: "Width and training duration change together. A 75% sparsity label applies to the eligible layers. Protected layers change the all-model percentage."
+    evidence: "Figure 3: wider sparse MobileNet-v1 gave 76.4% versus 72.1% dense at estimated inference cost 0.98 versus 1.0. This does not isolate rewiring."
+    section: "what-the-comparisons-establish"
+  - id: extended-magnitude-pruning
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a model start with more weights during training and still meet a sparse inference target?"
+    purpose: "Compare a longer magnitude-pruning run against training sparsely with replacements."
+    keywords: ["prune trained weights", "dense to sparse", "fixed inference cost", "magnitude pruning", "reduce connections"]
+    source_terms: ["extended magnitude pruning", "imported pruning result"]
+    operation: "Start with a dense ImageNet ResNet-50 and prune small magnitudes during a lengthened training schedule. Assess the resulting sparse classifier at the same target inference sparsity as the extended RigL model."
+    condition: "Gale et al. supplied the pruning result (1.5 times standard duration). Evci et al. use fivefold duration for the sparse-from-start comparison and estimate arithmetic. No exact per-step threshold or variance is stated in this row."
+    evidence: "RigL Fig. 2, Pruning1.5x* imported from Gale et al., 90% sparse 75.2% top-1 at 0.76 train/0.10 inference vs extended uniform RigL 75.7% at 0.52/0.10. No recurrent model is part of these figures."
+    section: "what-the-comparisons-establish"
+  - id: instantaneous-gradient-growth
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training learn which missing connections to add while keeping each layer's active weight count fixed?"
+    purpose: "Choose replacements using the current task signal without maintaining a history of gradients at every absent coordinate."
+    keywords: ["learn connectivity", "rewire sparse weights", "current batch gradients", "fixed number of weights", "no dense history", "sparse from initialization", "sparse training at fixed layer counts", "score absent connections"]
+    source_terms: ["RigL", "instantaneous gradient", "drop and grow"]
+    operation: "On an event batch, compute derivatives at every effective weight from the old sparse forward. Remove low-magnitude weights then admit the same number of non-surviving coordinates with largest absolute signed derivatives per layer. Between events train active weights. Deliver final weights and mask."
+    condition: "Needs occasional dense candidate scoring or an equivalent online ranking. Per-layer count alone guarantees neither speed nor resident memory. The release can retain the old value of an immediately reselected connection."
+    evidence: "Paper §3, Algorithm 1; Figure 2's fixed, random and RigL uniform controls yield 70.6%, 72.9% and 74.6% at 80% sparsity and 0.23 normalized estimated training/inference arithmetic."
+    section: "the-decisions-that-make-rigl-distinct"
+  - id: signed-tail-random-replacement
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can sparse training replace weights near zero without measuring gradients on unused positions?"
+    purpose: "Explore random new connections after separately treating positive and negative weights."
+    keywords: ["random rewiring", "drop near-zero weights", "no dense candidate gradients", "sparse from scratch"]
+    source_terms: ["Sparse Evolutionary Training", "SET", "Mocanu et al."]
+    operation: "Start with sparse connectivity, remove connections closest to zero in the positive and negative groups after an epoch, and normally grow randomly selected replacements. Train and predict on the current mask."
+    condition: "The original signed-tail rule and epoch clock belong to SET. The RigL random-growth comparison has its own implementation and clock."
+    evidence: "Mocanu et al., Methods and Fig. 1. Report's predecessor paragraph contrasts this rule with RigL's per-layer magnitude pruning and instantaneous growth."
+    section: "the-decisions-that-make-rigl-distinct"
+  - id: redistribute-between-layers
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can the training process move an active-weight budget from one layer to another?"
+    purpose: "Adapt how many weights each layer receives while keeping the global supply bounded."
+    keywords: ["move capacity between layers", "global parameter budget", "adaptive layer density", "sparse allocation"]
+    source_terms: ["Dynamic Sparse Reparameterization", "Mostafa and Wang"]
+    operation: "Prune weights below a common magnitude threshold, adjust that threshold toward the target number of removals, and allocate randomly grown zero-initialized connections to layers in proportion to their numbers of surviving weights. Continue training the sparse parameters."
+    condition: "Requires variable active counts per layer and a fixed global budget. RigL fixes the quota in each layer instead. The ImageNet row is an external result."
+    evidence: "Mostafa and Wang §2 Algorithm 1 gives survival-proportional allocation and threshold adjustment. The report names this predecessor; RigL Fig. 2 marks its DSR row as imported."
+    section: "the-decisions-that-make-rigl-distinct"
+  - id: momentum-growth
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a missing weight be selected using persistent training evidence rather than one noisy batch?"
+    purpose: "Grow connections with strong accumulated gradients and optionally transfer capacity across layers."
+    keywords: ["gradient history", "moving average of gradients", "persistent growth evidence", "dormant connections"]
+    source_terms: ["Sparse Networks from Scratch", "sparse momentum", "Dettmers and Zettlemoyer"]
+    operation: "Maintain exponentially smoothed gradients at dormant positions, use magnitude of momentum to pick new connections within each layer, and distribute the freed global budget in proportion to mean momentum magnitudes of layers. Train the active weights and deliver the sparse graph."
+    condition: "The original rule allows layer counts to change and stores dormant history. RigL’s own fixed-quota implementation omits redistribution; Fig. 2 distinguishes its measured ERK row from imported SNFS*."
+    evidence: "Dettmers and Zettlemoyer, Sparse Networks from Scratch §2, and RigL Fig. 2 imported SNFS* versus SNFS (ERK). Report predecessor and comparison sections."
+    section: "the-decisions-that-make-rigl-distinct"
+  - id: phased-growth-and-pruning
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can sparse structure be learned by separating growth from removal in time?"
+    purpose: "Choose a topology-building phase followed by a magnitude-based reduction phase."
+    keywords: ["grow then prune", "separate training phases", "connection synthesis", "gradient growth"]
+    source_terms: ["Neural Network Synthesis Tool", "NeST", "Dai et al."]
+    operation: "Grow connections using gradient information during one phase, then prune small-magnitude connections during another. Use the resulting network for prediction."
+    condition: "Its phases do not enforce RigL's equal within-layer replacements on each event. The cited work supplies this precedent for gradient growth."
+    evidence: "Dai et al. §§3.2–3.3, as described in the predecessor paragraph."
+    section: "the-decisions-that-make-rigl-distinct"
+  - id: uniform-layer-allocation
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should a fixed weight budget be divided when layers should have comparable densities?"
+    purpose: "Give all eligible layers the same expected fraction of active weights."
+    keywords: ["uniform sparsity", "equal density", "fixed number of weights", "sparse allocation", "arithmetic budget", "per-layer budget"]
+    source_terms: ["uniform allocation", "ResNet-50"]
+    operation: "Reserve protected dense components, give eligible layers the same target density and sample their initial support. Hold each resulting layer count fixed in RigL."
+    condition: "Specify the eligible denominator, integer rounding and protected layers. Arithmetic per active connection can vary by layer, so equal density is not equal runtime."
+    evidence: "Paper §§3–4.1, Figs. 2 and 5: uniform 80% RigL at fivefold duration costs 1.14/0.23 versus ERK 2.09/0.42. A separate CIFAR reproduction found that fixed arithmetic can reverse equal-count rankings."
+    section: "allocate-the-budget-before-the-first-batch"
+  - id: channel-shape-allocation
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can small channel dimensions be protected without weighting by the convolution's spatial extent?"
+    purpose: "Allocate more active connections to smaller input and output channel dimensions."
+    keywords: ["shape-based allocation", "preserve small layers", "channel dimensions", "sparse allocation"]
+    source_terms: ["Erdős–Rényi", "ER", "channel-only"]
+    operation: "Use the relative density 1/input channels plus 1/output channels. Scale across eligible layers to the budget, saturate layers exceeding full density, and redistribute the balance. Then sample masks at each layer's assigned count."
+    condition: "For a convolution the spatial kernel dimensions do not enter this rule. The kernel-aware version can change its allocation and arithmetic."
+    evidence: "RigL §3 and Fig. 5 compare uniform, channel ER and ERK allocations. The release implements saturated allocations in sparse_utils.py."
+    section: "allocate-the-budget-before-the-first-batch"
+  - id: kernel-shape-allocation
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an overall parameter budget preserve small spatial kernels or bottlenecks?"
+    purpose: "Use all tensor dimensions when deciding which layers should remain denser."
+    keywords: ["shape-based allocation", "preserve small layers", "protect bottlenecks", "kernel shape", "sparse allocation"]
+    source_terms: ["Erdős–Rényi–Kernel", "ERK", "saturated layer"]
+    operation: "Assign relative density equal to the sum of tensor dimensions divided by their product, solve for a shared scale, saturate layers at one, and redistribute the remaining active budget. Train with those fixed layer counts."
+    condition: "This protects smaller shapes but can increase inference work at equal active count. Include protected tensors in the denominator only if the stated budget does."
+    evidence: "RigL §3, Figs. 2 and 5: at 80% and fivefold duration, ERK 77.1% with 2.09/0.42 training/inference arithmetic versus uniform 76.6% with 1.14/0.23. No measured latency claim."
+    section: "allocate-the-budget-before-the-first-batch"
+  - id: protect-sensitive-layers
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which parameters should stay dense when other layers are forced to use sparse connectivity?"
+    purpose: "Protect fragile or inexpensive components before distributing the remaining budget."
+    keywords: ["leave a layer dense", "protect bottlenecks", "exclude small layers", "eligible parameters", "sparsity denominator", "dense exceptions to a per-layer budget"]
+    source_terms: ["first layer", "depthwise convolutions", "batch normalization", "MobileNet"]
+    operation: "Keep biases and normalization parameters dense. Reserve the first layer in uniform ResNet and the first plus depthwise convolutions in MobileNet. Allocate the remaining maskable weights and train them on their masks."
+    condition: "The protected set depends on architecture. The paper's 75%-sparse MobileNet becomes 74.2% when protected layers count in the denominator."
+    evidence: "Paper §§3 and 4.1; Figure 3 widened MobileNet also changed width and training length, so it does not isolate the effect of protection."
+    section: "allocate-the-budget-before-the-first-batch"
+  - id: remove-low-magnitude
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which active connections can be removed when each replacement must come from the same layer?"
+    purpose: "Use the magnitudes of current weights to make room for new connections."
+    keywords: ["remove weak connections", "small weights", "prune during training", "fixed number of weights"]
+    source_terms: ["magnitude pruning", "survival ranking", "drop fraction"]
+    operation: "At a mask event, keep the largest-magnitude active weights and free the scheduled count for replacement in that layer. The old sparse forward supplies growth scores. Update values normally on other batches."
+    condition: "Paper-level magnitude ranking differs from the pinned full sort of masked values plus tiny Gaussian noise. Near-zero positions can differ between implementations."
+    evidence: "Paper §3, Algorithm 1 and pinned optimizer's selection and initialization lines 260–322. Figure 2's accuracy applies to the complete allocation, removal and growth recipe."
+    section: "compute-the-signal-at-the-point-where-the-weight-enters-the-model"
+  - id: gradient-before-mask
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Where should a gradient be measured to score a weight absent from the current model?"
+    purpose: "Obtain learning signals for inactive positions without changing the prediction used to compute the error."
+    keywords: ["dormant gradient", "unmask derivative", "score missing connection", "sparse forward", "score absent connections"]
+    source_terms: ["effective weight", "dense gradient", "dL/dU"]
+    operation: "Differentiate task loss with respect to the effective tensor consumed by the old sparse forward. Its candidate derivative can be nonzero at a masked coordinate. Use absolute magnitude only after summing signed contributions."
+    condition: "Differentiating the masked backing parameters zeroes their inactive derivatives. Running a dense forward changes the loss signal."
+    evidence: "Paper §3 growth criterion and sparse_optimizers.py lines 546–560 distinguish the effective tensor from the backing parameter."
+    section: "compute-the-signal-at-the-point-where-the-weight-enters-the-model"
+  - id: replica-gradient-reduction
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should growth scores be combined when different workers disagree about missing connections?"
+    purpose: "Preserve cancellation and select one consistent global mask."
+    keywords: ["distributed gradient ranking", "signed gradient", "replica cancellation", "shared parameter gradients"]
+    source_terms: ["cross-replica sum", "Appendix M"]
+    operation: "Aggregate signed candidate gradients across workers before taking magnitudes and selecting replacement coordinates. Include all uses of any shared weight in the same derivative."
+    condition: "Use a consistent loss denominator, especially for unequal local sample counts. Local absolute rankings cannot recover cancellation."
+    evidence: "RigL supplement Appendix M describes explicit replica aggregation. The report's shared-use and unequal-replica examples derive the corresponding reduction for a global mean."
+    section: "compute-the-signal-at-the-point-where-the-weight-enters-the-model"
+  - id: new-connection-state
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should new and immediately reselected sparse weights be initialized after replacing connections?"
+    purpose: "Initialize genuinely new parameters without erasing useful state when the same position returns."
+    keywords: ["zero initialize new weights", "reset optimizer state", "immediate regrowth", "preserve momentum"]
+    source_terms: ["growth initialization", "reset slots", "survivor mask"]
+    operation: "Genuinely new coordinates enter at zero with zero optimizer slots by default, then learn on subsequent ordinary updates. If a just-dropped position immediately returns through growth, keep its old value and slots."
+    condition: "Distinguish membership in the old mask from a numeric zero. With the pinned noisy all-position survivor sorter a dormant survivor may bypass the growth-reset path."
+    evidence: "2020 release lines 260–322 and 594–633. The paper's revision emphasizes zero growth initialization. The strictly active-set survivor ordering is a report variant."
+    section: "compute-the-signal-at-the-point-where-the-weight-enters-the-model"
+  - id: mask-only-batch
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does a mask change also take a normal optimizer step on the same batch?"
+    purpose: "Keep topology selection separate from ordinary weight training."
+    keywords: ["split mask and optimizer step", "mask-only batch", "sparse training clock", "unchanged weights"]
+    source_terms: ["Algorithm 1", "drop-and-grow branch"]
+    operation: "On a scheduled batch, take gradients from the pre-event sparse forward and perform only the mask replacement. On each other batch, update trainable values on the current topology. Count event batches toward the paper-style budget."
+    condition: "Running normalization statistics can change during a mask batch. Algorithm 1's exclusive stop and batch counter differ from the release's optimizer counter."
+    evidence: "Algorithm 1 and conditional release calls are discussed in the training section. The random-growth comparison can update ordinary weights on an event in the pinned implementation."
+    section: "run-the-training-and-prediction-callers"
+  - id: release-optimizer-clock
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the original implementation space rewiring by completed weight updates?"
+    purpose: "Reproduce the author code when counting data presentations and optimizer updates leads to different event times."
+    keywords: ["optimizer step clock", "resume sparse training", "count rewiring events", "training budget"]
+    source_terms: ["global_step", "last mask-update step", "inclusive end"]
+    operation: "Track optimizer step and most recent mask event separately. A mask-only call at an eligible step does not advance the optimizer, so the next batch at that same step performs an ordinary update. Permit events through the configured end."
+    condition: "Persist both counters for exact event timing. A zero-drop event at the final step can still consume data. The release's ImageNet optimizer uses Nesterov momentum."
+    evidence: "Pinned 2020 TensorFlow sparse_optimizers.py lines 143–243, 562–592. The report's example at interval two illustrates where this differs from the paper clock."
+    section: "run-the-training-and-prediction-callers"
+  - id: rewiring-frequency
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How often should training reconsider the topology when scoring every candidate is expensive?"
+    purpose: "Trade more opportunities to repair a mask against extra dense-gradient computations."
+    keywords: ["rewiring interval", "how often to change connections", "sparse training cost", "gradient scoring frequency"]
+    source_terms: ["update interval", "Delta T", "Figure 5"]
+    operation: "Schedule mask changes at a fixed interval before the stop. Use sparse ordinary updates in between and predict on the learned mask."
+    condition: "State whether the interval counts batches or optimizer increments. Dense scores, communication and selection can consume time beyond theoretical arithmetic."
+    evidence: "Paper §4, Fig. 5: interval 100 with initial 0.3 or 0.5 worked well in the tested sweep. Appendix H estimates mask-event arithmetic. It is not a wall-time measurement."
+    section: "cost-and-training-choices"
+  - id: anneal-replacements
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a sparse learner taper topology changes smoothly to zero during training?"
+    purpose: "Use cosine decay for the fraction of connections replaced at an event."
+    keywords: ["gradually freeze topology", "mask churn", "drop fraction", "rewire fewer weights"]
+    source_terms: ["cosine decay", "annealing function", "sparse update schedule"]
+    operation: "Start from an initial drop fraction and multiply by one half of one plus cosine of normalized elapsed time to the mask stop. Replace the resulting integer number per eligible layer."
+    condition: "At low counts rounding can give zero actual changes. Interval, stop and initial fraction are separate controls. Predictions use the final mask."
+    evidence: "Algorithm 1, §§3–4.1 and Fig. 5. ImageNet default interval 100, fraction 0.3 and stop 25,000. The sweep also tested 0.5."
+    section: "cost-and-training-choices"
+  - id: fixed-mask-tail
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should the last training updates optimize the learned sparse weights without changing their topology?"
+    purpose: "Leave time for weights on the final image-model support to settle."
+    keywords: ["freeze topology early", "fixed mask tail", "stop rewiring", "stable last phase", "train only the surviving connections"]
+    source_terms: ["T_end", "mask update stop", "image experiments"]
+    operation: "Stop drop-and-grow events before the end of training, then continue updating weights under the last learned mask. Export that mask and its values."
+    condition: "The image and language experiments used different stopping rules. Longer image runs scaled the stop and learning-rate milestones with training duration."
+    evidence: "Paper §3, Algorithm 1 and image setup in §§4–4.1. Reported image results combine this choice with the other training decisions."
+    section: "the-decisions-that-make-rigl-distinct"
+  - id: rewire-to-end
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can sparse training keep selecting new connections until its last update?"
+    purpose: "Keep topology exploration active for the full training horizon."
+    keywords: ["rewire to the end", "no fixed mask tail", "continuous topology adaptation"]
+    source_terms: ["language experiment", "WikiText-103", "mask stop"]
+    operation: "On WikiText-103 train a shared-embedding gated recurrent model with next-character cross-entropy. For its uniform 75%-sparse setting, periodically drop weak connections and regrow the same count from current gradients through the final part of training. Use the final mask at prediction."
+    condition: "The language runs used a cosine schedule, initial fraction 0.1 and interval 100. The authors report that updating through the end was slightly better than stopping at 150,000 in this setting. The pruning control still achieved lower validation bits per character."
+    evidence: "Paper §4.2 and Fig. 4 left. Supplement Appendix I documents the stopping comparison, duration 200,000 and training settings. No claim about the optimum stop in image models."
+    section: "the-decisions-that-make-rigl-distinct"
+  - id: online-candidate-ranking
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can every dormant connection compete when a full candidate-gradient array does not fit?"
+    purpose: "Retain top-scoring candidates online while computing the gradient scores."
+    keywords: ["memory limit", "streaming top k", "rank all missing connections", "avoid full gradient buffer"]
+    source_terms: ["online top-k", "growth criterion", "RigL"]
+    operation: "Use the authors' suggestion to rank instantaneous candidate gradients online and keep the best candidates instead of retaining the full array. Membership still comes from the entire admissible set."
+    condition: "Requires access to every candidate's derivative from a consistent old sparse forward. The paper does not specify the report's frozen encoder, head-specific tiles or complete implementation."
+    evidence: "Paper §3 growth criterion, as identified in the adaptation section. Exact tiled arithmetic and memory accounting for the frozen head are the report's separate proposal."
+    section: "adapt-a-trained-classifier-when-growth-scores-exceed-memory"
+  - id: restricted-backward-exploration
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "What if scoring every absent connection is too expensive even when memory can be streamed?"
+    purpose: "Limit gradient exploration to a larger subset surrounding a smaller set used to predict."
+    keywords: ["partial candidate scoring", "avoid exhaustive gradients", "sparse backward pass", "limited training compute"]
+    source_terms: ["Top-K Always Sparse Training", "Top-KAST"]
+    operation: "Use a sparse forward set and a larger explorative backward set, so more positions can be updated than participate in prediction without evaluating every possible dormant coordinate."
+    condition: "This changes the competitors and may change the chosen support. It cannot guarantee the same ranking as exhaustive gradient evaluation."
+    evidence: "Jayakumar et al., Top-KAST §§2.1–2.3, in the final adaptation paragraph. A new task needs a matched quality and measured-cost comparison."
+    section: "adapt-a-trained-classifier-when-growth-scores-exceed-memory"
+  - id: fixed-fan-in
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "What if a kernel needs an equal number of incoming weights per surviving unit?"
+    purpose: "Constrain sparse structure to a layout that a target kernel can exploit."
+    keywords: ["structured sparsity", "equal fan in", "supported sparse kernels", "fixed connectivity groups"]
+    source_terms: ["Structured RigL", "constant fan-in", "neuron ablation"]
+    operation: "Impose the same number of retained inputs per surviving neuron while learning sparse connectivity, with the method's optional neuron removal. Use the corresponding structured layer and kernel during prediction."
+    condition: "The target layout must match this fan-in convention. Original unstructured RigL fixes a count per layer but does not guarantee the per-neuron pattern."
+    evidence: "Later Structured RigL §§3 and 4.4 reports targeted sparse-layer/kernel acceleration. No universal end-to-end speedup or frozen-head result is established."
+    section: "adapt-a-trained-classifier-when-growth-scores-exceed-memory"
+  - id: retrain-ticket-with-rewiring
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does a learned sparse starting pattern improve a fresh run if the optimizer can change that pattern again?"
+    purpose: "Restart the discovered mask at its original initialization and permit new topology choices."
+    keywords: ["reuse sparse topology", "restart from initial weights", "rewire learned mask", "sparse initialization"]
+    source_terms: ["Lottery RigL", "Table 3", "Appendix E"]
+    operation: "After one RigL run take its final mask, reload the original initialization on those coordinates and train a second RigL run that can replace connections. Evaluate the resulting mask and weights."
+    condition: "Include discovery cost and compare both with holding the discovered mask fixed and with simply extending a random-start run. Distinct from continuing the trained values of a static endpoint."
+    evidence: "Supplement Appendix E Table 3, linked from the Fig. 6 paragraph: Lottery RigL 73.93% versus Lottery Static 70.82% and twice-duration Random RigL 76.06% at the same 0.46 relative train arithmetic."
+    section: "what-the-comparisons-establish"
+  - id: sparsity-level
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does changing the total number of trainable connections affect quality and inference arithmetic?"
+    purpose: "Choose the global density separately from its allocation between layers."
+    keywords: ["overall sparsity", "set active weight budget", "accuracy versus compute", "number of connections"]
+    source_terms: ["Figure 2 lower right", "80 and 90 percent", "sparsity sweep"]
+    operation: "Select an overall active-parameter budget, distribute it by the same layer rule, and train at that fixed count with the chosen rewiring and duration. Vary total density across runs and compare held-out quality and estimated cost."
+    condition: "At fixed allocation, changing density also changes arithmetic. A dense mask simulator need not use less memory or time. Maintain the same denominator for dense-protected layers."
+    evidence: "RigL Fig. 2: uniform fivefold training at 80% and 90% gave 76.6% and 75.7% top-1, with respective 0.23 and 0.10 inference arithmetic."
+    section: "what-the-comparisons-establish"
+  - id: character-pruning
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can dense-to-sparse training outperform from-scratch sparse training on a recurrent next-symbol predictor?"
+    purpose: "Compare gradual magnitude pruning on sequence loss with learning the sparse topology during training."
+    keywords: ["character prediction", "language model", "pruning a recurrent model", "validation bits per character", "pruning versus rewiring"]
+    source_terms: ["WikiText-103", "magnitude pruning", "GRU", "Appendix I"]
+    operation: "Train a shared-embedding gated recurrent predictor on next-character cross-entropy. For the ordinary 200,000-iteration run, gradually prune low-magnitude weights between iterations 50,000 and 150,000, updating the pruning mask every 1,000 iterations to reach 75% sparsity. Evaluate the sparse model in bits per character."
+    condition: "Evci et al. ran this control using the Zhu–Gupta pruning implementation. The equivalent RigL setting starts sparse and keeps changing its mask until the end. Extended runs vary training time."
+    evidence: "Report's Fig. 4 paragraph; RigL §4.2, Fig. 4 left and supplement Appendix I. Pruning obtained lower validation loss than RigL here. The imported Gale ImageNet row is a different experiment."
+    section: "what-the-comparisons-establish"
+  - id: cifar-pruning
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does gradual pruning compare with longer sparse-from-scratch training on a residual image classifier?"
+    purpose: "Compare test accuracy at matched final sparsities and inspect remaining training loss."
+    keywords: ["pruning versus sparse training", "CIFAR residual classifier", "test accuracy versus training loss", "extended sparse training"]
+    source_terms: ["WideResNet-22-2", "CIFAR-10", "Figure 4 right"]
+    operation: "Fit a WideResNet-22-2 to CIFAR-10 labels while gradually removing low-magnitude weights using the pruning baseline. Evaluate its final sparse predictor against fixed-mask and RigL variants across sparsities. Examine extended training separately."
+    condition: "The dense control reached 94.1% test accuracy. In this task longer RigL approached pruning accuracy. The language experiment measures a different objective."
+    evidence: "RigL §4.3, Fig. 4 right, and Appendix J Fig. 11, from the report's cross-task comparison paragraph. Standard versus extended training and training loss versus test accuracy are distinct."
+    section: "what-the-comparisons-establish"
+  - id: small-dense-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Could a smaller fully dense model compete with a wide sparse network at the same number of weights?"
+    purpose: "Test a dense architecture that uses the sparse model's parameter budget without sparse operations."
+    keywords: ["small dense model", "match parameter count", "narrower network", "dense kernels only", "reduced width"]
+    source_terms: ["Small-Dense", "ImageNet ResNet-50", "Small-Dense5x"]
+    operation: "Reduce the dense model to the approximate trained parameter count of the sparse competitor, then train all remaining weights normally. Compare standard and extended schedules and evaluate the narrow dense model at inference."
+    condition: "Equivalent parameter count does not give exactly equal arithmetic. In Fig. 2 the 80%-sparse-equivalent small dense model cost 0.20 rather than 0.23 at inference."
+    evidence: "RigL §4.1.1 and Fig. 2 Small-Dense controls in the figure linked from the report. Standard 80%-equivalent small dense reached 72.1% and longer training 73.9%."
+    section: "what-the-comparisons-establish"
+  - id: single-shot-saliency
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can sparse connectivity be selected once from a training signal before fitting the model?"
+    purpose: "Use connection sensitivity at initialization to choose a static alternative to random masks."
+    keywords: ["choose initial mask", "sensitivity at initialization", "fixed sparse topology", "prune before training"]
+    source_terms: ["SNIP", "connection saliency", "gradient times weight"]
+    operation: "At initialization evaluate task sensitivity on a minibatch, rank connections by the absolute product of their initialized weight and loss derivative, retain high-scoring connections to the budget, and train under the resulting fixed mask."
+    condition: "Requires a representative initial batch. Ranking by gradient magnitude alone is a different rule. Supplement Appendix M describes the correction. The control is inherited from Lee et al."
+    evidence: "RigL Fig. 2 SNIP row, §2 and Appendix M, accessible through the linked figure and supplement. Corrected 80% comparison reaches 72.0% versus 70.6% random static."
+    section: "what-the-comparisons-establish"
+  - id: fixed-layer-momentum-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can smoothing growth gradients improve learning even when every layer must retain its assigned number of connections?"
+    purpose: "Use historical rather than instantaneous gradients within fixed layer budgets."
+    keywords: ["momentum growth", "dormant gradient history", "fixed layer quotas", "historical gradient", "learn connectivity"]
+    source_terms: ["SNFS (ERK)", "no redistribution", "sparse momentum"]
+    operation: "Use per-coordinate gradient momentum to score dormant positions and replace weak connections, keeping ERK layer allocations fixed as in Evci et al.'s controlled implementation. Return the final sparse predictor."
+    condition: "Different from the predecessor's full redistribution between layers. Maintaining dense historical state costs training work and memory. The paper used momentum 0.9 by default."
+    evidence: "RigL Fig. 2 nonstarred SNFS (ERK), §§3–4 and supplement App. D. At 80% it reports 75.2%, 0.61 train/0.42 inference arithmetic."
+    section: "what-the-comparisons-establish"
+  - id: mobile-pruning
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How does a gradual pruning baseline compare for compact depthwise-separable networks?"
+    purpose: "Compare a sparse MobileNet trained by deletion with fixed-count sparse training at its target sparsity."
+    keywords: ["mobile model pruning", "compact classifier", "sparse MobileNet", "gradual magnitude pruning"]
+    source_terms: ["Zhu and Gupta", "MobileNet-v1", "Figure 3"]
+    operation: "Train with an increasing magnitude-based sparsity target so low-magnitude connections are removed over time, then evaluate the final pruned MobileNet classifier. Compare at stated sparsity and inference work with sparse-from-start alternatives."
+    condition: "This row imports Zhu and Gupta's MobileNet result. No comparison here isolates the effect of width, first/depthwise protection, or a new hardware kernel."
+    evidence: "RigL Fig. 3 linked in the report: at 75% the imported MobileNet-v1 pruning row gives 67.7% top-1 and 0.27 relative inference arithmetic. Distinct from Gale's ResNet results."
+    section: "what-the-comparisons-establish"
+  - id: dense-latent-wiring
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can previously inactive connections re-enter a sparse forward model by updating their hidden weights on every backward pass?"
+    purpose: "Select edges by current magnitude while keeping dense latent trainable values."
+    keywords: ["sparse forward dense gradients", "rewire every step", "inactive weight updates", "learn connectivity"]
+    source_terms: ["Discovering Neural Wirings", "DNW", "straight-through gradients"]
+    operation: "Use only the highest-magnitude weights in each layer's forward pass. Pass weight gradients to suppressed latent values on the backward pass so their future magnitude can admit them to the forward graph. Deliver the selected sparse graph."
+    condition: "Requires dense latent state and updates. The imported comparison does not report arithmetic, so its accuracy cannot establish training efficiency."
+    evidence: "RigL Fig. 2 DNW star row from Kusupati et al.; Wortsman et al., Discovering Neural Wirings §4 supplies the operation. The Fig. 2 caption distinguishes the source of this row."
+    section: "what-the-comparisons-establish"
+  - id: initial-drop-fraction
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How aggressively should training replace connections at each scheduled mask update?"
+    purpose: "Tune the initial replacement fraction independently of event frequency or decay function."
+    keywords: ["mask churn", "how many weights to replace", "initial replacement fraction", "sparse training stability"]
+    source_terms: ["alpha", "initial drop fraction", "Figure 5"]
+    operation: "Choose initial fraction alpha, convert its scheduled value at each event to a within-layer swap count, and replace that many weak connections with the strongest candidate gradients. Vary alpha at fixed frequency and decay."
+    condition: "Small layers may round to zero swaps and dropped positions may immediately return. More requested changes do not imply equal actual turnover."
+    evidence: "RigL Fig. 5 right, report's sweep discussion: 0.3 or 0.5 worked well at 100 steps in the reported setting. No transfer optimum is established."
+    section: "cost-and-training-choices"
+  - id: constant-replacement-rate
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What if I want the same proportion of the sparse model eligible for replacement at every event?"
+    purpose: "Keep the turnover fraction constant until rewiring stops."
+    keywords: ["constant turnover", "no drop decay", "fixed replacement fraction", "sparse topology schedule"]
+    source_terms: ["constant f_decay", "Figure 10"]
+    operation: "At every mask event use a fixed fraction alpha of each layer's active count, with the usual magnitude removal and growth rule until the stop."
+    condition: "Constant fraction does not imply every dropped coordinate changes. The sweep found lower initial fractions more favorable than high ones for this schedule."
+    evidence: "RigL supplement Appendix G Fig. 10, linked from Cost and training choices and compared with the main cosine recipe."
+    section: "cost-and-training-choices"
+  - id: linear-replacement-rate
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I reduce the number of connections replaced steadily through training?"
+    purpose: "Use a linear rather than cosine decline in mask turnover."
+    keywords: ["linear drop decay", "gradually freeze topology", "mask turnover schedule"]
+    source_terms: ["inverse power k=1", "linear decay", "Figure 10"]
+    operation: "At a scheduled mask event at time t use fraction alpha times (1-t/T_end) and apply the ordinary within-layer drop/grow rule. Stop at the stated boundary."
+    condition: "Keep event frequency, initial fraction and clock fixed to compare shapes. Appendix G found results sensitive to the combination of interval and fraction."
+    evidence: "RigL supplement Appendix G Fig. 10, k=1 alternative in the cited supplement. No hardware result."
+    section: "cost-and-training-choices"
+  - id: cubic-replacement-rate
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I reduce turnover sharply early while still allowing occasional topology changes later?"
+    purpose: "Use a cubic decay in the fraction replaced per event."
+    keywords: ["fast drop decay", "early topology exploration", "mask turnover schedule"]
+    source_terms: ["inverse power k=3", "Figure 10"]
+    operation: "At each scheduled event take fraction alpha times (1-t/T_end) cubed, then perform magnitude removal and equal-count growth per layer. Stop at the agreed end."
+    condition: "Level and frequency control actual integer swaps. The figure caption calls the k=3 curve exponential; Appendix G defines a power of the remaining fraction."
+    evidence: "RigL supplement Appendix G Fig. 10, k=3 formula and tested alternative, linked through the cost/schedule discussion."
+    section: "cost-and-training-choices"
+  - id: noisy-release-survivors
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does the released sparse optimizer choose among nearly zero weights at a mask update?"
+    purpose: "Reproduce the original survival decision when dormant and active positions can tie."
+    keywords: ["near-zero weights", "random tie breaking", "mask transition", "active zero", "dormant connections"]
+    source_terms: ["Gaussian noise", "masked weight magnitudes", "survival sorter"]
+    operation: "Add tiny Gaussian noise to the masked-magnitude survival scores over the entire layer and retain the highest-ranked positions before selecting new growth. A dormant coordinate admitted on this survival side bypasses the genuine-growth reset."
+    condition: "This implementation can differ from ranking strictly within the previous active set near zero. Reproduce the noise and original mask/state to obtain the same candidates. No standalone accuracy benefit was shown."
+    evidence: "Pinned 2020 author sparse_optimizers.py selection lines 260–322 and slot logic lines 594–633, discussed after rewire."
+    section: "compute-the-signal-at-the-point-where-the-weight-enters-the-model"
+  - id: release-allocation-rounding
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I reproduce the active counts of an existing sparse checkpoint when per-layer fractions are not integers?"
+    purpose: "Use the release's per-layer sparsity rounding and custom overrides."
+    keywords: ["allocation rounding", "per-layer active count", "reproduce sparse checkpoint", "custom layer density", "per-layer budget"]
+    source_terms: ["sparse_utils.py", "round up zeros", "custom sparsity map"]
+    operation: "Apply requested layer-specific overrides and the chosen uniform or shape allocation to remaining eligible layers. For each layer round the requested number of zeros upward and sample a mask with that many inactive positions."
+    condition: "Per-layer rounding can make the total active count differ from exact-budget allocation. Protected dense layers and percentage denominator remain part of the comparison."
+    evidence: "Pinned sparse_utils.py lines 35–205, discussed in the allocation section. The report's largest-remainder initializer is a separate port."
+    section: "allocate-the-budget-before-the-first-batch"
+report_notes:
+  - id: exact-integer-budget
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can independent layers collectively meet an exact integer active-weight limit?"
+    purpose: "Avoid cumulative rounding error in a sparse allocation."
+    keywords: ["exact sparsity", "integer budget", "saturated small layers", "largest remainder", "exact budget for all layers combined"]
+    source_terms: ["budget rounding", "seeded permutation"]
+    operation: "After saturating overfull layers, floor fractional counts and distribute the leftover slots by largest fractional remainders. Sample each resulting count without replacement under a fixed ordering."
+    condition: "Subtract protected parameters if the budget includes them. The release instead rounds zero counts up per layer and handles custom overrides separately."
+    evidence: "The report's allocation block and six-active-slot example define the exact-budget port."
+    section: "allocate-the-budget-before-the-first-batch"
+  - id: deterministic-survivors
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can very small active weights and tied scores be handled reproducibly at a mask change?"
+    purpose: "Keep dormant positions from entering through the survivor selection path."
+    keywords: ["stable ties", "near-zero weights", "active zero", "reproducible rewiring"]
+    source_terms: ["old active set", "flat coordinate ordering"]
+    operation: "Restrict survivor selection to the old active set and break equal scores by flat coordinate. Then rank nonsurvivors for growth under a fixed total order."
+    condition: "This is intentionally different from the original full noisy sort. Use the same rule across workers and comparisons."
+    evidence: "The report's select_survivors and rewire blocks plus the pinned 2020 selection caveat."
+    section: "compute-the-signal-at-the-point-where-the-weight-enters-the-model"
+  - id: finite-event-cost
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "What is the estimated arithmetic of a finite sparse run with a frozen-mask tail?"
+    purpose: "Count the actual mask and ordinary batches under the chosen training clock."
+    keywords: ["training budget", "count event batches", "sparse FLOPs", "actual number of updates"]
+    source_terms: ["Appendix H", "sparse forward work", "dense candidate gradients"]
+    operation: "Count ordinary batches at roughly three sparse forwards and mask batches at two sparse plus one dense forward equivalent, scale by batch size, then divide by presentations only for the per-example average."
+    condition: "The number of events differs for the batch clock and optimizer clock. Sorting, communication, activations, memory and framework costs are outside the approximation."
+    evidence: "The report derives the finite-clock total and worked example from Appendix H. Figure 2 and the later checkpoint README disagree on 90%-uniform costs. The conference figure is used consistently."
+    section: "cost-and-training-choices"
+  - id: tile-frozen-head
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can all missing weights in a classifier head be scored without allocating a full gradient matrix?"
+    purpose: "Keep the encoder fixed and stream exact current-batch gradients across head tiles."
+    keywords: ["memory limit", "frozen features", "tile gradient scores", "streaming top k", "fixed number of weights"]
+    source_terms: ["frozen encoder", "tiled head", "cross-entropy", "exhaustive top-k"]
+    operation: "Freeze encoder weights and evaluation buffers, copy the head bias, retain a matched saved mask or initialize by magnitude, then rank feature-times-class-error scores tile by tile from one unchanged forward, retaining the global best eligible coordinates. Train only the head on ordinary batches."
+    condition: "Requires matched features/classes and consistent signed reductions/ties. Dense conversion can immediately change logits. Storage beyond features and active state falls to tile plus retained candidates. Exhaustive arithmetic remains."
+    evidence: "The report specializes §3's online-ranking suggestion, derives the ranking equivalence and tests a scalar example by hand. No measured memory, speed or task result."
+    section: "adapt-a-trained-classifier-when-growth-scores-exceed-memory"
+  - id: match-inference-work
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Can the preferred sparse allocation change when the real budget is inference arithmetic instead of connection count?"
+    purpose: "Compare uniform and shape-based allocations under the constraint that actually binds."
+    keywords: ["fixed compute budget", "fixed parameter count", "allocation tradeoff", "arithmetic versus runtime"]
+    source_terms: ["ERK versus uniform", "Sundar and Dwaraknath"]
+    operation: "Compare the choice first at equal active counts and then at equal inference arithmetic, adjusting densities as needed. Check resource measurements separately from masked arithmetic estimates."
+    condition: "On CIFAR-10/100 the cited reproduction can favor uniform at fixed arithmetic even when ERK leads at equal counts. It simulated masks and supplies no general hardware result."
+    evidence: "Report interpretation of Sundar and Dwaraknath §6.1 alongside RigL Figs. 2 and 5."
+    section: "what-the-comparisons-establish"
+  - id: reuse-saved-head-mask
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I convert an already sparse classifier head without changing its predictions or losing zero-valued active weights?"
+    purpose: "Preserve the exact learned support for a new head-only training run."
+    keywords: ["reuse sparse checkpoint", "preserve logits", "active zero", "fixed features", "reuse sparse topology"]
+    source_terms: ["saved_mask", "frozen encoder", "convert"]
+    operation: "With the same input features, classes and required active count, copy the saved active mask, its effective weights and bias, and freeze the encoder in evaluation mode. Restart head optimizer state identically to the paired controls."
+    condition: "A numeric nonzero test cannot recover active zero slots. Changing coordinates, output meanings or normalization can invalidate the prediction match. The report did not evaluate this port."
+    evidence: "Report head conversion and paired-control paragraphs. Separate from reusing initial weights on a discovered mask in the paper."
+    section: "adapt-a-trained-classifier-when-growth-scores-exceed-memory"
+  - id: initialize-dense-head-by-magnitude
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I start head-only sparse adaptation from an existing dense predictor at a specified active count?"
+    purpose: "Choose an initial sparse support and measure the immediate conversion cost."
+    keywords: ["convert dense head", "top magnitude", "fixed features", "sparse warm start", "initialization after pruning"]
+    source_terms: ["convert", "matched head bias", "initial dense checkpoint"]
+    operation: "Keep the K largest-magnitude effective head weights with fixed tie rules, copy the original bias, and freeze the encoder. Measure logits before learning, then train the head with the same optimizer restart and budget used by controls."
+    condition: "Unlike matched saved-mask reuse, this conversion can change predictions immediately. Subsequent improvements cannot be ascribed solely to rewiring if initial damage or optimizer history differs."
+    evidence: "Report head conversion code and before/after evaluation. No new model or baseline was trained."
+    section: "adapt-a-trained-classifier-when-growth-scores-exceed-memory"

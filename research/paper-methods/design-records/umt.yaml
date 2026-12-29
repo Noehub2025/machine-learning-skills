@@ -1,0 +1,527 @@
+report: ../umt-2023-unimodal-feature-learning.md
+choices:
+  - id: independent-unimodal-models
+    origin: paper-or-release
+    pass: full-report
+    problem: "How much can each input predict when trained without competition from another branch?"
+    purpose: "Build independent supervised models as references, teachers or ensemble members."
+    keywords: ["independent modality training", "unimodal baseline", "separate encoders", "same target"]
+    source_terms: ["unimodal training", "Table 1", "teachers"]
+    operation: "Train one encoder and its own classifier per modality using the shared training labels. Retain the independently learned features and classifiers for standalone evaluation, teacher targets or UME."
+    condition: "Each modality must have meaningful information about the same class vocabulary. VGG-Sound RGB and UCF101 flow unimodal probes reach 23.17% and 74.99% in the stated protocols; these are not universal task ceilings. All teacher training work counts toward a later UMT or UME comparison."
+    evidence: "Construction's teacher-training paragraph and Table 1 rows in Evidence and possible causes."
+    section: construction-and-development
+  - id: naive-joint-training
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can several branches learn together using only the joint classification target?"
+    purpose: "Retain ordinary joint training without feature targets as a separate control."
+    keywords: ["no distillation baseline", "joint task loss only", "late fusion baseline", "naive joint training"]
+    source_terms: ["linear fusion", "vanilla", "baseline 49.46"]
+    operation: "Compute each branch's features, concatenate them, and train the encoders and joint classifier from cross-entropy alone. Use the joint predictor at inference."
+    condition: "Complete aligned modalities share a class vocabulary and remain required at inference. In the VGG-Sound comparison this baseline scores 49.46% versus 53.46% for UMT. The report's zero-weight student control matches initialization and architecture but its literal implementation still spends teacher forward work."
+    evidence: "Opening Construction paragraph, Tables 5/13 result, and RUN_STUDY naive_recipe explanation."
+    section: construction-and-development
+  - id: branch-teacher-feature-matching
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can joint encoders retain useful features learned separately from each input?"
+    purpose: "Add an independent feature-learning direction alongside joint supervision."
+    keywords: ["fixed unimodal teachers", "feature distillation", "retain branch representations", "joint student learning"]
+    source_terms: ["Uni-Modal Teacher", "UMT", "Algorithm 1", "Figure 4"]
+    operation: "First train a supervised teacher for each modality. Then train a fresh joint student with cross-entropy plus a squared feature-matching loss from each student encoder to its corresponding fixed teacher. Update student encoders and joint head; teacher classifiers do not supply the matching target. Deploy only student encoders and the joint head."
+    condition: "All branches share one task and aligned complete inputs; unprojected teacher/student feature widths must agree. The 2021 precursor already supplies this two-stage construction. The 2023 reference uses weight 50 per feature loss and task weight one, but exact coordinate reduction and teacher runtime modes were not recoverable from official code."
+    evidence: "Construction precursor paragraph, Algorithm 1/Figure 4 visual rows and Appendix A.2 settings."
+    section: construction-and-development
+  - id: random-student-initialization
+    origin: paper-or-release
+    pass: full-report
+    problem: "Does feature distillation require starting the student from teacher weights?"
+    purpose: "Preserve the published fresh-student initialization independently of teacher training."
+    keywords: ["random student", "fresh student initialization", "teacher targets versus copied weights", "independent initialization"]
+    source_terms: ["Figure 4 caption", "randomly initialized encoders"]
+    operation: "Initialize the joint student's encoders freshly after training the unimodal teachers; use teacher features as fixed targets rather than loading those weights into the student."
+    condition: "The Figure 4 caption explicitly identifies random initialization. The tutorial chooses concrete Kaiming/Xavier rules, which are not a recovered official UMT initializer. A copied-weight experiment changes initialization as well as any chosen matching objective."
+    evidence: "Figure 4/Table 13 visual row and Inputs initialization paragraph; MAKE_STUDENT requires fresh base encoder specs."
+    section: what-the-diagrams-establish
+  - id: unimodal-prediction-ensemble
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can independently trained predictors outperform joint feature learning when their outputs are combined?"
+    purpose: "Keep the Uni-Modal Ensemble as a serious deployment candidate."
+    keywords: ["unimodal ensemble", "average independent predictions", "avoid joint student training", "combine separate models"]
+    source_terms: ["UME", "Table 9", "Table 10"]
+    operation: "Train separate modality classifiers and average their predictions for the shared class vocabulary. Retain each independently trained encoder and its classifier at inference; no joint student is needed."
+    condition: "The original averaging space is unverified: the report's probability average is a portable binding, not confirmed release behavior. UCF101 UME reaches 86.8% versus 82.3% linear fusion and 84.0% OGM-GE; ModelNet40 reports 91.92 ± 0.14 versus 90.09 ± 0.58 vanilla under its conditions."
+    evidence: "Conclusion, Method coverage UME row and Table 9/10 comparisons; inference discussion explicitly preserves probability-versus-logit uncertainty."
+    section: evidence-and-possible-causes
+  - id: frozen-feature-fusion-head
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a newly fitted readout improve predictions while the separately learned representations stay fixed?"
+    purpose: "Test readout adaptation independently of encoder learning."
+    keywords: ["frozen feature fusion", "train only joint head", "readout calibration", "fixed unimodal encoders"]
+    source_terms: ["empirical chooser", "Table 4", "linear fusion head"]
+    operation: "Freeze separately trained unimodal encoders, concatenate their features and fit a new joint affine class head. Compare that joint prediction with the independent-model ensemble."
+    condition: "The fitted head can change class weights and scales while its logits remain additive. Table 4's weaker isolated head pieces do not show that frozen encoders forgot their features. All expected modalities are still needed for the joint readout."
+    evidence: "Chooser definition, Table 4 interpretation and displayed additive-head identity."
+    section: evidence-and-possible-causes
+  - id: empirical-ume-umt-chooser
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I prioritize ensemble versus teacher-guided joint training before fitting many joint students?"
+    purpose: "Use the paper's readout comparison as a candidate-selection heuristic."
+    keywords: ["choose ensemble or fusion", "candidate prioritization", "frozen fusion versus ensemble", "empirical chooser"]
+    source_terms: ["UME versus UMT", "empirical criterion"]
+    operation: "Compare a learned linear fusion head on frozen unimodal features with the independent prediction ensemble. A frozen-fusion advantage motivates trying UMT; an ensemble advantage motivates UME."
+    condition: "This compares readouts, not counts of relational features. The report's strict development margin, tie-to-UME policy and test exclusion are explicit portable choices. The heuristic can miss a useful student or choose one that performs worse; it is not an optimal selection guarantee."
+    evidence: "Conclusion's chooser boundary, Method coverage chooser row, RUN_STUDY heuristic and its numerical trace."
+    section: build-the-branches-select-a-route-and-consume-the-result
+  - id: frozen-unimodal-linear-probe
+    origin: paper-or-release
+    pass: full-report
+    problem: "Did joint training preserve a branch's standalone predictive representation?"
+    purpose: "Separate encoder quality from the particular joint classifier it was trained with."
+    keywords: ["linear probe", "freeze encoder", "branch representation quality", "new unimodal classifier", "new classifier"]
+    source_terms: ["Table 1", "Figure 2", "20-epoch probes"]
+    operation: "Freeze a learned encoder, fit a new linear classifier to its unimodal features with a matched readout budget, and compare against the separately trained modality encoder's corresponding probe."
+    condition: "This is not evaluating one slice of an existing joint head. Reported VGG-Sound RGB scores are 15.56% linear fusion versus 23.17% unimodal; UCF101 flow is 48.08% versus 74.99%. The gaps are protocol-specific, and conflicting VGG-Sound audio numbers in Tables 1 and 7 remain unresolved."
+    evidence: "Figure 2/Table 1 visual and evidence rows, plus the Table 7 discrepancy paragraph."
+    section: evidence-and-possible-causes
+  - id: label-self-distillation-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can label-space self-distillation explain a gain attributed to unimodal feature teachers?"
+    purpose: "Keep the published output-target control separate from feature matching."
+    keywords: ["label self-distillation", "prediction target control", "distillation baseline", "teacher choice"]
+    source_terms: ["label self-distillation 49.7", "Tables 8 and 14"]
+    operation: "Use the paper's label self-distillation control, providing distillation supervision in label-output space rather than UMT's separately learned unimodal feature targets."
+    condition: "The saved report identifies the independently selectable target-space control and its VGG-Sound score 49.7, but does not recover its exact teacher generation, temperature or reduction. It must not be presented as a fully reconstructed implementation or merged with feature self-distillation."
+    evidence: "VGG-Sound controls row, Tables 8 and 14."
+    section: evidence-and-possible-causes
+  - id: feature-self-distillation-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Does feature self-distillation help without using separately trained unimodal teachers?"
+    purpose: "Separate the feature target space from the choice of teacher source."
+    keywords: ["feature self-distillation", "feature target control", "distillation baseline", "teacher source"]
+    source_terms: ["feature self-distillation 49.9", "Tables 8 and 14"]
+    operation: "Use the paper's feature self-distillation control as an alternative to matching features from independently trained unimodal teachers."
+    condition: "The saved report gives VGG-Sound 49.9 and establishes this comparison, but does not specify its exact teacher-generation or matching graph. This narrower documented alternative is not the label-space control or evidence that all feature matching is equivalent."
+    evidence: "VGG-Sound controls row, Tables 8 and 14."
+    section: evidence-and-possible-causes
+  - id: modality-dropout-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can dropping modality information during training compete with adding feature teachers?"
+    purpose: "Retain the published regularization control independently of distillation."
+    keywords: ["modality dropout", "drop input branch during training", "regularization control", "teacher-free alternative"]
+    source_terms: ["modality dropout 51.37", "Tables 8 and 14"]
+    operation: "Train the paper's modality-dropout comparison by withholding modality information during fitting instead of supplying the UMT teacher-feature targets."
+    condition: "The report gives VGG-Sound 51.37 versus UMT 53.46 but does not reconstruct the dropped location, probability or schedule. It supports a narrow independent comparison, not a specified missing-input deployment rule or isolated explanation of UMT's benefit."
+    evidence: "VGG-Sound controls row, Tables 8 and 14."
+    section: evidence-and-possible-causes
+  - id: independent-branch-distillation
+    origin: paper-or-release
+    pass: full-report
+    problem: "Would optimizing each branch's distilled representation separately maximize the final joint score?"
+    purpose: "Keep independent branch distillation distinct from joint UMT training."
+    keywords: ["independently distilled branches", "branch optimization control", "probe versus joint performance", "separate distillation", "independent versus joint training", "training control"]
+    source_terms: ["Table 18", "25.99 46.00 52.98"]
+    operation: "Distill the branches independently as in the paper's comparison, then evaluate their individual probes and the resulting joint predictor against joint UMT."
+    condition: "VGG-Sound independent distillation gives probes 25.99/46.00 and joint 52.98, whereas UMT gives 24.43/45.89 and joint 53.46. Better individual probes do not imply the best joint score. The saved report does not fully recover this control's fitting sequence beyond independent branch distillation."
+    evidence: "Table 18 row in Evidence and possible causes."
+    section: evidence-and-possible-causes
+  - id: affine-concatenation-head
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can separately computed features share a learned class readout without introducing conditional interactions?"
+    purpose: "Use an additive affine fusion head and preserve its expressivity limit."
+    keywords: ["linear fusion head", "additive logits", "concatenate representations", "class-specific readout"]
+    source_terms: ["1024-to-class head", "two 512-wide features"]
+    operation: "Concatenate the two feature vectors and apply one affine class head; equivalently, add each branch's weighted contribution and one bias. Train the head with the joint task loss."
+    condition: "The published two-branch head has width 1024 from two 512-wide features. Widths are run geometry; the key choice is additive logits. A better fitted head than fixed averaging may reflect calibration and weighting rather than interaction, and the binary exclusive-or example is not representable by this head."
+    evidence: "Displayed affine identity and exclusive-or example; Published settings and reproduction boundary head paragraph."
+    section: published-settings-and-reproduction-boundary
+  - id: two-layer-fusion-head
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the joint classifier model relationships beyond additive branch logits?"
+    purpose: "Retain the paper's nonlinear multilayer-perceptron comparison separately from linear fusion."
+    keywords: ["nonlinear fusion", "two-layer head", "conditional interactions", "multilayer perceptron comparison"]
+    source_terms: ["two-layer multilayer-perceptron comparison", "relational synthetic dataset"]
+    operation: "Use a two-layer multilayer-perceptron joint head on branch features instead of a single affine head. The report also identifies a nonlinear joint classifier in the relational synthetic experiment."
+    condition: "The saved report does not recover the comparison head's hidden width and activation recipe or equate its synthetic expressivity with real-task linear fusion. It provides an independently selectable nonlinear head family, not a complete matched training implementation."
+    evidence: "Published head-comparison paragraph and the chooser's exclusive-or discussion."
+    section: published-settings-and-reproduction-boundary
+  - id: copied-encoder-initialization
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens if a joint model starts from independently trained encoder weights?"
+    purpose: "Keep weight reuse distinct from matching a fixed teacher target."
+    keywords: ["copy unimodal weights", "pretrained joint initialization", "encoder forgetting", "initialization control"]
+    source_terms: ["Appendix A.6", "copied weights"]
+    operation: "Initialize joint encoders from separately learned weights and continue joint training, as in the copied-weight experiments discussed in Appendix A.6."
+    condition: "This is an additional initialization intervention, not the published random-student UMT base method. The report says changing encoder rates after copying changes forgetting and joint performance; it does not establish a universal best recipe or make copying equivalent to ongoing feature supervision."
+    evidence: "Last paragraph of Unequal widths, a third modality, and feature scale, explicitly citing Appendix A.6."
+    section: unequal-widths-a-third-modality-and-feature-scale
+  - id: copied-encoder-rate-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the encoder update rate change how copied unimodal features survive joint training?"
+    purpose: "Separate the learning-rate intervention from the initial copied weights."
+    keywords: ["copied encoder learning rate", "forgetting after initialization", "retained feature updates", "rate control"]
+    source_terms: ["Appendix A.6", "encoder rates after copying"]
+    operation: "Vary the encoder learning rates after copying unimodal weights and compare feature forgetting and joint prediction quality."
+    condition: "The report supports that this published comparison changes the outcomes but does not recover a universal best ratio or exact full sweep. It is separately selectable from adding matching losses and from the report's proposed new-head/projector rate search."
+    evidence: "Final sentence of the feature-scale adaptation section, Appendix A.6 attribution."
+    section: unequal-widths-a-third-modality-and-feature-scale
+  - id: hint-regressor-distillation
+    origin: other-publication
+    pass: full-report
+    problem: "Can a student hidden representation learn from a teacher hint of another width?"
+    purpose: "Use a regressor to match hidden representations before a further training stage."
+    keywords: ["hidden layer hint", "width matching regressor", "student representation distillation", "staged hint training"]
+    source_terms: ["FitNets", "hint loss", "regressor"]
+    operation: "FitNets trains a student hidden layer and a regressor to match a teacher hint, then performs a further training stage."
+    condition: "This is a precedent from FitNets §§2.2–2.3. UMT instead uses modality-specific same-task teachers with the joint task objective. The precedent does not establish a benefit for the report's proposed UMT projector or define a complete multi-branch recipe."
+    evidence: "Representation-distillation predecessor paragraph in Construction and development."
+    section: construction-and-development
+  - id: low-rank-pretrained-adaptation
+    origin: other-publication
+    pass: full-report
+    problem: "How can strong pretrained modality models adapt jointly without changing all their weights?"
+    purpose: "Consider small trainable changes when independently fine-tuned models already exist."
+    keywords: ["frozen pretrained encoders", "low-rank adaptation", "small-update baseline", "joint averaged predictions"]
+    source_terms: ["MMLoRA", "Multi-Modal Low-Rank Adaptation", "2023 later study"]
+    operation: "The later same-author MMLoRA study starts from fine-tuned large unimodal models, freezes their existing weights, inserts trainable low-rank changes, and trains those changes jointly through averaged predictions."
+    condition: "This is a different starting condition from UMT's random student. It supplies a small-update competitor when strong unimodal checkpoints exist, not a UMT requirement or evidence that the original UMT results transfer unchanged."
+    evidence: "Final Construction paragraph, Improving Discriminative Multi-Modal Learning with Large-Scale Pre-Trained Models §§3.1–3.2."
+    section: construction-and-development
+  - id: held-out-loss-blending
+    origin: other-publication
+    pass: full-report
+    problem: "Could supervision weighting address branch imbalance without matching teacher coordinates?"
+    purpose: "Distinguish a held-out loss-weight estimator from feature-target supervision."
+    keywords: ["held-out overfitting estimates", "loss weighting", "auxiliary losses", "feature-teacher alternative"]
+    source_terms: ["Gradient Blending", "isolated probes"]
+    operation: "Gradient-Blending uses held-out gain and excess-fitting estimates from isolated supervision probes to weight unimodal and joint losses in an aligned same-target classifier."
+    condition: "Its fitted joint head needs the selected input modalities at inference. This report reuses the accepted predecessor mechanism; it does not provide a local matched result isolating it from UMT. Unlike teacher feature matching, it chooses coefficients rather than a target representation."
+    evidence: "Construction comparison paragraph and the linked accepted Gradient-Blending report."
+    section: construction-and-development
+  - id: post-backward-modulation
+    origin: other-publication
+    pass: full-report
+    problem: "Can I change how quickly branches learn without adding fixed feature targets?"
+    purpose: "Retain gradient modulation as a different intervention and local comparator."
+    keywords: ["post-backward gradient edit", "branch attenuation", "added gradient noise", "teacher-free controller"]
+    source_terms: ["OGM-GE", "UCF101 84.0"]
+    operation: "OGM-GE uses branch scores from a joint classifier to edit encoder gradients and add noise after differentiating the current joint loss. It does not add a feature discrepancy target; the trained joint classifier serves prediction."
+    condition: "The reused mechanism has aligned same-class and additive-scoring dependencies. In this report's UCF101 Table 9 comparison OGM-GE reaches 84.0%, between linear fusion at 82.3% and UME at 86.8%. That local comparison does not import results from the 2022 datasets."
+    evidence: "Construction comparison paragraph and UCF101 Table 9 evidence row."
+    section: construction-and-development
+  - id: additive-projection-diagnostic
+    origin: other-publication
+    pass: full-report
+    problem: "Does a fixed trained predictor use non-additive interactions between two inputs?"
+    purpose: "Remove the interaction component diagnostically without retraining the model."
+    keywords: ["test conditional interaction", "additive projection", "recombined input pairs", "fixed model diagnostic"]
+    source_terms: ["EMAP", "Hessel and Lee", "row mean column mean grand mean"]
+    operation: "Evaluate the fixed two-input predictor on the complete square of recombined pairs; for each original diagonal object, form additive logits as its row mean plus column mean minus the grand mean. Compare original and projected predictions."
+    condition: "Hessel and Lee's operation and pinned author code support this diagnostic. Recombined inputs can be unlike natural pairs and output space matters. For an affine concatenation head the projection should reproduce logits up to rounding, so it cannot reveal interactions that head cannot represent."
+    evidence: "Chooser diagnostic paragraph and Specific limits projection explanation, pinned emap.py revision b14bed3."
+    section: specific-limits-and-candidate-improvements
+  - id: direct-depth-map-distillation
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a segmentation branch match its own unimodal teacher before feature fusion changes its meaning?"
+    purpose: "Retain direct multi-level depth supervision as its own transfer operation."
+    keywords: ["depth feature maps", "intermediate distillation", "segmentation teacher", "direct map matching"]
+    source_terms: ["Appendix A.9", "ESANet", "NYU-DepthV2", "Figure 5"]
+    operation: "In the published RGB-depth segmentation transfer, match multiple depth-branch feature maps directly to corresponding unimodal depth-teacher maps."
+    condition: "This is a direction-only reconstruction: selected layers, spatial alignment, per-level reductions/weights, teacher decoder training and masks remain unavailable. It is not the same graph as matching already fused RGB representations. No isolated metric gain is attributed to depth matching alone."
+    evidence: "Figure 5/Table 19 visual row and Intermediate fusion is a different graph."
+    section: intermediate-fusion-is-a-different-graph
+  - id: fused-rgb-map-predictor
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an already fused representation match a teacher that saw only one input source?"
+    purpose: "Insert a learned predictor where direct coordinate matching would compare different feature meanings."
+    keywords: ["fused feature distillation", "training-only convolution predictor", "RGB teacher maps", "intermediate fusion"]
+    source_terms: ["Figure 5", "two-layer convolutional predictor", "Appendix A.9"]
+    operation: "For selected RGB maps that already contain depth information, train a two-layer convolutional predictor from the fused RGB representation toward the corresponding unimodal RGB-teacher map before computing the match."
+    condition: "The report does not recover predictor kernels, widths, activations, layer identities, alignment or per-level loss details. It preserves this narrower published graph, not an implementable complete segmentation transfer. Direct depth matching is a separate companion operation."
+    evidence: "Intermediate fusion description and its concrete missing-dependency list; Figure 5 visually places the predictor."
+    section: intermediate-fusion-is-a-different-graph
+  - id: pretrained-segmentation-host
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does the documented intermediate-feature transfer behave when its segmentation host starts pretrained?"
+    purpose: "Keep initialization condition separate from the distillation graph."
+    keywords: ["ImageNet initialization", "segmentation pretraining", "from scratch comparison", "initialization scope"]
+    source_terms: ["Table 19", "48.48 to 49.39", "38.59 to 40.45"]
+    operation: "Run the RGB-depth ESANet transfer with ImageNet initialization and compare its baseline and distilled system; retain the from-scratch comparison as the other initialization condition."
+    condition: "Table 19 reports 48.48 to 49.39 with ImageNet initialization and 38.59 to 40.45 from scratch; the precursor identifies mean intersection over union. These full-system results do not isolate either direct depth matching, the RGB predictor or initialization alone. Missing transfer details remain unchanged."
+    evidence: "First paragraph of Intermediate fusion is a different graph."
+    section: intermediate-fusion-is-a-different-graph
+  - id: isolated-fitted-head-pieces
+    origin: paper-or-release
+    pass: full-report
+    problem: "Does one branch remain predictive through its piece of a newly fitted joint readout?"
+    purpose: "Evaluate the readout's isolated branch use without confusing it with encoder forgetting."
+    keywords: ["isolated joint-head pieces", "frozen encoders unchanged", "branch readout evaluation", "head versus representation"]
+    source_terms: ["Table 4", "newly fitted joint head"]
+    operation: "Reuse frozen unimodal encoders, fit the joint head, and evaluate its modality-specific pieces separately as the Table 4 comparison does."
+    condition: "A decrease in this isolated readout concerns how the fitted head uses fixed features, not a change in those encoder weights. The saved report does not recover an exact isolated-bias allocation; it supports this narrower diagnostic distinction, not a substitute for newly fitted unimodal probes."
+    evidence: "Paragraph beginning The paper selects some classes, second and third sentences about Table 4."
+    section: evidence-and-possible-causes
+  - id: fixed-epoch-rate-decay
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the fitting rate follow a predetermined epoch schedule rather than validation feedback?"
+    purpose: "Preserve the fixed-step schedule used in the VGG-Sound recipe."
+    keywords: ["fixed learning-rate schedule", "step decay", "predetermined training rate", "epoch-based reduction"]
+    source_terms: ["VGG-Sound", "Appendix A.2", "ten-epoch decay by 0.1"]
+    operation: "In the published VGG-Sound recipe, begin Adam fitting at learning rate 0.001 and multiply the rate by 0.1 every ten epochs within its twenty-epoch run."
+    condition: "This is a dataset-specific recipe, not a transferable default or isolated schedule ablation. Its rate changes are predetermined, unlike the separately indexed validation-plateau schedule. Exact optimizer defaults and full preprocessing remain historical reproduction dependencies."
+    evidence: "First paragraph of Published settings and reproduction boundary, Appendix A.2."
+    section: published-settings-and-reproduction-boundary
+  - id: validation-plateau-rate-decay
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can validation progress determine when the fitting rate decreases?"
+    purpose: "Retain the published feedback-dependent schedule separately from a fixed epoch function."
+    keywords: ["validation plateau schedule", "feedback learning-rate reduction", "patience one", "adaptive decay timing"]
+    source_terms: ["ReduceLROnPlateau", "UCF101", "Appendix A.2"]
+    operation: "The UCF101 recipe uses stochastic gradient descent starting at 0.01 and ReduceLROnPlateau with patience one, so observed validation progress triggers rate reductions."
+    condition: "The exact monitored metric, direction, factor, threshold and update timing are not all supplied. This published schedule is not implemented by the tutorial's predetermined RATE primitive; preserve the missing settings instead of claiming exact Table 11 reproduction. No universal advantage over fixed decay is established."
+    evidence: "First paragraph of Published settings and reproduction boundary explicitly contrasts the UCF101 schedule with RATE."
+    section: published-settings-and-reproduction-boundary
+report_notes:
+  - id: fixed-teacher-runtime-state
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a supposedly fixed teacher avoid silently changing its targets during student training?"
+    purpose: "Freeze runtime state as well as parameter derivatives."
+    keywords: ["teacher evaluation mode", "freeze normalization buffers", "disable teacher dropout", "stop target gradients"]
+    source_terms: ["SET_EVAL_AND_FREEZE", "NO_GRADIENT", "BATCH_LOSS"]
+    operation: "Copy teacher parameters and buffers, disable gradients and training-only stochastic behavior, keep normalization buffers in evaluation mode, and stop gradients through teacher features. Feed the same realized modality tensor to teacher and student."
+    condition: "The published method requires a fixed teacher, but these exact runtime and augmentation bindings are portable completions because official UMT code was unavailable. No-gradient alone does not stop buffer or dropout changes. The teacher classifier is not used for feature matching."
+    evidence: "Inputs TRAIN_VIEWS contract, BATCH_LOSS and the paragraph after FIT."
+    section: inputs-contracts-and-deliberate-choices
+  - id: coordinate-mean-feature-loss
+    origin: report-proposal
+    pass: full-report
+    problem: "How should the feature-loss reduction be defined before transferring a reported matching weight?"
+    purpose: "Make matching strength interpretable across widths and numbers of targets."
+    keywords: ["mean squared error reduction", "feature width scaling", "distillation weight units", "coordinate mean"]
+    source_terms: ["weight 50", "B times d denominator", "per-example squared norm"]
+    operation: "For each modality average squared teacher/student differences over both examples and coordinates, multiply by its declared coefficient, sum modality losses, and add mean task cross-entropy. Backpropagate once to student-owned parameters."
+    condition: "The source says mean squared error but its exact axes are unverified. A per-example squared norm scales gradients by feature width at the same coefficient; 50 is therefore not portable without reduction, width, scale and matched-layer checks. Projectors receive matching gradients only; the joint head receives task gradients only."
+    evidence: "Displayed portable objective and Trace the loss through its caller numerical example."
+    section: inputs-contracts-and-deliberate-choices
+  - id: probability-ensemble-binding
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I make an independent prediction ensemble's averaging space explicit?"
+    purpose: "Supply a complete probability-averaging implementation without attributing it to inaccessible code."
+    keywords: ["average probabilities", "equal modality weights", "logits versus probabilities", "calibrated output space"]
+    source_terms: ["probability_mean_v1", "UME portable route"]
+    operation: "Apply softmax separately to each unimodal classifier, average its probabilities with equal modality weights, and then average synchronized evaluation views per object. Persist class order and input/view rules in the exported predictor."
+    condition: "This is the report's explicit choice; the exact original UME averaging space remains unverified. Averaged logits followed by softmax is a different method. Probability flooring applies only to finite reported log loss, not training or prediction."
+    evidence: "PREDICT ensemble branch and the 0.9/0.2 example comparing probability and log-odds averages."
+    section: build-the-branches-select-a-route-and-consume-the-result
+  - id: budgeted-four-candidate-selection
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I test a heuristic recommendation without assuming its chosen student will beat simpler readouts?"
+    purpose: "Compare four complete candidate predictors under a disclosed budget."
+    keywords: ["UME frozen fusion naive UMT", "candidate comparison", "same student initialization", "include teacher training cost"]
+    source_terms: ["budgeted_compare", "RUN_STUDY"]
+    operation: "Train the independent teachers, evaluate UME, fit a frozen-feature joint head, and fit naive and UMT students with the same architecture and student seed. Select among all four by development accuracy with a fixed tie order, export the selected artifact, and evaluate the final test once."
+    condition: "This is the report's comparison policy, not a feature-count estimator. Count teacher training, candidate fits and selection work. A zero matching weight removes its gradient but the literal baseline still runs teacher forwards; skipping them is a cheaper implementation whose cost should be reported."
+    evidence: "RUN_STUDY budgeted branch and the four-score selection trace."
+    section: build-the-branches-select-a-route-and-consume-the-result
+  - id: heuristic-margin-policy
+    origin: report-proposal
+    pass: full-report
+    problem: "How should a practical implementation decide whether the frozen-head advantage is large enough to try UMT?"
+    purpose: "Make the chooser's development threshold and tie behavior explicit."
+    keywords: ["chooser tolerance", "strict development margin", "tie to ensemble", "candidate prioritization threshold"]
+    source_terms: ["heuristic", "recommend_umt", "tolerance"]
+    operation: "Choose the ensemble unless frozen-feature fusion exceeds its development accuracy by a declared nonnegative tolerance; otherwise fit and return the selected UMT student. Keep final-test labels outside the choice."
+    condition: "The margin and tie rule are portable choices. The heuristic can return a worse student even when its prerequisite comparison succeeds; the numerical trace demonstrates this rather than promising a quality bound."
+    evidence: "RUN_STUDY recommend_umt branch and development accuracies 0.80/0.81 with tolerances 0.02 or zero."
+    section: trace-the-loss-through-its-caller
+  - id: projector-for-unequal-widths
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a student feature width differ from its teacher while the joint classifier keeps using the student's native features?"
+    purpose: "Add a training-only width conversion for feature matching."
+    keywords: ["unequal feature widths", "training-only projector", "student teacher dimensions", "first matching gradient"]
+    source_terms: ["width_projectors", "MAKE_STUDENT", "Xavier projector"]
+    operation: "Allocate an affine projector from each mismatched student width to its teacher width before optimizer creation. Apply it only in the matching loss and keep raw student features as the joint-head input. Initialize the projector with nonzero Xavier weights so matching can reach the encoder immediately."
+    condition: "This is a UMT adaptation inspired by FitNets, not a published UMT result. A zero matrix initially blocks the encoder's matching gradient. Random projection does not preserve teacher predictions or a previously trained student's function; remove the projector during export."
+    evidence: "Unequal-width discussion, MAKE_STUDENT and ADAPTED_STUDY width_projectors branch."
+    section: unequal-widths-a-third-modality-and-feature-scale
+  - id: more-modality-matching-budget
+    origin: report-proposal
+    pass: full-report
+    problem: "How can matching pressure be controlled when adding more independently supervised input branches?"
+    purpose: "Extend the complete-modality recipe without silently multiplying its total nominal feature weight."
+    keywords: ["third modality", "number of teachers", "total matching pressure", "same retained examples"]
+    source_terms: ["more_modalities", "2 lambda over M"]
+    operation: >-
+      Build a new teacher/student pair and joint-head feature columns for every
+      available modality. For $M>2$, set each matching coefficient to
+      $2\lambda/M$ to preserve the two-modality sum of coefficients, then run
+      the budgeted candidate comparison.
+    condition: "All examples contain every modality and unprojected teacher/student widths agree. This builds a new model, not a function-preserving expansion of a deployed one. Equal summed coefficients do not equalize gradients. Compare the old-modality task on the same retained examples to separate information gain from sample selection."
+    evidence: "More-modalities paragraphs and ADAPTED_STUDY branch."
+    section: unequal-widths-a-third-modality-and-feature-scale
+  - id: unit-feature-matching
+    origin: report-proposal
+    pass: full-report
+    problem: "Can feature matching ignore magnitude differences between teacher and student?"
+    purpose: "Match feature direction instead of raw coordinate scale."
+    keywords: ["unit normalized features", "scale invariant distillation", "feature geometry", "discard magnitude"]
+    source_terms: ["unit_features_with_ramp", "NORMALIZE_ROWS"]
+    operation: "Normalize each teacher and student row by its norm with a declared positive floor, then apply the same coordinate-mean matching loss. Keep teacher targets detached and differentiate through the student's normalization."
+    condition: "This changes gradient direction and discards magnitude, which may encode useful confidence or intensity. Raw matching, normalized matching at a fixed weight, and normalized matching after a fixed tuning budget are separate comparisons. The proposal is not evidence that weight 50 is invariant."
+    evidence: "Normalization explanation and the student 3/4 versus teacher 6/8 example."
+    section: unequal-widths-a-third-modality-and-feature-scale
+  - id: matching-weight-ramp
+    origin: report-proposal
+    pass: full-report
+    problem: "Should matching supervision reach full strength immediately or increase during early training?"
+    purpose: "Make the proposed feature-loss schedule independently inspectable."
+    keywords: ["distillation ramp", "matching weight schedule", "early feature supervision", "ramp duration"]
+    source_terms: ["ramp_epochs", "epoch zero starts at 1 over R"]
+    operation: >-
+      Multiply each matching weight by $\min(1,(e+1)/R)$ for zero-based epoch
+      $e$ and declared ramp length $R$; the proposal uses the ceiling of one
+      tenth of the student duration with a minimum of one epoch.
+    condition: "The ramp starts at one over R and reaches full weight in epoch R minus one. It is a report proposal paired with normalized matching in the caller, not a demonstrated requirement of normalization. Hold geometry fixed to test the schedule independently."
+    evidence: "BATCH_LOSS factor and ADAPTED_STUDY unit_features_with_ramp assignment; following paragraph defines exact timing."
+    section: unequal-widths-a-third-modality-and-feature-scale
+  - id: finite-normalization-backward
+    origin: report-proposal
+    pass: full-report
+    problem: "How can normalized feature matching remain differentiable at a zero feature row?"
+    purpose: "Protect the backward path rather than only the displayed normalized value."
+    keywords: ["zero feature derivative", "floor before square root", "finite normalization gradients", "normalization epsilon"]
+    source_terms: ["NORMALIZE_ROWS", "floor_squared", "WHERE"]
+    operation: "Floor the squared row norm before taking its square root, use the constant-floor branch at equality, and divide by that bounded norm. Require a representable positive squared floor and reject nonfinite squares, losses or gradients before updating."
+    condition: "Flooring only after a square root can leave an undefined zero-input derivative. This portable policy still allows very large finite gradients near the floor and does not prevent overflow of huge inputs. The analytical traces are not executed numerical tests."
+    evidence: "NORMALIZE_ROWS and the zero/near-zero feature derivatives in Trace the loss through its caller."
+    section: trace-the-loss-through-its-caller
+  - id: initialization-matching-factorial
+    origin: report-proposal
+    pass: full-report
+    problem: "Did feature preservation come from copied weights or continuing teacher supervision?"
+    purpose: "Keep initialization and matching as separately selectable interventions."
+    keywords: ["copied weights without matching", "copied weights with matching", "random student with matching", "initialization loss control"]
+    source_terms: ["copied initialization comparison", "same total budget"]
+    operation: "Compare copied initialization without matching, copied initialization with matching, and random initialization with matching under the same disclosed total budget and task conditions."
+    condition: "This report proposes the combined comparison; Appendix A.6 separately supports sensitivity to encoder rates after copying. The three candidates differ in initial state and ongoing signal, so their outcomes must not be collapsed into one generic pretrained-student result."
+    evidence: "Final paragraph of Unequal widths, a third modality, and feature scale."
+    section: unequal-widths-a-third-modality-and-feature-scale
+  - id: projector-rate-groups
+    origin: report-proposal
+    pass: full-report
+    problem: "How should a pretrained encoder and new head or projector share the adaptation schedule?"
+    purpose: "Bind every trainable parameter to one explicit optimizer group."
+    keywords: ["new projector learning rate", "pretrained encoder rate", "parameter groups", "rate and decay ownership"]
+    source_terms: ["optimizer specification", "head/projector search"]
+    operation: "Keep the backbone's established fine-tuning rate as a starting point and search the new head/projector rate on development data. Assign every parameter to exactly one optimizer group before fitting, with explicit group rates and decay schedules."
+    condition: "This is a conditional adaptation, not a universal group ratio or historical UMT recipe. Teacher parameters remain outside the optimizer, and ordinary fresh training does not need extra groups merely because the interface supports them."
+    evidence: "Last adaptation paragraph on declared parameter groups before the copied-initialization comparison."
+    section: unequal-widths-a-third-modality-and-feature-scale
+  - id: matched-normalization-controls
+    origin: report-proposal
+    pass: full-report
+    problem: "Did normalized feature targets help because of their geometry or because their weight was retuned?"
+    purpose: "Separate a structural loss change from additional tuning effort."
+    keywords: ["raw matching control", "normalized fixed weight", "normalized retuned weight", "matched tuning effort"]
+    source_terms: ["lambda_grid", "development-selected weight"]
+    operation: "Compare raw matching, normalized matching at fixed weight, and normalized matching after a predeclared finite weight search. Select on development performance, inspect branch probes, and evaluate the chosen predictor once on the final set."
+    condition: "A smaller normalized loss is not success. The literal caller repeats teacher and baseline fits for each candidate and must charge that work; cached deterministic teachers can be reused only when their inputs and recipes match exactly."
+    evidence: "ADAPTED_STUDY grid and the normalization comparison paragraph below it."
+    section: unequal-widths-a-third-modality-and-feature-scale
+  - id: projector-architecture-control
+    origin: report-proposal
+    pass: full-report
+    problem: "Does a width-conversion proposal help because of distillation or a different inference architecture?"
+    purpose: "Keep the served student architecture fixed when testing training-only matching."
+    keywords: ["projector ablation", "same inference architecture", "no distillation comparator", "raw feature baseline"]
+    source_terms: ["projector variants", "widths permit"]
+    operation: "Compare the projector-distilled student against a no-distillation model with the same inference architecture and, where feature widths allow, a raw-feature matching baseline."
+    condition: "The projector stays training-only; changing served width or head would introduce a separate capacity intervention. The report supplies this comparison design, not measured gains for projectors."
+    evidence: "Paragraph after normalized-feature example, explicitly calling for no-distillation and width-compatible raw-feature controls."
+    section: unequal-widths-a-third-modality-and-feature-scale
+  - id: streaming-additive-diagnostic
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I compute an additive projection without storing every recombined pair's logits?"
+    purpose: "Implement the related diagnostic with bounded accumulator storage."
+    keywords: ["streaming interaction diagnostic", "row column accumulators", "fixed predictor", "quadratic pair evaluations"]
+    source_terms: ["ADDITIVE_DIAGNOSTIC", "N squared pairs", "O(NC) storage"]
+    operation: "Freeze a two-input predictor, use one deterministic view per held-out object, iterate over all recombined feature pairs, and accumulate row, column and grand class-logit means while retaining original diagonal logits. Compare each diagonal object with its projected output."
+    condition: "This is a streaming reconstruction of published EMAP, not a UMT training stage. It uses quadratic pair evaluations and linear-in-objects class-score storage. Cached deterministic branch features can reduce encoder calls but not pairwise head evaluations; use a predeclared diagnostic subset."
+    evidence: "ADDITIVE_DIAGNOSTIC and its complexity, indexing and fixed-head consistency discussion."
+    section: specific-limits-and-candidate-improvements
+  - id: deployment-artifact-selection
+    origin: report-proposal
+    pass: full-report
+    problem: "What must be saved when the selected route may be an ensemble, a frozen head or a joint student?"
+    purpose: "Ensure inference receives the predictor that was actually selected."
+    keywords: ["export selected predictor", "remove training-only modules", "preserve class order", "teacher versus student artifact"]
+    source_terms: ["EXPORT_PREDICTOR", "prediction_contract", "probability_mean_v1"]
+    operation: "For UMT export student encoders and joint head while removing teachers and projectors; for UME retain independent encoders and their classifiers; for frozen fusion retain frozen encoders and fitted head. Store class order, preprocessing and synchronized view definitions with the selected snapshot."
+    condition: "No teacher targets, probe head or labels are needed at inference. Parameters and mutable buffers must be deep-copied at the selected epoch. This predictor artifact does not contain full optimizer/random/data-order state for exact training resume."
+    evidence: "EXPORT_PREDICTOR, its surrounding explanation and Operational boundaries."
+    section: build-the-branches-select-a-route-and-consume-the-result
+  - id: selection-snapshot-policy
+    origin: report-proposal
+    pass: full-report
+    problem: "How can evaluation avoid changing the model still being trained?"
+    purpose: "Keep fit state separate from selected inference snapshots."
+    keywords: ["detached evaluation snapshot", "restore normalization buffers", "best checkpoint selection", "failed fit boundary"]
+    source_terms: ["FIT", "SNAPSHOT", "SET_TRAIN"]
+    operation: "Evaluate detached prediction copies, retain the best development snapshot including buffers, use strict improvement so earlier ties survive, and set trainable modules back to training mode each epoch. Abort a failed fit rather than returning it as a deployable model."
+    condition: "This is a portable selection policy; exact author checkpoint selection was unavailable. The initialized snapshot is a candidate. Saved selection artifacts support evaluation, not exact continuation of optimizer and data streams."
+    evidence: "FIT and the paragraph after it; Inputs failure policy."
+    section: inputs-contracts-and-deliberate-choices
+  - id: view-specific-teacher-cache
+    origin: report-analysis
+    pass: full-report
+    problem: "Can teacher features be cached without changing the training target?"
+    purpose: "Identify the input realization that a reusable target must represent."
+    keywords: ["cache teacher features", "augmentation-dependent target", "fixed view policy", "teacher checkpoint key"]
+    source_terms: ["object ID cache invalid", "training expense and memory"]
+    operation: "A valid target cache must use fixed views or identify the exact preprocessing and augmentation realization plus teacher checkpoint, so each retrieved feature corresponds to the tensor supplied to the student."
+    condition: "Object identity alone is insufficient when augmentation changes the teacher input. Such caching changes storage and often training distribution; it is not implemented as a free optimization. Count teacher fitting and forward costs even if shared across candidates."
+    evidence: "Training expense and memory paragraphs under Specific limits and candidate improvements."
+    section: specific-limits-and-candidate-improvements
+  - id: standalone-target-eligibility
+    origin: report-analysis
+    pass: full-report
+    problem: "When is asking each branch to match a same-task teacher inappropriate?"
+    purpose: "Check whether an individual input has a coherent supervised target."
+    keywords: ["question-conditioned labels", "individually uninformative branch", "same image different answers", "teacher target validity"]
+    source_terms: ["visual question answering", "same task teachers"]
+    operation: "Before training teachers, check whether each modality independently supports the intended label semantics and whether the complete input tuple will remain available. Treat weak probes as a reason to inspect that relationship, not automatic evidence that a feature target should be forced."
+    condition: "An image-only teacher can be ill-defined when the same image needs different answers for different questions. Missing-input prediction, multi-label outputs and other execution extensions are outside the base classification contract and require explicit changes."
+    evidence: "Use and adapt the method opening paragraph and Operational boundaries."
+    section: use-and-adapt-the-method
+  - id: feature-count-theory-boundary
+    origin: report-analysis
+    pass: full-report
+    problem: "Can the abstract feature-count theory justify a neural distillation recipe or diagnose its learned features?"
+    purpose: "Keep theoretical assumptions and repaired inequalities separate from implementation evidence."
+    keywords: ["feature count abstraction", "priority learner", "signed vote bound", "theory versus optimizer guarantee"]
+    source_terms: ["Theorem 3.4", "Theorem 3.5", "Hoeffding", "independent signed terms"]
+    operation: "Read the theory as a priority-and-stopping learner over abstract voting features; inspect its signed-vote surrogate, printed condition inconsistencies and added independence assumption before using the report's limited probability-bound deduction."
+    condition: "The feature definitions do not establish independence, and a larger signed margin need not change a class decision. The theory supplies no map from implemented mean squared error or weight 50 to its assumed priority shift; it is not a convergence or generalization guarantee for UMT."
+    evidence: "Entire Read the theory as a conditional abstraction subsection, including the independent deduction and its conditions."
+    section: read-the-theory-as-a-conditional-abstraction

@@ -1,0 +1,194 @@
+report: ../real-nvp-2017-density-estimation.md
+choices:
+  - id: squeeze
+    origin: paper-or-release
+    problem: How can the next layer process fewer positions while keeping every input value and its place within the group?
+    purpose: Let one output position carry a whole group so that its members can later be read back in their original order.
+    keywords: [fewer positions, keep every observation, lossless grouping, recover original order]
+    case_problem: A multiscale image model needs fewer spatial sites while every input value remains recoverable.
+    case_purpose: Move neighboring pixel values into channels so the next transformation can address them at the same site.
+    case_keywords: [fewer spatial sites, exact recovery, rearranging pixels, multiscale representation]
+    transfer_condition: Use groups with a known membership and order. Give each member its own output coordinates. For an even-length sequence of D-wide observations, pairs fit in 2D output coordinates per step. This transfers the indexing rule; the paper evaluates it on images.
+    aliases_after_review: [lossless spatial downsampling, invertible downsampling]
+    source_terms: [squeeze, channel partition]
+    operation: Copy the four offsets of each two-by-two group into four distinct channel ranges. The inverse copies each range back to its original offset.
+    condition: For even height and width, the squeeze output alone has all 4C values per site. At a later split the whole flow also needs the factored-out latent.
+    evidence: Published operation with an explicit inverse. Its use as an input stage in another task follows from this local property.
+    section: arrange-the-image-at-several-scales
+  - id: coupling
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the same model score a continuous observation and generate one by running the transformation backward?"
+    purpose: "Allow input-dependent changes of scale while retaining a tractable density and inverse."
+    keywords: ["continuous density", "score and generate", "exact inverse", "conditional spread", "scale shared across examples", "exact log probability density", "exact density", "log density", "conditional scale", "residual spread", "scale and translation", "log determinant", "score held-out observations", "generate continuous data", "log density in the original units", "measurement units"]
+    source_terms: ["affine coupling","change of variables"]
+    operation: "Leave one coordinate subset unchanged and use it to predict a shift and log scale for the other. Add the transformed coordinates' log scales to the density calculation."
+    condition: "The conditioner reads only the unchanged subset. Encoding and decoding must use the same shift/scale order and state."
+    evidence: "Paper equations and analytic inverse. The released shift convention matters when reusing weights."
+    section: one-layer-and-its-density
+  - id: additive-coupling
+    origin: other-publication
+    pass: full-report
+    problem: "How can I score and generate observations with an exact inverse when one learned scale per coordinate suffices for all examples?"
+    purpose: "Recover each shifted subset by subtraction and use a final learned scale shared across examples for density estimation."
+    keywords: ["continuous density", "score and generate", "conditional spread", "scale shared across examples", "constant volume change", "recover inputs by subtraction", "exact density", "log density", "fixed conditional scale", "log determinant", "log density in the original units", "score held-out observations"]
+    source_terms: ["NICE","additive coupling","diagonal scaling"]
+    operation: "Alternate coordinate subsets. Leave one subset unchanged and use it to predict a shift for the other. Apply a learned diagonal scaling at the end of the flow."
+    condition: "The shifts depend on the visible input. Each shift has determinant one, and the final scaling contributes the same log determinant for every example. The model cannot vary local volume change by input."
+    evidence: "NICE, sections 3.2–3.3, used this construction. Real NVP adopted input-dependent scaling. These sources establish the difference in volume change without isolating a gain in prediction quality."
+    section: what-changed-and-what-the-figures-show
+  - id: partition
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can every coordinate both influence and be changed by a sequence of partly fixed transformations?"
+    purpose: "Exchange the roles of conditioning and transformed coordinates over successive layers."
+    keywords: ["unchanged features","exchange information","mix coordinates"]
+    source_terms: ["checkerboard mask","channel-wise masking"]
+    operation: "Alternate complementary masks and change from spatial to channel partitions after the squeeze."
+    condition: "Members and their order must agree in both directions. A fixed permutation can leave an isotropic prior score unchanged even when the decoder is wrong."
+    evidence: "Published multiscale construction and released ordering, with a counterexample in the report."
+    section: arrange-the-image-at-several-scales
+  - id: factor-out
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can later stages operate on fewer values while the full sample remains recoverable?"
+    purpose: "Shorten the part still being transformed while retaining exited values for scoring and generation."
+    keywords: ["reduce later computation","retain full code","multiscale latent"]
+    source_terms: ["factor out","latent split"]
+    operation: "At a scale boundary save one channel subset as part of the latent output and send the remainder deeper. Rejoin the saved subsets in reverse order."
+    condition: "The coarse tensor alone is insufficient. All latent parts contribute to the base density and all are needed for inversion."
+    evidence: "Paper Section 3.6 and release recursion. Actual runtime also depends on conditioner width."
+    section: arrange-the-image-at-several-scales
+  - id: scale-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a coupling layer limit extreme input-dependent volume changes?"
+    purpose: "Control the size of the log scale used by the exponential."
+    keywords: ["unstable scale","inverse overflow","constrain expansion"]
+    source_terms: ["scale function","tanh","rescaling parameter"]
+    operation: "Apply a hyperbolic tangent to the scale-head output and multiply by a gain."
+    condition: "A learned gain may grow. Zeroing both the gain and scale head can prevent the first likelihood gradient from reaching either."
+    evidence: "Paper and release parameterizations, with the report's separate initialization analysis."
+    section: one-layer-and-its-density
+  - id: normalization-path
+    origin: paper-or-release
+    pass: full-report
+    problem: "Why can a generated sample change when the other draws in its batch change, even at the same checkpoint?"
+    purpose: "Identify which normalization statistics the released model reads when scoring an example and when generating its sample grid."
+    keywords: ["generation changes with batch","sampling from a checkpoint","batch dependent score","normalization inverse","independent samples"]
+    source_terms: ["batch normalization","running statistics","log determinant"]
+    operation: "The released evaluation encoder uses stored moments and accounts for normalization on the transformed output in its log determinant. The unconditional visualization call sets the decoder's training flag. Its inverse output normalization reads stored moments, while the internal conditioning network receives the training flag."
+    condition: "In that visualization call, other draws can affect the conditioning network's output and its running moments. The resulting images do not establish independent sampling from the model scored in evaluation mode."
+    evidence: "First-author release, unconditional sample call (lines 1162–1175) and flag forwarding to the conditioner (lines 315–365). Appendix E describes training statistics. The report traces the consequence for batch dependence and discusses fully frozen sampling separately."
+    section: one-layer-and-its-density
+  - id: integer-bins
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a continuous density model train on quantized observations?"
+    purpose: "Assign a training objective to finite-width observation bins."
+    keywords: ["integer measurements", "discrete values", "quantization bins", "probability of a bin", "exact bin probability", "endpoint probability", "clipped endpoints", "saturated bins", "score held-out observations"]
+    source_terms: ["uniform dequantization","logit transform"]
+    operation: "Draw uniform noise within each bin, transform into continuous coordinates and account for the preprocessing Jacobian in the original units."
+    condition: "If the display clips values to its endpoints, the first and last bins also receive tail mass. A finite average of densities sampled inside a unit bin does not give the exact probability of a saturated endpoint."
+    evidence: "Real NVP describes uniform dequantization for training. Under 'Train, score and generate', the report derives the difference between the training bound, estimated bin mass and endpoint mass for its saturating display. The release uses a different display convention."
+    section: train-score-and-generate
+  - id: conditional-edit
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can known attributes guide generation while retaining the code of a particular example?"
+    purpose: "Change the conditioning information during reconstruction."
+    keywords: ["controlled generation","change attributes","retain example identity"]
+    source_terms: ["conditional generation","attribute manipulation"]
+    operation: "Encode with the observed labels and decode the same latent with changed labels."
+    condition: "Requires an externally supplied condition in the trained model. Which attributes or backgrounds stay fixed is empirical."
+    evidence: "Paper Appendix F presents selected examples without a disentanglement guarantee."
+    section: what-the-evidence-can-support
+  - id: latent-resampling
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can some variation in a sample be regenerated while other aspects are retained?"
+    purpose: "Use the scale-specific latent groups as separate controls at generation."
+    keywords: ["preserve coarse layout","vary fine detail","partial resampling"]
+    source_terms: ["multiscale latent","conditional resampling"]
+    operation: "Retain selected coarse latent groups and resample the finer groups before inversion."
+    condition: "Coarse structure may persist. The split itself does not assign semantic meaning to every group."
+    evidence: "Paper Appendix D provides qualitative samples; no guarantee of semantic separation."
+    section: what-the-evidence-can-support
+  - id: learned-channel-mixing
+    origin: other-publication
+    pass: full-report
+    problem: "How can a flow change which coordinates interact beyond a fixed split or permutation?"
+    purpose: "Learn an invertible mixing of channels between coupling operations."
+    keywords: ["limited channel mixing","learn coordinate combinations","invertibility"]
+    source_terms: ["Glow","invertible pointwise convolution"]
+    operation: "Apply a learned invertible channel matrix and include its determinant in the density calculation."
+    condition: "Both directions need the same nonsingular transform. This does not repair incompatible encoder and decoder indexing."
+    evidence: "Follow-up design attributed to Glow in the report."
+    section: adapt-an-additive-flow-when-the-spread-depends-on-context
+  - id: fixed-actnorm
+    origin: other-publication
+    pass: full-report
+    problem: "How can invertible normalization work with very small batches?"
+    purpose: "Remove dependence on current batch statistics after initialization."
+    keywords: ["small batches","batch dependent density","stable inverse"]
+    source_terms: ["Glow","ActNorm"]
+    operation: "Initialize per-channel affine parameters from one batch and subsequently train those parameters."
+    condition: "A nonzero scale and its forward determinant remain necessary for inversion and scoring."
+    evidence: "Follow-up construction in Glow as cited by the report; no controlled comparison against every Real NVP setting."
+    section: adapt-an-additive-flow-when-the-spread-depends-on-context
+  - id: learn-bin-noise
+    origin: other-publication
+    pass: full-report
+    problem: "How can a density model learn where mass lies inside discrete observation bins?"
+    purpose: "Tighten the dequantization objective when uniform within-bin noise is restrictive."
+    keywords: ["within-bin variation","loose likelihood bound","discrete observations"]
+    source_terms: ["Flow++","variational dequantization"]
+    operation: "Learn a distribution of within-bin noise for training in place of uniform noise."
+    condition: "Evaluate the appropriate variational objective. The cited comparisons have similar budgets but incomplete convergence."
+    evidence: "Flow++ component comparison reported in Table 2, separate from the Real NVP experiments."
+    section: adapt-an-additive-flow-when-the-spread-depends-on-context
+  - id: richer-coupling
+    origin: other-publication
+    pass: full-report
+    problem: "When might an affine update be too limited to model a conditional distribution?"
+    purpose: "Allow a more flexible conditional transformation while accounting for inversion cost."
+    keywords: ["conditional density shape","flexible monotone transform","inverse latency"]
+    source_terms: ["Flow++","affine coupling ablation"]
+    operation: "Compare a richer invertible coupling law with an affine update under a comparable training budget."
+    condition: "Preserve a valid inverse and density calculation. Time the inverse when generation latency matters."
+    evidence: "Later Flow++ comparison cited by the report. Its reported result is specific to the tested configurations."
+    section: adapt-an-additive-flow-when-the-spread-depends-on-context
+report_notes:
+  - id: frozen-sampler
+    origin: report-analysis
+    pass: full-report
+    problem: "How can independent draws and reconstruction use the same transform as the per-example density score?"
+    purpose: "Test the inverse of the model evaluated at a fixed checkpoint."
+    keywords: ["independent draws","frozen evaluation","batch independent sampling"]
+    source_terms: ["conditioning network","stored moments"]
+    operation: "Use the same stored statistics in both directions, including inside the conditioning network, and disable moment updates."
+    condition: "This applies to sampling from the frozen scoring model. The released unconditional visualization call enables training mode inside the conditioner."
+    evidence: "Report deduction and recommendation in the paragraph that traces the original sample call."
+    section: one-layer-and-its-density
+  - id: bin-score
+    origin: report-analysis
+    pass: full-report
+    problem: "How can I estimate the probability assigned to an observed bin rather than just evaluate one noisy point?"
+    purpose: "Distinguish the likelihood training bound from an estimate of bin probability."
+    keywords: ["quantized likelihood","probability of a bin","multiple noise draws"]
+    source_terms: ["dequantization bound","log mean density"]
+    operation: "Compare the mean of log densities with the log of the mean density across draws within the same bin."
+    condition: "The former bounds log mass in expectation for a unit bin. The latter has finite-draw bias after taking the logarithm."
+    evidence: "Report derivation and worked example. A single draw gives no pointwise bound."
+    section: train-score-and-generate
+  - id: add-scale-head
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a fitted additive density model learn context-dependent spread without changing its initial scores?"
+    purpose: "Add a conditional scale to an existing shift while preserving the starting model."
+    keywords: ["varying conditional variance", "adapt a fitted model", "preserve initial likelihood", "same reference vectors", "same scores at switchover", "input-dependent scale", "identity initialization", "preserve the function"]
+    source_terms: ["additive coupling","zero-initialized scale head"]
+    operation: "Attach a zero-output log-scale head to existing conditioner features, retain the old shift and train the new head using the full density objective."
+    condition: "Requires usable conditioning features and a consistent host inverse. Keep the scale multiplier active so the head can learn."
+    evidence: "Report transfer proposal. Equality at insertion is derived; its benefits on sensor data are unmeasured."
+    section: adapt-an-additive-flow-when-the-spread-depends-on-context

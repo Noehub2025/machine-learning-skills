@@ -1,0 +1,724 @@
+report: ../swa-2018-averaging-weights.md
+choices:
+- id: single-weight-mean
+  pass: full-report
+  problem: How do I turn several checkpoints from one training run into one predictor with a single forward pass?
+  purpose: Replace repeated inference with an arithmetic mean of matching parameters.
+  keywords:
+  - stochastic weight averaging
+  - checkpoint arithmetic mean
+  - one forward pass
+  - same trajectory
+  - detached accumulator
+  source_terms:
+  - SWA
+  - CAPTURE
+  - Algorithm 1
+  operation: After prescribed live optimizer steps, copy the first selected parameter vector and update its detached arithmetic
+    mean at each capture. Preserve parameter sharing. Export that mean with matching normalization state.
+  condition: All captures require matching coordinates, architecture, class order and preprocessing. The live weights and
+    optimizer state continue training. The averaged weights receive no gradients.
+  origin: paper-or-release
+  evidence: The method table, capture recurrence and training trace establish the separation of the live and exported weights.
+  section: follow-the-live-weights-and-choose-when-to-capture-them
+- id: paper-seeded-average
+  pass: full-report
+  problem: Should the starting checkpoint get one vote in a mean of late training weights?
+  purpose: Reproduce the initialization convention in the printed training algorithm.
+  keywords:
+  - average includes starting checkpoint
+  - pretrained seed
+  - count convention
+  - capture frequency
+  source_terms:
+  - SWA Algorithm 1
+  - seed_policy
+  - CAPTURE
+  operation: Put the pretrained vector into the mean before tail updates. Capture subsequent low-cycle-end weights, or each
+    minibatch update under the printed constant-rate case with cycle length one.
+  condition: Use the printed Algorithm 1 convention. The released program starts from zero captures. The paper narrative
+    describes epoch-end capture in its constant-rate case.
+  origin: paper-or-release
+  evidence: The printed two-step-cycle trace averages 0, 3 and 6 to 3 instead of 4.5 for the two captured weights alone.
+  section: follow-the-live-weights-and-choose-when-to-capture-them
+- id: paper-constant-tail
+  pass: full-report
+  problem: How can I keep a late trajectory moving and collect equally spaced checkpoints without schedule cycles?
+  purpose: Use a fixed tail learning rate with epoch-end captures after useful representations have formed.
+  keywords:
+  - constant learning rate tail
+  - fixed checkpoint spacing
+  - epoch-end capture
+  - pretrained start
+  source_terms:
+  - SWA §3.2
+  - CIFAR Appendix A
+  - constant learning rate
+  operation: Train the model conventionally for an initial portion. Continue live optimization at a relatively high constant
+    rate, average weights at the end of each tail epoch, and export after normalization calibration.
+  condition: The paper narrative describes approximately three quarters of the conventional budget for its main CIFAR architecture
+    families. Stable rates depend on the task. This is the narrative's capture policy.
+  origin: paper-or-release
+  evidence: Section 3.2 and Appendix A document per-epoch sampling and the CIFAR schedules. Figure 6 tests four constant
+    rates with the same pretrained start.
+  section: adapting-the-recipe
+- id: cyclic-tail
+  pass: full-report
+  problem: How can I collect late checkpoints at returning low learning rates while allowing exploration between them?
+  purpose: Use a repeated declining rate and sample each cycle end.
+  keywords:
+  - cyclic learning rate
+  - sawtooth tail
+  - cycle-end checkpoints
+  - exploration
+  - stochastic weight averaging
+  source_terms:
+  - SWA decreasing cycle
+  - PyramidNet
+  - ImageNet cycles
+  operation: Within each cycle linearly decrease the rate from near its high bound to its low bound, capture the full post-update
+    parameters after the last step, then reset the rate for the next cycle.
+  condition: Count cycle length in actual optimizer updates. Supply a stable pair of rates and a useful starting model.
+    A switch to the released constant-rate program changes the learning-rate policy.
+  origin: paper-or-release
+  evidence: Section 3.1 and Algorithm 1 specify the discrete phase. Appendix A uses three-epoch cycles for PyramidNet and
+    one-epoch cycles for ImageNet.
+  section: follow-the-live-weights-and-choose-when-to-capture-them
+- id: release-capture-cadence
+  pass: full-report
+  problem: How do I change checkpoint spacing independently of the learning rate in the released constant-tail code?
+  purpose: Capture every selected epoch without introducing rate oscillation or counting an initial seed.
+  keywords:
+  - decouple sampling frequency
+  - capture spacing
+  - no initial seed
+  - constant rate tail
+  source_terms:
+  - swa_c_epochs
+  - RELEASE_RUN
+  - zero capture count
+  operation: Use the fixed capture-start epoch to scale the initial and decaying rate phases, reach a constant tail rate,
+    and capture after completed epochs starting at that epoch and every specified interval thereafter. Give the first capture
+    full initial weight.
+  condition: In the pinned CIFAR program, capture spacing does not drive the learning-rate schedule. Require at least one
+    capture before export.
+  origin: paper-or-release
+  evidence: The pinned caller and scalar trace capture epoch weights 3 and 7 for a start of 2 and spacing of 2, giving 5.
+  section: follow-the-live-weights-and-choose-when-to-capture-them
+- id: cosine-window-tail
+  pass: full-report
+  problem: Can I recycle a short low-rate portion of an existing cosine schedule to collect averaged checkpoints?
+  purpose: Continue a fully trained model with periodic resets to the start of the selected low-rate window.
+  keywords:
+  - cosine schedule reuse
+  - late cosine window
+  - full training baseline
+  - cycle end averaging
+  source_terms:
+  - Shake-Shake
+  - Appendix A.1
+  - 1600–1700
+  operation: Finish the 1,800-epoch Shake-Shake run. Repeat the 100-epoch segment corresponding to epochs 1,600–1,700 of
+    the original cosine schedule and capture at the end of each completed segment.
+  condition: The paper specifies the segment and endpoint captures. Fractional-epoch rounding in the original run is unspecified
+    and the pinned CIFAR code omits this branch.
+  origin: paper-or-release
+  evidence: Appendix A.1 and Figure 8 specify the repeated cosine window. Table 1's separate quarter- and half-budget arms
+    describe the duration comparison.
+  section: adapting-the-recipe
+- id: from-scratch-constant
+  pass: full-report
+  problem: Can averaging recover useful predictions from noisy individual checkpoints when training from random initialization
+    at a constant rate?
+  purpose: Test the whole-run constant-rate alternative to conventional pretraining followed by an exploratory tail.
+  keywords:
+  - random initialization
+  - constant rate from scratch
+  - inaccurate live checkpoints
+  - late average
+  source_terms:
+  - SWA Figure 7
+  - Appendix Figure 9
+  - Wide ResNet
+  operation: Train the live model from scratch at a fixed rate and start the arithmetic weight average at a preset late
+    epoch. Continue both to the final prescribed update.
+  condition: The figure illustrates the alternative on a wide residual network. The paper favors a pretrained start for
+    faster and more stable convergence.
+  origin: paper-or-release
+  evidence: Figure 7 uses rate 0.05 for 300 epochs and starts averaging at epoch 140. Live iterates are around 65% and the
+    mean reaches 81.7%.
+  section: what-the-geometry-and-experiments-establish
+- id: size-weighted-normalization
+  pass: full-report
+  problem: How do I recalibrate batch normalization after averaging weights when calibration batches have unequal sizes?
+  purpose: Refresh running statistics with each input batch weighted by its number of examples.
+  keywords:
+  - batch normalization
+  - unequal batch sizes
+  - calibration after weight averaging
+  - unlabeled inputs
+  - stale buffers
+  source_terms:
+  - SWA bn_update
+  - b divided by seen plus b
+  - running statistics
+  operation: Install mean parameters, reset the tracked running moments and run training-mode forwards without gradients.
+    Set normalization momentum to current batch size divided by the total images seen including that batch. Use evaluation
+    mode for prediction.
+  condition: Normalization affine parameters have already been averaged and stay fixed. The result is a size-weighted average
+    of within-batch variances. Released shuffled training and stochastic layers can affect the buffers.
+  origin: paper-or-release
+  evidence: The pinned utility and the means 1 and 7 in size-four and size-two batches show why sample weighting gives mean
+    3 instead of 4.
+  section: recalibrate-batch-normalization-before-inference
+- id: fast-geometric-ensemble
+  pass: full-report
+  problem: How can I use multiple high-performing points from one trajectory to ensemble a classifier?
+  purpose: Average predictions without trying to average the network coordinates.
+  keywords:
+  - single-run prediction ensemble
+  - average class probabilities
+  - cycle-end models
+  - multiple forward passes
+  source_terms:
+  - Fast Geometric Ensembling
+  - FGE
+  - softmax
+  operation: Use the varying learning rate to collect multiple models from one trajectory. At inference run each member,
+    compute class probabilities separately and average them before class selection.
+  condition: Members need a common class order and preprocessing. Inference evaluates every member. Raw-logit averaging
+    is a different operation.
+  origin: other-publication
+  evidence: The original FGE work supplies the method. The SWA report identifies its Table 1 FGE comparisons as having 6–12
+    models and their own cyclic recipe.
+  section: check-how-closely-the-average-approximates-an-ensemble
+- id: same-member-aggregation-test
+  pass: full-report
+  problem: How do I isolate the effect of averaging weights rather than predictions?
+  purpose: Evaluate two aggregation rules on the same checkpoints and inputs.
+  keywords:
+  - matched ensemble comparison
+  - same snapshots
+  - probability distance
+  - weight mean
+  - label agreement
+  source_terms:
+  - SWA §3.5
+  - FGE
+  - Taylor expansion
+  operation: Use the same captured checkpoints to form one arithmetic weight mean and one equal-weight class probability
+    ensemble. Evaluate their per-input probability differences and label agreement.
+  condition: Requires aligned weights and class order. The smooth approximation is local and can fail near label ties. The
+    published result does not specify an identical replay plan for individual member buffers; that plan is a report proposal.
+  origin: paper-or-release
+  evidence: In the published 20-epoch comparison the average and ensemble agree on 95.26% of labels. The report's controlled
+    implementation supplies the replay convention separately.
+  section: check-how-closely-the-average-approximates-an-ensemble
+- id: matched-random-rays
+  pass: full-report
+  problem: How can I compare the loss sensitivity of two fitted models along the same random directions?
+  purpose: Hold perturbation orientation fixed in a local geometry comparison.
+  keywords:
+  - flatness diagnostic
+  - matched random directions
+  - Euclidean radius
+  - training loss
+  - test error
+  source_terms:
+  - SWA Figure 4
+  - regularized loss
+  - ten unit directions
+  operation: Sample ten random unit directions, evaluate both models at points along the corresponding rays, and plot regularized
+    training loss and test error versus Euclidean distance.
+  condition: Requires aligned parameter coordinates and matched examples. The report's portable calibration convention is
+    proposed because original buffer handling at every grid point is unspecified.
+  origin: paper-or-release
+  evidence: Figure 4 uses matched random directions and distinguishes regularized training loss from test error.
+  section: what-the-geometry-and-experiments-establish
+- id: connecting-loss-line
+  pass: full-report
+  problem: How can I measure loss along the actual line joining a trained endpoint and a weight average?
+  purpose: Inspect the direction that moves between two models rather than a random ray.
+  keywords:
+  - loss interpolation
+  - joint parameter line
+  - SWA and SGD
+  - signed distance
+  source_terms:
+  - SWA Figure 5
+  - connecting direction
+  operation: Form a direction from the two fitted weight vectors and evaluate along that line, marking where each fitted
+    model lies. Display training loss and test error separately.
+  condition: Requires aligned parameters and distinct weights. Results describe one direction in a fixed parameterization.
+    The report supplies a portable calibration convention for a reconstruction.
+  origin: paper-or-release
+  evidence: Figure 5 follows the direction linking the models. The two curves can favor different fitted points.
+  section: what-the-geometry-and-experiments-establish
+- id: three-point-loss-plane
+  pass: full-report
+  problem: How can I plot a training trajectory against loss contours while distinguishing projected checkpoints from points
+    actually evaluated?
+  purpose: Show a two-dimensional slice and project the remaining trajectory onto it.
+  keywords:
+  - loss contours
+  - affine plane
+  - projected checkpoints
+  - three anchors
+  - trajectory geometry
+  source_terms:
+  - SWA Figures 1–3
+  - FGE weights
+  - projection
+  operation: Use three noncollinear checkpoint weights to define an affine plane, evaluate loss or error over the plane,
+    and project other weights into the same coordinates for display.
+  condition: Requires aligned parameter coordinates and linearly independent checkpoint differences. A projection can have
+    a different loss from its original off-plane checkpoint.
+  origin: paper-or-release
+  evidence: Figure 3 identifies the three actual plane anchors. The worked projection example explains why a projected marker's
+    contour need not give the original checkpoint loss.
+  section: what-the-geometry-and-experiments-establish
+- id: conventional-endpoint-control
+  pass: full-report
+  problem: Can I compare one averaged predictor against ordinary training that ships the final checkpoint?
+  purpose: Establish a conventional stochastic gradient descent endpoint at a matched epoch budget.
+  keywords:
+  - endpoint checkpoint
+  - ordinary stochastic gradient descent
+  - no weight averaging
+  - equal epoch budget
+  source_terms:
+  - SWA Table 1
+  - conventional SGD
+  - CIFAR-100
+  operation: Train the live model with the ordinary stochastic gradient descent recipe and deploy the chosen conventional
+    fitted network without substituting a temporal weight mean.
+  condition: Keep architecture, corpus and epoch limit comparable. The ordinary and averaged recipes can still have different
+    rate schedules. An equal-epoch comparison does not isolate the aggregation operation.
+  origin: paper-or-release
+  evidence: Table 1 reports 78.49% for conventional SGD and 79.77% for SWA on the preactivation ResNet-164 CIFAR-100 row
+    at 150 epochs.
+  section: what-the-geometry-and-experiments-establish
+- id: fixed-exponential-weight-average
+  pass: full-report
+  problem: How can I emphasize recent model weights instead of giving every capture the same contribution?
+  purpose: Choose a geometrically weighted moving mean rather than a uniform checkpoint mean.
+  keywords:
+  - exponential moving average of weights
+  - recency weighting
+  - temporal smoothing
+  - deployment model
+  source_terms:
+  - SWA §§2–3
+  - exponential averaging
+  - fixed coefficient
+  operation: Maintain a detached parameter average exponentially by blending each new captured weight vector with the previous
+    average under a fixed coefficient. More recent observations have larger effective weights.
+  condition: This is a discussion contrast in the SWA paper. Its parameter average is distinct from optimizer momentum over
+    gradient history. The report does not give a matched empirical recipe for this alternative.
+  origin: paper-or-release
+  evidence: The construction section contrasts the fixed exponential average with the equal-weight mean and with momentum
+    used to update live weights.
+  section: what-changed
+- id: imagenet-ten-extra-cycles
+  pass: full-report
+  problem: Can I retrofit weight averaging to an already trained image classifier using a short extra training window?
+  purpose: Explore and average checkpoints at a fixed additional training cost.
+  keywords:
+  - pretrained ImageNet
+  - additional ten epochs
+  - one-epoch cycles
+  - retrofit existing model
+  - late average
+  source_terms:
+  - SWA Table 2
+  - ImageNet
+  - pretrained ResNet
+  - DenseNet
+  operation: Load the published image classifier and continue for ten extra epochs with one-epoch declining cycles from
+    0.001 to 0.00001. Capture cycle-end weights and recalibrate the averaged predictor's normalization.
+  condition: The paper's ImageNet baseline numbers precede the extra training. The table has no conventional ten-extra-epoch
+    endpoint under a matched schedule.
+  origin: paper-or-release
+  evidence: Table 2 compares 76.15% to 76.97% for ResNet-50 and 78.31% to 78.94% for ResNet-152; the recipe section gives
+    the cycle bounds.
+  section: what-the-geometry-and-experiments-establish
+- id: loss-selected-interval-transfer
+  pass: full-report
+  problem: Can source-domain validation choose which part of one training trajectory is averaged?
+  purpose: Use a data-dependent averaging interval when the target domain is unavailable for selection.
+  keywords:
+  - loss-selected interval
+  - source validation
+  - domain generalization
+  - changing tail
+  - target-blind
+  source_terms:
+  - Stochastic Weight Averaging Densely
+  - Cha et al.
+  - SWAD
+  operation: Track validation loss on labeled source domains while averaging aligned post-update parameters from a selected
+    part of one live trajectory. Export one selected averaged model.
+  condition: Requires source labels and an unseen-domain protocol with compatible output semantics. The paper and public
+    implementation differ in selected boundaries and averaging unit. This is a separate study.
+  origin: other-publication
+  evidence: The other-architectures section cites SWAD for temporal selection, and the linked report documents the source
+    loss trigger and exact variants.
+  section: adapting-the-recipe
+- id: constant-tail-duration-comparison
+  pass: full-report
+  problem: How long should I continue a constant-rate averaging tail after partial pretraining?
+  purpose: Select an ending budget while keeping the start and rate policy fixed.
+  keywords:
+  - constant SWA tail length
+  - added budget
+  - partial pretraining
+  - CIFAR
+  source_terms:
+  - Table 1
+  - §4.1
+  - 0.25 0.50 0.75 added budgets
+  operation: Pretrain for about three quarters of the conventional budget, then continue with the architecture's constant
+    rate and per-epoch captures. Compare tails of 0.25, 0.50 and 0.75 baseline budgets.
+  condition: These are the VGG, preactivation ResNet and Wide ResNet CIFAR recipes. Tail length is measured in added epochs
+    and changes total optimization cost.
+  origin: paper-or-release
+  evidence: Izmailov et al., §4.1 and Table 1, constant-tail families. VGG-16 on CIFAR-100 reaches 73.91%, 74.17% and 74.27%
+    at 1, 1.25 and 1.5 total budgets.
+  section: what-the-geometry-and-experiments-establish
+- id: pyramidnet-cyclic-tail-quarter-budget
+  pass: full-report
+  problem: What result comes from adding a quarter-budget cycle tail to a fully pretrained PyramidNet?
+  purpose: Evaluate the cheaper published post-training cycle budget.
+  keywords:
+  - PyramidNet extra cycles
+  - 1.25 training budgets
+  - quarter budget
+  - CIFAR-100
+  source_terms:
+  - Table 1
+  - PyramidNet-272
+  - Appendix A.1
+  operation: Start from the full conventional baseline, continue for 0.25 more baseline budgets with cyclic rate, and average
+    end-of-cycle weights.
+  condition: The PyramidNet recipe uses three-epoch cycles with upper rate 0.05 and lower rate 0.001. Report the result
+    at a total 1.25 budgets.
+  origin: paper-or-release
+  evidence: Table 1 reports 83.93% for this PyramidNet-272 CIFAR-100 arm.
+  section: what-the-geometry-and-experiments-establish
+- id: pyramidnet-cyclic-tail-half-budget
+  pass: full-report
+  problem: What result comes from adding a half-budget cycle tail to a fully pretrained PyramidNet?
+  purpose: Compare longer optimization without changing the PyramidNet cycle recipe.
+  keywords:
+  - PyramidNet extra cycles
+  - 1.5 training budgets
+  - half budget
+  - CIFAR-100
+  source_terms:
+  - Table 1
+  - PyramidNet-272
+  - Appendix A.1
+  operation: Start from the full conventional baseline, run 0.50 more baseline budgets under the same cyclic rate policy,
+    and average end-of-cycle weights.
+  condition: The PyramidNet recipe uses three-epoch cycles with upper rate 0.05 and lower rate 0.001. This arm costs a total
+    1.5 budgets.
+  origin: paper-or-release
+  evidence: Table 1 reports 84.16% for this PyramidNet-272 CIFAR-100 arm.
+  section: what-the-geometry-and-experiments-establish
+- id: shake-shake-cyclic-tail-quarter-budget
+  pass: full-report
+  problem: What result comes from adding a quarter-budget cycle tail to a fully pretrained Shake-Shake model?
+  purpose: Compare a shorter repeated cosine-tail budget.
+  keywords:
+  - Shake-Shake extra cycles
+  - 1.25 training budgets
+  - quarter budget
+  - CIFAR-10
+  source_terms:
+  - Table 1
+  - Shake-Shake
+  - Appendix A.1
+  operation: After the complete Shake-Shake baseline, continue for an additional 0.25 baseline budgets while repeating the
+    prescribed late cosine segment and sampling at cycle endpoints.
+  condition: The host is the published CIFAR-10 Shake-Shake run. The total budget is 1.25 and the training schedule repeats
+    the paper's 100-epoch window.
+  origin: paper-or-release
+  evidence: Table 1 reports 97.16% for this Shake-Shake CIFAR-10 arm.
+  section: what-the-geometry-and-experiments-establish
+- id: shake-shake-cyclic-tail-half-budget
+  pass: full-report
+  problem: What result comes from adding a half-budget cycle tail to a fully pretrained Shake-Shake model?
+  purpose: Compare a longer repeated cosine-tail budget.
+  keywords:
+  - Shake-Shake extra cycles
+  - 1.5 training budgets
+  - half budget
+  - CIFAR-10
+  source_terms:
+  - Table 1
+  - Shake-Shake
+  - Appendix A.1
+  operation: After the complete Shake-Shake baseline, continue for an additional 0.50 baseline budgets while repeating the
+    prescribed late cosine segment and sampling at cycle endpoints.
+  condition: The host is the published CIFAR-10 Shake-Shake run. The total budget is 1.5 and the training schedule repeats
+    the paper's 100-epoch window.
+  origin: paper-or-release
+  evidence: Table 1 reports 97.12% for this Shake-Shake CIFAR-10 arm.
+  section: what-the-geometry-and-experiments-establish
+- id: imagenet-five-extra-cycles
+  pass: full-report
+  problem: Can a released ImageNet checkpoint be improved with five further averaging cycles?
+  purpose: Evaluate the shorter ImageNet post-training budget.
+  keywords:
+  - five extra epochs
+  - off-the-shelf pretrained models
+  - ImageNet
+  - one-epoch cycles
+  source_terms:
+  - Table 2
+  - §4.2
+  - ImageNet 5 epochs
+  operation: Continue the pretrained ImageNet model with five one-epoch learning-rate cycles and average the cycle endpoints
+    under the published normalization policy.
+  condition: This is the five-extra-epoch branch of the Table 2 comparison. It also spends more optimization than the pretrained
+    baseline.
+  origin: paper-or-release
+  evidence: Table 2 reports 76.83% ResNet-50, 78.82% ResNet-152, and 78.26% DenseNet-161 top-1 accuracy for five extra epochs.
+  section: what-the-geometry-and-experiments-establish
+- id: fig6-constant-rate-0-1
+  pass: full-report
+  problem: How does a constant SWA tail at rate 0.1 behave from a shared pretrained checkpoint?
+  purpose: Test one published constant rate without changing the tail's schedule family.
+  keywords:
+  - constant tail rate 0.1
+  - rate magnitude
+  - CIFAR-100 preactivation ResNet
+  source_terms:
+  - Figure 6
+  - §4.3
+  - LR 0.1
+  operation: Resume the same 125-epoch preactivation ResNet-164 run at constant rate 0.1 and average late checkpoints under
+    the study's constant-rate capture policy.
+  condition: Figure 6 evaluates CIFAR-100 test error across epochs and uses a 150-epoch conventional endpoint for reference.
+    This arm only supplies evidence at this host and start.
+  origin: paper-or-release
+  evidence: Figure 6 contains the constant 0.1 series; the paper plots the trajectory rather than giving a tabulated endpoint.
+  section: what-the-geometry-and-experiments-establish
+- id: fig6-constant-rate-0-05
+  pass: full-report
+  problem: How does a constant SWA tail at rate 0.05 behave from a shared pretrained checkpoint?
+  purpose: Test one published constant rate without changing the tail's schedule family.
+  keywords:
+  - constant tail rate 0.05
+  - rate magnitude
+  - CIFAR-100 preactivation ResNet
+  source_terms:
+  - Figure 6
+  - §4.3
+  - LR 0.05
+  operation: Resume the same 125-epoch preactivation ResNet-164 run at constant rate 0.05 and average late checkpoints under
+    the study's constant-rate capture policy.
+  condition: Figure 6 evaluates CIFAR-100 test error across epochs and uses a 150-epoch conventional endpoint for reference.
+    This arm only supplies evidence at this host and start.
+  origin: paper-or-release
+  evidence: Figure 6 contains the constant 0.05 series; the paper plots the trajectory rather than giving a tabulated endpoint.
+  section: what-the-geometry-and-experiments-establish
+- id: fig6-constant-rate-0-01
+  pass: full-report
+  problem: How does a constant SWA tail at rate 0.01 behave from a shared pretrained checkpoint?
+  purpose: Test one published constant rate without changing the tail's schedule family.
+  keywords:
+  - constant tail rate 0.01
+  - rate magnitude
+  - CIFAR-100 preactivation ResNet
+  source_terms:
+  - Figure 6
+  - §4.3
+  - LR 0.01
+  operation: Resume the same 125-epoch preactivation ResNet-164 run at constant rate 0.01 and average late checkpoints under
+    the study's constant-rate capture policy.
+  condition: Figure 6 evaluates CIFAR-100 test error across epochs and uses a 150-epoch conventional endpoint for reference.
+    This arm only supplies evidence at this host and start.
+  origin: paper-or-release
+  evidence: Figure 6 contains the constant 0.01 series; the paper plots the trajectory rather than giving a tabulated endpoint.
+  section: what-the-geometry-and-experiments-establish
+- id: fig6-constant-rate-0-001
+  pass: full-report
+  problem: How does a constant SWA tail at rate 0.001 behave from a shared pretrained checkpoint?
+  purpose: Test one published constant rate without changing the tail's schedule family.
+  keywords:
+  - constant tail rate 0.001
+  - rate magnitude
+  - CIFAR-100 preactivation ResNet
+  source_terms:
+  - Figure 6
+  - §4.3
+  - LR 0.001
+  operation: Resume the same 125-epoch preactivation ResNet-164 run at constant rate 0.001 and average late checkpoints
+    under the study's constant-rate capture policy.
+  condition: Figure 6 evaluates CIFAR-100 test error across epochs and uses a 150-epoch conventional endpoint for reference.
+    This arm only supplies evidence at this host and start.
+  origin: paper-or-release
+  evidence: Figure 6 contains the constant 0.001 series; the paper plots the trajectory rather than giving a tabulated endpoint.
+  section: what-the-geometry-and-experiments-establish
+- id: fig6-cycle-bounds-0-1
+  pass: full-report
+  problem: How does a cyclic SWA tail with bounds 0.1 and 0.001 behave from a shared checkpoint?
+  purpose: Choose one published pair of bounds while fixing the cycle length.
+  keywords:
+  - cyclic tail upper rate 0.1
+  - cyclic tail lower rate 0.001
+  - five-epoch cycles
+  source_terms:
+  - Figure 6
+  - §4.3
+  - CLR 0.1 0.001
+  operation: Resume the 125-epoch preactivation ResNet-164 run. Repeat five-epoch declining cycles with upper rate 0.1 and
+    lower rate 0.001, sampling at each cycle end.
+  condition: Hold the cycle length fixed to compare bounds. Both bounds vary jointly across the tested pairs. Outcomes are
+    CIFAR-100 test-error curves.
+  origin: paper-or-release
+  evidence: Figure 6 contains this cyclic series; the paper plots the trajectory rather than giving a tabulated endpoint.
+  section: what-the-geometry-and-experiments-establish
+- id: fig6-cycle-bounds-0-05
+  pass: full-report
+  problem: How does a cyclic SWA tail with bounds 0.05 and 0.0005 behave from a shared checkpoint?
+  purpose: Choose one published pair of bounds while fixing the cycle length.
+  keywords:
+  - cyclic tail upper rate 0.05
+  - cyclic tail lower rate 0.0005
+  - five-epoch cycles
+  source_terms:
+  - Figure 6
+  - §4.3
+  - CLR 0.05 0.0005
+  operation: Resume the 125-epoch preactivation ResNet-164 run. Repeat five-epoch declining cycles with upper rate 0.05
+    and lower rate 0.0005, sampling at each cycle end.
+  condition: Hold the cycle length fixed to compare bounds. Both bounds vary jointly across the tested pairs. Outcomes are
+    CIFAR-100 test-error curves.
+  origin: paper-or-release
+  evidence: Figure 6 contains this cyclic series; the paper plots the trajectory rather than giving a tabulated endpoint.
+  section: what-the-geometry-and-experiments-establish
+- id: fig6-cycle-bounds-0-01
+  pass: full-report
+  problem: How does a cyclic SWA tail with bounds 0.01 and 0.0001 behave from a shared checkpoint?
+  purpose: Choose one published pair of bounds while fixing the cycle length.
+  keywords:
+  - cyclic tail upper rate 0.01
+  - cyclic tail lower rate 0.0001
+  - five-epoch cycles
+  source_terms:
+  - Figure 6
+  - §4.3
+  - CLR 0.01 0.0001
+  operation: Resume the 125-epoch preactivation ResNet-164 run. Repeat five-epoch declining cycles with upper rate 0.01
+    and lower rate 0.0001, sampling at each cycle end.
+  condition: Hold the cycle length fixed to compare bounds. Both bounds vary jointly across the tested pairs. Outcomes are
+    CIFAR-100 test-error curves.
+  origin: paper-or-release
+  evidence: Figure 6 contains this cyclic series; the paper plots the trajectory rather than giving a tabulated endpoint.
+  section: what-the-geometry-and-experiments-establish
+- id: fig6-cycle-bounds-0-005
+  pass: full-report
+  problem: How does a cyclic SWA tail with bounds 0.005 and 0.00005 behave from a shared checkpoint?
+  purpose: Choose one published pair of bounds while fixing the cycle length.
+  keywords:
+  - cyclic tail upper rate 0.005
+  - cyclic tail lower rate 0.00005
+  - five-epoch cycles
+  source_terms:
+  - Figure 6
+  - §4.3
+  - CLR 0.005 0.00005
+  operation: Resume the 125-epoch preactivation ResNet-164 run. Repeat five-epoch declining cycles with upper rate 0.005
+    and lower rate 0.00005, sampling at each cycle end.
+  condition: Hold the cycle length fixed to compare bounds. Both bounds vary jointly across the tested pairs. Outcomes are
+    CIFAR-100 test-error curves.
+  origin: paper-or-release
+  evidence: Figure 6 contains this cyclic series; the paper plots the trajectory rather than giving a tabulated endpoint.
+  section: what-the-geometry-and-experiments-establish
+report_notes:
+- id: frozen-base-mean
+  pass: full-report
+  problem: When can I average only a trainable head and obtain the same predictor as averaging the whole model?
+  purpose: Save storage for a model with an invariant shared backbone.
+  keywords:
+  - average only trainable tensors
+  - frozen backbone
+  - matching head coordinates
+  - weight sharing
+  source_terms:
+  - SWA transformer adaptation
+  - invariant buffers
+  operation: Keep the invariant backbone in one template and average only the changing, aligned head parameters using the
+    same captures. Preserve tied tensors when installing the average.
+  condition: Requires the shared backbone and its buffers to remain invariant. An encoder unfrozen during the run must be
+    represented at every selected capture.
+  origin: report-analysis
+  evidence: The other-architectures paragraph derives the equivalence and illustrates it with head weights 2 and 6 and a
+    fixed base of 10.
+  section: adapting-the-recipe
+- id: replay-calibration
+  pass: full-report
+  problem: How can I make a fair prediction comparison when calibration includes dropout or stochastic depth?
+  purpose: Hold calibration randomness and batch layout fixed across exports.
+  keywords:
+  - deterministic normalization recalibration
+  - identical dropout masks
+  - fixed batch boundaries
+  - reproducible export
+  source_terms:
+  - EXPORT
+  - replayable calibration plan
+  - private generators
+  operation: Restart the same transformed inputs, batch boundaries and model random streams for each candidate. Install
+    averaged weights on a private copy, recalibrate its tracked moments, and expose the candidate only after the pass succeeds.
+  condition: The historical script uses a shuffled loader. Requires compatible numerical execution and enough activations
+    for variance estimates. The portable comparison restores caller randomness.
+  origin: report-proposal
+  evidence: The report's EXPORT procedure and inverted-dropout example show how identical weights and inputs can still produce
+    different buffers when masks change.
+  section: recalibrate-batch-normalization-before-inference
+- id: merge-summary-counts
+  pass: full-report
+  problem: How can I merge already averaged checkpoint groups from one run without keeping their original checkpoints?
+  purpose: Preserve one contribution per captured weight when group sizes differ.
+  keywords:
+  - count-weighted merge
+  - checkpoint group summaries
+  - no checkpoint archive
+  - exact same trajectory
+  source_terms:
+  - MERGE_AND_PREDICT
+  - capture ordinals
+  - SWA
+  operation: Verify adjacent nonoverlapping capture ranges and shared run and seed convention. Merge each group's parameter
+    mean weighted by its count, then export with the same replayable normalization plan.
+  condition: Use the same parameter layout, semantics and buffer policy. Gaps, duplicate captures and summaries from independent
+    runs invalidate the merge. Equivalence is algebraic, subject to rounding and replay conditions.
+  origin: report-proposal
+  evidence: The worked groups containing 2 and 4 versus 9 yield full mean 5. An equal mean of the two group means yields
+    6.
+  section: a-bounded-extension-for-combining-averages-of-unequal-checkpoint-groups
+- id: matched-tail-controls
+  pass: full-report
+  problem: How can I isolate whether checkpoint averaging, the tail rate schedule or a longer training run caused an improvement?
+  purpose: Compare aggregation on one trajectory and change the tail schedule in a separate controlled trial.
+  keywords:
+  - same trajectory endpoint
+  - equal updates
+  - compare tail schedules
+  - controlled ensemble
+  - curvature explanation
+  source_terms:
+  - SWA proposed comparison
+  - SGD endpoint
+  - same checkpoints
+  operation: On the same saved trajectory evaluate the last checkpoint, arithmetic weight mean and probability ensemble
+    under matched calibration. In a second trial vary only tail schedule while holding update count, start state and averaging
+    interval fixed.
+  condition: Keep the architecture, regularization, tuning allowance and evaluation examples aligned. This is a proposed
+    control and does not identify width as the sole causal explanation.
+  origin: report-proposal
+  evidence: The paragraph following the comparison table gives both complementary trial designs and their interpretation.
+  section: what-the-geometry-and-experiments-establish

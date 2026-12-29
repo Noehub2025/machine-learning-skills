@@ -1,0 +1,1567 @@
+report: ../res-tuning-2023-unbinding-tuners.md
+choices:
+- id: split-attention-by-mass
+  pass: full-report
+  problem: Can attention over ordinary and tuning tokens be evaluated as separate operations without changing the result?
+  purpose: Separate token groups while preserving the joint softmax.
+  keywords:
+  - equivalent split attention
+  - attention denominator
+  - query-dependent mixing
+  source_terms:
+  - unbound attention
+  - softmax mass
+  - logsumexp
+  - Equations 1–5
+  operation: Evaluate each visible key group for every retained query and mix their local outputs in proportion to their
+    original exponential masses, retaining projection and residual order.
+  condition: Preserve key IDs, masks, biases, gradients and normalization. Match dropout masks for stochastic equivalence;
+    an empty group contributes zero and every valid query needs a visible key.
+  origin: paper-or-release
+  evidence: Equations 1–5 and 9–13 give the decomposition; the scalar example shows that the local output alone does not
+    determine its weight.
+  section: unbind-attention-without-changing-it
+- id: input-prompt-rewiring
+  pass: full-report
+  problem: Can tuning tokens be projected separately from input tokens while preserving prompt behavior?
+  purpose: Separate a learned input bank while retaining its effect on later layers.
+  keywords:
+  - input prompt tokens
+  - shared projections
+  - retain prompt states
+  source_terms:
+  - unbound prompt
+  - Res-Prompt
+  - prompt query rows
+  operation: Project learned prompt input rows with the host's frozen query, key and value maps; evaluate split attention
+    and propagate their updated query rows when later layers consume them.
+  condition: Keep original position rules and normalizations. Prompt query rows can be dropped when no later computation
+    uses them, such as replacement at the next layer.
+  origin: paper-or-release
+  evidence: The split-attention procedure and its caller specify prompt projections and the downstream condition for omitting
+    prompt queries.
+  section: unbind-attention-without-changing-it
+- id: projected-prefix-rewiring
+  pass: full-report
+  problem: Can a learned memory influence existing queries without adding input query rows?
+  purpose: Supply extra projected keys and values with the exact attention mixture.
+  keywords:
+  - key-value prefix
+  - no new queries
+  - frozen attention
+  source_terms:
+  - unbound prefix
+  - Res-Prefix
+  - projected prefix
+  operation: Attach learned projected key and value rows to visible memory, evaluate ordinary queries against both groups,
+    and combine their results using the original softmax masses.
+  condition: Keep projected row alignment, masks and positions; a constant gate or addition defines a different function.
+  origin: paper-or-release
+  evidence: The split-attention procedure gives the prefix path, and Equations 1–5 and 9–13 give its query-dependent weight.
+  section: unbind-attention-without-changing-it
+- id: he-prefix-split
+  pass: full-report
+  problem: Can prefix influence be treated as a gated residual update in a frozen attention layer?
+  purpose: Reuse the exact content/prefix decomposition rather than train a separate gate.
+  keywords:
+  - prefix decomposition
+  - gated mixture
+  - softmax denominator
+  source_terms:
+  - He et al.
+  - Unified View
+  - prefix tuning
+  operation: Split the existing query's attention into content-only and prefix-only results and mix with a query-dependent
+    gate derived from their normalization masses.
+  condition: The later Res-Tuning report preserves the original masks and keys for equivalence. An independent trainable
+    gate changes the function.
+  origin: other-publication
+  evidence: He et al., Unified View §3, is named as the earlier gated prefix derivation; the next section gives the operation.
+  section: construction-and-predecessors
+- id: post-operation-adapter
+  pass: full-report
+  problem: Can an existing serial adapter be rewritten as an explicit correction without changing its output?
+  purpose: Tap the frozen operation's output and add the same learned bottleneck delta.
+  keywords:
+  - equivalent adapter rewiring
+  - post-operation residual
+  - same input tap
+  source_terms:
+  - Figure 3
+  - Equation 6
+  - Res-Adapter
+  operation: Apply the down projection, activation and up projection to the frozen feed-forward output, then add its delta
+    to that same output.
+  condition: Reuse adapter parameters, biases, activation, scale and output tap. Tapping the operation's input changes the
+    function.
+  origin: paper-or-release
+  evidence: Equation 6 and the numeric example distinguish a rewritten serial adapter from an input-tapped branch.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: parallel-ffn-adapter
+  pass: full-report
+  problem: Can a trainable correction complement a frozen feed-forward operation from the same input?
+  purpose: Add a separate bottleneck on the feed-forward input.
+  keywords:
+  - parallel adapter
+  - feed-forward input
+  - tokenwise correction
+  source_terms:
+  - Res-Adapter
+  - FFN site
+  - Table 2
+  operation: Send the normalized feed-forward input through a trainable down projection, activation and up projection alongside
+    the frozen feed-forward computation, then add the delta to its output.
+  condition: The single feed-forward Res-Adapter in Table 2a scores 92.34% on CIFAR-100. Frozen downstream layers retain
+    input derivatives.
+  origin: paper-or-release
+  evidence: Figure 3 and Tables 2–3 compare feed-forward sites, and the injected classifier illustrates its distinct input
+    route.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: parallel-attention-adapter
+  pass: full-report
+  problem: Can a tokenwise learned correction enter at the attention sublayer?
+  purpose: Tap the attention input and inject a residual beside the host attention output.
+  keywords:
+  - attention adapter
+  - residual beside attention
+  - frozen transformer
+  source_terms:
+  - multi-head attention site
+  - Res-Adapter
+  operation: Apply an independent tokenwise bottleneck to the normalized attention input and add its correction to the frozen
+    attention output before the host residual.
+  condition: The single attention-side Res-Adapter in Table 2a scores 92.46% on CIFAR-100. Its tokenwise branch does not
+    itself add token-pair interactions.
+  origin: paper-or-release
+  evidence: The injected classifier illustrates the attention-input tap and Tables 2–3 report the site's comparison role.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: whole-block-adapter
+  pass: full-report
+  problem: Can a correction span a whole frozen block instead of attaching to a single sublayer?
+  purpose: Tap the block input and add the correction after the complete block.
+  keywords:
+  - whole-block adapter
+  - residual around transformer
+  - attach at block output
+  source_terms:
+  - block tuner
+  - Figure 3
+  - Table 2
+  operation: Apply a task bottleneck to the original block input and add its delta after the attention and feed-forward
+    sublayers.
+  condition: The single whole-block Res-Adapter in Table 2a scores 92.49% on CIFAR-100. Preserve frozen operations and upstream
+    derivatives.
+  origin: paper-or-release
+  evidence: Figure 3 and Tables 2–3 provide the placement, and the injected classifier shows a complete adapter wiring.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: ffn-prompt-placement
+  pass: full-report
+  problem: Can a learned prompt branch alter what a later layer sees without extending the main attention token stream?
+  purpose: Place a prompt tuner beside the feed-forward network.
+  keywords:
+  - prompt alongside feed-forward
+  - new tuner location
+  - injected correction
+  source_terms:
+  - Res-Prompt
+  - FFN
+  - Table 2a
+  operation: Use a learned prompt-based correction beside the frozen feed-forward operation and send the combined activation
+    to following layers.
+  condition: The single feed-forward Res-Prompt in Table 2a scores 92.68% on CIFAR-100. Historical projections, scale initialization
+    and sharing are unresolved.
+  origin: paper-or-release
+  evidence: Figure 3 and Table 2a identify the feed-forward prompt site as the best reported single site.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: dual-injected-sites
+  pass: full-report
+  problem: Can corrections at two sublayers improve the tradeoff versus a single insertion site?
+  purpose: Combine attention-side and feed-forward-side adapters.
+  keywords:
+  - multiple adapter sites
+  - tune attention and feed-forward
+  - injected residuals
+  source_terms:
+  - dual Res-Adapter
+  - Tables 2–3
+  - CIFAR-100
+  operation: Attach trainable adapters beside frozen multi-head attention and feed-forward operations, update them and the
+    task head, and preserve backbone input gradients through both paths.
+  condition: The best dual CIFAR-100 run reports 93.25% with 0.48M trainable parameters. Single, dual and triple settings
+    also differ in capacity.
+  origin: paper-or-release
+  evidence: Tables 2–3 give the two locations, parameter count and the single/dual/triple comparison.
+  section: what-the-comparisons-establish
+- id: triple-injected-sites
+  pass: full-report
+  problem: Can a block-level correction add value on top of both sublayer corrections?
+  purpose: Compare a third injection site under the same transfer task.
+  keywords:
+  - third adapter site
+  - block plus sublayers
+  - adapter capacity
+  source_terms:
+  - triple sites
+  - Tables 2–3
+  - CIFAR-100
+  operation: Attach separate Res-Adapters at attention, feed-forward and overall block sites, and train them with the task
+    head on the frozen backbone.
+  condition: The all-Res-Adapter triple scores 93.28% using 0.67M trainable parameters, versus 93.25% and 0.48M for the
+    dual. This compares complete configurations.
+  origin: paper-or-release
+  evidence: Tables 2–3 compare single, dual and triple sites; there is no reported uncertainty that resolves the small gain.
+  section: what-the-comparisons-establish
+- id: gated-detached-bypass
+  pass: full-report
+  problem: Can a task adapt a frozen network without backpropagation through its original layers?
+  purpose: Learn a side recurrence from detached intermediate features.
+  keywords:
+  - no backward pass through backbone
+  - detached bypass
+  - avoid backbone backward
+  - lateral and vertical adapters
+  source_terms:
+  - Res-Tuning-Bypass
+  - Equation 8
+  - Figure 8
+  operation: Read detached root and ordered backbone taps, process each tap with a horizontal tuner and the previous side
+    state with a separate vertical tuner, then use a learned complementary gate to mix them and read out the final side
+    state.
+  condition: Retain no return path into the frozen blocks. Shapes must align and exact root/tap conventions differ between
+    equation and figure. The historical gate initializer parameterization remains unclear.
+  origin: paper-or-release
+  evidence: Equation 8 and Figure 8 describe the paper architecture; the release uses a different combination.
+  section: build-the-detached-branch-and-train-a-classifier
+- id: additive-detached-bypass
+  pass: full-report
+  problem: Can a detached branch merge its two inputs with plain addition?
+  purpose: Use the public bypass recurrence and retain optional feature alignment.
+  keywords:
+  - additive side tuning
+  - detached taps
+  - frozen backbone
+  source_terms:
+  - SWIFT release
+  - shortcut adapters
+  - release sum
+  operation: Detach the root and each stem tap, apply separate horizontal and vertical residual adapters, add their outputs,
+    optionally upsample, and route the side state into the configured target field.
+  condition: The default adapters include their input shortcuts. This sum differs from complementary gating even with identity
+    adapters.
+  origin: paper-or-release
+  evidence: The release forward and component evidence documents the sum; the two-depth scalar example contrasts it with
+    the paper recurrence.
+  section: build-the-detached-branch-and-train-a-classifier
+- id: deactivate-bypass
+  pass: full-report
+  problem: How can a deployed model switch back to the original forward after loading side parameters?
+  purpose: Use a task-level bypass switch that restores the incoming prediction path.
+  keywords:
+  - disable side branch
+  - restore base model
+  - switch tasks
+  source_terms:
+  - SWIFT
+  - adapter deactivation
+  - target field
+  operation: Deactivate the release adapter so the target hook returns its incoming field; continue through the original
+    target and head.
+  condition: Requires retaining the original target path and corresponding base checkpoint and head. Zeroing the branch
+    increments is a different intervention.
+  origin: paper-or-release
+  evidence: The release-forward paragraph identifies the deactivation behavior and illustrates why an active identity sum
+    is different.
+  section: build-the-detached-branch-and-train-a-classifier
+- id: bare-tap-combination
+  pass: full-report
+  problem: Can frozen intermediate features improve a classifier before training either side adapter?
+  purpose: Compare the bare multi-tap feature combination with a learned linear readout.
+  keywords:
+  - no side adapters
+  - combine frozen taps
+  - low training memory
+  source_terms:
+  - Table 3
+  - without horizontal or vertical tuners
+  operation: Use the bypass feature combination without learned horizontal or vertical tuners and fit the task readout.
+  condition: The cited CIFAR-100 result is 86.34% at 3.48 GB. It uses multiple taps, whereas the separate head-only baseline
+    reads the original frozen features.
+  origin: paper-or-release
+  evidence: Table 3 includes the bypass row without either tuner and a separate linear row.
+  section: what-the-comparisons-establish
+- id: horizontal-only-bypass
+  pass: full-report
+  problem: Does transforming new backbone taps help when the carried side state gets no learned transform?
+  purpose: Train only horizontal side tuners and the head.
+  keywords:
+  - lateral-only adaptation
+  - horizontal tuner ablation
+  - side network
+  source_terms:
+  - Table 3
+  - horizontal alone
+  operation: Keep the detached recurrence and apply learned transforms only on the current frozen tap inputs; leave the
+    vertical tuner absent.
+  condition: CIFAR-100 reaches 88.08% in the cited run. Removing a tuner also changes capacity.
+  origin: paper-or-release
+  evidence: Table 3 isolates the horizontal-only recipe from bare combination, vertical-only and both-tuner rows.
+  section: what-the-comparisons-establish
+- id: vertical-only-bypass
+  pass: full-report
+  problem: Does transforming the carried side state help without training an adapter on each backbone tap?
+  purpose: Train only vertical side tuners and the head.
+  keywords:
+  - side-state transform
+  - vertical-only adaptation
+  - lateral features
+  source_terms:
+  - Table 3
+  - vertical alone
+  operation: Retain the current frozen feature inputs but place trainable transforms only on the carried side state before
+    each combination.
+  condition: CIFAR-100 reaches 87.26% in the cited run. Comparable feature shapes and a defined merge are required.
+  origin: paper-or-release
+  evidence: Table 3 isolates the vertical-only recipe from the horizontal-only and combined recipes.
+  section: what-the-comparisons-establish
+- id: head-only-classifier
+  pass: full-report
+  problem: Can the existing frozen feature path solve the task without injecting tuners or using intermediate feature taps?
+  purpose: Fit a new linear readout to the unchanged final visual features.
+  keywords:
+  - head-only baseline
+  - frozen features
+  - linear readout
+  source_terms:
+  - Table 3
+  - Linear
+  operation: Hold the image backbone fixed, fit the classifier using its original output representation, and deploy the
+    single backbone and learned head.
+  condition: CIFAR-100 reports 85.95% in this comparison. Compare against the separate no-tuner bypass, which combines taps.
+  origin: paper-or-release
+  evidence: Table 3 gives a separate linear-readout row.
+  section: what-the-comparisons-establish
+- id: full-fine-tuning-control
+  pass: full-report
+  problem: How much does restricting training to tuners change performance versus training all weights?
+  purpose: Compare tuning methods with a full backbone update.
+  keywords:
+  - full model training
+  - adaptation baseline
+  - memory comparison
+  source_terms:
+  - full tuning
+  - Tables 2–6
+  operation: Train the target model's full parameter path on the task objective and compare its held-out scores and peak
+    memory with injected or bypass tuners.
+  condition: The compared backbone, task, resolution and training schedule determine eligibility. The COCO full route adapts
+    the denoiser under a different objective from classification.
+  origin: paper-or-release
+  evidence: Tables 2–6 report the full-training controls separately for image classification and latent diffusion.
+  section: what-the-comparisons-establish
+- id: tap-depth-ablation
+  pass: full-report
+  problem: Can a detached classifier omit taps 3, 6 and 9 while preserving the tested accuracy and memory tradeoff?
+  purpose: Thin a detached bypass by omitting three intermediate taps while preserving the deepest tap.
+  keywords:
+  - detached bypass tap omission
+  - drop 3 6 9
+  - depth tap thinning
+  source_terms:
+  - Appendix D.2
+  - Table 15
+  - Res-Tuning-Bypass
+  operation: Retain the nine ordered bypass taps outside depths 3, 6 and 9, and omit the corresponding side-network work.
+  condition: CIFAR-100 accuracy is 89.30% at 4.36 GB, versus 89.33% and 4.72 GB with all 12 taps. This is a fixed omission
+    pattern in the detached route.
+  origin: paper-or-release
+  evidence: Appendix D.2 Table 15 lists the detached bypass row and its all-tap reference.
+  section: what-the-comparisons-establish
+- id: tuner-capacity-sweep
+  pass: full-report
+  problem: How should a developer trade trainable tuner width or token count against task quality and memory?
+  purpose: Vary module capacity while retaining route and attachment choices.
+  keywords:
+  - adapter bottleneck width
+  - prompt token count
+  - capacity sweep
+  source_terms:
+  - Tables 13–15
+  - 5, 10, 20, 50, 100
+  operation: Vary the relevant module width or number of tuning rows and measure task accuracy and peak memory under the
+    comparison recipe.
+  condition: The CIFAR default is 10; bypass changes from 89.33% to 89.52% between 10 and 100 while memory rises from 4.72
+    to 5.68 GB.
+  origin: paper-or-release
+  evidence: Tables 13–15 distinguish the width/token ladder from the sparse tap comparison.
+  section: what-the-comparisons-establish
+- id: shared-forward-many-heads
+  pass: full-report
+  problem: Can one frozen feature computation serve several separately trained tasks on the same input?
+  purpose: Share the original backbone activations, using a different side state and head for each task.
+  keywords:
+  - multi-task inference
+  - shared frozen activations
+  - one backbone forward
+  source_terms:
+  - Figure 4
+  - Res-Tuning-Bypass
+  - shared taps
+  operation: Compute common frozen taps once per identical backbone input and dispatch each task's required subset to its
+    own side and prediction head.
+  condition: Backbone checkpoint, inputs and tapped operations must agree. Different conditional diffusion latents, timesteps
+    or text produce different taps; exact timing schedule was not recovered.
+  origin: paper-or-release
+  evidence: Figure 4 reports multi-task timings; the classifier section shows the tap-union implementation and the comparison
+    section qualifies generative sharing.
+  section: what-the-comparisons-establish
+- id: diffusion-decoder-bypass
+  pass: full-report
+  problem: Can a generative model adapt its prediction path without sending gradients through its full conditional backbone?
+  purpose: Learn a side recurrence over a frozen denoiser's decoder features.
+  keywords:
+  - detached diffusion adaptation
+  - frozen U-Net decoder
+  - conditional generation
+  source_terms:
+  - Figure 9
+  - Stable Diffusion v1.5
+  - middle and up blocks
+  operation: Read detached middle and up-block features while the ordinary frozen skip path runs, align successive side
+    states, and replace the input to the last normalization while retaining the output activation and convolution.
+  condition: Inputs include the noisy latent, timestep and text. The public fixture defines exact taps and additive routing;
+    it does not reproduce the paper's reported COCO trainable parameter count.
+  origin: paper-or-release
+  evidence: Figure 9 and the public fixture locate extraction and replacement; Table 6 reports the whole diffusion recipe.
+  section: carry-the-bypass-into-a-conditional-diffusion-model
+- id: group-shared-spatial-adapters
+  pass: full-report
+  problem: Can a side adapter transform wide feature maps using fewer distinct matrices across channels?
+  purpose: Share a rowwise multilayer adapter across channel groups.
+  keywords:
+  - grouped adapter
+  - shared weights across channel groups
+  - spatial feature maps
+  source_terms:
+  - SWIFT diffusion fixture
+  - four groups
+  - grouped multilayer perceptron
+  operation: Interleave channels into equal groups, treat each spatial position as a row, apply the same two projections
+    and biases within each group, and restore the feature map layout.
+  condition: Channel width must be divisible by the group count. The fixture uses four groups and an expansion width twice
+    the input group width; stages and arms have distinct weights.
+  origin: paper-or-release
+  evidence: The fixture's grouped adapter and tensor layout are documented before and inside the diffusion pseudocode.
+  section: carry-the-bypass-into-a-conditional-diffusion-model
+- id: align-diffusion-stage-features
+  pass: full-report
+  problem: How can consecutive side states match decoder taps with different resolutions and channel counts?
+  purpose: Resize the side map spatially and project it to the next tap's channels.
+  keywords:
+  - resolution alignment
+  - channel projection
+  - upsample side state
+  source_terms:
+  - SWIFT transition convolution
+  - nearest resize
+  - 3x3
+  operation: Resize to the next actual tap size by nearest neighbor and apply a trainable padded 3-by-3 convolution to match
+    the next width.
+  condition: Some frozen blocks already upsample. The public fixture's dense transitions exceed the paper's complete parameter
+    count, so the operation identifies the fixture only.
+  origin: paper-or-release
+  evidence: The diffusion pseudocode and parameter accounting document four dense transitions and their distinct reproduction
+    limit.
+  section: carry-the-bypass-into-a-conditional-diffusion-model
+- id: zero-transition-and-final-up
+  pass: full-report
+  problem: Can a newly installed additive diffusion bypass start from the frozen denoiser's prediction?
+  purpose: Initialize the last incoming side state to zero and the final adapter updates to identity.
+  keywords:
+  - exact initial denoiser output
+  - zero transition
+  - zero final adapter
+  source_terms:
+  - diffusion fixture
+  - zero_init_last
+  - output field replacement
+  operation: Zero-initialize transition convolutions and use zero up projections for the last horizontal and vertical adapters,
+    making the last side output equal the final frozen tap at initialization.
+  condition: Requires the specified fixture layout and matching downstream layers. A zero transition blocks upstream task
+    gradients until it moves.
+  origin: paper-or-release
+  evidence: The public fixture specifies these initializers; the report derives their output and first-step consequences.
+  section: carry-the-bypass-into-a-conditional-diffusion-model
+- id: release-adapter-initialization
+  pass: full-report
+  problem: How can a new adapter be initialized under the public release's parameterization?
+  purpose: Use the supplied weight and bias initialization and choose whether to zero the last up layer.
+  keywords:
+  - adapter random initialization
+  - last-layer zero initialization
+  - residual branch
+  source_terms:
+  - Xavier uniform
+  - zero_init_last
+  - SWIFT ResAdapter
+  operation: Initialize linear weights with Xavier-uniform draws and small random biases, with optional zero initialization
+    of the last depth's up layer.
+  condition: The optional flag affects the last depth rather than every adapter. Ordinary random initialization need not
+    preserve original outputs exactly.
+  origin: paper-or-release
+  evidence: The last paragraph of the injected adapter section identifies the release initializer and scope of its flag.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: stable-diffusion-noise-learning
+  pass: full-report
+  problem: How can a side-tuned denoiser learn from paired images and captions without labeled noise targets?
+  purpose: Generate training labels by adding a sampled known perturbation in latent space.
+  keywords:
+  - noise regression
+  - latent diffusion training
+  - frozen text encoder
+  source_terms:
+  - Stable Diffusion v1.5
+  - noise-prediction objective
+  - variational autoencoder
+  operation: Encode the image into a scaled latent and the caption into text context, draw timestep and Gaussian noise,
+    and regress the noise prediction against the sampled noise while updating only the selected tuning modules.
+  condition: Retain the v1.5 noise schedule, latent scaling and prediction convention; caption-drop probability for the
+    historical Res-Tuning run is unspecified.
+  origin: other-publication
+  evidence: The report attributes the denoising objective to v1.5 and identifies new components separately from that inherited
+    objective.
+  section: carry-the-bypass-into-a-conditional-diffusion-model
+- id: classifier-free-guidance-sampling
+  pass: full-report
+  problem: Can denoising favor a caption while keeping the same trained conditional predictor?
+  purpose: Combine unconditional and text-conditioned predictions at each sampling step.
+  keywords:
+  - conditional generation
+  - guidance scale
+  - denoising sampler
+  source_terms:
+  - Stable Diffusion v1.5
+  - classifier-free guidance
+  - PLMS
+  operation: Evaluate the conditional denoiser with empty and actual caption contexts at each latent and timestep, combine
+    the difference with the unconditional output, and apply pseudo-linear multistep sampling.
+  condition: The paper's COCO evaluation uses guidance 3.0 and 50 steps with the frozen latent decoder. Distinct conditions
+    cannot share features inside the conditioned backbone.
+  origin: other-publication
+  evidence: The report attributes guidance and the sampler to the original diffusion system and gives Table 6 reproduction
+    settings.
+  section: reproduction-choices-and-decision-tests
+- id: lst-ladder-comparison
+  pass: full-report
+  problem: Can a narrow side model provide a memory-saving baseline for intermediate feature tuning?
+  purpose: Compare a ladder transfer network with the detached bypass and injection routes.
+  keywords:
+  - narrow side network
+  - ladder taps
+  - no backbone backward
+  source_terms:
+  - Ladder Side-Tuning
+  - LST
+  - Table 3
+  operation: Feed intermediate frozen features into a separate learned side network and use its output for task prediction
+    while avoiding derivatives through the backbone.
+  condition: The comparison is on CIFAR-100 and reports 88.72% at 5.26 GB. The detailed ladder architecture belongs to the
+    predecessor study.
+  origin: other-publication
+  evidence: The precursor paragraph cites Ladder Side-Tuning §3 and Table 3 reports this inherited baseline.
+  section: what-the-comparisons-establish
+- id: u-tuning-scale-and-placement
+  pass: full-report
+  problem: Can existing prompt, prefix or adapter updates be positioned in parallel and rescaled by channels?
+  purpose: Use tuners beside a frozen operation with channel-wise scaling.
+  keywords:
+  - channel gain
+  - parallel tuners
+  - alternative placement
+  source_terms:
+  - U-Tuning
+  - Jiang et al.
+  - prompt, prefix, adapter
+  operation: Put a selected prompt, prefix, or adapter branch in parallel at a host site and scale its correction by channel
+    before combining it with the host.
+  condition: The earlier U-Tuning experiments supply precedent for site and gain choices; the report's new feed-forward
+    prompt assembly is separate.
+  origin: other-publication
+  evidence: The predecessor paragraph attributes operation placement and channel scaling to U-Tuning §§3–5.
+  section: construction-and-predecessors
+- id: res-attn-interaction
+  pass: full-report
+  problem: Can an injected or side tuner add content-dependent interactions across positions?
+  purpose: Use a low-rank attention tuner when tokenwise corrections are insufficient.
+  keywords:
+  - cross-token interactions
+  - attention tuner
+  - token pair cost
+  source_terms:
+  - Res-Attn
+  - low-rank query key value
+  - §2
+  operation: Project queries, keys and values into low-rank trainable attention mappings to introduce content-dependent
+    token interactions before returning a correction.
+  condition: Consider the cost in token pairs and compare against an adapter with a matched budget. The cited operation
+    is a later branch.
+  origin: other-publication
+  evidence: Res-Attn §2 is cited as the published successor for cross-position interactions.
+  section: reproduction-choices-and-decision-tests
+- id: low-rank-weight-update-mapping
+  pass: full-report
+  problem: Can a frozen weight receive a small learned correction without adding a nonlinear bottleneck?
+  purpose: Represent its correction with a low-rank matrix product.
+  keywords:
+  - low-rank weights
+  - linear adapter mapping
+  - frozen weights
+  source_terms:
+  - LoRA
+  - Appendix B Table 7
+  - low-rank adjustment
+  operation: Fit a low-rank additive weight update at the selected frozen linear projection.
+  condition: The paper maps the prior operation into its notation. This mapping alone does not identify exact targets, rank
+    or an experimental recipe.
+  origin: other-publication
+  evidence: Appendix B Table 7 maps earlier low-rank updates to the Res-Tuning vocabulary.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: bias-only-mapping
+  pass: full-report
+  problem: Can transfer learn an additive offset without training a new adapter matrix?
+  purpose: Update existing biases while retaining frozen main weight matrices.
+  keywords:
+  - bias tuning
+  - additive offset
+  - few trainable parameters
+  source_terms:
+  - BitFit
+  - Appendix B Table 7
+  - bias tuning
+  operation: Train selected additive bias tensors during downstream fitting.
+  condition: Appendix B only maps the prior operation in this context and does not provide a complete tested bias mask.
+  origin: other-publication
+  evidence: The injected-adapter discussion points to Table 7 for the prior bias-tuning mapping.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: single-attention-prefix-tuner
+  pass: full-report
+  problem: How does a single multi-head attention prefix tuner compare with other single-site tuners?
+  purpose: Select the Res-Prefix family at the multi-head attention site.
+  keywords:
+  - single attention prefix
+  - multi-head attention residual tuner
+  source_terms:
+  - Res-Prefix
+  - attention
+  - Table 2a
+  operation: Tap the input to the selected multi-head attention operation and inject the Res-Prefix correction beside its
+    frozen output. Enable only that tuner site per block.
+  condition: The complete single-site CIFAR-100 recipe scores 91.88%. Exact historical projections, sharing and initialization
+    are under-specified.
+  origin: paper-or-release
+  evidence: Table 2a identifies the tuner family and site. Figure 3 distinguishes site placement from tuner construction.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: single-ffn-prefix-tuner
+  pass: full-report
+  problem: How does a single feed-forward prefix tuner compare with other single-site tuners?
+  purpose: Select the Res-Prefix family at the feed-forward site.
+  keywords:
+  - single ffn prefix
+  - feed-forward residual tuner
+  source_terms:
+  - Res-Prefix
+  - ffn
+  - Table 2a
+  operation: Tap the input to the selected feed-forward operation and inject the Res-Prefix correction beside its frozen
+    output. Enable only that tuner site per block.
+  condition: The complete single-site CIFAR-100 recipe scores 92.33%. Exact historical projections, sharing and initialization
+    are under-specified.
+  origin: paper-or-release
+  evidence: Table 2a identifies the tuner family and site. Figure 3 distinguishes site placement from tuner construction.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: single-block-prefix-tuner
+  pass: full-report
+  problem: How does a single whole block prefix tuner compare with other single-site tuners?
+  purpose: Select the Res-Prefix family at the whole block site.
+  keywords:
+  - single block prefix
+  - whole block residual tuner
+  source_terms:
+  - Res-Prefix
+  - block
+  - Table 2a
+  operation: Tap the input to the selected whole block operation and inject the Res-Prefix correction beside its frozen
+    output. Enable only that tuner site per block.
+  condition: The complete single-site CIFAR-100 recipe scores 92.39%. Exact historical projections, sharing and initialization
+    are under-specified.
+  origin: paper-or-release
+  evidence: Table 2a identifies the tuner family and site. Figure 3 distinguishes site placement from tuner construction.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: single-attention-prompt-tuner
+  pass: full-report
+  problem: How does a single multi-head attention prompt tuner compare with other single-site tuners?
+  purpose: Select the Res-Prompt family at the multi-head attention site.
+  keywords:
+  - single attention prompt
+  - multi-head attention residual tuner
+  source_terms:
+  - Res-Prompt
+  - attention
+  - Table 2a
+  operation: Tap the input to the selected multi-head attention operation and inject the Res-Prompt correction beside its
+    frozen output. Enable only that tuner site per block.
+  condition: The complete single-site CIFAR-100 recipe scores 92.24%. Exact historical projections, sharing and initialization
+    are under-specified.
+  origin: paper-or-release
+  evidence: Table 2a identifies the tuner family and site. Figure 3 distinguishes site placement from tuner construction.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: single-block-prompt-tuner
+  pass: full-report
+  problem: How does a single whole block prompt tuner compare with other single-site tuners?
+  purpose: Select the Res-Prompt family at the whole block site.
+  keywords:
+  - single block prompt
+  - whole block residual tuner
+  source_terms:
+  - Res-Prompt
+  - block
+  - Table 2a
+  operation: Tap the input to the selected whole block operation and inject the Res-Prompt correction beside its frozen
+    output. Enable only that tuner site per block.
+  condition: The complete single-site CIFAR-100 recipe scores 92.16%. Exact historical projections, sharing and initialization
+    are under-specified.
+  origin: paper-or-release
+  evidence: Table 2a identifies the tuner family and site. Figure 3 distinguishes site placement from tuner construction.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: attention-adapter-and-ffn-prefix
+  pass: full-report
+  problem: Can an attention adapter be paired with a feed-forward prefix?
+  purpose: Select this tested two-site injected-tuner recipe.
+  keywords:
+  - attention adapter
+  - feed-forward prefix
+  - injected tuner pair
+  source_terms:
+  - Res-Adapter
+  - Res-Prefix
+  - Table 2b
+  operation: Attach Res-Adapter on multi-head attention and Res-Prefix on the feed-forward sublayer. Train both alongside
+    the CIFAR-100 head with the backbone frozen.
+  condition: The two-site recipe scores 92.95%. Its result applies to the active pair. Prefix and prompt details remain
+    under-specified.
+  origin: paper-or-release
+  evidence: Table 2b crosses attention-site tuner rows with feed-forward tuner columns.
+  section: what-the-comparisons-establish
+- id: attention-adapter-and-ffn-prompt
+  pass: full-report
+  problem: Can an attention adapter be paired with a feed-forward prompt?
+  purpose: Select this tested two-site injected-tuner recipe.
+  keywords:
+  - attention adapter
+  - feed-forward prompt
+  - injected tuner pair
+  source_terms:
+  - Res-Adapter
+  - Res-Prompt
+  - Table 2b
+  operation: Attach Res-Adapter on multi-head attention and Res-Prompt on the feed-forward sublayer. Train both alongside
+    the CIFAR-100 head with the backbone frozen.
+  condition: The two-site recipe scores 92.62%. Its result applies to the active pair. Prefix and prompt details remain
+    under-specified.
+  origin: paper-or-release
+  evidence: Table 2b crosses attention-site tuner rows with feed-forward tuner columns.
+  section: what-the-comparisons-establish
+- id: attention-prefix-and-ffn-adapter
+  pass: full-report
+  problem: Can an attention prefix be paired with a feed-forward adapter?
+  purpose: Select this tested two-site injected-tuner recipe.
+  keywords:
+  - attention prefix
+  - feed-forward adapter
+  - injected tuner pair
+  source_terms:
+  - Res-Prefix
+  - Res-Adapter
+  - Table 2b
+  operation: Attach Res-Prefix on multi-head attention and Res-Adapter on the feed-forward sublayer. Train both alongside
+    the CIFAR-100 head with the backbone frozen.
+  condition: The two-site recipe scores 93.22%. Its result applies to the active pair. Prefix and prompt details remain
+    under-specified.
+  origin: paper-or-release
+  evidence: Table 2b crosses attention-site tuner rows with feed-forward tuner columns.
+  section: what-the-comparisons-establish
+- id: attention-prefix-and-ffn-prefix
+  pass: full-report
+  problem: Can an attention prefix be paired with a feed-forward prefix?
+  purpose: Select this tested two-site injected-tuner recipe.
+  keywords:
+  - attention prefix
+  - feed-forward prefix
+  - injected tuner pair
+  source_terms:
+  - Res-Prefix
+  - Res-Prefix
+  - Table 2b
+  operation: Attach Res-Prefix on multi-head attention and Res-Prefix on the feed-forward sublayer. Train both alongside
+    the CIFAR-100 head with the backbone frozen.
+  condition: The two-site recipe scores 92.38%. Its result applies to the active pair. Prefix and prompt details remain
+    under-specified.
+  origin: paper-or-release
+  evidence: Table 2b crosses attention-site tuner rows with feed-forward tuner columns.
+  section: what-the-comparisons-establish
+- id: attention-prefix-and-ffn-prompt
+  pass: full-report
+  problem: Can an attention prefix be paired with a feed-forward prompt?
+  purpose: Select this tested two-site injected-tuner recipe.
+  keywords:
+  - attention prefix
+  - feed-forward prompt
+  - injected tuner pair
+  source_terms:
+  - Res-Prefix
+  - Res-Prompt
+  - Table 2b
+  operation: Attach Res-Prefix on multi-head attention and Res-Prompt on the feed-forward sublayer. Train both alongside
+    the CIFAR-100 head with the backbone frozen.
+  condition: The two-site recipe scores 92.87%. Its result applies to the active pair. Prefix and prompt details remain
+    under-specified.
+  origin: paper-or-release
+  evidence: Table 2b crosses attention-site tuner rows with feed-forward tuner columns.
+  section: what-the-comparisons-establish
+- id: attention-prompt-and-ffn-adapter
+  pass: full-report
+  problem: Can an attention prompt be paired with a feed-forward adapter?
+  purpose: Select this tested two-site injected-tuner recipe.
+  keywords:
+  - attention prompt
+  - feed-forward adapter
+  - injected tuner pair
+  source_terms:
+  - Res-Prompt
+  - Res-Adapter
+  - Table 2b
+  operation: Attach Res-Prompt on multi-head attention and Res-Adapter on the feed-forward sublayer. Train both alongside
+    the CIFAR-100 head with the backbone frozen.
+  condition: The two-site recipe scores 93.03%. Its result applies to the active pair. Prefix and prompt details remain
+    under-specified.
+  origin: paper-or-release
+  evidence: Table 2b crosses attention-site tuner rows with feed-forward tuner columns.
+  section: what-the-comparisons-establish
+- id: attention-prompt-and-ffn-prefix
+  pass: full-report
+  problem: Can an attention prompt be paired with a feed-forward prefix?
+  purpose: Select this tested two-site injected-tuner recipe.
+  keywords:
+  - attention prompt
+  - feed-forward prefix
+  - injected tuner pair
+  source_terms:
+  - Res-Prompt
+  - Res-Prefix
+  - Table 2b
+  operation: Attach Res-Prompt on multi-head attention and Res-Prefix on the feed-forward sublayer. Train both alongside
+    the CIFAR-100 head with the backbone frozen.
+  condition: The two-site recipe scores 92.92%. Its result applies to the active pair. Prefix and prompt details remain
+    under-specified.
+  origin: paper-or-release
+  evidence: Table 2b crosses attention-site tuner rows with feed-forward tuner columns.
+  section: what-the-comparisons-establish
+- id: attention-prompt-and-ffn-prompt
+  pass: full-report
+  problem: Can an attention prompt be paired with a feed-forward prompt?
+  purpose: Select this tested two-site injected-tuner recipe.
+  keywords:
+  - attention prompt
+  - feed-forward prompt
+  - injected tuner pair
+  source_terms:
+  - Res-Prompt
+  - Res-Prompt
+  - Table 2b
+  operation: Attach Res-Prompt on multi-head attention and Res-Prompt on the feed-forward sublayer. Train both alongside
+    the CIFAR-100 head with the backbone frozen.
+  condition: The two-site recipe scores 92.91%. Its result applies to the active pair. Prefix and prompt details remain
+    under-specified.
+  origin: paper-or-release
+  evidence: Table 2b crosses attention-site tuner rows with feed-forward tuner columns.
+  section: what-the-comparisons-establish
+- id: dual-adapters-with-block-prefix
+  pass: full-report
+  problem: Can a whole-block prefix augment two sublayer adapters?
+  purpose: Select the reported three-site recipe with a whole-block prefix.
+  keywords:
+  - block prefix
+  - attention and feed-forward adapters
+  - injected triple
+  source_terms:
+  - Res-Prefix
+  - Res-Adapter
+  - Table 2c
+  operation: Retain both attention and feed-forward Res-Adapters, and attach Res-Prefix to the whole-block site.
+  condition: This complete CIFAR-100 configuration scores 93.20%. The paper does not fully specify the prefix branch implementation.
+  origin: paper-or-release
+  evidence: Table 2c varies the whole-block tuner on top of the selected dual configuration.
+  section: what-the-comparisons-establish
+- id: dual-adapters-with-block-prompt
+  pass: full-report
+  problem: Can a whole-block prompt augment two sublayer adapters?
+  purpose: Select the reported three-site recipe with a whole-block prompt.
+  keywords:
+  - block prompt
+  - attention and feed-forward adapters
+  - injected triple
+  source_terms:
+  - Res-Prompt
+  - Res-Adapter
+  - Table 2c
+  operation: Retain both attention and feed-forward Res-Adapters, and attach Res-Prompt to the whole-block site.
+  condition: This complete CIFAR-100 configuration scores 93.16%. The paper does not fully specify the prompt branch implementation.
+  origin: paper-or-release
+  evidence: Table 2c varies the whole-block tuner on top of the selected dual configuration.
+  section: what-the-comparisons-establish
+- id: injected-first-1-depths
+  pass: full-report
+  problem: Can the injected route adapt from only the first 1 backbone depth?
+  purpose: Choose a contiguous early interval for the injected route.
+  keywords:
+  - first 1 backbone layers
+  - contiguous early depths
+  - injected tuning
+  source_terms:
+  - Res-Tuning
+  - Appendix D.2
+  - Table 14
+  operation: Enable the injected tuner only at depth 1. Keep the rest of the frozen backbone available for the configured
+    route and train the task readout.
+  condition: This configuration scores 92.23% on CIFAR-100 with 0.11M trainable parameters. The table reports 6.43 GB. The
+    matched all-depth Table 14–15 default corresponds to the two injected attention and feed-forward adapter sites in the
+    classification comparison, inferred from Tables 2–3.
+  origin: paper-or-release
+  evidence: Table 14 gives the retained interval and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: injected-first-3-depths
+  pass: full-report
+  problem: Can the injected route adapt from only the first 3 backbone depths?
+  purpose: Choose a contiguous early interval for the injected route.
+  keywords:
+  - first 3 backbone layers
+  - contiguous early depths
+  - injected tuning
+  source_terms:
+  - Res-Tuning
+  - Appendix D.2
+  - Table 14
+  operation: Enable the injected tuner only at contiguous depths 1 through 3. Keep the rest of the frozen backbone available
+    for the configured route and train the task readout.
+  condition: This configuration scores 92.78% on CIFAR-100 with 0.18M trainable parameters. The table reports 6.52 GB. The
+    matched all-depth Table 14–15 default corresponds to the two injected attention and feed-forward adapter sites in the
+    classification comparison, inferred from Tables 2–3.
+  origin: paper-or-release
+  evidence: Table 14 gives the retained interval and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: injected-first-6-depths
+  pass: full-report
+  problem: Can the injected route adapt from only the first 6 backbone depths?
+  purpose: Choose a contiguous early interval for the injected route.
+  keywords:
+  - first 6 backbone layers
+  - contiguous early depths
+  - injected tuning
+  source_terms:
+  - Res-Tuning
+  - Appendix D.2
+  - Table 14
+  operation: Enable the injected tuner only at contiguous depths 1 through 6. Keep the rest of the frozen backbone available
+    for the configured route and train the task readout.
+  condition: This configuration scores 92.93% on CIFAR-100 with 0.28M trainable parameters. The table reports 6.64 GB. The
+    matched all-depth Table 14–15 default corresponds to the two injected attention and feed-forward adapter sites in the
+    classification comparison, inferred from Tables 2–3.
+  origin: paper-or-release
+  evidence: Table 14 gives the retained interval and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: injected-first-9-depths
+  pass: full-report
+  problem: Can the injected route adapt from only the first 9 backbone depths?
+  purpose: Choose a contiguous early interval for the injected route.
+  keywords:
+  - first 9 backbone layers
+  - contiguous early depths
+  - injected tuning
+  source_terms:
+  - Res-Tuning
+  - Appendix D.2
+  - Table 14
+  operation: Enable the injected tuner only at contiguous depths 1 through 9. Keep the rest of the frozen backbone available
+    for the configured route and train the task readout.
+  condition: This configuration scores 93.17% on CIFAR-100 with 0.38M trainable parameters. The table reports 6.84 GB. The
+    matched all-depth Table 14–15 default corresponds to the two injected attention and feed-forward adapter sites in the
+    classification comparison, inferred from Tables 2–3.
+  origin: paper-or-release
+  evidence: Table 14 gives the retained interval and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: injected-first-12-depths
+  pass: full-report
+  problem: Can the injected route adapt from only the first 12 backbone depths?
+  purpose: Choose a contiguous early interval for the injected route.
+  keywords:
+  - first 12 backbone layers
+  - contiguous early depths
+  - injected tuning
+  source_terms:
+  - Res-Tuning
+  - Appendix D.2
+  - Table 14
+  operation: Enable the injected tuner only at contiguous depths 1 through 12. Keep the rest of the frozen backbone available
+    for the configured route and train the task readout.
+  condition: This configuration scores 93.25% on CIFAR-100 with 0.48M trainable parameters. The table reports 6.85 GB. The
+    matched all-depth Table 14–15 default corresponds to the two injected attention and feed-forward adapter sites in the
+    classification comparison, inferred from Tables 2–3.
+  origin: paper-or-release
+  evidence: Table 14 gives the retained interval and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: injected-drop-3-6-9
+  pass: full-report
+  problem: How does the injected route perform with 3, 6 and 9 omitted?
+  purpose: Choose the specific sparse depth pattern for injected tuning.
+  keywords:
+  - injected sparse depths
+  - drop 3 6 9
+  - distributed tap placement
+  source_terms:
+  - Res-Tuning
+  - Appendix D.2
+  - Table 15
+  operation: Omit active tuners at 3, 6 and 9, keep the remaining depths in order and train the configured readout with
+    the frozen backbone.
+  condition: This exact omission pattern scores 92.88% on CIFAR-100 with 0.38M trainable parameters and 6.73 GB reported
+    memory. The matched all-depth Table 14–15 default corresponds to the two injected attention and feed-forward adapter
+    sites in the classification comparison, inferred from Tables 2–3.
+  origin: paper-or-release
+  evidence: Table 15 defines omitted depths and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: injected-drop-2-3-5-7-9-11
+  pass: full-report
+  problem: How does the injected route perform with 2, 3, 5, 7, 9 and 11 omitted?
+  purpose: Choose the specific sparse depth pattern for injected tuning.
+  keywords:
+  - injected sparse depths
+  - drop 2 3 5 7 9 11
+  - distributed tap placement
+  source_terms:
+  - Res-Tuning
+  - Appendix D.2
+  - Table 15
+  operation: Omit active tuners at 2, 3, 5, 7, 9 and 11, keep the remaining depths in order and train the configured readout
+    with the frozen backbone.
+  condition: This exact omission pattern scores 92.96% on CIFAR-100 with 0.28M trainable parameters and 6.68 GB reported
+    memory. The matched all-depth Table 14–15 default corresponds to the two injected attention and feed-forward adapter
+    sites in the classification comparison, inferred from Tables 2–3.
+  origin: paper-or-release
+  evidence: Table 15 defines omitted depths and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: injected-keep-1-7-12
+  pass: full-report
+  problem: How does the injected route perform with 2, 3, 4, 5, 6, 8, 9, 10 and 11 omitted?
+  purpose: Choose the specific sparse depth pattern for injected tuning.
+  keywords:
+  - injected sparse depths
+  - keep 1 7 12
+  - distributed tap placement
+  source_terms:
+  - Res-Tuning
+  - Appendix D.2
+  - Table 15
+  operation: Omit active tuners at 2, 3, 4, 5, 6, 8, 9, 10 and 11, keep the remaining depths in order and train the configured
+    readout with the frozen backbone.
+  condition: This exact omission pattern scores 92.71% on CIFAR-100 with 0.18M trainable parameters and 6.56 GB reported
+    memory. The matched all-depth Table 14–15 default corresponds to the two injected attention and feed-forward adapter
+    sites in the classification comparison, inferred from Tables 2–3.
+  origin: paper-or-release
+  evidence: Table 15 defines omitted depths and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: injected-last-only
+  pass: full-report
+  problem: How does the injected route perform with all depths except 12 omitted?
+  purpose: Choose the specific sparse depth pattern for injected tuning.
+  keywords:
+  - injected sparse depths
+  - last only
+  - distributed tap placement
+  source_terms:
+  - Res-Tuning
+  - Appendix D.2
+  - Table 15
+  operation: Omit active tuners at all depths except 12, keep the remaining depths in order and train the configured readout
+    with the frozen backbone.
+  condition: This exact omission pattern scores 87.77% on CIFAR-100 with 0.11M trainable parameters and 3.31 GB reported
+    memory. The matched all-depth Table 14–15 default corresponds to the two injected attention and feed-forward adapter
+    sites in the classification comparison, inferred from Tables 2–3.
+  origin: paper-or-release
+  evidence: Table 15 defines omitted depths and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: bypass-first-1-depths
+  pass: full-report
+  problem: Can the bypass route adapt from only the first 1 backbone depth?
+  purpose: Choose a contiguous early interval for the bypass route.
+  keywords:
+  - first 1 backbone layers
+  - contiguous early depths
+  - bypass tuning
+  source_terms:
+  - Res-Tuning-Bypass
+  - Appendix D.2
+  - Table 14
+  operation: Enable the bypass tuner only at depth 1. Keep the rest of the frozen backbone available for the configured
+    route and train the task readout.
+  condition: This configuration scores 88.50% on CIFAR-100 with 0.11M trainable parameters. Its memory cell says 3.58M,
+    unlike neighboring G entries. The intended unit is unconfirmed. The matched all-depth Table 14–15 default corresponds
+    to the joined horizontal and vertical side route, inferred from Table 3b.
+  origin: paper-or-release
+  evidence: Table 14 gives the retained interval and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: bypass-first-3-depths
+  pass: full-report
+  problem: Can the bypass route adapt from only the first 3 backbone depths?
+  purpose: Choose a contiguous early interval for the bypass route.
+  keywords:
+  - first 3 backbone layers
+  - contiguous early depths
+  - bypass tuning
+  source_terms:
+  - Res-Tuning-Bypass
+  - Appendix D.2
+  - Table 14
+  operation: Enable the bypass tuner only at contiguous depths 1 through 3. Keep the rest of the frozen backbone available
+    for the configured route and train the task readout.
+  condition: This configuration scores 88.60% on CIFAR-100 with 0.17M trainable parameters. The table reports 3.73 GB. The
+    matched all-depth Table 14–15 default corresponds to the joined horizontal and vertical side route, inferred from Table
+    3b.
+  origin: paper-or-release
+  evidence: Table 14 gives the retained interval and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: bypass-first-6-depths
+  pass: full-report
+  problem: Can the bypass route adapt from only the first 6 backbone depths?
+  purpose: Choose a contiguous early interval for the bypass route.
+  keywords:
+  - first 6 backbone layers
+  - contiguous early depths
+  - bypass tuning
+  source_terms:
+  - Res-Tuning-Bypass
+  - Appendix D.2
+  - Table 14
+  operation: Enable the bypass tuner only at contiguous depths 1 through 6. Keep the rest of the frozen backbone available
+    for the configured route and train the task readout.
+  condition: This configuration scores 89.05% on CIFAR-100 with 0.27M trainable parameters. The table reports 4.09 GB. The
+    matched all-depth Table 14–15 default corresponds to the joined horizontal and vertical side route, inferred from Table
+    3b.
+  origin: paper-or-release
+  evidence: Table 14 gives the retained interval and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: bypass-first-9-depths
+  pass: full-report
+  problem: Can the bypass route adapt from only the first 9 backbone depths?
+  purpose: Choose a contiguous early interval for the bypass route.
+  keywords:
+  - first 9 backbone layers
+  - contiguous early depths
+  - bypass tuning
+  source_terms:
+  - Res-Tuning-Bypass
+  - Appendix D.2
+  - Table 14
+  operation: Enable the bypass tuner only at contiguous depths 1 through 9. Keep the rest of the frozen backbone available
+    for the configured route and train the task readout.
+  condition: This configuration scores 89.32% on CIFAR-100 with 0.36M trainable parameters. The table reports 4.53 GB. The
+    matched all-depth Table 14–15 default corresponds to the joined horizontal and vertical side route, inferred from Table
+    3b.
+  origin: paper-or-release
+  evidence: Table 14 gives the retained interval and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: bypass-first-12-depths
+  pass: full-report
+  problem: Can the bypass route adapt from only the first 12 backbone depths?
+  purpose: Choose a contiguous early interval for the bypass route.
+  keywords:
+  - first 12 backbone layers
+  - contiguous early depths
+  - bypass tuning
+  source_terms:
+  - Res-Tuning-Bypass
+  - Appendix D.2
+  - Table 14
+  operation: Enable the bypass tuner only at contiguous depths 1 through 12. Keep the rest of the frozen backbone available
+    for the configured route and train the task readout.
+  condition: This configuration scores 89.33% on CIFAR-100 with 0.46M trainable parameters. The table reports 4.72 GB. The
+    matched all-depth Table 14–15 default corresponds to the joined horizontal and vertical side route, inferred from Table
+    3b.
+  origin: paper-or-release
+  evidence: Table 14 gives the retained interval and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: bypass-drop-2-3-5-7-9-11
+  pass: full-report
+  problem: How does the bypass route perform with 2, 3, 5, 7, 9 and 11 omitted?
+  purpose: Choose the specific sparse depth pattern for bypass tuning.
+  keywords:
+  - bypass sparse depths
+  - drop 2 3 5 7 9 11
+  - distributed tap placement
+  source_terms:
+  - Res-Tuning-Bypass
+  - Appendix D.2
+  - Table 15
+  operation: Omit active tuners at 2, 3, 5, 7, 9 and 11, keep the remaining depths in order and train the configured readout
+    with the frozen backbone.
+  condition: This exact omission pattern scores 88.89% on CIFAR-100 with 0.27M trainable parameters and 3.96 GB reported
+    memory. The matched all-depth Table 14–15 default corresponds to the joined horizontal and vertical side route, inferred
+    from Table 3b.
+  origin: paper-or-release
+  evidence: Table 15 defines omitted depths and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: bypass-keep-1-7-12
+  pass: full-report
+  problem: How does the bypass route perform with 2, 3, 4, 5, 6, 8, 9, 10 and 11 omitted?
+  purpose: Choose the specific sparse depth pattern for bypass tuning.
+  keywords:
+  - bypass sparse depths
+  - keep 1 7 12
+  - distributed tap placement
+  source_terms:
+  - Res-Tuning-Bypass
+  - Appendix D.2
+  - Table 15
+  operation: Omit active tuners at 2, 3, 4, 5, 6, 8, 9, 10 and 11, keep the remaining depths in order and train the configured
+    readout with the frozen backbone.
+  condition: This exact omission pattern scores 88.79% on CIFAR-100 with 0.17M trainable parameters and 3.65 GB reported
+    memory. The matched all-depth Table 14–15 default corresponds to the joined horizontal and vertical side route, inferred
+    from Table 3b.
+  origin: paper-or-release
+  evidence: Table 15 defines omitted depths and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: bypass-last-only
+  pass: full-report
+  problem: How does the bypass route perform with all depths except 12 omitted?
+  purpose: Choose the specific sparse depth pattern for bypass tuning.
+  keywords:
+  - bypass sparse depths
+  - last only
+  - distributed tap placement
+  source_terms:
+  - Res-Tuning-Bypass
+  - Appendix D.2
+  - Table 15
+  operation: Omit active tuners at all depths except 12, keep the remaining depths in order and train the configured readout
+    with the frozen backbone.
+  condition: This exact omission pattern scores 88.49% on CIFAR-100 with 0.11M trainable parameters and 3.48 GB reported
+    memory. The matched all-depth Table 14–15 default corresponds to the joined horizontal and vertical side route, inferred
+    from Table 3b.
+  origin: paper-or-release
+  evidence: Table 15 defines omitted depths and reports injected and detached configurations separately.
+  section: what-the-comparisons-establish
+- id: mam-adapter-classifier-comparator
+  pass: full-report
+  problem: Can a classifier adapt a frozen Transformer using both an attention prefix and a feed-forward adapter?
+  purpose: Compare a published hybrid with the residual-tuning route.
+  keywords:
+  - attention prefix plus feedforward adapter
+  - hybrid tuning
+  - CIFAR-100 baseline
+  source_terms:
+  - MAM-Adapter
+  - Table 3c
+  - Appendix B Table 7
+  operation: Use a prefix at multihead attention and a trainable residual adapter at the feed-forward operation. Train the
+    task classifier through that adapted backbone.
+  condition: Table 3c uses the Res-Tuning authors' vision reimplementation on ViT-B/16. Its settings are not the text-classification
+    settings.
+  origin: paper-or-release
+  evidence: The reported vision comparator reaches 91.70% with 10.08M trainable parameters and 9.57 GB in Table 3c; Appendix
+    B maps both tuner sites.
+  section: what-the-comparisons-establish
+- id: adaptformer-classifier-comparator
+  pass: full-report
+  problem: Can a parallel feed-forward bottleneck adapt the pretrained image classifier?
+  purpose: Compare an independently selectable feed-forward tuning route.
+  keywords:
+  - parallel feedforward bottleneck
+  - AdaptFormer
+  - classification comparator
+  source_terms:
+  - AdaptFormer
+  - Table 3c
+  - Appendix B Table 7
+  operation: Train a residual bottleneck alongside the frozen feed-forward operation and train the downstream head. Add
+    the adapter's output to the host path.
+  condition: The cited image comparison is on CIFAR-100 with ViT-B/16. Its exact optimizer and bottleneck choice remain
+    the settings of that comparison.
+  origin: paper-or-release
+  evidence: Table 3c reports 91.86%, 1.26M trainable parameters and 6.32 GB; Appendix B maps it to a feed-forward adapter.
+  section: what-the-comparisons-establish
+- id: side-tuning-classifier-comparator
+  pass: full-report
+  problem: Can a separate visual network add task information to fixed backbone features?
+  purpose: Compare the side-model route to the paper's detached depth-tap bypass.
+  keywords:
+  - side model
+  - late feature fusion
+  - memory efficient classification
+  source_terms:
+  - Side-Tuning
+  - Table 3c
+  - Appendix B Table 7
+  operation: Keep the backbone fixed, train a separate side model and combine its features with the pretrained representation
+    before the classifier.
+  condition: The Table 3c visual baseline uses ViT-B/16 on CIFAR-100. Intermediate ladder taps and the paper's horizontal
+    and vertical bypass remain different mechanisms.
+  origin: paper-or-release
+  evidence: Table 3c reports 87.16%, 9.62M trainable parameters and 3.48 GB for Side-Tuning; Appendix B maps it to a side
+    model.
+  section: what-the-comparisons-establish
+- id: frozen-diffusion-zero-shot-comparator
+  pass: full-report
+  problem: What is the zero-shot reference when the diffusion denoiser receives no task update?
+  purpose: Measure the base generation and score protocol with the frozen denoiser.
+  keywords:
+  - frozen diffusion
+  - zero shot generation
+  - FID reference
+  source_terms:
+  - Stable Diffusion v1.5
+  - COCO2017
+  - Table 6
+  operation: Generate from the pretrained Stable Diffusion 1.5 checkpoint without task fine-tuning using the comparison's
+    caption sample and decoding protocol.
+  condition: Table 6 uses 10,000 validation captions, 512-square images, 50 PLMS steps and guidance scale 3.0; evaluate
+    against the full validation images.
+  origin: paper-or-release
+  evidence: Paper Sections 5.1–5.2 and Table 6 report a zero-shot FID of 15.48.
+  section: carry-the-bypass-into-a-conditional-diffusion-model
+- id: full-diffusion-denoiser-comparator
+  pass: full-report
+  problem: What can full denoiser fine-tuning achieve on the matched text-to-image protocol?
+  purpose: Use the fully trainable denoiser as a resource and quality comparator.
+  keywords:
+  - full diffusion fine tuning
+  - all denoiser weights
+  - COCO generation
+  source_terms:
+  - Stable Diffusion v1.5 + Full
+  - Table 6
+  - COCO2017
+  operation: Train the full denoiser for the downstream task and generate images with the paper's matched caption and sampler
+    settings.
+  condition: The 100% parameter count refers to the denoiser in Table 6. Keep the reported text, image and Fréchet Inception
+    Distance protocol fixed.
+  origin: paper-or-release
+  evidence: Paper Sections 5.1–5.2 and Table 6 report 14.85 FID, 862M trainable parameters and 72.77 GB.
+  section: carry-the-bypass-into-a-conditional-diffusion-model
+- id: injected-diffusion-res-tuning
+  pass: full-report
+  problem: Can residual tuners adapt the existing denoiser path without running a detached bypass?
+  purpose: Use the injected diffusion variant as a separate deployment and training choice.
+  keywords:
+  - injected diffusion tuners
+  - residual denoiser branches
+  - frozen base backward path
+  source_terms:
+  - Stable Diffusion v1.5 + Res-Tuning
+  - Table 6
+  - COCO2017
+  operation: Freeze the base denoiser and train residual tuners inserted into its existing operations. Run that adapted
+    denoiser in the same conditional sampler.
+  condition: The injected method backpropagates through downstream host operations. Its score covers the Table 6 instantiation
+    and evaluation conditions.
+  origin: paper-or-release
+  evidence: Paper Sections 5.1–5.2 and Table 6 report 13.96 FID, 2.54M trainable parameters and 54.49 GB.
+  section: carry-the-bypass-into-a-conditional-diffusion-model
+- id: diffusion-additive-low-rank-comparator
+  pass: full-report
+  problem: Can additive low-rank weight updates adapt the text-to-image denoiser under the same evaluation?
+  purpose: Preserve the reported diffusion LoRA comparison instance.
+  keywords:
+  - diffusion LoRA baseline
+  - additive factor update
+  - COCO FID
+  source_terms:
+  - Table 6
+  - SD v1.5 + LoRA
+  - Appendix B
+  operation: Fit added low-rank weight products in the diffusion denoiser while retaining its pretrained weights. Apply
+    the reported common inference protocol.
+  condition: The paper names the controller family and reports the complete arm. Exact projection targets and ranks are
+    not specified in this comparison.
+  origin: paper-or-release
+  evidence: Table 6 reports 14.50 FID, 9.96M trainable parameters and 61.03 GB for the LoRA arm.
+  section: carry-the-bypass-into-a-conditional-diffusion-model
+- id: diffusion-feedforward-adapter-comparator
+  pass: full-report
+  problem: Can small inserted residual adapters adapt the denoiser at a low parameter count?
+  purpose: Keep the reported nonlinear adapter outcome tied to diffusion.
+  keywords:
+  - diffusion residual adapter
+  - COCO FID
+  - separate adapter baseline
+  source_terms:
+  - Table 6
+  - SD v1.5 + Adapter
+  - Appendix B
+  operation: Train residual bottleneck adapters with the parent diffusion model frozen. Evaluate generated outputs under
+    the shared COCO protocol.
+  condition: Appendix B identifies the adapter family. The source does not document exact layer placement and widths for
+    this diffusion run.
+  origin: paper-or-release
+  evidence: Table 6 reports 14.73 FID, 2.51M trainable parameters and 54.30 GB for Adapter.
+  section: carry-the-bypass-into-a-conditional-diffusion-model
+- id: diffusion-attention-prefix-comparator
+  pass: full-report
+  problem: Can learned prefix state adjust attention in the denoiser at fixed base weights?
+  purpose: Keep the published diffusion prefix result available as its own choice.
+  keywords:
+  - diffusion prefix tuning
+  - learned attention prefix
+  - COCO FID
+  source_terms:
+  - Table 6
+  - SD v1.5 + Prefix
+  - Appendix B
+  operation: Use the named attention-prefix tuning family with the pretrained denoiser and generate under the study's common
+    protocol.
+  condition: Appendix B maps Prefix to attention. Exact injection sites and prefix form for the diffusion run are unrecovered.
+  origin: paper-or-release
+  evidence: Table 6 reports 15.36 FID, 4.99M trainable parameters and 64.91 GB for Prefix.
+  section: carry-the-bypass-into-a-conditional-diffusion-model
+- id: diffusion-input-prompt-comparator
+  pass: full-report
+  problem: Can learned prompts adapt a diffusion denoiser without fully updating its weights?
+  purpose: Keep the prompt-based diffusion comparison searchable independently of prefixes and adapters.
+  keywords:
+  - diffusion prompt tuning
+  - learned prompt baseline
+  - COCO FID
+  source_terms:
+  - Table 6
+  - SD v1.5 + Prompt
+  - Appendix B
+  operation: Use the paper's named learned-prompt attention tuning family for denoiser adaptation. Generate with the common
+    test sampler.
+  condition: Appendix B maps Prompt to attention. The paper does not specify the exact prompt tensors, count or insertion
+    sites of the measured diffusion row.
+  origin: paper-or-release
+  evidence: Table 6 reports 14.90 FID, 1.25M trainable parameters and 63.70 GB for Prompt.
+  section: carry-the-bypass-into-a-conditional-diffusion-model
+report_notes:
+- id: concrete-ffn-prompt-branch
+  pass: full-report
+  problem: How can a prompt correction beside a feed-forward operation be tried without changing the host token layout?
+  purpose: Build a trainable memory bank with a channel-scaled correction.
+  keywords:
+  - feed-forward prompt sketch
+  - shared frozen projections
+  - zero channel gain
+  source_terms:
+  - ffn_prompt
+  - learned prompt bank
+  - normalized FFN query
+  operation: Attend from each normalized feed-forward input to learned prompt rows using weight-only frozen attention projections;
+    add the result to the feed-forward output after multiplying by a channel gain initialized to zero.
+  condition: Historical per-site projections and scale initialization were not recovered. Compare against trainable projections
+    at the same site under a matched budget.
+  origin: report-proposal
+  evidence: The ffn_prompt pseudocode is an explicit report proposal, distinct from the published placement.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: zero-up-injected-branch
+  pass: full-report
+  problem: Can an injected residual adapter start with exactly the same output as the frozen host?
+  purpose: Initialize the second projection to zero while keeping a useful first-step learning path.
+  keywords:
+  - identity at initialization
+  - zero up projection
+  - first-step gradients
+  source_terms:
+  - nonzero down projection
+  - residual adapter
+  - zero up bias
+  operation: Keep the host weights, initialize the down projection nonzero, and set the up matrix and bias to zero before
+    adding the adapter output as a residual.
+  condition: Initial task gradients reach the up layer if its hidden states and sensitivity are nonzero; down gradients
+    need a nonzero up map.
+  origin: report-proposal
+  evidence: The scalar adapter example and follow-on paragraph present this as a new-branch initialization option.
+  section: place-residual-updates-inside-a-frozen-transformer
+- id: anchored-bypass
+  pass: full-report
+  problem: Can a detached bypass be added without changing an existing classifier's first predictions?
+  purpose: Use the original target activation as a reference and gradually admit the side state.
+  keywords:
+  - exact initial logits
+  - reference activation
+  - channel bridge
+  - retrofit classifier
+  source_terms:
+  - anchored bypass
+  - x_N plus a times side difference
+  - zero gate
+  operation: At the original pre-normalization input, add a channelwise learned fraction of the side activation's displacement
+    from the frozen activation, starting the fraction at zero and copying the head and label order.
+  condition: Use identical preprocessing, output normalization, readout and class map. The bridge learns before task gradients
+    reach the side state, so inspect actual task gradients and parameter steps separately.
+  origin: report-proposal
+  evidence: The conversion pseudocode and scalar example establish the proposed initialization and distinguish it from the
+    release sum.
+  section: convert-a-frozen-classifier-while-preserving-its-first-predictions
+- id: fixed-denoising-validation
+  pass: full-report
+  problem: How can repeated validation measure denoiser loss on the same latent tasks?
+  purpose: Freeze the held-out latent, timestep and noise draws for checkpoint selection.
+  keywords:
+  - fixed validation noise
+  - checkpoint selection
+  - latent fixtures
+  source_terms:
+  - fixed-denoising-error protocol
+  - diffusion validation
+  - mean squared noise error
+  operation: Save a disjoint set of latent, context, time and noise tuples; score each candidate on the same tuples and
+    select by mean noise error.
+  condition: Use separately measured generated-image quality on fixed prompts and seeds. The historical checkpoint rule
+    was unspecified.
+  origin: report-proposal
+  evidence: The diffusion pseudocode explicitly introduces this report policy alongside the inherited denoising objective.
+  section: carry-the-bypass-into-a-conditional-diffusion-model
+- id: public-diffusion-parameter-accounting
+  pass: full-report
+  problem: How can a reproduction detect that a public fixture differs from a published efficiency result?
+  purpose: Count named trainable tensors before comparing parameters or memory.
+  keywords:
+  - parameter audit
+  - dense transition count
+  - reproduction mismatch
+  source_terms:
+  - 38.71M transition weights
+  - 41.43M fixture
+  - Table 6 3.76M
+  operation: Count each dense transition kernel, bias and grouped adapter under the public fixture dimensions and compare
+    the total to the historical trainable parameter count.
+  condition: Comparison applies to this fixture and mask. Historical transition widths and trainability are unresolved.
+  origin: report-analysis
+  evidence: The report's post-pseudocode arithmetic identifies the public fixture's incompatible minimum count.
+  section: carry-the-bypass-into-a-conditional-diffusion-model
+- id: checkpointed-injected-memory-control
+  pass: full-report
+  problem: Can an injected tuner fit a memory ceiling while retaining its effect on early features?
+  purpose: Compare recomputation inside the injected path with a fully detached side branch.
+  keywords:
+  - activation checkpointing
+  - memory-matched adaptation
+  - retain feature changes
+  source_terms:
+  - checkpointed injected model
+  - recomputation time
+  - bypass comparison
+  operation: Recompute selected frozen operations during the backward pass of an injected tuner, then compare with the bypass
+    under the same data and update budget.
+  condition: Measure the full update's peak bytes and recomputation time. The report proposes this control rather than reporting
+    a measured Res-Tuning checkpointed row.
+  origin: report-proposal
+  evidence: The final comparison paragraph adds activation checkpointing when the memory ceiling binds.
+  section: reproduction-choices-and-decision-tests

@@ -1,0 +1,946 @@
+report: ../nfnet-2021-normalizer-free-networks.md
+choices:
+- id: standardized-filter
+  pass: full-report
+  problem: How can convolutions control activation scale without collecting minibatch statistics?
+  purpose: Center and scale each output filter over the channels it actually sees.
+  keywords:
+  - batch-independent normalization
+  - convolution weight standardization
+  - grouped filter
+  - data-free initialization
+  source_terms:
+  - scaled weight standardization
+  - NF-ResNet
+  operation: Subtract the mean of each raw filter across its spatial and within-group input axes, divide by its floored
+    centered Euclidean norm, multiply by its learned gain, convolve and add its learned bias. Differentiate through the
+    transformation.
+  condition: The released denominator floors the squared norm at 0.0001. Mixing output channels or including disconnected
+    inputs changes the operator. Training and prediction need no running batch statistics.
+  origin: paper-or-release
+  evidence: Released base.py and inherited NF-ResNet construction in Section 3.
+  section: build-and-run-the-classifier
+- id: predicted-residual-variance
+  pass: full-report
+  problem: How can a deep residual stack control signal growth without observing the current batch?
+  purpose: Use fixed input and output multipliers from a variance calculation.
+  keywords:
+  - batch-independent residual scaling
+  - preactivation variance
+  - deep signal propagation
+  - data-free initialization
+  - initial variance
+  source_terms:
+  - NF-ResNet
+  - alpha
+  - beta
+  operation: Multiply branch output by 0.2 and scale the branch preactivation using the reciprocal square root of its predicted
+    incoming variance. After the first block of each stage reset the variance tracker to one and add 0.04 after each block.
+  condition: The first block uses its incoming tracker before resetting it. This design estimate need not equal empirical
+    variance when branch gains start at zero.
+  origin: paper-or-release
+  evidence: Section 3, released nfnet.py and the second-block variance example.
+  section: build-and-run-the-classifier
+- id: zero-branch-gain
+  pass: full-report
+  problem: How can a residual block start as an identity without permanently disconnecting its branch?
+  purpose: Give the residual a trainable zero-initialized scalar.
+  keywords:
+  - identity initialization
+  - residual branch gain
+  - gated residual
+  - gradient flow
+  - data-free initialization
+  - residual branch initialization
+  source_terms:
+  - SkipInit
+  - NF-ResNet
+  operation: Multiply the computed residual by an independent trainable scalar initialized to zero and the fixed 0.2 multiplier
+    before adding the shortcut. The gain can learn on the first backward pass while branch-internal data gradients initially
+    vanish.
+  condition: Identity holds for shape-preserving shortcuts. A transition still changes the shortcut; decay and momentum
+    can change state independently of branch task gradients.
+  origin: paper-or-release
+  evidence: Section 3 and the zero-gain block example after the released classifier.
+  section: build-and-run-the-classifier
+- id: paper-scale-before-activation
+  pass: full-report
+  problem: Where does the diagram apply its fixed residual input scale relative to the nonlinearity?
+  purpose: Reconstruct the paper drawing's preactivation order.
+  keywords:
+  - normalizer-free block
+  - activation ordering
+  - scale before GELU
+  source_terms:
+  - extended Figures 5–6
+  - Gaussian error linear unit
+  operation: Apply the predicted-variance multiplier before the branch's first activation. Follow the separate bypass or
+    projected shortcut shown in the extended diagram.
+  condition: This ordering differs from the release for a non-homogeneous activation such as GELU. No measured row isolates
+    the ordering.
+  origin: paper-or-release
+  evidence: Conference Figure 3 and extended Figures 5–6, as interpreted in the diagrams section.
+  section: what-the-diagrams-establish
+- id: release-scale-after-activation
+  pass: full-report
+  problem: How does the released residual branch normalize its first activation without batch statistics?
+  purpose: Apply the fixed input multiplier after a scaled activation.
+  keywords:
+  - normalizer-free block
+  - activation ordering
+  - scale after GELU
+  source_terms:
+  - scaled GELU
+  - released residual block
+  operation: Apply the release's GELU multiplied by 1.70150435 to the input, then divide by the square root of predicted
+    variance. Feed this preactivation into both the branch and any projection shortcut.
+  condition: An ordinary identity shortcut bypasses both operations. With GELU this order differs from scaling its argument
+    first.
+  origin: paper-or-release
+  evidence: Released nfnet.py block and the diagrams comparison.
+  section: build-and-run-the-classifier
+- id: two-grouped-spatial-convolutions
+  pass: full-report
+  problem: How can a bottleneck spend more computation on spatial processing while keeping group connectivity limited?
+  purpose: Use two consecutive grouped spatial convolutions inside the residual branch.
+  keywords:
+  - grouped convolutions
+  - bottleneck
+  - spatial processing
+  - accelerator timing
+  source_terms:
+  - NFNet bottleneck
+  - group width 128
+  operation: Project with a pointwise convolution, apply two grouped 3-by-3 convolutions and project back with a pointwise
+    convolution. The first grouped convolution takes the transition stride. Both use 128 input channels per group in the
+    published design. A 768-channel bottleneck uses six groups of 128 inputs each.
+  condition: Group width must divide bottleneck width. Table 2's architecture change also alters stage widths, so its accuracy
+    is not an isolated convolution effect.
+  origin: paper-or-release
+  evidence: Conference Figure 3, released nfnet.py and Table 2.
+  section: build-and-run-the-classifier
+- id: family-stage-width-depth
+  pass: full-report
+  problem: How can I scale this residual family while retaining its stage interfaces?
+  purpose: Use the published widths and compound stage-depth schedule.
+  keywords:
+  - stage widths
+  - network depth
+  - residual family
+  - hardware budget
+  source_terms:
+  - NFNet F0–F6
+  - stage counts
+  operation: Set stage outputs to 256, 512, 1536 and 1536 channels. Multiply the base block counts 1, 2, 6, 3 by the family
+    index plus one; the final expansion gives 3072 pooled features.
+  condition: Resolutions and head dropout also change across family members. Measured latency depends on the actual accelerator,
+    batch and shape.
+  origin: paper-or-release
+  evidence: Released nfnet.py; model construction and Table 3.
+  section: build-and-run-the-classifier
+- id: projection-shortcut
+  pass: full-report
+  problem: How should a skip path handle a change in scale or channel count?
+  purpose: Use an explicit projection with the release's preactivation and pooling choices.
+  keywords:
+  - downsample residual shortcut
+  - channel mismatch
+  - identity bypass
+  source_terms:
+  - SAME average pool
+  - shortcut projection
+  operation: For a stride-two block average-pool the scaled preactivation and apply a standardized pointwise projection.
+    For a width change alone project that preactivation without pooling. Otherwise pass the original input unchanged.
+  condition: The last transition can need projection even at equal channel counts because spatial resolution changes. Zero
+    branch gain preserves the shortcut's function.
+  origin: paper-or-release
+  evidence: Extended Figures 5–6 and released nfnet.py; F0 stage shapes.
+  section: build-and-run-the-classifier
+- id: released-channel-gate
+  pass: full-report
+  problem: How can the block weight channels by each image's global spatial response?
+  purpose: Use the released squeeze-and-excitation gate.
+  keywords:
+  - channel attention
+  - per-image channel weighting
+  - batch independent
+  source_terms:
+  - squeeze-and-excitation
+  - ReLU gate
+  operation: Pool the residual over space, pass through a half-output-width dense layer with ReLU then a dense sigmoid,
+    and multiply the residual by twice the gate before branch dropping and scalar gain.
+  condition: This is the release's internal ReLU; the main path uses scaled GELU. No published accuracy row isolates the
+    gate activation.
+  origin: paper-or-release
+  evidence: Released base.py and nfnet.py; gate comparison in the diagrams section.
+  section: build-and-run-the-classifier
+- id: paper-gelu-channel-gate
+  pass: full-report
+  problem: Which channel gate follows the extended paper's text?
+  purpose: Use GELU within the squeeze-and-excitation gate.
+  keywords:
+  - channel attention
+  - gate activation
+  - paper implementation difference
+  source_terms:
+  - extended Appendix C
+  - squeeze-and-excitation
+  - GELU
+  operation: Apply GELU inside the image-conditioned squeeze-and-excitation gate, as described in extended Appendix C, before
+    computing its channel multipliers.
+  condition: The released gate instead uses ReLU. Available evidence does not measure this substitution in isolation.
+  origin: paper-or-release
+  evidence: Extended Appendix C, contrasted with released base.py in the Figure 3 paragraph.
+  section: what-the-diagrams-establish
+- id: unit-relative-gradient-clipping
+  pass: full-report
+  problem: How can I restrain an unusually large update to one filter without suppressing its neighbors?
+  purpose: Cap each unit's data-gradient norm relative to its current weight norm.
+  keywords:
+  - gradient clipping
+  - relative update size
+  - per-unit clipping
+  - large batch stability
+  source_terms:
+  - adaptive gradient clipping
+  - AGC
+  - Equations 2–3
+  operation: Average gradients across replicas first. For each eligible unit, leave a small gradient unchanged and rescale
+    an excessive one to its threshold times the floored weight norm. Apply decay and Nesterov momentum afterward in raw
+    parameter coordinates.
+  condition: Dense weights use input-axis norms and convolutions use spatial and within-group input axes. The release clips
+    a bias/gain vector as one unit; the classifier weight alone is exempt. The floor on weight norm is 0.001. The ImageNet
+    setting was 0.01. The classifier bias remains eligible for clipping.
+  origin: paper-or-release
+  evidence: Sections 4–5, Appendix A.1 and released optim.py and experiment_nfnets.py.
+  section: construct-one-training-batch-and-one-update
+- id: clip-threshold-sweep
+  pass: full-report
+  problem: How does clipping strength interact with global batch size?
+  purpose: Sweep the relative norm threshold at each batch size on the same earlier residual host.
+  keywords:
+  - clipping threshold
+  - large batch
+  - failed seeds
+  - learning rate
+  source_terms:
+  - Figure 2
+  - NF-ResNet-50
+  - NF-ResNet-200
+  operation: Train earlier 50- and 200-layer normalizer-free residual networks for 90 epochs over batch sizes and thresholds
+    0.01–0.16. Larger batches required tighter clipping under that rate schedule.
+  condition: Appendix D averages the best four of five runs; one failed seed can disappear from each displayed value. The
+    F-family regime is a separate experiment.
+  origin: paper-or-release
+  evidence: Figure 2 and extended Appendix D.
+  section: what-the-diagrams-establish
+- id: global-gradient-clipping
+  pass: full-report
+  problem: What simpler clipping control couples all parameters to one limit?
+  purpose: Use a single gradient norm for the whole model.
+  keywords:
+  - global clipping
+  - shared gradient threshold
+  - outlier suppression
+  - global gradient clipping
+  - preserve direction
+  source_terms:
+  - global norm threshold
+  operation: Compute one norm over the complete gradient and shorten the whole gradient if it exceeds the threshold. Compare
+    with unit-relative clipping on the same training problem.
+  condition: A single large component can reduce the step of every unit. The source supplies no complete accuracy row for
+    this control here.
+  origin: paper-or-release
+  evidence: Section 4 discussion of clipping alternatives.
+  section: construction-and-development
+- id: layerwise-adaptive-rate
+  pass: full-report
+  problem: How can norm-based scaling stabilize large-batch training even for small gradients?
+  purpose: Apply the alternative layer-wise adaptive rate scaling procedure.
+  keywords:
+  - layer-wise learning rate
+  - large-batch optimizer
+  - gradient norm scaling
+  source_terms:
+  - LARS
+  - layer-wise adaptive rate scaling
+  operation: Rescale layer updates from parameter and gradient norms, including when the gradient is small. The NFNet authors
+    tried this alternative for large batches.
+  condition: The paper reports stabilization but poorer performance in these experiments. This differs from thresholded
+    clipping that passes small gradients unchanged.
+  origin: other-publication
+  evidence: Section 4 comparison with LARS.
+  section: construction-and-development
+- id: mixup-inputs-and-labels
+  pass: full-report
+  problem: How can two complete labeled examples contribute proportionally to one training image?
+  purpose: Mix source pixels and class targets with one sampled coefficient.
+  keywords:
+  - soft targets
+  - sample interpolation
+  - image augmentation
+  source_terms:
+  - MixUp
+  - beta distribution
+  operation: Pair the first two image groups and draw a coefficient from Beta(0.2,0.2) per pair. Interpolate pixels and
+    corresponding one-hot targets. Later smoothing and transformations operate on the mixed example.
+  condition: The released joint batch also contains separate CutMix pairs. The performance of the whole augmentation recipe
+    is not an isolated MixUp result.
+  origin: paper-or-release
+  evidence: Released mixing pipeline, four-group construction and Table 2.
+  section: construct-one-training-batch-and-one-update
+- id: cutmix-image-and-area-label
+  pass: full-report
+  problem: How can pasted image regions contribute targets in proportion to visible area?
+  purpose: Compute the target coefficient from the realized rectangle.
+  keywords:
+  - patch mixing
+  - area-weighted labels
+  - augmentation
+  source_terms:
+  - CutMix
+  - rectangle mask
+  operation: Pair the third and fourth image groups. Choose a rectangle, clip it to the image, use its mask to compose pixels
+    and use the realized fraction inside it as the weight for that source's label.
+  condition: Keep mask orientation consistent. Pair order and later smoothing are part of the released combined batch.
+  origin: paper-or-release
+  evidence: Released mixing pipeline, mix_batch description and Table 2.
+  section: construct-one-training-batch-and-one-update
+- id: randaugment-after-mixing
+  pass: full-report
+  problem: When should strong image transformations occur relative to mixing two labeled examples?
+  purpose: Use the release's transformation order and strength by model size.
+  keywords:
+  - strong image augmentation
+  - augmentation ordering
+  - mixed images
+  source_terms:
+  - RandAugment
+  - four operations
+  operation: After MixUp or CutMix, clamp and convert pixels to integer values, apply four RandAugment operations, convert
+    back and normalize RGB channels. Magnitudes are 5, 10, 10, 15, 15, 15 and 15 for F0–F6.
+  condition: Evaluation normalizes its floating bicubic crop directly. Model size and other augmentation components vary
+    jointly in published results.
+  origin: paper-or-release
+  evidence: Released pipeline and Table 2's cumulative training-recipe rows.
+  section: construct-one-training-batch-and-one-update
+- id: smooth-mixed-targets
+  pass: full-report
+  problem: How should label smoothing interact with targets already formed from two images?
+  purpose: Smooth the weighted class distribution once after mixing.
+  keywords:
+  - label smoothing
+  - mixup targets
+  - cross-entropy
+  source_terms:
+  - 0.1 uniform smoothing
+  - soft labels
+  operation: Construct the mixed one-hot target using its image coefficient. Retain 90% of that distribution and add 10%
+    uniform mass across all classes, then minimize mean soft-target cross-entropy.
+  condition: The same mixed image and label are cached if used for sharpness-aware ascent. Published augmentation results
+    cover the entire recipe.
+  origin: paper-or-release
+  evidence: mix_batch and loss in the released training reconstruction.
+  section: construct-one-training-batch-and-one-update
+- id: stochastic-depth-mask
+  pass: full-report
+  problem: How can I randomly drop complete residual branches without changing inference computation?
+  purpose: Mask each example's residual using a depth-dependent rate.
+  keywords:
+  - stochastic depth
+  - branch dropout
+  - per-example residual mask
+  source_terms:
+  - base stochastic depth
+  - released nfnet.py
+  operation: During training multiply the whole residual for an example by a Bernoulli keep mask without dividing by its
+    keep probability. Use 0.25 times zero-based block index divided by the total blocks in the ImageNet runs. Disable the
+    mask at evaluation.
+  condition: The constructor default is 0.1, and the experiment's last block stays just below 0.25. Head dropout uses a
+    different rescaling rule.
+  origin: paper-or-release
+  evidence: Release architecture and experimental configuration; paragraph following nfnet.
+  section: build-and-run-the-classifier
+- id: head-dropout
+  pass: full-report
+  problem: How can the pooled classifier features be regularized independently of residual branches?
+  purpose: Apply ordinary inverted dropout immediately before the final classifier.
+  keywords:
+  - feature dropout
+  - classifier head
+  - pooled features
+  source_terms:
+  - head dropout
+  - F0–F6
+  operation: Randomly mask pooled features and divide survivors by their keep probability during training. The rates are
+    0.2, 0.3, 0.4, 0.4, 0.5, 0.5 and 0.5 across F0–F6. Disable masking at evaluation.
+  condition: This mask operates on feature entries and differs from unreweighted whole-branch stochastic depth.
+  origin: paper-or-release
+  evidence: Released classifier and mask notes.
+  section: build-and-run-the-classifier
+- id: ema-evaluation
+  pass: full-report
+  problem: Which parameter snapshot should a normalizer-free classifier use for evaluation?
+  purpose: Maintain a running parameter average alongside ordinary weights.
+  keywords:
+  - weight averaging
+  - evaluation weights
+  - moving-average checkpoint
+  source_terms:
+  - exponential moving average
+  - EMA
+  operation: Initialize the average from the parameters, update it after each unperturbed optimizer step using the released
+    warm-start coefficient capped at 0.99999, and evaluate the averaged model with masks off.
+  condition: The release also reports ordinary-parameter metrics. Temporary sharpness-aware perturbations do not enter the
+    average. The report caller selects EMA explicitly.
+  origin: paper-or-release
+  evidence: Released experiment_nfnets.py, Enew in step and evaluation setup.
+  section: choose-train-and-evaluation-settings
+- id: ordinary-evaluation
+  pass: full-report
+  problem: How can I compare the deployed average against the current trained model?
+  purpose: Evaluate the unaveraged parameter snapshot with the same prediction pipeline.
+  keywords:
+  - last iterate
+  - ordinary weights
+  - weight averaging control
+  source_terms:
+  - ordinary evaluation metrics
+  - EMA comparison
+  operation: Run validation with current unperturbed parameters, masks disabled, and the family-specific resize and center
+    crop. Record its result independently of evaluation using EMA.
+  condition: Neither choice uses an ascent perturbation at inference. Only the report's sample caller selects EMA by default.
+  origin: paper-or-release
+  evidence: Released evaluation reports both ordinary and EMA metrics in this section.
+  section: choose-train-and-evaluation-settings
+- id: published-training-schedule
+  pass: full-report
+  problem: How do I reproduce the standard recipe for training this classifier from scratch?
+  purpose: Match update scale, group exclusions and the definition of an epoch.
+  keywords:
+  - Nesterov momentum
+  - warmup
+  - cosine decay
+  - large batch
+  source_terms:
+  - ImageNet scratch recipe
+  - F0–F5
+  operation: Use 4,096 mixed examples per update, five epochs of linear warmup to rate 1.6 then cosine decay over 360 epochs.
+    Apply Nesterov momentum 0.9 after AGC and coupled decay 0.00002; exclude biases, affine gains and SkipInit gains from
+    decay.
+  condition: The classifier weight is decayed yet exempt from clipping. Epochs count mixed examples; the loader consumes
+    two raw images per mixed example.
+  origin: paper-or-release
+  evidence: Section 5, Appendix A.1, released optimizer and training configuration.
+  section: choose-train-and-evaluation-settings
+- id: local-subset-sharpness
+  pass: full-report
+  problem: How can a model seek flatter weights without doubling full-batch training work?
+  purpose: Compute the ascent direction from a subset of the same local descent batch.
+  keywords:
+  - sharpness-aware training
+  - local perturbation
+  - same-batch subset
+  - compute budget
+  source_terms:
+  - SAM
+  - Appendix A.4
+  operation: On each replica compute a gradient from a subset of its own augmented batch and perturb a private parameter
+    copy along that gradient. Evaluate the full local descent gradient there, synchronize these gradients and update the
+    original model. Use the reported 20% local subset and a positive perturbation radius. Reuse those examples as part of
+    the full descent batch.
+  condition: The subset is drawn from the descent data. Round-up selection and fresh dropout masks in the caller are reconstruction
+    choices. The paper reports 20–40% extra latency; scratch radius is unknown.
+  origin: paper-or-release
+  evidence: Extended Appendix A.4 and the report's distinction between scratch and fine-tuning radius.
+  section: choose-train-and-evaluation-settings
+- id: unrelated-ascent-batch
+  pass: full-report
+  problem: Can a sharpness-aware ascent use unrelated examples without losing the reported benefit?
+  purpose: Test the ascent/descent data coupling.
+  keywords:
+  - different ascent batch
+  - unrelated perturbation data
+  - matched batch control
+  source_terms:
+  - SAM
+  - unrelated ascent batch
+  operation: Compute the perturbation direction using examples unrelated to the subsequent descent batch, then train against
+    the descent batch at the perturbed weights.
+  condition: The authors report the benefit disappeared under this control. A same-batch subset is a different comparison
+    from a separate random batch.
+  origin: paper-or-release
+  evidence: Extended Appendix A.4, summarized after the train-and-predict caller.
+  section: choose-train-and-evaluation-settings
+- id: standard-and-sam-models
+  pass: full-report
+  problem: What did an added sharpness-aware step achieve on the same classifier size?
+  purpose: Compare paired complete F5 training configurations.
+  keywords:
+  - same model comparison
+  - no sharpness perturbation
+  - image classification
+  source_terms:
+  - NFNet-F5
+  - SAM
+  - Table 3
+  operation: Train F5 without sharpness-aware minimization and with the extra procedure. Reported single-crop ImageNet top-1
+    accuracy was 86.0% without and 86.3% with it. F6 reached 86.5% with its own SAM recipe.
+  condition: The release provides F0–F5 without SAM and F6 with SAM. F6 is a different size; it does not supply a matched
+    F6 no-SAM comparison.
+  origin: paper-or-release
+  evidence: Conference Table 3, conclusion and Remaining gaps.
+  section: evidence-and-possible-causes
+- id: table-two-base
+  pass: full-report
+  problem: What is the reference architecture for the reported cumulative bottleneck and augmentation changes?
+  purpose: Use the starting Table 2 configurations as controls.
+  keywords:
+  - architecture baseline
+  - default stage widths
+  - ImageNet ablation
+  source_terms:
+  - Table 2
+  - starting architecture
+  operation: Use the starting architecture before changing stage widths, adding a second spatial convolution and applying
+    the full augmentation recipe. Mean top-1 accuracy was 80.4% for F0 and 82.3% for F3.
+  condition: These are complete starting rows in the 360-epoch three-seed comparison. They cannot isolate the effect of
+    either later architecture change.
+  origin: paper-or-release
+  evidence: Conference Table 2 and the first evidence paragraph.
+  section: evidence-and-possible-causes
+- id: table-two-architecture
+  pass: full-report
+  problem: What was measured when stage widths and bottleneck depth changed together?
+  purpose: Retain the paired architecture row before strong augmentation.
+  keywords:
+  - extra spatial convolution
+  - stage widths
+  - joint architecture ablation
+  source_terms:
+  - Table 2
+  - F0
+  - F3
+  operation: Change stage widths and add the second spatial convolution to the starting architecture. Mean top-1 accuracy
+    was 81.3% for F0 and 82.7% for F3.
+  condition: Both architecture choices changed in this row. Their individual gains cannot be recovered from this comparison.
+  origin: paper-or-release
+  evidence: Conference Table 2, cumulative architecture row.
+  section: evidence-and-possible-causes
+- id: table-two-default-augmented
+  pass: full-report
+  problem: Can strong augmentation help when the stage widths remain at their defaults?
+  purpose: Use the default-width-plus-augmentation comparison.
+  keywords:
+  - default widths
+  - strong augmentation
+  - matched architecture control
+  source_terms:
+  - Table 2
+  - default width plus augmentation
+  operation: Train the Table 2 default-width configuration with the augmentation recipe. Mean ImageNet top-1 accuracy reached
+    83.1% for F0 and 85.5% for F3.
+  condition: Keep the cited row intact; the report does not assign its outcome to one augmentation component.
+  origin: paper-or-release
+  evidence: Conference Table 2, separate default-width-plus-augmentation row.
+  section: evidence-and-possible-causes
+- id: table-two-full-recipe
+  pass: full-report
+  problem: What does the combined architecture and augmentation recipe achieve at two family sizes?
+  purpose: Evaluate the complete 360-epoch recipes under matched reporting.
+  keywords:
+  - full training recipe
+  - stage-width comparison
+  - three seeds
+  source_terms:
+  - Table 2
+  - NFNet-F0
+  - NFNet-F3
+  operation: Combine revised stage widths and the second spatial convolution with the augmented training recipe. Mean single-crop
+    top-1 was 83.6% for F0 and 85.7% for F3.
+  condition: Three-seed averages. The comparison with default-width-plus-augmentation supports a smaller width-pattern difference
+    under this recipe, not independent effects of every component.
+  origin: paper-or-release
+  evidence: Conference Table 2 and first evidence paragraph.
+  section: evidence-and-possible-causes
+- id: batch-normalized-architecture-control
+  pass: full-report
+  problem: How can I compare activation normalization while holding the classifier architecture closer to fixed?
+  purpose: Use the batch-normalized versions of the authors' models.
+  keywords:
+  - batch normalization
+  - architecture-matched control
+  - step time
+  - instability
+  source_terms:
+  - Appendix A.2
+  - BN variants
+  operation: Train batch-normalized versions of the normalizer-free architecture and compare their accuracy and training
+    latency. Stable comparisons were 20–40% slower and slightly less accurate with normalization.
+  condition: F4/F5 normalized runs were unstable; reduced precision was proposed as one cause. This comparison differs from
+    comparing against a different model family.
+  origin: paper-or-release
+  evidence: Extended Appendix A.2 and Section 6.
+  section: evidence-and-possible-causes
+- id: accelerator-step-comparison
+  pass: full-report
+  problem: How can I choose a complete image classifier under a training-step latency budget?
+  purpose: Measure full synchronized steps on the intended accelerator.
+  keywords:
+  - training latency
+  - measured step time
+  - throughput
+  - accuracy tradeoff
+  source_terms:
+  - NFNet-F1
+  - EfficientNet-B7
+  - TPUv3
+  operation: Compare complete models at 32 examples per device on 32 TPUv3 devices, using median timing over 5,000 on-device-input
+    steps with gradient synchronization. F1 reached 84.7% top-1, matching the B7 comparison at about one ninth its step
+    time; F1 took 158.5 ms with 132.6 million parameters.
+  condition: Architectures and resolutions differ. Single-GPU V100 measurements used a different setup. This ratio supplies
+    no deployment latency or isolated normalization effect.
+  origin: paper-or-release
+  evidence: Figure 1, Table 3 and Section 6.
+  section: evidence-and-possible-causes
+- id: jft-resnet-transfer
+  pass: full-report
+  problem: How did normalizer-free and batch-normalized residual networks compare after the same external pretraining schedule?
+  purpose: Compare full-backbone transfer after matched supervised pretraining.
+  keywords:
+  - pretrained backbone
+  - batch normalization comparison
+  - fine-tune all layers
+  source_terms:
+  - JFT-300M
+  - NF-ResNet
+  - Table 4
+  operation: Pretrain each comparison model ten epochs, then fine-tune all layers for 15,000 updates at batch 2,048 with
+    5,000 warmup steps to 0.1 then cosine decay. At 384 pixels the normalizer-free and normalized ResNet-50 comparison scored
+    81.1% and 79.9%.
+  condition: One pretrained seed per architecture and private source data. The wider F4+ used a different pretraining and
+    adaptation recipe.
+  origin: paper-or-release
+  evidence: Conference Table 4 and extended Appendix A.5.
+  section: use-and-adapt-the-method
+- id: jft-wide-f4-transfer
+  pass: full-report
+  problem: What complete pretraining and fine-tuning configuration produced the largest transfer result?
+  purpose: Retain the distinct wide externally pretrained classifier recipe.
+  keywords:
+  - large-scale pretraining
+  - wider backbone
+  - sharpness-aware fine-tuning
+  source_terms:
+  - F4+
+  - JFT-300M
+  - Table 4
+  operation: Widen stage outputs to 384, 768, 2048 and 2048; pretrain on the private corpus for 20 epochs. Fine-tune with
+    SAM radius 0.05, weight decay 0.00001, dropout 0.25 and stochastic depth 0.1. The reported ImageNet result was 89.2%.
+  condition: The fine-tuning radius supplies no scratch SAM radius. The transfer involved 300 million extra images and a
+    different model from the scratch F6.
+  origin: paper-or-release
+  evidence: Conference Table 4, extended Appendix A.5 and the conclusion.
+  section: use-and-adapt-the-method
+- id: detection-backbone-transfer
+  pass: full-report
+  problem: Can a normalizer-free classifier supply multiscale spatial features for detection?
+  purpose: Replace only the backbone in a detector with its own supervised heads.
+  keywords:
+  - object detection
+  - feature pyramid
+  - mask prediction
+  - multiscale backbone
+  source_terms:
+  - COCO
+  - Mask R-CNN
+  - NFNet-F0
+  operation: Feed the four spatial stage outputs into a feature pyramid and Mask R-CNN. The reported F0 backbone gave 46.7
+    box and 40.9 mask average precision versus 39.0 and 34.8 for ResNet-50, at higher measured latency.
+  condition: Requires detection targets and mask supervision and compatible stage shapes. Global pooled probabilities alone
+    cannot train these heads.
+  origin: paper-or-release
+  evidence: Conference Table 5 and the transfer paragraph.
+  section: use-and-adapt-the-method
+- id: stem-and-evaluation-resolution
+  pass: full-report
+  problem: How should input and output image sizes be set when moving between NFNet family members?
+  purpose: Keep training resolution and evaluation crop tied to the selected family size.
+  keywords:
+  - train-test resolution
+  - center crop
+  - input pipeline
+  - deployment shape
+  source_terms:
+  - F0–F6
+  - single-crop validation
+  operation: Use training sides 192, 224, 256, 320, 384, 416 and 448, and evaluation sides 256, 320, 352, 416, 512, 544
+    and 576. Resize evaluation images bicubically to the selected side plus 32 and center crop; apply the fixed RGB normalization.
+  condition: Match the selected weights, mask mode and resolution for reproducible single-crop evaluation. Increasing serving
+    resolution changes latency.
+  origin: paper-or-release
+  evidence: Release experiment setup and train_and_predict in Choose train and evaluation settings.
+  section: choose-train-and-evaluation-settings
+- id: heterogeneous-group-and-bottleneck-search
+  pass: full-report
+  problem: Can per-stage choices for grouping and bottleneck ratios improve manual classifier design?
+  purpose: Consider the published heterogeneous architecture search as an alternative to uniform group width.
+  keywords:
+  - heterogeneous group widths
+  - variable bottleneck ratio
+  - manual architecture design
+  source_terms:
+  - extended Appendix E
+  - heterogeneous groups
+  operation: Explore different group widths and bottleneck ratios across the architecture and evaluate the resulting complete
+    candidates. The authors reported inconsistent gains for manual design.
+  condition: The report identifies the search dimensions but does not supply a universal winning setting. The report's fixed-bottleneck
+    deployment trial is a separate proposal.
+  origin: paper-or-release
+  evidence: Extended Appendix E cited in the final paragraph on deployment trials.
+  section: specific-limits-and-candidate-improvements
+- id: released-four-convolution-stem
+  pass: full-report
+  problem: How does the released classifier downsample before its residual stages?
+  purpose: Choose the released image input stem.
+  keywords:
+  - four convolution stem
+  - early image downsampling
+  source_terms:
+  - NFNet stem
+  - SAME padding
+  operation: Apply four weight-standardized $3\times3$ convolutions with output channels 16, 32, 64, 128 and strides 2,
+    1, 1, 2. Apply the released scaled GELU after the first three, then feed the fourth output to stage one.
+  condition: Use SAME spatial padding and the release kernel layout. At resolution 192 the stem yields a 48 by 48 grid with
+    128 channels.
+  origin: paper-or-release
+  evidence: Pinned classifier and F0 shape trace. Published cumulative architecture comparisons do not isolate this stem.
+  section: build-and-run-the-classifier
+- id: tpu-bfloat16-training
+  pass: full-report
+  problem: Which computations used reduced precision in the TPU experiments?
+  purpose: Distinguish activation precision from stored and accumulated training state.
+  keywords:
+  - bfloat16 training
+  - backward precision
+  - TPU activations
+  source_terms:
+  - bfloat16
+  - NFNet training
+  operation: Run activations and backward arithmetic in bfloat16 in the reported TPU setup. Preserve wider weights and optimizer
+    arithmetic in a port.
+  condition: The report’s reproducible caller uses FP32 for global sums, norms, optimizer and moving-average state. Check
+    the concrete backend before assuming every intermediate type.
+  origin: paper-or-release
+  evidence: Reported TPU training precision. The paper’s suggested explanation of instabilities in batch-normalized models
+    does not isolate a precision effect.
+  section: construct-one-training-batch-and-one-update
+- id: layerwide-relative-clipping
+  pass: full-report
+  problem: Could one relative gradient cap per layer replace one cap per output filter?
+  purpose: Compare layer-level and unit-level relative clipping.
+  keywords:
+  - layer-wide clipping
+  - whole layer gradient norm
+  - relative update
+  source_terms:
+  - AGC
+  - layer-wise norm
+  operation: Compute one coefficient from the layer weight and gradient norms. Apply that single coefficient to the entire
+    layer when the gradient exceeds the chosen relative cap.
+  condition: A large filter can hide an excessive update on a smaller filter in the same layer. This diagnostic differs
+    from always rescaling with layer-wise adaptive rate scaling.
+  origin: paper-or-release
+  evidence: Section 4 of the conference paper reports empirically better performance for unitwise ratios than layerwise
+    ratios. The paper gives no isolated numerical advantage here. The report illustrates how an outlier can be hidden by
+    a layer norm.
+  section: construction-and-development
+- id: full-local-ascent-batch
+  pass: full-report
+  problem: How much extra training latency does a full local sharpness-aware pass cost?
+  purpose: Compare the full local ascent batch with a same-batch subset.
+  keywords:
+  - full ascent batch
+  - full versus subset
+  - training latency
+  source_terms:
+  - SAM
+  - Appendix A.4
+  operation: Compute a private perturbation with all examples on the replica; evaluate descent gradients over that same
+    full local batch. Synchronize descent gradients before updating the original weights.
+  condition: Full local ascent and descent use the same examples. Choosing a global ascent direction or unrelated examples
+    changes a separate part of the procedure.
+  origin: paper-or-release
+  evidence: Extended Appendix A.4 reports equivalent performance with a same-batch 20% subset and 20–40% extra latency there
+    versus 100% extra with a full ascent pass. The comparison concerns those training setups.
+  section: choose-train-and-evaluation-settings
+- id: jft-transfer-nf-resnet50
+  pass: full-report
+  problem: Which transfer result belongs to the normalizer-free ResNet-50?
+  purpose: Choose a transfer baseline with the same pretraining budget.
+  keywords:
+  - normalizer-free ResNet-50 transfer
+  - ImageNet fine-tuning baseline
+  source_terms:
+  - JFT-300M
+  - 384-pixel evaluation
+  operation: Pretrain normalizer-free ResNet-50 for ten epochs on JFT-300M. Fine-tune all layers for 15,000 steps at batch
+    size 2,048 with 5,000 warmup steps to 0.1 and cosine decay.
+  condition: The 384-pixel comparison used one pretrained seed per architecture and private pretraining data.
+  origin: paper-or-release
+  evidence: Conference Table 4 and extended Appendix A.5 report 81.1% for this complete transfer setup. The widened F4+
+    has different pretraining and fine-tuning settings.
+  section: use-and-adapt-the-method
+- id: jft-transfer-bn-resnet50
+  pass: full-report
+  problem: Which transfer result belongs to the batch-normalized ResNet-50?
+  purpose: Choose a transfer baseline with the same pretraining budget.
+  keywords:
+  - batch-normalized ResNet-50 transfer
+  - ImageNet fine-tuning baseline
+  source_terms:
+  - JFT-300M
+  - 384-pixel evaluation
+  operation: Pretrain batch-normalized ResNet-50 for ten epochs on JFT-300M. Fine-tune all layers for 15,000 steps at batch
+    size 2,048 with 5,000 warmup steps to 0.1 and cosine decay.
+  condition: The 384-pixel comparison used one pretrained seed per architecture and private pretraining data.
+  origin: paper-or-release
+  evidence: Conference Table 4 and extended Appendix A.5 report 79.9% for this complete transfer setup. The widened F4+
+    has different pretraining and fine-tuning settings.
+  section: use-and-adapt-the-method
+- id: coco-backbone-f0
+  pass: full-report
+  problem: What COCO result belongs to a NFNet-F0 detector backbone?
+  purpose: Compare a fixed detector head at one backbone and measured latency.
+  keywords:
+  - NFNet-F0 detection backbone
+  - COCO mask performance
+  source_terms:
+  - Mask R-CNN
+  - feature pyramid
+  - box average precision
+  operation: Use four spatial stage outputs from NFNet-F0 as input to the feature pyramid of Mask R-CNN on COCO. Retain
+    the detector and instance-mask supervision.
+  condition: Compare at the same downstream task. The F0 model incurred greater measured latency.
+  origin: paper-or-release
+  evidence: Table 5 reports 46.7 box average precision and 40.9 mask average precision for this particular backbone and
+    detector.
+  section: use-and-adapt-the-method
+- id: coco-backbone-resnet50
+  pass: full-report
+  problem: What COCO result belongs to a ResNet-50 detector backbone?
+  purpose: Compare a fixed detector head at one backbone and measured latency.
+  keywords:
+  - ResNet-50 detection backbone
+  - COCO mask performance
+  source_terms:
+  - Mask R-CNN
+  - feature pyramid
+  - box average precision
+  operation: Use four spatial stage outputs from ResNet-50 as input to the feature pyramid of Mask R-CNN on COCO. Retain
+    the detector and instance-mask supervision.
+  condition: Compare at the same downstream task. The F0 model incurred greater measured latency.
+  origin: paper-or-release
+  evidence: Table 5 reports 39.0 box average precision and 34.8 mask average precision for this particular backbone and
+    detector.
+  section: use-and-adapt-the-method
+report_notes:
+- id: transfer-new-class-head
+  pass: full-report
+  problem: How can I reuse an NFNet checkpoint when target labels change?
+  purpose: Carry over the backbone and initialize a compatible new classifier.
+  keywords:
+  - new labels
+  - checkpoint conversion
+  - convolution layout
+  - raw filter axes
+  source_terms:
+  - HWIO to OIHW
+  - 3072 pooled features
+  operation: Retain raw kernels, learned gains, gates and channel order. Transpose kernels and norm axes together when porting
+    and verify old-head outputs. Replace the head with a random target-sized map, reset incompatible optimizer and average
+    state, and compare frozen features with full fine-tuning.
+  condition: Normalizing already effective filters again changes predictions. The target caller without SAM and with a smaller
+    peak rate is a proposal; target labels and held-out evaluation are needed.
+  origin: report-proposal
+  evidence: Report proposal and released layout notes under Transfer a trained NFNet to new labels.
+  section: use-and-adapt-the-method
+- id: clipping-diagnostic
+  pass: full-report
+  problem: Does clipping help because it catches outlier units or because it simply reduces the effective rate?
+  purpose: Measure per-stage clipping and actual updates across matched rate and threshold trials.
+  keywords:
+  - clipping frequency
+  - relative update
+  - global clipping control
+  - failed seeds
+  source_terms:
+  - AGC threshold
+  - peak learning rate
+  operation: Track clipped-unit fractions and actual relative parameter changes, vary rate and threshold jointly and compare
+    with a globally clipped optimizer under equal tuning budgets. Count failures.
+  condition: Momentum and decay can dominate the final update even when the data gradient is capped. Published thresholds
+    are schedule- and batch-dependent.
+  origin: report-proposal
+  evidence: Report proposal under Separate a clipping failure from an architecture mismatch.
+  section: specific-limits-and-candidate-improvements
+- id: change-group-width-at-fixed-bottleneck
+  pass: full-report
+  problem: How can I adapt grouped convolutions to a smaller serving accelerator while preserving stage dimensions?
+  purpose: Compare complete retrained models under an actual deployment-latency ceiling.
+  keywords:
+  - deployment latency
+  - group width
+  - fixed bottleneck
+  - group connectivity
+  source_terms:
+  - NFNet-F0
+  - group width q
+  operation: Change inputs per group in both spatial kernels while holding the bottleneck and stage widths fixed. Reinitialize
+    the changed kernels using their new fan-in, train matched candidates, then measure synchronized end-to-end inference
+    at the deployment shape.
+  condition: Group width must divide every bottleneck. The change alters connectivity, parameter count and cost. Transplanting
+    weights across groups need not preserve their function.
+  origin: report-proposal
+  evidence: Report proposal under Fit the deployment budget directly; Appendix E reports inconsistent gains from heterogeneous
+    choices.
+  section: specific-limits-and-candidate-improvements
+- id: shared-ascent-perturbation
+  pass: full-report
+  problem: What changes if every replica perturbs its weights in one shared direction?
+  purpose: Separate shared and private perturbations from the choice of examples.
+  keywords:
+  - shared perturbation
+  - average ascent gradients
+  - replica-local direction
+  source_terms:
+  - SAM
+  - global ascent direction
+  operation: Average ascent gradients across replicas, form a single perturbation at the common radius, then evaluate descent
+    gradients at that same point.
+  condition: Hold the examples and descent budget fixed. Equal and opposite ascent gradients cancel in a shared direction
+    even when both private directions are nonzero.
+  origin: report-analysis
+  evidence: The report contrasts this operation with local perturbations. It supplies a worked example and no measured isolated
+    accuracy gain.
+  section: choose-train-and-evaluation-settings
+- id: port-kernel-layout
+  pass: full-report
+  problem: How can a trained NFNet be ported while retaining its existing labels and logits?
+  purpose: Preserve raw filter geometry and reductions during a checkpoint port.
+  keywords:
+  - kernel layout conversion
+  - checkpoint port
+  - old-head logits
+  source_terms:
+  - HWIO
+  - OIHW
+  - weight standardization
+  operation: Permute raw convolution kernels from height-width-input-output to output-input-height-width; transpose dense
+    matrices, preserve gains and biases, and remap weight-standardization and clipping axes. Compare old-head logits on
+    identical inputs.
+  condition: Preserve grouping, channel order, resolution and evaluation switches. Applying standardization again to pre-standardized
+    filters can change predictions.
+  origin: report-proposal
+  evidence: The weight conversion is reconstructed from the release conventions and the report’s transfer guidance.
+  section: use-and-adapt-the-method

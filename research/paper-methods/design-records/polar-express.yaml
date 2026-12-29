@@ -1,0 +1,2595 @@
+report: ../polar-express-2026-matrix-sign-muon.md
+choices:
+- id: canonical-polar-direction
+  pass: full-report
+  problem: How can I limit the strongest amplification a single matrix update applies to an input direction?
+  purpose: Use the spectral norm to bound one displacement. Preserve the axes of the momentum and give every supported
+    direction the same strength.
+  keywords:
+  - matrix update
+  - weak singular directions
+  - rank deficient
+  - zero singular values
+  - bounded step
+  - amplification of one update
+  - spectral norm of the step
+  source_terms:
+  - canonical polar factor
+  - matrix sign
+  - spectral norm
+  - partial isometry
+  operation: For a real matrix M of rank r, use the singular value decomposition (SVD) on its positive singular
+    values and return U_r V_rᵀ. Subtract the result times the rate from the weight. Zero singular values remain
+    zero. For symmetric square M this gives the matrix sign.
+  condition: The input is a whole matrix or a declared block. For a tall rank-deficient matrix, PᵀP projects onto
+    its supported right singular subspace. A bound on the spectral norm of the step applies to the unscaled ideal
+    update.
+  origin: paper-or-release
+  evidence: Opening paragraph, Equations 1–5 and rank-reduced definition on paper p. 4. The steepest-descent statement
+    concerns the linear objective using momentum.
+  section: from-momentum-to-a-matrix-update
+- id: basic-muon
+  pass: full-report
+  problem: How can the direction of a smoothed gradient control a hidden matrix step?
+  purpose: Turn the smoothed gradient into a matrix step with bounded directional amplification. This rule constrains
+    each displacement, while successive steps can accumulate in the stored weights.
+  keywords:
+  - smoothed gradient
+  - momentum history
+  - hidden weight
+  - spectral norm bound
+  source_terms:
+  - basic Muon
+  - exponential momentum
+  - polar(M)
+  operation: Initialize the matrix buffer to zero. For each gradient G, form M=βM_old+(1−β)G and subtract η polar(M)
+    from the weight. Use the trained weights for prediction.
+  condition: The paper cites 0.9 for β in its introductory rule. Its language-model implementation instead uses
+    a Nesterov direction, its own scaling, and a separate optimizer for excluded tensors.
+  origin: paper-or-release
+  evidence: Training caller, paragraph beginning 'Section 1.1', contrasting the paper's explanatory inherited Muon
+    rule with its released caller.
+  section: the-training-caller-and-its-fallback
+- id: minimax-composition
+  pass: full-report
+  problem: How can I choose a short sequence of matrix polynomials to limit the largest error on a known spectral
+    interval?
+  purpose: Fit a different polynomial for each stage before seeing individual training gradients.
+  keywords:
+  - worst case error
+  - offline coefficient table
+  - range of singular values
+  - precompute
+  - matrix direction
+  source_terms:
+  - minimax
+  - odd polynomial composition
+  - Theorem 3.1
+  - alternation
+  operation: After Frobenius normalization bound the positive singular values in [L,U]. At each specified odd degree
+    minimize max |1−p(x)| on that interval. Pass [p(L),2−p(L)] to the next fit and store the sequence for repeated
+    matrix calls.
+  condition: Exact arithmetic and a positive lower bound are required for the stated guarantee. It compares compositions
+    with the same stage degrees. Exact zeros stay zero, and smaller positive values can fall outside the guarantee.
+    Rounding guards change the design objective.
+  origin: paper-or-release
+  evidence: First paragraph, Theorems 3.1 and 3.3. For identical degree 2q+1, U=1 and T stages, the bound is (1−L²)^((q+1)^T).
+  section: build-the-coefficient-table-once
+- id: choose-lower-bound
+  pass: full-report
+  problem: How sensitive is a short matrix iteration to guessing the smallest nonzero singular value?
+  purpose: Decide which range of a normalized momentum matrix the limited number of iterations should cover.
+  keywords:
+  - spectral range
+  - unknown smallest singular value
+  - condition number
+  - tiny singular directions
+  - lower bound
+  source_terms:
+  - Figure 3
+  - spectral error
+  - ℓ
+  operation: Fit the same degree-five sequence with alternative lower estimates. Compare the maximum singular-direction
+    error by iteration on a controlled spectrum and on sampled gradients. The training table uses 0.001 after normalization.
+  condition: In Figure 3 the synthetic singular values span 10⁻⁶ to 1. The estimates are 10⁻⁸, 10⁻⁶ and 10⁻⁴. On
+    real data the fourth-block projection is from a randomly initialized model, with a 90% band over 20 batches.
+    This band measures matrix error.
+  origin: paper-or-release
+  evidence: '''Worst-case matrix accuracy'', Figure 3 and §4.1. Correct bound reached low error after about 11 stages.
+    A factor-of-100 mistake delayed the crossover with Jordan to stages 13–14. A floating-point format alone supplies
+    no lower bound.'
+  section: what-the-experiments-establish
+- id: fit-quintic
+  pass: full-report
+  problem: How do I compute a fifth-degree matrix polynomial for a finite interval before training?
+  purpose: Fit its three coefficients and worst error with scalar equations in double precision.
+  keywords:
+  - fit polynomial coefficients
+  - four alternating errors
+  - degree five
+  - offline solve
+  - narrow interval
+  source_terms:
+  - quintic
+  - Remez
+  - equioscillation
+  - Algorithm 2
+  operation: Start q and r one quarter and three quarters across [l,u]. Solve p(l),p(q),p(r),p(u)=1−E,1+E,1−E,1+E
+    for p(x)=ax+bx³+cx⁵ and E. Update q,r from the positive critical points and iterate until the change in E is
+    at most 10⁻¹⁵. For l/u≥1−5×10⁻⁶ use (15/(8u),−10/(8u³),3/(8u⁵)).
+  condition: The shortcut avoids an ill-conditioned solve near a single point. The report adds a finite iteration
+    cap and failure checks to the published routine. The fitted table can be reused across matrices sharing the
+    assumed interval.
+  origin: paper-or-release
+  evidence: fit_quintic, the paragraph following conference_table, Appendix A Implementation 2 and Appendix F Equation
+    19/Algorithm 2.
+  section: build-the-coefficient-table-once
+- id: closed-form-cubic
+  pass: full-report
+  problem: How can each stage of a polar approximation use only two matrix multiplications?
+  purpose: Trade polynomial degree for a cheaper stage with a closed-form interval fit.
+  keywords:
+  - two matrix multiplications
+  - cheaper matrix update
+  - offline coefficients
+  - degree three
+  - closed form
+  source_terms:
+  - ideal_cubic_table
+  - optimal_cubic
+  - Appendix F
+  operation: At each stage set α=√(3/(U²+LU+L²)), β=4/(2+LU(L+U)α³), a=3αβ/2 and b=−α³β/2. Store (a,b), set L'=aL+bL³
+    and U'=2−L'. On normalized wide X apply aX+b(XXᵀ)X with each pair in order, then restore orientation.
+  condition: Requires a bound 0<L≤U on positive singular values. Both endpoints map to the minimum for the cubic,
+    so the upper image is its interior maximum. The five-step language-model results concern quintics. A worked
+    high-precision caller in the report illustrates the published equations.
+  origin: paper-or-release
+  evidence: ideal_cubic_table and ideal_cubic_polar, Appendix F Equations 16–17 and standalone optimal_cubic.
+  section: a-closed-form-cubic-for-a-smaller-multiplication-budget
+- id: conference-table
+  pass: full-report
+  problem: Which coefficient table reproduces the short low-precision matrix update used to train the language models?
+  purpose: Use the exact stored conference profile and limit the amplification of rounding errors.
+  keywords:
+  - bfloat16
+  - published coefficient table
+  - offline fit
+  - low precision
+  - overshoot
+  - numerical stability
+  source_terms:
+  - Appendix A
+  - Implementation 1
+  - Implementation 2
+  - cushion
+  - safety factor
+  operation: Begin at [0.001,1]. Fit seven quintics with lower endpoint max(L,0.02407327424182761 U). Recenter on
+    the original endpoints with s=2/(p(L)+p(U)), propagate [sp(L),2−sp(L)] before damping, and store (sa/1.01,sb/1.01³,sc/1.01⁵).
+    Append the undamped limiting triple (15,−10,3)/8.
+  condition: Each of the first five triples used for the GPT comparison is damped. The artificial lower endpoint
+    only affects fitting. Pair this table with the benchmark denominator 1.01‖M‖F+10⁻⁷. A different starting range
+    may need another horizon.
+  origin: paper-or-release
+  evidence: conference_table and following two paragraphs, Appendix A Implementations 1–2 and the pinned benchmark
+    constants. Appendix G Figure 7 illustrates the stability problem.
+  section: build-the-coefficient-table-once
+- id: practical-algorithm-one
+  pass: full-report
+  problem: How does the paper's general low-precision recipe differ from the table used in its benchmark?
+  purpose: Select a version with compatible interval, damping and normalization conventions.
+  keywords:
+  - normalization epsilon
+  - cushion small singular values
+  - paper algorithm
+  - precision profile
+  source_terms:
+  - Algorithm 1
+  - float64
+  - bfloat16
+  operation: At each stage fit an odd polynomial in double precision on [max(L,U/10),U]. Replace p(x) by p(x/1.01),
+    then propagate [p(L),2−p(L)] using the damped polynomial. Algorithm 1 damps every stage. Divide the input by
+    ‖M‖F+0.01 and apply the stored sequence in BF16.
+  condition: This is the paper's general algorithm. The appendix's specialized coefficients and the executable benchmark
+    have different cushion and runtime normalization settings. The main GPT scores refer to the benchmark.
+  origin: paper-or-release
+  evidence: Paragraph beginning 'Rounding can push', Algorithm 1, p. 7, offline and online blocks.
+  section: build-the-coefficient-table-once
+- id: standalone-profile
+  pass: full-report
+  problem: Which settings change the result when I regenerate the coefficients with the later library?
+  purpose: Choose a reproducible table when switching between published implementations.
+  keywords:
+  - later implementation
+  - reproduce optimizer
+  - damping order
+  - coefficient table
+  - precision profile
+  source_terms:
+  - optimal_composition
+  - cushion
+  - safety_factor_eps
+  operation: From [0.001,1] the pinned standalone default fits ten quintics with cushion 0.02U. After a cushioned
+    fit, recenter on the original endpoints. Evaluate p(x/1.01) at all but the last stage and propagate the already
+    damped polynomial. Normalize each online input by 1.01‖M‖F+10⁻⁷ and use table prefixes, repeating the last triple
+    if needed.
+  condition: This release follows the conference benchmark. Its generator supports cubic pairs, but the shown matrix
+    kernel unpacks quintic triples. No reported conference language-model loss establishes the result of replacing
+    its fixed table with this one.
+  origin: paper-or-release
+  evidence: Rounding paragraph and linked standalone generator f717e2c, optimal_composition and PolarExpress. The
+    source ledger compares it with GPT-opt cf8f059.
+  section: build-the-coefficient-table-once
+- id: direct-matrix-products
+  pass: full-report
+  problem: How do I orthogonalize rectangular updates on matrix-multiply hardware without mixing different layers?
+  purpose: Apply the polynomial to the whole matrix using a square intermediate on its short side. Evaluate each
+    layer separately and restore its original orientation.
+  keywords:
+  - rectangular gradient
+  - short dimension
+  - batched matrices
+  - no matrix inverse
+  - bfloat16
+  - one norm per matrix
+  - direct whole-matrix evaluation
+  source_terms:
+  - direct_stages
+  - Horner evaluation
+  - Frobenius normalization
+  operation: Cast each matrix to bfloat16 (BF16). Transpose tall matrices to work on the short side. Divide by 1.01‖X‖F+10⁻⁷.
+    At each stage compute A=XXᵀ, B=bA+cA², X=aX+BX. Restore the original orientation. After the stored table ends
+    repeat the last triple.
+  condition: Each independent matrix has its own norm. A true zero remains zero. The five-stage benchmark uses the
+    first five stored triples. Compute any optimizer shape multiplier from the original matrix dimensions.
+  origin: paper-or-release
+  evidence: polar and direct_stages, including the worked column example. Appendix A Implementation 1 and GPT-opt
+    benchmark kernel cf8f059. The report adds explicit finite and zero checks.
+  section: apply-the-polynomials-to-one-matrix
+- id: newton-schulz-fixed
+  pass: full-report
+  problem: Which fixed polynomial is a reference for high accuracy once singular values are near one?
+  purpose: Provide a classical matrix-multiply baseline for the polar direction.
+  keywords:
+  - fixed polynomial
+  - accurate near convergence
+  - slow small singular values
+  - classical solver
+  source_terms:
+  - Newton–Schulz
+  - classical quintic
+  - muon-Newton
+  - fixed fifth-degree polynomial
+  operation: Normalize M and repeatedly apply p(x)=(15x−10x³+3x⁵)/8 to its singular values using short-side matrix
+    products.
+  condition: Figure 3 compares the quintic on a spectrum extending to 10⁻⁶. It barely improves over the first 17
+    stages. Figures 14–16 include the quintic in image training. The main language-model sweep of Figure 1 omits
+    it.
+  origin: paper-or-release
+  evidence: Second paragraph, paper §1.2, Eq. 2 and Appendix B. Figure 3 measures approximation. Appendix H.3 measures
+    image classification.
+  section: from-momentum-to-a-matrix-update
+- id: jordan-fixed-quintic
+  pass: full-report
+  problem: How can a fixed matrix polynomial quickly lift weak directions when a rough update is enough?
+  purpose: Use a high initial slope under a tight multiplication budget.
+  keywords:
+  - weak directions
+  - short matrix iteration
+  - fixed polynomial
+  - coarse approximation
+  - no decomposition
+  source_terms:
+  - Jordan
+  - fixed quintic
+  - zeropower_via_newtonschulz5
+  operation: Apply (3.4445,−4.7750,2.0315) each stage. The benchmark uses BF16, norm plus 10⁻⁷ and five stages for
+    a hidden weight's momentum. Use the output in the matrix branch, leaving the excluded tensors on the fallback
+    optimizer.
+  condition: A fixed high slope trades away convergence to the exact polar factor. Figure 3's synthetic error settles
+    near 0.3. Image and token-training comparisons use their own model and rate, recorded in the experiment entries.
+  origin: paper-or-release
+  evidence: Second paragraph, §1.2 and Appendix B, Jordan's published optimizer and GPT-opt cf8f059 muon.py, zeropower_via_newtonschulz5.
+    This paper tests the inherited design.
+  section: from-momentum-to-a-matrix-update
+- id: you-searched-sequence
+  pass: full-report
+  problem: Can I use a short sequence of preselected matrix polynomials without solving an interval problem myself?
+  purpose: Apply a searched table of distinct fifth-degree polynomials.
+  keywords:
+  - searched coefficients
+  - fixed compute budget
+  - nonstationary polynomial
+  - matrix update
+  source_terms:
+  - You
+  - Cesista
+  - jiacheng
+  - six triples
+  operation: Use the ordered six triples found by You and colleagues. The benchmark normalizes by ‖M‖F+10⁻⁷ and
+    applies the first five in BF16 to each eligible momentum matrix. The released routine stops at six for larger
+    requested counts.
+  condition: A finite searched table supplies no convergence guarantee at arbitrary horizons. Figure 3 compares
+    its matrix error and the paper tests it with Muon separately on language and vision tasks.
+  origin: paper-or-release
+  evidence: Second paragraph, §1.2, Cesista, You and Jordan's search and GPT-opt cf8f059 muon.py, jiacheng. Equation-level
+    direction and fallback are common to the released caller.
+  section: from-momentum-to-a-matrix-update
+- id: scaled-hermitian-cubic
+  pass: full-report
+  problem: How can I accelerate the initial sign iterations of a Hermitian matrix when its eigenvalue range is known?
+  purpose: Use spectral bounds to rescale a cubic as the interval changes.
+  keywords:
+  - Hermitian matrix sign
+  - eigenvalue bounds
+  - scaled cubic
+  - early convergence
+  source_terms:
+  - Chen and Chow
+  - scaled Newton–Schulz
+  operation: Chen and Chow scale the Hermitian matrix by its spectral radius, track the smallest absolute normalized
+    eigenvalue x, and apply the cubic (3αX−α³X³)/2. Their ideal scaling uses α=√(3/(1+x+x²)). The stable implementation
+    caps α at about 1.69 using their threshold t=0.1, updates x with the same cubic and can resymmetrize the iterate.
+  condition: The ideal cubic is equivalent up to rescaling to the degree-three construction discussed here. The
+    capped implementation in Chen and Chow Algorithm 1 is a distinct finite-precision choice. They study Hermitian
+    matrix signs. The GPT benchmark provides no training result for it.
+  origin: other-publication
+  evidence: “From momentum to a matrix update”, third paragraph. Chen and Chow §§3–4, Eqs. 3.6 and 4.3–4.4 and Algorithm
+    1.
+  section: from-momentum-to-a-matrix-update
+- id: rational-composition
+  pass: full-report
+  problem: Which polar decomposition approach can target high numerical accuracy when matrix factorizations are
+    affordable?
+  purpose: Compose optimal rational sign approximations for a high-accuracy decomposition.
+  keywords:
+  - high precision
+  - rational approximation
+  - linear solve
+  - factorization
+  - polar decomposition
+  source_terms:
+  - Nakatsukasa and Freund
+  - Zolotarev
+  - Zolo-pd
+  operation: Scale the spectrum to the admissible interval and compose low-degree rational approximants to the sign.
+    Evaluate the matrix rational functions with factorizations and solves to obtain the polar factor.
+  condition: The kernels and hardware costs differ from a polynomial method that requires only matrix products.
+    The source evaluates numerical decompositions. It supplies no GPT loss for this alternative.
+  origin: other-publication
+  evidence: Third paragraph, Nakatsukasa and Freund, Computing Fundamental Matrix Decompositions Accurately via
+    the Matrix Sign Function, especially the Zolo-pd construction.
+  section: from-momentum-to-a-matrix-update
+- id: normalize-by-gram-power
+  pass: full-report
+  problem: Can I bound the largest singular value more tightly than by the norm of the full matrix before starting
+    a polynomial iteration?
+  purpose: Use a Gram-matrix power to set the scale of the normalized input.
+  keywords:
+  - upper spectral bound
+  - normalize a matrix
+  - largest singular value
+  - Frobenius norm
+  - Gram matrix power
+  source_terms:
+  - Gelfand formula
+  - Chebyshev-accelerated Newton–Schulz
+  - CANS
+  operation: For a nonzero matrix M and a positive integer k, divide M by ‖(MᵀM)^k‖F^(1/(2k)), an upper bound on
+    σmax. Grishina and colleagues note that Gram powers used in applying the iteration can supply the needed products.
+  condition: The concurrent 0.8-billion-token NanoGPT experiment used Gelfand normalization alongside its own polynomial
+    construction and schedule. The authors do not state k for that training run or isolate the effect of normalization.
+    Their separate matrix illustration in Figure 2 uses k=2.
+  origin: other-publication
+  evidence: “From momentum to a matrix update”, third paragraph, linked Grishina et al. v1 §3.4 for the bound, §4.1
+    Figure 2 and §4.2 Figure 5 for separate uses.
+  section: from-momentum-to-a-matrix-update
+- id: chebyshev-accelerated
+  pass: full-report
+  problem: Can I use a prescribed error band to construct a matrix update that raises weak directions quickly?
+  purpose: Choose the lower endpoint so the polynomial responds steeply near zero while meeting a target deviation
+    from unit strength.
+  keywords:
+  - upper spectral bound
+  - stagewise optimal polynomial
+  - normalization
+  - reduced matrix products
+  - rise near zero
+  - target output deviation
+  source_terms:
+  - Chebyshev-accelerated Newton–Schulz
+  - CANS
+  - Gelfand
+  - δ-orthogonalization
+  - Algorithm 2
+  operation: Grishina, Smirnov and Rakhuba prescribe a permitted deviation δ for Muon. In Algorithm 2 they bisect
+    the lower endpoint while holding the upper endpoint at 1+δ and fit the successive odd polynomials by alternation
+    until the final error matches δ. Their objective is a large derivative of the composition at zero. They use
+    a Gelfand upper bound to normalize the NanoGPT updates, then apply the polynomials in order.
+  condition: At 0.8 billion FineWeb tokens, 6,200 steps, initial rate 0.0036 and a trapezoidal schedule, the 12-product
+    recipe beat its equal-cost four-step comparator. Its difference from the five-step baseline was small. The experiment
+    does not isolate normalization or compare with the conference GPT recipes. Algorithm 1 of this predecessor instead
+    starts with a supplied interval.
+  origin: other-publication
+  evidence: “From momentum to a matrix update”, third paragraph. Grishina et al. v1 §§3.2–3.4, Algorithms 1–2 and
+    §4.2 Figure 5 distinguish fixed-interval fitting from the Muon-specific deviation target.
+  section: from-momentum-to-a-matrix-update
+- id: nesterov-matrix-step
+  pass: full-report
+  problem: How does a hidden matrix use both the latest gradient and earlier gradients to choose its next update?
+  purpose: Apply the live momentum convention that feeds the benchmark's matrix solver.
+  keywords:
+  - matrix optimizer
+  - gradient history
+  - Nesterov momentum
+  - zero gradient
+  - resume optimizer state
+  source_terms:
+  - Muon
+  - Nesterov
+  - momentum buffer
+  operation: Clip the overall gradient norm to 1.0. For a hidden weight with a present gradient g, set B←0.95B+g,
+    form D=g+0.95B and pass D to the chosen polar routine. Subtract its scaled result from the separately decayed
+    weight. Initialize B at zero.
+  condition: A present zero gradient can still yield a nonzero step through B. A missing gradient skips the tensor.
+    Prediction uses the trained weights and discards optimizer state.
+  origin: paper-or-release
+  evidence: train_update and first-matrix-gradient example, cf8f059 muon.py, training loop. At initialization D₁=1.95g₁,
+    whereas a zero g₂ gives D₂=0.9025g₁.
+  section: the-training-caller-and-its-fallback
+- id: adamw-fallback
+  pass: full-report
+  problem: How can embeddings, biases and normalization parameters keep learning when only hidden matrices use a
+    matrix update?
+  purpose: Route parameters by their model role and preserve one state for each shared weight.
+  keywords:
+  - parameter groups
+  - tied embeddings
+  - optimizer fallback
+  - bias
+  - trainable scale
+  - shared parameter
+  - matrix-only update
+  source_terms:
+  - AdamW
+  - token embedding
+  - position embedding
+  - lm_head
+  - LayerNorm
+  operation: For trainable token and position embeddings, vocabulary output weights and vector parameters, update
+    first and second gradient moments with decay 0.95, apply bias correction and epsilon 10⁻⁸, and update with adaptive
+    moment estimation and decoupled weight decay (AdamW). Keep one fallback state for the tied token embedding and
+    prediction head. Hidden dense matrices use Muon.
+  condition: Both groups receive the same prediction-loss gradients and the shared scheduled rate and decay in this
+    caller. Tying combines input and output gradients. A missing gradient skips decay as well as the state update.
+    These parameters remain in the predictor.
+  origin: paper-or-release
+  evidence: Training caller introduction, train_update fallback branch, paragraph on the tied vocabulary weight
+    and cf8f059 muon.py parameter classification and backup.
+  section: the-training-caller-and-its-fallback
+- id: decoupled-shrinkage
+  pass: full-report
+  problem: How can I shrink the weights without adding the penalty to the matrix whose singular vectors determine
+    the update?
+  purpose: Apply weight decay separately from the polar or adaptive direction.
+  keywords:
+  - weight decay
+  - shrink weights
+  - decoupled regularization
+  - matrix direction
+  - parameter groups
+  source_terms:
+  - decoupled weight decay
+  - AdamW backup
+  - 1−ηλ
+  operation: For each tensor with a gradient, multiply the old weight by 1−ηλ and then subtract its optimizer update.
+    Use the scheduled base rate η for shrinkage. The shape multiplier affects the matrix direction only.
+  condition: Figure 11 uses zero decay and Figure 12 uses 0.1, each with Small and Large and one billion FineWeb
+    tokens. Figure 13 reports only Small with zero and Large with 0.1 at ten billion. The comparison uses each optimizer's
+    selected peak rate.
+  origin: paper-or-release
+  evidence: train_update, both Wnew formulas and cf8f059 muon.py; 'What the experiments establish', FineWeb table,
+    Figures 11–13.
+  section: the-training-caller-and-its-fallback
+- id: original-shape-rate
+  pass: full-report
+  problem: How can I adjust the matrix step for unequal input and output widths while keeping per-layer rates comparable
+    across solvers?
+  purpose: Apply the same original-shape convention to each solver in a controlled comparison.
+  keywords:
+  - aspect ratio
+  - shape-dependent learning rate
+  - matrix step length
+  - per-layer rate
+  - matched step sizes
+  source_terms:
+  - root-mean-square scaling
+  - rms_scaling
+  - Hydra
+  operation: The Hydra caller multiplies the polar direction by η√(m_out/n_in) using the original weight dimensions
+    after restoring the matrix. Its default disables nuclear scaling. Apply the same switch to Jordan, You and Polar
+    Express.
+  condition: For fourfold expansion the multiplier is two. For fourfold contraction it is one half. The older supplement
+    can select other switches at the same scalar rate. The plotted runs do not all carry sufficient metadata to
+    recover their layer rates.
+  origin: paper-or-release
+  evidence: Paragraph after the image-transfer bullet, conference supplemental factory and Hydra sweep. Original
+    dimensions appear in the training caller's matrix Wnew.
+  section: what-the-experiments-establish
+- id: legacy-solver-specific-scaling
+  pass: full-report
+  problem: Why might two matrix solvers at the same scalar learning rate use different layer step sizes in the published
+    comparison?
+  purpose: Recover the older optimizer factory's different defaults before attributing a loss change to coefficients.
+  keywords:
+  - unmatched layer rates
+  - experiment configuration
+  - optimizer comparison
+  - shape scaling
+  - reproducibility
+  source_terms:
+  - conference supplement
+  - legacy factory
+  - rms_scaling
+  operation: The supplement enables √(m_out/n_in) on the Polar Express step by default and leaves it off for Jordan
+    and You. The later Hydra configuration enables it for all three. Preserve the chosen factory's grouping and
+    normalization when reproducing an arm.
+  condition: This configuration difference could change the apparent advantage. The archive does not identify the
+    full configuration behind every curve, so the effect of this difference is unresolved.
+  origin: paper-or-release
+  evidence: Paragraph beginning 'The hidden size', supplemental optimizer factory and Large configuration, plus
+    the linked Hydra sweep. The source ledger describes the limits of the archive.
+  section: what-the-experiments-establish
+- id: clip-global-gradient
+  pass: full-report
+  problem: How can I bound the combined gradient of every trainable layer before the optimizer updates either parameter
+    group?
+  purpose: Apply one global gradient norm limit after accumulation and before conditioning the matrix or adaptive
+    updates.
+  keywords:
+  - global gradient clipping
+  - post-accumulation clipping
+  - whole model
+  - gradient norm limit
+  - clip both optimizer groups
+  - skip clipping
+  source_terms:
+  - gradnorm
+  - clip_grad_norm_
+  - FineWeb
+  - gradient accumulation
+  operation: After the final accumulated backward pass and cross-worker gradient synchronization, compute the norm
+    across all present parameter gradients and rescale them together if it exceeds the configured maximum. The FineWeb
+    profile uses 1.0. The pinned loop maps gradnorm=0 to infinity, which disables clipping of finite gradients.
+    Then run the optimizer on both groups.
+  condition: This changes the shared training signal before the Nesterov buffer, head splitting, polar direction
+    or AdamW moments. It does not impose separate limits on each layer or head. The paper supplies no isolated performance
+    comparison for clipping.
+  origin: paper-or-release
+  evidence: “The training caller and its fallback”, train_update between reduction and optimizer dispatch. Pinned
+    train_distributed.py lines 61 and 90–100 give the disable switch and call order.
+  section: the-training-caller-and-its-fallback
+- id: microbatch-mean
+  pass: full-report
+  problem: How should gradients from several workers and batches contribute to one training update when all batches
+    contain equally many target tokens?
+  purpose: Reproduce the released average for next-token training.
+  keywords:
+  - gradient accumulation
+  - token weighting
+  - distributed training
+  - masked loss
+  - gradient clipping
+  source_terms:
+  - microbatch_mean
+  - FineWeb
+  - ignore_index
+  - cross-entropy
+  operation: Shift targets one token, ignore label −1, compute mean cross-entropy over valid positions in each microbatch,
+    and average the gradients across accumulation and workers. Clip their global norm to 1.0 and update the two
+    optimizer groups. The BF16 branch has no loss scaler.
+  condition: FineWeb used full unpadded batches with equal valid counts. With unequal counts, averaging microbatch
+    means gives each microbatch the same weight even if it has fewer valid targets.
+  origin: paper-or-release
+  evidence: train_update reduction=microbatch_mean and paragraph on the 0.25 versus 0.175 example. The code link
+    is the pinned distributed training loop.
+  section: the-training-caller-and-its-fallback
+- id: flat-then-decay
+  pass: full-report
+  problem: How should I reproduce the learning-rate schedule and the number of tokens contributing to each update?
+  purpose: Keep the duration at peak rate and its decay aligned with the training budget.
+  keywords:
+  - token budget
+  - constant learning rate phase
+  - linear decay
+  - effective batch size
+  - learning rate schedule
+  source_terms:
+  - FineWeb
+  - warm up
+  - 524,288 tokens
+  - Hydra
+  operation: In the pinned GPT FineWeb profile use 32 sequences of length 1,024 per worker microbatch, four workers
+    and four accumulation rounds for 524,288 tokens per update. Hold the peak for the first 40% of updates, then
+    decay linearly. The released scheduler floors the multiplier at 0.1.
+  condition: The pinned configuration's 32 is per device per microbatch. The older supplement lists 16 and the same
+    total tokens per update. Longer training changes the duration spent at peak rate as well as the data seen.
+  origin: paper-or-release
+  evidence: Opening paragraph of 'What the experiments establish', §4.2, FineWeb configuration and schedule. Supplemental
+    configuration details appear in the linked source ledger.
+  section: what-the-experiments-establish
+- id: sweep-stage-count
+  pass: full-report
+  problem: How many matrix iterations improve held-out predictions enough to justify doing more work on each gradient?
+  purpose: Choose the horizon using validation loss and full training-step time together.
+  keywords:
+  - iteration budget
+  - plateau
+  - time per training step
+  - solver accuracy
+  - number of iterations
+  source_terms:
+  - Figure 5
+  - num_iters.sh
+  - five or six steps
+  operation: Keep the matrix training recipe and vary the number of conference quintics. Figure 5 compares 2, 3,
+    4, 5, 6, 7, 10, 20 and 30 stages and a separate SVD arm. Two or three steps have worse final validation loss
+    than five or six. Longer horizons give no visible further gain.
+  condition: GPT-2 Small, one billion FineWeb tokens, weight decay 0.1. Figure 5 states rate 0.05 while the release
+    script specifies 0.005. The precise historical rate is unresolved. These are training results for this one task.
+  origin: paper-or-release
+  evidence: '''Loss versus solver accuracy'', §4.3, Figure 5 and the linked num_iters.sh. No exact intermediate
+    bar heights are inferred.'
+  section: what-the-experiments-establish
+- id: svd-all-directions
+  pass: full-report
+  problem: What does an expensive full matrix decomposition buy over an approximate direction in a training run?
+  purpose: Use a full singular-vector update as an accuracy and runtime reference.
+  keywords:
+  - exact matrix direction
+  - singular value decomposition
+  - training time
+  - keep weak directions
+  - quality plateau
+  source_terms:
+  - SVD
+  - true polar
+  - svd_exact_polar
+  operation: Compute a thin SVD of each matrix in float32, then multiply U by Vᵀ, assigning one to every returned
+    singular direction. Use the resulting matrix in Muon. On a deficient matrix the released unthresholded routine
+    can extend the direction onto a nullspace. On an exactly zero matrix this extension can produce a nonzero update
+    even with cold momentum and no decay.
+  condition: In Figure 5 on GPT-2 Small, one billion FineWeb tokens, decay 0.1, SVD roughly doubles median step
+    time without improving the five-to-six-step plateau. The keep-all reference in Figure 9 has final validation
+    loss 3.588. Both figures print rate 0.05, while both released scripts use 0.005. Figure 9 labels arithmetic
+    'bfloat32'.
+  origin: paper-or-release
+  evidence: '''Loss versus solver accuracy'', Figures 5 and 9, cf8f059 svd_exact_polar and both linked sweeps. The
+    rank-reduced mathematical definition is under ''Apply the polynomials to one matrix''.'
+  section: what-the-experiments-establish
+- id: truncate-weak-directions
+  pass: full-report
+  problem: What happens to training if I remove all momentum directions below a relative strength threshold?
+  purpose: Detect how much a matrix optimizer depends on weak singular directions.
+  keywords:
+  - discard weak directions
+  - truncate small singular values
+  - threshold relative to largest
+  - matrix update ablation
+  source_terms:
+  - truncated Muon
+  - cutoff
+  - supression.sh
+  operation: Compute a thin float32 SVD and multiply U diag(s) Vᵀ with s=1 where σ/σmax≥γ and 0 below. Use that
+    as the matrix training step. At thresholds 10⁻⁴, 10⁻³ and 10⁻², final validation losses were 3.587, 3.594 and
+    3.669.
+  condition: The derivation assumes full rank. Figure 9 uses GPT-2 Small, one billion FineWeb tokens and decay 0.1.
+    It prints rate 0.05 and 'bfloat32'. The release specifies 0.005 and float32, with equality retained. Historical
+    run metadata does not resolve the discrepancy. The keep-all control scored 3.588. The script also requests γ=0.1
+    for both treatments. Figure 9 gives no loss for that cutoff.
+  origin: paper-or-release
+  evidence: '''Loss versus solver accuracy'', Appendix H.1 Figure 9 orange markers, linked cutoff script and released
+    svd_exact_polar.'
+  section: what-the-experiments-establish
+- id: reverse-weak-directions
+  pass: full-report
+  problem: How can I test whether stepping backward along weak momentum directions hurts training?
+  purpose: Probe the sign of information in the weakest singular subspace.
+  keywords:
+  - reverse weak directions
+  - flip update sign
+  - small singular values
+  - threshold relative to largest
+  - descent direction ablation
+  source_terms:
+  - reverse Muon
+  - cutoff
+  - supression.sh
+  operation: Use a thin float32 SVD and set the multiplier to +1 at or above γσmax and −1 below. Apply the reconstructed
+    matrix as the Muon direction. For γ=10⁻⁴,10⁻³,10⁻² the final validation losses were 3.589, 3.612 and 4.884.
+  condition: The derivation assumes full rank. GPT-2 Small, one billion FineWeb tokens, decay 0.1. The same keep-all
+    reference scored 3.588. Figure 9 states rate 0.05 and 'bfloat32'. The release uses 0.005, float32 and retains
+    equality. The historical run's rate is unresolved. The script also requests γ=0.1 for both treatments. Figure
+    9 gives no loss for that cutoff.
+  origin: paper-or-release
+  evidence: '''Loss versus solver accuracy'', Appendix H.1 Figure 9 blue markers, linked cutoff sweep and released
+    svd_exact_polar.'
+  section: what-the-experiments-establish
+- id: measure-full-matrix-alignment
+  pass: full-report
+  problem: How well does a cheap matrix update align with the exact direction when I retain every singular direction?
+  purpose: Measure relative error and alignment of the entire matrix over successive iterations.
+  keywords:
+  - full matrix direction
+  - whole gradient
+  - cosine similarity
+  - relative error
+  - retain every direction
+  - measure alignment
+  source_terms:
+  - Figure 8
+  - relative Frobenius error
+  - Frobenius inner product
+  - Newton–Schulz
+  - Jordan
+  - You
+  - Polar Express
+  operation: 'For the layer 1 attention projection (attn.c_attn) and layer 3 feed-forward projection (mlp.c_fc)
+    gradients from a randomly initialized GPT-2, compare four degree-five methods at each iteration: fixed Newton–Schulz,
+    Jordan, You and Polar Express with lower estimate 0.001. Against the exact SVD polar factor P, measure ‖A−P‖F/‖P‖F
+    and the Frobenius cosine of A and P. Retain the whole matrix.'
+  condition: Figure 8 uses one language-model batch. The authors report faster convergence for Polar Express, but
+    the full matrix direction still differs from P at five stages. Their suggestion that weak directions may matter
+    less to training is a hypothesis examined separately in Figures 9 and 10.
+  origin: paper-or-release
+  evidence: “Loss versus solver accuracy”, Appendix H.1 Figure 8, two layer labels, metric definitions and four-method
+    legend.
+  section: what-the-experiments-establish
+- id: measure-leading-subspace
+  pass: full-report
+  problem: How close is a cheap matrix direction on the dominant subspace when its worst singular direction still
+    has a large error?
+  purpose: Measure alignment and relative error where the strongest directions lie.
+  keywords:
+  - leading subspace
+  - discard weak directions in evaluation
+  - directional cosine
+  - relative error
+  - same gradient
+  source_terms:
+  - Figure 10
+  - truncated polar
+  - relative Frobenius norm
+  operation: On the same layer 1 attn.c_attn and layer 3 mlp.c_fc gradients from a randomly initialized GPT-2, compare
+    degree-five Newton–Schulz, Jordan, You and Polar Express. Project each approximate update and its SVD polar
+    reference onto the left and right singular vectors with σ>10⁻³σmax. Measure relative Frobenius error and cosine
+    in this restricted subspace.
+  condition: These measurements reuse gradient matrices without training with a truncated update. With restriction,
+    Polar Express reaches strong agreement in about six stages by relative error or five by cosine. Figure 9 separately
+    intervenes during training.
+  origin: paper-or-release
+  evidence: '''Loss versus solver accuracy'', Appendix H.1, full-matrix Figure 8 and restricted Figure 10; associated
+    source ledger.'
+  section: what-the-experiments-establish
+- id: choose-rectangular-kernel
+  pass: full-report
+  problem: When is a rectangular matrix wide enough for reusing a small Gram matrix to save arithmetic?
+  purpose: Choose the evaluation method from the matrix aspect ratio and the number of stages before restart.
+  keywords:
+  - aspect ratio threshold
+  - choose direct or Gram
+  - rectangular matrix
+  - operation count
+  - shorter final segment
+  - one stage
+  source_terms:
+  - Appendix J
+  - Algorithm 3
+  - short-side Gram
+  - restart interval
+  operation: Let b and k be the long and short dimensions and let s>1 be the number of polynomial stages accumulated
+    together. Select Algorithm 3 when b/k>1.5s/(s−1) and direct products otherwise. At s=3 the threshold is 2.25.
+    The report applies the rule to a shorter final segment separately and uses direct evaluation for one stage.
+  condition: The published inequality compares arithmetic counts under matching polynomials. It does not bound wall
+    time. Appendix J.1 instead describes using the fast routine on all rectangular weights. The pinned factory dispatches
+    its selected kernel on every matrix call, including square inputs.
+  origin: paper-or-release
+  evidence: “Reuse the small Gram matrix on long rectangles”, last paragraph. Paper Appendix J p. 36 derives the
+    runtime selection rule. Appendix J.1 and the pinned caller in the next report section distinguish the actual
+    dispatch choices.
+  section: reuse-the-small-gram-matrix-on-long-rectangles
+- id: reuse-short-gram
+  pass: full-report
+  problem: How can I evaluate the same polynomial on a long rectangular matrix with fewer products involving its
+    long dimension?
+  purpose: Use the short side to evaluate the same recurrence on the whole matrix. With matched inputs and coefficients,
+    the unshifted computation preserves interactions across the entire projection in exact arithmetic.
+  keywords:
+  - long rectangular matrix
+  - reduce matrix multiplications
+  - reuse Gram matrix
+  - kernel speed
+  - small square matrix
+  - whole-matrix polynomial
+  - keep cross-head interactions
+  source_terms:
+  - Algorithm 3
+  - Gram matrix
+  - rectangular acceleration
+  - restart
+  operation: On a tall segment input X form Y=XᵀX, Q=I. For p_j(x)=x h_j(x²), compute R=QᵀYQ and update Q←Q h_j(R).
+    Return XQ at the segment end and restart from it when requested. A transpose gives the wide version.
+  condition: The unshifted form with matched normalization, coefficients and precision evaluates the same polynomial
+    in exact arithmetic. An aspect ratio b/k>1.5s/(s−1) favors it by the paper's product count for s>1 stages. This
+    predicts arithmetic counts, not whole-step time.
+  origin: paper-or-release
+  evidence: Appendix J Algorithm 3 and operation count, report's two-step example. Figure 18 shows six-stage kernel
+    speedups close to twofold at aspect ratio 4 and fivefold at 32 without a mid-course restart.
+  section: reuse-the-small-gram-matrix-on-long-rectangles
+- id: restart-and-shift-gram
+  pass: full-report
+  problem: How can a long-rectangle optimizer keep a short-side product from becoming unstable over many stages?
+  purpose: Limit growth on tiny singular directions and offset spurious negative eigenvalues.
+  keywords:
+  - restart matrix iteration
+  - ill conditioned Gram matrix
+  - roundoff
+  - double precision
+  - small eigenvalues
+  source_terms:
+  - FastApplyPolarExpress
+  - Gram shift
+  - restart interval
+  operation: The training fast path casts the original matrix to float64, divides by 1.02‖M‖F+10⁻⁷ and scales the
+    stored triples by 0.99. Shift the first segment's Gram by 0.001I. Every three steps materialize the current
+    rectangle, reset Q and form a new Gram. Restore orientation at the end.
+  condition: Appendix J's explanation divides by ‖X‖F+0.001. The training release uses the denominator above. The
+    shift and altered coefficients change the finite-step result relative to direct BF16. Figure 18 compares restart
+    intervals 1, 3 and 6 for six stages and short sides 1,024, 2,048 and 4,096. Appendix J.1 uses a three-stage
+    restart in the separate training test. The release warns on unusual norms.
+  origin: paper-or-release
+  evidence: gram_polar and two-step example, Appendix J pp. 36–37 and pinned FastApplyPolarExpress.
+  section: reuse-the-small-gram-matrix-on-long-rectangles
+- id: headwise-polar
+  pass: full-report
+  problem: How can each attention head have its own matrix update without changing the optimizer's momentum state
+    or the model's forward pass?
+  purpose: Give each attention head its own singular axes and normalization. This drops cross-head interactions
+    from the matrix update and can change its direction even with an exact polar solve.
+  keywords:
+  - per-head matrix update
+  - split attention heads
+  - grouped gradient
+  - packed projection
+  - per-block normalization
+  - per-head orthogonalization
+  source_terms:
+  - head splitting
+  - packed query/key/value
+  - output projection
+  - split_heads
+  operation: Form the ordinary whole-tensor momentum direction. Partition packed query/key/value rows into 3h pieces
+    of height d/h, and output-projection columns into h pieces of width d/h. Normalize and polarize each piece independently,
+    restore its position and use the original shape for rate scaling.
+  condition: Requires the model's head layout and h dividing d. Head splitting changes the direction even with an
+    exact solver. It is independently usable with the direct polynomial or with Gram acceleration. The comparison
+    changes only this grouping in each respective solver pair.
+  origin: paper-or-release
+  evidence: attention_direction, worked two-column example, pinned head restoration and Appendix J.1 conditions
+    2 and 4.
+  section: give-each-attention-head-its-own-update
+- id: gap-aware-cubic
+  pass: full-report
+  problem: Can one dominant singular value be used to boost the smaller directions before running the ordinary matrix
+    iteration?
+  purpose: Use an empty part of the spectrum to improve the initializer for a steeply decaying spectrum.
+  keywords:
+  - spectral gap
+  - dominant direction
+  - one outlier
+  - power iteration
+  - precondition the starting matrix
+  source_terms:
+  - spectrum-aware initialization
+  - Appendix I
+  - Figure 17
+  operation: After Frobenius normalization, estimate the top strength from below with a unit vector and z=‖Xv‖.
+    Bound the rest by t=√(1−z²). If 0<t<z, equivalently 1/√2<z<1, fit an odd cubic through p(t)=p(z)=1, evaluate
+    it once and apply the subsequent polynomials to that result.
+  condition: The two endpoints must be positive and distinct. At z=1, t=0 and no odd polynomial satisfies p(0)=1.
+    Count the initializer as an additional step. On one synthetic 32×32 matrix with σ_j=j⁻⁵ the initializer accelerated
+    both classical Newton–Schulz and Polar Express. No downstream GPT loss or whole-step speedup was measured for
+    it.
+  origin: paper-or-release
+  evidence: Appendix I Equations 24–25 and Figure 17. The report's gap_polar margin, restart safeguards and high-precision
+    training wrapper are proposed transfer details.
+  section: exploit-one-separated-leading-singular-value
+- id: fineweb-small-1b-nodecay-polar
+  pass: full-report
+  problem: How well does a different interval-fitted polynomial at each stage train the small language model on
+    one billion tokens with no weight decay?
+  purpose: Evaluate a table fit to a spectral interval for the short training budget without weight decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - one billion tokens
+  - no weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Small
+  - FineWeb
+  - Muon
+  - Polar Express
+  operation: Train GPT-2 Small (124 million parameters, width 768 and 12 blocks) on next-token prediction with Muon
+    for hidden matrices. Normalize each momentum direction by 1.01‖M‖F+10⁻⁷ and apply the first five conference
+    quintics in their fitted order in BF16. Use AdamW for embeddings, output and vector parameters. With one billion
+    FineWeb tokens, weight decay zero and selected peak rate 0.005, best final validation loss was 3.588.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figures 4 and 11b, FineWeb comparison table, corresponding Small row with one billion tokens and decay
+    zero. The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the
+    image results.
+  section: what-the-experiments-establish
+- id: fineweb-small-1b-nodecay-jordan
+  pass: full-report
+  problem: How well does one fixed high-slope polynomial train the small language model on one billion tokens with
+    no weight decay?
+  purpose: Evaluate one repeated polynomial for the short training budget without weight decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - one billion tokens
+  - no weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Small
+  - FineWeb
+  - Muon
+  - Jordan
+  operation: Train GPT-2 Small (124 million parameters, width 768 and 12 blocks) on next-token prediction with Muon
+    for hidden matrices. Normalize each momentum direction by ‖M‖F+10⁻⁷ and repeat the Jordan triple (3.4445,−4.7750,2.0315)
+    five times in BF16. Use AdamW for embeddings, output and vector parameters. With one billion FineWeb tokens,
+    weight decay zero and selected peak rate 0.01, best final validation loss was 3.639.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figures 4 and 11b, FineWeb comparison table, corresponding Small row with one billion tokens and decay
+    zero. The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the
+    image results.
+  section: what-the-experiments-establish
+- id: fineweb-small-1b-nodecay-you
+  pass: full-report
+  problem: How well does a searched sequence of polynomials train the small language model on one billion tokens
+    with no weight decay?
+  purpose: Evaluate a short searched coefficient table for the short training budget without weight decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - one billion tokens
+  - no weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Small
+  - FineWeb
+  - Muon
+  - You
+  operation: Train GPT-2 Small (124 million parameters, width 768 and 12 blocks) on next-token prediction with Muon
+    for hidden matrices. Normalize each momentum direction by ‖M‖F+10⁻⁷ and use the first five distinct triples
+    from the six-triple searched sequence in BF16. Use AdamW for embeddings, output and vector parameters. With
+    one billion FineWeb tokens, weight decay zero and selected peak rate 0.01, best final validation loss was 3.629.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figures 4 and 11b, FineWeb comparison table, corresponding Small row with one billion tokens and decay
+    zero. The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the
+    image results.
+  section: what-the-experiments-establish
+- id: fineweb-large-1b-nodecay-polar
+  pass: full-report
+  problem: How well does a different interval-fitted polynomial at each stage train the large language model on
+    one billion tokens with no weight decay?
+  purpose: Evaluate a table fit to a spectral interval for the larger model with a short training budget and no
+    shrinkage.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - one billion tokens
+  - no weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Large
+  - FineWeb
+  - Muon
+  - Polar Express
+  operation: Train GPT-2 Large (774 million parameters, width 1,280 and 36 blocks) on next-token prediction with
+    Muon for hidden matrices. Normalize each momentum direction by 1.01‖M‖F+10⁻⁷ and apply the first five conference
+    quintics in their fitted order in BF16. Use AdamW for embeddings, output and vector parameters. With one billion
+    FineWeb tokens, weight decay zero and selected peak rate 0.02, best final validation loss was 3.340.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figures 1 and 11a, FineWeb comparison table, corresponding Large row with one billion tokens and decay
+    zero. The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the
+    image results.
+  section: what-the-experiments-establish
+- id: fineweb-large-1b-nodecay-jordan
+  pass: full-report
+  problem: How well does one fixed high-slope polynomial train the large language model on one billion tokens with
+    no weight decay?
+  purpose: Evaluate one repeated polynomial for the larger model with a short training budget and no shrinkage.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - one billion tokens
+  - no weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Large
+  - FineWeb
+  - Muon
+  - Jordan
+  operation: Train GPT-2 Large (774 million parameters, width 1,280 and 36 blocks) on next-token prediction with
+    Muon for hidden matrices. Normalize each momentum direction by ‖M‖F+10⁻⁷ and repeat the Jordan triple (3.4445,−4.7750,2.0315)
+    five times in BF16. Use AdamW for embeddings, output and vector parameters. With one billion FineWeb tokens,
+    weight decay zero and selected peak rate 0.02, best final validation loss was 3.398.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figures 1 and 11a, FineWeb comparison table, corresponding Large row with one billion tokens and decay
+    zero. The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the
+    image results.
+  section: what-the-experiments-establish
+- id: fineweb-large-1b-nodecay-you
+  pass: full-report
+  problem: How well does a searched sequence of polynomials train the large language model on one billion tokens
+    with no weight decay?
+  purpose: Evaluate a short searched coefficient table for the larger model with a short training budget and no
+    shrinkage.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - one billion tokens
+  - no weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Large
+  - FineWeb
+  - Muon
+  - You
+  operation: Train GPT-2 Large (774 million parameters, width 1,280 and 36 blocks) on next-token prediction with
+    Muon for hidden matrices. Normalize each momentum direction by ‖M‖F+10⁻⁷ and use the first five distinct triples
+    from the six-triple searched sequence in BF16. Use AdamW for embeddings, output and vector parameters. With
+    one billion FineWeb tokens, weight decay zero and selected peak rate 0.02, best final validation loss was 3.399.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figures 1 and 11a, FineWeb comparison table, corresponding Large row with one billion tokens and decay
+    zero. The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the
+    image results.
+  section: what-the-experiments-establish
+- id: fineweb-small-1b-decay-polar
+  pass: full-report
+  problem: How well does a different interval-fitted polynomial at each stage train the small language model on
+    one billion tokens with decay 0.1?
+  purpose: Evaluate a table fit to a spectral interval for a short training budget with weight decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - one billion tokens
+  - weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Small
+  - FineWeb
+  - Muon
+  - Polar Express
+  operation: Train GPT-2 Small (124 million parameters, width 768 and 12 blocks) on next-token prediction with Muon
+    for hidden matrices. Normalize each momentum direction by 1.01‖M‖F+10⁻⁷ and apply the first five conference
+    quintics in their fitted order in BF16. Use AdamW for embeddings, output and vector parameters. With one billion
+    FineWeb tokens, weight decay 0.1 and selected peak rate 0.005, best final validation loss was 3.587.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figure 12b, FineWeb comparison table, corresponding Small row with one billion tokens and decay 0.1.
+    The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the image
+    results.
+  section: what-the-experiments-establish
+- id: fineweb-small-1b-decay-jordan
+  pass: full-report
+  problem: How well does one fixed high-slope polynomial train the small language model on one billion tokens with
+    decay 0.1?
+  purpose: Evaluate one repeated polynomial for a short training budget with weight decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - one billion tokens
+  - weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Small
+  - FineWeb
+  - Muon
+  - Jordan
+  operation: Train GPT-2 Small (124 million parameters, width 768 and 12 blocks) on next-token prediction with Muon
+    for hidden matrices. Normalize each momentum direction by ‖M‖F+10⁻⁷ and repeat the Jordan triple (3.4445,−4.7750,2.0315)
+    five times in BF16. Use AdamW for embeddings, output and vector parameters. With one billion FineWeb tokens,
+    weight decay 0.1 and selected peak rate 0.01, best final validation loss was 3.638.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figure 12b, FineWeb comparison table, corresponding Small row with one billion tokens and decay 0.1.
+    The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the image
+    results.
+  section: what-the-experiments-establish
+- id: fineweb-small-1b-decay-you
+  pass: full-report
+  problem: How well does a searched sequence of polynomials train the small language model on one billion tokens
+    with decay 0.1?
+  purpose: Evaluate a short searched coefficient table for a short training budget with weight decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - one billion tokens
+  - weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Small
+  - FineWeb
+  - Muon
+  - You
+  operation: Train GPT-2 Small (124 million parameters, width 768 and 12 blocks) on next-token prediction with Muon
+    for hidden matrices. Normalize each momentum direction by ‖M‖F+10⁻⁷ and use the first five distinct triples
+    from the six-triple searched sequence in BF16. Use AdamW for embeddings, output and vector parameters. With
+    one billion FineWeb tokens, weight decay 0.1 and selected peak rate 0.005, best final validation loss was 3.641.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figure 12b, FineWeb comparison table, corresponding Small row with one billion tokens and decay 0.1.
+    The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the image
+    results.
+  section: what-the-experiments-establish
+- id: fineweb-large-1b-decay-polar
+  pass: full-report
+  problem: How well does a different interval-fitted polynomial at each stage train the large language model on
+    one billion tokens with decay 0.1?
+  purpose: Evaluate a table fit to a spectral interval for the larger model with a short training budget and weight
+    decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - one billion tokens
+  - weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Large
+  - FineWeb
+  - Muon
+  - Polar Express
+  operation: Train GPT-2 Large (774 million parameters, width 1,280 and 36 blocks) on next-token prediction with
+    Muon for hidden matrices. Normalize each momentum direction by 1.01‖M‖F+10⁻⁷ and apply the first five conference
+    quintics in their fitted order in BF16. Use AdamW for embeddings, output and vector parameters. With one billion
+    FineWeb tokens, weight decay 0.1 and selected peak rate 0.02, best final validation loss was 3.344.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figure 12a, FineWeb comparison table, corresponding Large row with one billion tokens and decay 0.1.
+    The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the image
+    results.
+  section: what-the-experiments-establish
+- id: fineweb-large-1b-decay-jordan
+  pass: full-report
+  problem: How well does one fixed high-slope polynomial train the large language model on one billion tokens with
+    decay 0.1?
+  purpose: Evaluate one repeated polynomial for the larger model with a short training budget and weight decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - one billion tokens
+  - weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Large
+  - FineWeb
+  - Muon
+  - Jordan
+  operation: Train GPT-2 Large (774 million parameters, width 1,280 and 36 blocks) on next-token prediction with
+    Muon for hidden matrices. Normalize each momentum direction by ‖M‖F+10⁻⁷ and repeat the Jordan triple (3.4445,−4.7750,2.0315)
+    five times in BF16. Use AdamW for embeddings, output and vector parameters. With one billion FineWeb tokens,
+    weight decay 0.1 and selected peak rate 0.02, best final validation loss was 3.401.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figure 12a, FineWeb comparison table, corresponding Large row with one billion tokens and decay 0.1.
+    The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the image
+    results.
+  section: what-the-experiments-establish
+- id: fineweb-large-1b-decay-you
+  pass: full-report
+  problem: How well does a searched sequence of polynomials train the large language model on one billion tokens
+    with decay 0.1?
+  purpose: Evaluate a short searched coefficient table for the larger model with a short training budget and weight
+    decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - one billion tokens
+  - weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Large
+  - FineWeb
+  - Muon
+  - You
+  operation: Train GPT-2 Large (774 million parameters, width 1,280 and 36 blocks) on next-token prediction with
+    Muon for hidden matrices. Normalize each momentum direction by ‖M‖F+10⁻⁷ and use the first five distinct triples
+    from the six-triple searched sequence in BF16. Use AdamW for embeddings, output and vector parameters. With
+    one billion FineWeb tokens, weight decay 0.1 and selected peak rate 0.02, best final validation loss was 3.390.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figure 12a, FineWeb comparison table, corresponding Large row with one billion tokens and decay 0.1.
+    The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the image
+    results.
+  section: what-the-experiments-establish
+- id: fineweb-small-10b-nodecay-polar
+  pass: full-report
+  problem: How well does a different interval-fitted polynomial at each stage train the small language model on
+    ten billion tokens with no weight decay?
+  purpose: Evaluate a table fit to a spectral interval for longer training without weight decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - ten billion tokens
+  - no weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Small
+  - FineWeb
+  - Muon
+  - Polar Express
+  operation: Train GPT-2 Small (124 million parameters, width 768 and 12 blocks) on next-token prediction with Muon
+    for hidden matrices. Normalize each momentum direction by 1.01‖M‖F+10⁻⁷ and apply the first five conference
+    quintics in their fitted order in BF16. Use AdamW for embeddings, output and vector parameters. With ten billion
+    FineWeb tokens, weight decay zero and selected peak rate 0.005, best final validation loss was 3.231.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figure 13b, FineWeb comparison table, corresponding Small row with ten billion tokens and decay zero.
+    The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the image
+    results.
+  section: what-the-experiments-establish
+- id: fineweb-small-10b-nodecay-jordan
+  pass: full-report
+  problem: How well does one fixed high-slope polynomial train the small language model on ten billion tokens with
+    no weight decay?
+  purpose: Evaluate one repeated polynomial for longer training without weight decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - ten billion tokens
+  - no weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Small
+  - FineWeb
+  - Muon
+  - Jordan
+  operation: Train GPT-2 Small (124 million parameters, width 768 and 12 blocks) on next-token prediction with Muon
+    for hidden matrices. Normalize each momentum direction by ‖M‖F+10⁻⁷ and repeat the Jordan triple (3.4445,−4.7750,2.0315)
+    five times in BF16. Use AdamW for embeddings, output and vector parameters. With ten billion FineWeb tokens,
+    weight decay zero and selected peak rate 0.005, best final validation loss was 3.233.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figure 13b, FineWeb comparison table, corresponding Small row with ten billion tokens and decay zero.
+    The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the image
+    results.
+  section: what-the-experiments-establish
+- id: fineweb-small-10b-nodecay-you
+  pass: full-report
+  problem: How well does a searched sequence of polynomials train the small language model on ten billion tokens
+    with no weight decay?
+  purpose: Evaluate a short searched coefficient table for longer training without weight decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - ten billion tokens
+  - no weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Small
+  - FineWeb
+  - Muon
+  - You
+  operation: Train GPT-2 Small (124 million parameters, width 768 and 12 blocks) on next-token prediction with Muon
+    for hidden matrices. Normalize each momentum direction by ‖M‖F+10⁻⁷ and use the first five distinct triples
+    from the six-triple searched sequence in BF16. Use AdamW for embeddings, output and vector parameters. With
+    ten billion FineWeb tokens, weight decay zero and selected peak rate 0.005, best final validation loss was 3.234.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figure 13b, FineWeb comparison table, corresponding Small row with ten billion tokens and decay zero.
+    The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the image
+    results.
+  section: what-the-experiments-establish
+- id: fineweb-large-10b-decay-polar
+  pass: full-report
+  problem: How well does a different interval-fitted polynomial at each stage train the large language model on
+    ten billion tokens with decay 0.1?
+  purpose: Evaluate a table fit to a spectral interval for longer training of the larger model with weight decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - ten billion tokens
+  - weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Large
+  - FineWeb
+  - Muon
+  - Polar Express
+  operation: Train GPT-2 Large (774 million parameters, width 1,280 and 36 blocks) on next-token prediction with
+    Muon for hidden matrices. Normalize each momentum direction by 1.01‖M‖F+10⁻⁷ and apply the first five conference
+    quintics in their fitted order in BF16. Use AdamW for embeddings, output and vector parameters. With ten billion
+    FineWeb tokens, weight decay 0.1 and selected peak rate 0.002, best final validation loss was 2.913.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figures 6 and 13a, FineWeb comparison table, corresponding Large row with ten billion tokens and decay
+    0.1. The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the image
+    results.
+  section: what-the-experiments-establish
+- id: fineweb-large-10b-decay-jordan
+  pass: full-report
+  problem: How well does one fixed high-slope polynomial train the large language model on ten billion tokens with
+    decay 0.1?
+  purpose: Evaluate one repeated polynomial for longer training of the larger model with weight decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - ten billion tokens
+  - weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Large
+  - FineWeb
+  - Muon
+  - Jordan
+  operation: Train GPT-2 Large (774 million parameters, width 1,280 and 36 blocks) on next-token prediction with
+    Muon for hidden matrices. Normalize each momentum direction by ‖M‖F+10⁻⁷ and repeat the Jordan triple (3.4445,−4.7750,2.0315)
+    five times in BF16. Use AdamW for embeddings, output and vector parameters. With ten billion FineWeb tokens,
+    weight decay 0.1 and selected peak rate 0.002, best final validation loss was 2.921.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figures 6 and 13a, FineWeb comparison table, corresponding Large row with ten billion tokens and decay
+    0.1. The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the image
+    results.
+  section: what-the-experiments-establish
+- id: fineweb-large-10b-decay-you
+  pass: full-report
+  problem: How well does a searched sequence of polynomials train the large language model on ten billion tokens
+    with decay 0.1?
+  purpose: Evaluate a short searched coefficient table for longer training of the larger model with weight decay.
+  keywords:
+  - language model pretraining
+  - validation loss
+  - ten billion tokens
+  - weight decay
+  - select peak learning rate
+  - hidden matrix update
+  source_terms:
+  - GPT-2 Large
+  - FineWeb
+  - Muon
+  - You
+  operation: Train GPT-2 Large (774 million parameters, width 1,280 and 36 blocks) on next-token prediction with
+    Muon for hidden matrices. Normalize each momentum direction by ‖M‖F+10⁻⁷ and use the first five distinct triples
+    from the six-triple searched sequence in BF16. Use AdamW for embeddings, output and vector parameters. With
+    ten billion FineWeb tokens, weight decay 0.1 and selected peak rate 0.002, best final validation loss was 2.919.
+  condition: Context 1,024 and constant peak for 40% of updates followed by linear decay. The legacy and Hydra factories
+    differ in shape scaling, and complete per-run settings are unavailable. No seed interval accompanies this loss.
+  origin: paper-or-release
+  evidence: Figures 6 and 13a, FineWeb comparison table, corresponding Large row with ten billion tokens and decay
+    0.1. The normalization comes from the pinned benchmark and the scaling caveat from the paragraph after the image
+    results.
+  section: what-the-experiments-establish
+- id: fineweb-small-1b-adamw
+  pass: full-report
+  problem: What language-model loss does ordinary adaptive training reach at a short token budget without a matrix
+    solver?
+  purpose: Compare an all-parameter adaptive baseline with the hybrid matrix optimizer.
+  keywords:
+  - all-parameter adaptive baseline
+  - one billion tokens
+  - no weight decay
+  - language model pretraining
+  source_terms:
+  - GPT-2 Small
+  - AdamW
+  - Figure 4
+  - Figure 11b
+  operation: Use AdamW on all trainable parameters, including the hidden matrices. On GPT-2 Small at one billion
+    FineWeb tokens and zero decay, best final validation loss was 4.197.
+  condition: The two captions disagree on its selected peak rate. Figure 4 gives 0.0005 and Figure 11b gives 0.001.
+    This number is not the hybrid optimizer's fallback-only performance.
+  origin: paper-or-release
+  evidence: FineWeb comparison context and its cited Figures 4 and 11b. The linked source ledger explicitly records
+    the conflicting captions.
+  section: what-the-experiments-establish
+- id: fineweb-small-10b-adamw
+  pass: full-report
+  problem: What validation loss can an all-parameter adaptive optimizer reach with a longer token budget and no
+    weight decay?
+  purpose: Put the hybrid optimizer in context against a directly trained adaptive baseline.
+  keywords:
+  - all-parameter adaptive baseline
+  - ten billion tokens
+  - no weight decay
+  - language model pretraining
+  source_terms:
+  - GPT-2 Small
+  - AdamW
+  - Figure 13b
+  operation: Train GPT-2 Small on ten billion FineWeb tokens using AdamW for all trainable parameters and zero decay.
+    Figure 13b reports best final validation loss 3.370 at peak rate 0.0005.
+  condition: This is the Small model's zero-decay comparison. Figure 13a for Large with decay and Figure 12 for
+    one billion tokens with decay do not give an all-AdamW arm.
+  origin: paper-or-release
+  evidence: FineWeb comparison table, ten-billion-token Small row and linked Figure 13b, including the AdamW label
+    and caption.
+  section: what-the-experiments-establish
+- id: image-resnet20-polar
+  pass: full-report
+  problem: How well does an interval-fitted matrix update classify ten image classes with a shallow residual network?
+  purpose: Compare held-out accuracy for Polar Express when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - residual network
+  - an interval-fitted matrix update
+  source_terms:
+  - CIFAR-10
+  - ResNet-20
+  - Polar Express
+  - Appendix H.3
+  operation: Use Muon with the stage-specific Polar Express polynomial approximation for its matrix updates. Train
+    ResNet-20 on CIFAR-10 for 50 epochs with batch normalization, batch size 128 and a constant learning rate. Best
+    validation accuracy was 0.893 at rate 0.001.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 14, Polar Express series and best validation
+    accuracy in its caption.'
+  section: what-the-experiments-establish
+- id: image-resnet20-jordan
+  pass: full-report
+  problem: How well does a repeated high-slope matrix update classify ten image classes with a shallow residual
+    network?
+  purpose: Compare held-out accuracy for Jordan when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - residual network
+  - a repeated high-slope matrix update
+  source_terms:
+  - CIFAR-10
+  - ResNet-20
+  - Jordan
+  - Appendix H.3
+  operation: Use Muon with Jordan's fixed high-slope quintic for the matrix direction. Train ResNet-20 on CIFAR-10
+    for 50 epochs with batch normalization, batch size 128 and a constant learning rate. Best validation accuracy
+    was 0.891 at rate 0.001.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 14, Jordan series and best validation accuracy
+    in its caption.'
+  section: what-the-experiments-establish
+- id: image-resnet20-you
+  pass: full-report
+  problem: How well does a sequence of searched matrix polynomials classify ten image classes with a shallow residual
+    network?
+  purpose: Compare held-out accuracy for You when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - residual network
+  - a sequence of searched matrix polynomials
+  source_terms:
+  - CIFAR-10
+  - ResNet-20
+  - You
+  - Appendix H.3
+  operation: Use Muon with You's sequence of distinct searched quintics for its matrix direction. Train ResNet-20
+    on CIFAR-10 for 50 epochs with batch normalization, batch size 128 and a constant learning rate. Best validation
+    accuracy was 0.887 at rate 0.001.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 14, You series and best validation accuracy
+    in its caption.'
+  section: what-the-experiments-establish
+- id: image-resnet20-newton
+  pass: full-report
+  problem: How well does a classical fixed matrix polynomial classify ten image classes with a shallow residual
+    network?
+  purpose: Compare held-out accuracy for classical Newton–Schulz when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - residual network
+  - a classical fixed matrix polynomial
+  source_terms:
+  - CIFAR-10
+  - ResNet-20
+  - classical Newton–Schulz
+  - Appendix H.3
+  operation: Use Muon with the fixed (15,−10,3)/8 quintic for its matrix direction. Train ResNet-20 on CIFAR-10
+    for 50 epochs with batch normalization, batch size 128 and a constant learning rate. Best validation accuracy
+    was 0.890 at rate 0.001.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 14, classical Newton–Schulz series and best
+    validation accuracy in its caption.'
+  section: what-the-experiments-establish
+- id: image-resnet20-adamw
+  pass: full-report
+  problem: How accurately can a shallow residual network classify ten image classes when trained with ordinary adaptive
+    updates?
+  purpose: Compare held-out accuracy for AdamW when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - residual network
+  - ordinary adaptive parameter updates
+  source_terms:
+  - CIFAR-10
+  - ResNet-20
+  - AdamW
+  - Appendix H.3
+  operation: Use AdamW as the stand-alone image-training baseline, updating parameters with bias-corrected first
+    and second gradient moments and decoupled weight decay. Train ResNet-20 on CIFAR-10 for 50 epochs with batch
+    normalization, batch size 128 and a constant learning rate. Best validation accuracy was 0.878 at rate 0.01.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 14, AdamW series and best validation accuracy
+    in its caption.'
+  section: what-the-experiments-establish
+- id: image-resnet20-sgdm
+  pass: full-report
+  problem: How accurately can a shallow residual network classify ten image classes when trained with ordinary momentum
+    updates?
+  purpose: Compare held-out accuracy for stochastic gradient descent with momentum when selecting an image-training
+    optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - residual network
+  - ordinary momentum updates
+  source_terms:
+  - CIFAR-10
+  - ResNet-20
+  - stochastic gradient descent with momentum
+  - Appendix H.3
+  operation: Use stochastic gradient descent with momentum as the stand-alone optimizer, accumulating gradient history
+    and stepping in that direction. Train ResNet-20 on CIFAR-10 for 50 epochs with batch normalization, batch size
+    128 and a constant learning rate. Best validation accuracy was 0.855 at rate 0.1.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 14, stochastic gradient descent with momentum
+    series and best validation accuracy in its caption.'
+  section: what-the-experiments-establish
+- id: image-resnet110-polar
+  pass: full-report
+  problem: How well does an interval-fitted matrix update classify 100 image classes with a deep residual network?
+  purpose: Compare held-out accuracy for Polar Express when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - residual network
+  - an interval-fitted matrix update
+  source_terms:
+  - CIFAR-100
+  - ResNet-110
+  - Polar Express
+  - Appendix H.3
+  operation: Use Muon with the stage-specific Polar Express polynomial approximation for its matrix updates. Train
+    ResNet-110 on CIFAR-100 for 50 epochs with batch normalization, batch size 128 and a constant learning rate.
+    Best validation accuracy was 0.663 at rate 0.001.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 15, Polar Express series and best validation
+    accuracy in its caption.'
+  section: what-the-experiments-establish
+- id: image-resnet110-jordan
+  pass: full-report
+  problem: How well does a repeated high-slope matrix update classify 100 image classes with a deep residual network?
+  purpose: Compare held-out accuracy for Jordan when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - residual network
+  - a repeated high-slope matrix update
+  source_terms:
+  - CIFAR-100
+  - ResNet-110
+  - Jordan
+  - Appendix H.3
+  operation: Use Muon with Jordan's fixed high-slope quintic for the matrix direction. Train ResNet-110 on CIFAR-100
+    for 50 epochs with batch normalization, batch size 128 and a constant learning rate. Best validation accuracy
+    was 0.660 at rate 0.001.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 15, Jordan series and best validation accuracy
+    in its caption.'
+  section: what-the-experiments-establish
+- id: image-resnet110-you
+  pass: full-report
+  problem: How well does a sequence of searched matrix polynomials classify 100 image classes with a deep residual
+    network?
+  purpose: Compare held-out accuracy for You when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - residual network
+  - a sequence of searched matrix polynomials
+  source_terms:
+  - CIFAR-100
+  - ResNet-110
+  - You
+  - Appendix H.3
+  operation: Use Muon with You's sequence of distinct searched quintics for its matrix direction. Train ResNet-110
+    on CIFAR-100 for 50 epochs with batch normalization, batch size 128 and a constant learning rate. Best validation
+    accuracy was 0.665 at rate 0.001.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 15, You series and best validation accuracy
+    in its caption.'
+  section: what-the-experiments-establish
+- id: image-resnet110-newton
+  pass: full-report
+  problem: How well does a classical fixed matrix polynomial classify 100 image classes with a deep residual network?
+  purpose: Compare held-out accuracy for classical Newton–Schulz when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - residual network
+  - a classical fixed matrix polynomial
+  source_terms:
+  - CIFAR-100
+  - ResNet-110
+  - classical Newton–Schulz
+  - Appendix H.3
+  operation: Use Muon with the fixed (15,−10,3)/8 quintic for its matrix direction. Train ResNet-110 on CIFAR-100
+    for 50 epochs with batch normalization, batch size 128 and a constant learning rate. Best validation accuracy
+    was 0.663 at rate 0.001.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 15, classical Newton–Schulz series and best
+    validation accuracy in its caption.'
+  section: what-the-experiments-establish
+- id: image-resnet110-adamw
+  pass: full-report
+  problem: How accurately can a deep residual network classify 100 image classes when trained with ordinary adaptive
+    updates?
+  purpose: Compare held-out accuracy for AdamW when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - residual network
+  - ordinary adaptive parameter updates
+  source_terms:
+  - CIFAR-100
+  - ResNet-110
+  - AdamW
+  - Appendix H.3
+  operation: Use AdamW as the stand-alone image-training baseline, updating parameters with bias-corrected first
+    and second gradient moments and decoupled weight decay. Train ResNet-110 on CIFAR-100 for 50 epochs with batch
+    normalization, batch size 128 and a constant learning rate. Best validation accuracy was 0.643 at rate 0.01.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 15, AdamW series and best validation accuracy
+    in its caption.'
+  section: what-the-experiments-establish
+- id: image-resnet110-sgdm
+  pass: full-report
+  problem: How accurately can a deep residual network classify 100 image classes when trained with ordinary momentum
+    updates?
+  purpose: Compare held-out accuracy for stochastic gradient descent with momentum when selecting an image-training
+    optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - residual network
+  - ordinary momentum updates
+  source_terms:
+  - CIFAR-100
+  - ResNet-110
+  - stochastic gradient descent with momentum
+  - Appendix H.3
+  operation: Use stochastic gradient descent with momentum as the stand-alone optimizer, accumulating gradient history
+    and stepping in that direction. Train ResNet-110 on CIFAR-100 for 50 epochs with batch normalization, batch
+    size 128 and a constant learning rate. Best validation accuracy was 0.602 at rate 0.1.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 15, stochastic gradient descent with momentum
+    series and best validation accuracy in its caption.'
+  section: what-the-experiments-establish
+- id: image-vit-polar
+  pass: full-report
+  problem: How well does an interval-fitted matrix update classify ten image classes with a vision transformer?
+  purpose: Compare held-out accuracy for Polar Express when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - vision transformer
+  - an interval-fitted matrix update
+  source_terms:
+  - CIFAR-10
+  - vision transformer
+  - Polar Express
+  - Appendix H.3
+  operation: Use Muon with the stage-specific Polar Express polynomial approximation for its matrix updates. Train
+    the six-layer, eight-head vision transformer on CIFAR-10 for 200 epochs with width 512, patch size 4, batch
+    size 512 and a constant learning rate. Best validation accuracy was 0.860 at rate 0.00001.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run. Polar Express
+    had favorable training and validation loss here, while the fixed Newton–Schulz quintic reached higher accuracy.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 16, Polar Express series and best validation
+    accuracy in its caption.'
+  section: what-the-experiments-establish
+- id: image-vit-jordan
+  pass: full-report
+  problem: How well does a repeated high-slope matrix update classify ten image classes with a vision transformer?
+  purpose: Compare held-out accuracy for Jordan when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - vision transformer
+  - a repeated high-slope matrix update
+  source_terms:
+  - CIFAR-10
+  - vision transformer
+  - Jordan
+  - Appendix H.3
+  operation: Use Muon with Jordan's fixed high-slope quintic for the matrix direction. Train the six-layer, eight-head
+    vision transformer on CIFAR-10 for 200 epochs with width 512, patch size 4, batch size 512 and a constant learning
+    rate. Best validation accuracy was 0.861 at rate 0.00001.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 16, Jordan series and best validation accuracy
+    in its caption.'
+  section: what-the-experiments-establish
+- id: image-vit-you
+  pass: full-report
+  problem: How well does a sequence of searched matrix polynomials classify ten image classes with a vision transformer?
+  purpose: Compare held-out accuracy for You when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - vision transformer
+  - a sequence of searched matrix polynomials
+  source_terms:
+  - CIFAR-10
+  - vision transformer
+  - You
+  - Appendix H.3
+  operation: Use Muon with You's sequence of distinct searched quintics for its matrix direction. Train the six-layer,
+    eight-head vision transformer on CIFAR-10 for 200 epochs with width 512, patch size 4, batch size 512 and a
+    constant learning rate. Best validation accuracy was 0.865 at rate 0.00001.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 16, You series and best validation accuracy
+    in its caption.'
+  section: what-the-experiments-establish
+- id: image-vit-newton
+  pass: full-report
+  problem: How well does a classical fixed matrix polynomial classify ten image classes with a vision transformer?
+  purpose: Compare held-out accuracy for classical Newton–Schulz when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - vision transformer
+  - a classical fixed matrix polynomial
+  source_terms:
+  - CIFAR-10
+  - vision transformer
+  - classical Newton–Schulz
+  - Appendix H.3
+  operation: Use Muon with the fixed (15,−10,3)/8 quintic for its matrix direction. Train the six-layer, eight-head
+    vision transformer on CIFAR-10 for 200 epochs with width 512, patch size 4, batch size 512 and a constant learning
+    rate. Best validation accuracy was 0.874 at rate 0.0001.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 16, classical Newton–Schulz series and best
+    validation accuracy in its caption.'
+  section: what-the-experiments-establish
+- id: image-vit-adamw
+  pass: full-report
+  problem: How accurately can a vision transformer classify ten image classes when trained with ordinary adaptive
+    updates?
+  purpose: Compare held-out accuracy for AdamW when selecting an image-training optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - vision transformer
+  - ordinary adaptive parameter updates
+  source_terms:
+  - CIFAR-10
+  - vision transformer
+  - AdamW
+  - Appendix H.3
+  operation: Use AdamW as the stand-alone image-training baseline, updating parameters with bias-corrected first
+    and second gradient moments and decoupled weight decay. Train the six-layer, eight-head vision transformer on
+    CIFAR-10 for 200 epochs with width 512, patch size 4, batch size 512 and a constant learning rate. Best validation
+    accuracy was 0.861 at rate 0.001.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 16, AdamW series and best validation accuracy
+    in its caption.'
+  section: what-the-experiments-establish
+- id: image-vit-sgdm
+  pass: full-report
+  problem: How accurately can a vision transformer classify ten image classes when trained with ordinary momentum
+    updates?
+  purpose: Compare held-out accuracy for stochastic gradient descent with momentum when selecting an image-training
+    optimizer.
+  keywords:
+  - image classification
+  - validation accuracy
+  - constant learning rate
+  - vision transformer
+  - ordinary momentum updates
+  source_terms:
+  - CIFAR-10
+  - vision transformer
+  - stochastic gradient descent with momentum
+  - Appendix H.3
+  operation: Use stochastic gradient descent with momentum as the stand-alone optimizer, accumulating gradient history
+    and stepping in that direction. Train the six-layer, eight-head vision transformer on CIFAR-10 for 200 epochs
+    with width 512, patch size 4, batch size 512 and a constant learning rate. Best validation accuracy was 0.809
+    at rate 0.1.
+  condition: The figure shows the range across three random seeds. The primary selection metric here is accuracy.
+    The appendix does not supply a full optimizer grouping or decay setting for each plotted image run.
+  origin: paper-or-release
+  evidence: '''Transfer to image classification'', Appendix H.3, Figure 16, stochastic gradient descent with momentum
+    series and best validation accuracy in its caption.'
+  section: what-the-experiments-establish
+- id: attention-whole-direct
+  pass: full-report
+  problem: What happens to held-out loss without splitting the attention heads or reusing a small Gram matrix?
+  purpose: Measure held-out loss with direct whole-matrix evaluation and the cross-head interactions of the unsplit
+    projection.
+  keywords:
+  - attention heads
+  - rectangular matrix
+  - head splitting
+  - validation loss
+  - direct matrix products
+  - whole update
+  source_terms:
+  - GPT-2 Small
+  - FineWeb
+  - Polar Express
+  - Appendix J.1 condition 1
+  operation: Leave the packed query/key/value matrix and the output projection whole and apply direct BF16 quintics
+    to the matrix weights. Train GPT-2 Small on one billion FineWeb tokens with Polar Express and decay 0.1. The
+    best final loss for this arm was 3.59.
+  condition: Peak rates swept were 0.003, 0.005 and 0.01. The text gives the arm's best loss without assigning its
+    winning rate. All twelve training runs took nearly the same time. The separate Figure 18 is a kernel benchmark.
+  origin: paper-or-release
+  evidence: '''Give each attention head its own update'', final paragraph, Appendix J.1, condition 1. The release''s
+    fast factory may dispatch more broadly than the paper''s rectangular-only description.'
+  section: give-each-attention-head-its-own-update
+- id: attention-split-direct
+  pass: full-report
+  problem: What happens to held-out loss with separate attention-head updates and the ordinary matrix kernel?
+  purpose: Evaluate per-head attention updates with the direct kernel as one training configuration.
+  keywords:
+  - attention heads
+  - rectangular matrix
+  - head splitting
+  - validation loss
+  - direct matrix products
+  - per-head update
+  source_terms:
+  - GPT-2 Small
+  - FineWeb
+  - Polar Express
+  - Appendix J.1 condition 2
+  operation: Use separate row blocks for query/key/value and column blocks for attention output. Use the direct
+    BF16 polynomial on each piece and restore the original layout. Train GPT-2 Small on one billion FineWeb tokens
+    with Polar Express and decay 0.1. The best final loss for this arm was 3.55.
+  condition: Peak rates swept were 0.003, 0.005 and 0.01. The text gives the arm's best loss without assigning its
+    winning rate. All twelve training runs took nearly the same time. The separate Figure 18 is a kernel benchmark.
+  origin: paper-or-release
+  evidence: '''Give each attention head its own update'', final paragraph, Appendix J.1, condition 2. The release''s
+    fast factory may dispatch more broadly than the paper''s rectangular-only description.'
+  section: give-each-attention-head-its-own-update
+- id: attention-whole-gram
+  pass: full-report
+  problem: How does validation loss change when I use accelerated rectangular products and keep each attention projection
+    whole?
+  purpose: Measure held-out loss with unsplit projections and the fast Gram routine. Its shift, normalization and
+    coefficient scaling change the finite-step polynomial evaluated in training.
+  keywords:
+  - attention heads
+  - rectangular matrix
+  - head splitting
+  - validation loss
+  - short-side products
+  - whole update
+  source_terms:
+  - GPT-2 Small
+  - FineWeb
+  - Polar Express
+  - Appendix J.1 condition 3
+  operation: Keep the packed projections whole and use Algorithm 3 on all rectangular weights with a three-stage
+    restart. The appendix uses the ordinary path on the remaining shapes. Train GPT-2 Small on one billion FineWeb
+    tokens with Polar Express and decay 0.1. The best final loss for this arm was 3.60.
+  condition: Peak rates swept were 0.003, 0.005 and 0.01. The text gives the arm's best loss without assigning its
+    winning rate. All twelve training runs took nearly the same time. The separate Figure 18 is a kernel benchmark.
+  origin: paper-or-release
+  evidence: '''Give each attention head its own update'', final paragraph, Appendix J.1, condition 3. The release''s
+    fast factory may dispatch more broadly than the paper''s rectangular-only description.'
+  section: give-each-attention-head-its-own-update
+- id: attention-split-gram
+  pass: full-report
+  problem: What happens to held-out loss with both separate attention-head updates and shorter rectangular products?
+  purpose: Evaluate per-head attention updates with the Gram kernel as one training configuration.
+  keywords:
+  - attention heads
+  - rectangular matrix
+  - head splitting
+  - validation loss
+  - short-side products
+  - per-head update
+  source_terms:
+  - GPT-2 Small
+  - FineWeb
+  - Polar Express
+  - Appendix J.1 condition 4
+  operation: Split packed query/key/value rows and output columns by head. Use Algorithm 3 with a three-stage restart
+    on rectangular pieces and other rectangular weights. Reassemble head pieces in their original places. Train
+    GPT-2 Small on one billion FineWeb tokens with Polar Express and decay 0.1. The best final loss for this arm
+    was 3.56.
+  condition: Peak rates swept were 0.003, 0.005 and 0.01. The text gives the arm's best loss without assigning its
+    winning rate. All twelve training runs took nearly the same time. The separate Figure 18 is a kernel benchmark.
+  origin: paper-or-release
+  evidence: '''Give each attention head its own update'', final paragraph, Appendix J.1, condition 4. The release''s
+    fast factory may dispatch more broadly than the paper''s rectangular-only description.'
+  section: give-each-attention-head-its-own-update
+- id: fixed-cubic-newton-schulz
+  pass: full-report
+  problem: Can a matrix iteration with two products per stage work without fitting an interval-dependent table?
+  purpose: Use a fixed third-degree polar iteration.
+  keywords:
+  - two products per stage
+  - fixed cubic
+  - no coefficient fitting
+  - rectangular matrix
+  - slow initial convergence
+  source_terms:
+  - Newton–Schulz
+  - Equation 2
+  - classical cubic
+  operation: Start from M/‖M‖F and repeat 1.5X−0.5X(XᵀX), or the equivalent short-side form, to drive each positive
+    singular value toward one. Exact zeros remain zero.
+  condition: The normalized singular values must be in the convergence range. The stage is cheaper than a quintic,
+    but tiny singular values rise slowly at first. The tested fixed-polynomial image arm is degree five. Its accuracy
+    cannot be assigned to this cubic.
+  origin: paper-or-release
+  evidence: '''From momentum to a matrix update'', underlying multiplication trick and linked paper §1.2 Equation
+    2, plus the limiting pair in ''A closed-form cubic for a smaller multiplication budget''.'
+  section: from-momentum-to-a-matrix-update
+- id: general-odd-degree-fit
+  pass: full-report
+  problem: How can I fit a polar iteration at a higher odd degree when a cubic or quintic is too restrictive?
+  purpose: Change the work per stage while retaining the exact interval objective.
+  keywords:
+  - higher degree
+  - odd polynomial
+  - more products per stage
+  - offline fit
+  - worst-case error
+  source_terms:
+  - Remez
+  - equioscillation theorem
+  - Algorithm 1
+  operation: For an odd degree beyond five, use the Remez alternation algorithm constrained to odd powers to minimize
+    the largest error against one on the positive interval. Propagate the image interval and apply the resulting
+    matrix polynomials in order.
+  condition: This is the general stage-degree choice in the paper. The released standalone factory supports degrees
+    three and five. Its pretraining results do not benchmark a higher degree.
+  origin: paper-or-release
+  evidence: '''Build the coefficient table once'', opening paragraph and Algorithm 1 link. Paper §3.2 and Algorithm
+    1 specify general Remez for d>5.'
+  section: build-the-coefficient-table-once
+- id: cushion-early-oscillation
+  pass: full-report
+  problem: How can I keep an early polynomial step from pushing a substantial singular value almost to zero in low
+    precision?
+  purpose: Reduce the first few stages' oscillation while tracking the original spectral range.
+  keywords:
+  - lost singular direction
+  - oscillation near zero
+  - interval cushion
+  - bfloat16 stability
+  - recenter endpoints
+  source_terms:
+  - cushion
+  - Appendix G
+  - Figure 7
+  operation: Raise the lower endpoint for fitting when it lies below a fraction of the upper endpoint. For the conference
+    GPT table that fraction is 0.02407327424182761. Rescale the fit by 2/(p(L)+p(U)) using the original endpoints.
+    Propagate from the original lower value.
+  condition: The cushion alters the minimax problem. On the first GPT stage the fit begins near 0.02407 while the
+    true input interval begins at 0.001. Treating the cushion as the spectral lower bound changes every later coefficient.
+  origin: paper-or-release
+  evidence: conference_table, paragraph on the first solve, and oscillation illustrated in Appendix G Figure 7.
+    Algorithm 1 and the later standalone library use different cushions.
+  section: build-the-coefficient-table-once
+- id: damp-upper-overshoot
+  pass: full-report
+  problem: How can I protect a low-precision matrix iteration when rounding takes a singular value past the fitted
+    interval?
+  purpose: Leave room at the upper endpoint for roundoff.
+  keywords:
+  - overshoot
+  - shrink polynomial argument
+  - odd-power coefficient damping
+  - low precision
+  - stability
+  source_terms:
+  - p(x/1.01)
+  - safety_factor
+  - Appendix G
+  operation: Evaluate the fitted polynomial at x/1.01 by dividing each degree-k coefficient by 1.01^k. In the fixed
+    conference table first compute the next interval from the recentered undamped fit, then store the damped triple.
+    Keep the eighth, limiting triple undamped.
+  condition: This changes the finite-step map. Each of the first five evaluated GPT stages is damped. Algorithm
+    1 instead propagates after damping every stage and the later ten-stage generator has its own ordering.
+  origin: paper-or-release
+  evidence: '''Rounding can push a value above the planned upper endpoint'', Figure 7 and conference_table append
+    operation.'
+  section: build-the-coefficient-table-once
+- id: partial-attention-grouping
+  pass: full-report
+  problem: Can I give query, key and value different matrix updates while keeping all the heads of each projection
+    together?
+  purpose: Use a grouping between the single packed input matrix and independent heads.
+  keywords:
+  - split query key value
+  - keep attention heads together
+  - per-projection normalization
+  - parameter grouping
+  source_terms:
+  - split_heads=partial
+  - W_QKV
+  - Appendix J.1
+  operation: In the pinned caller reshape the packed (3d,d) direction into three d-by-d matrices, apply the selected
+    polar routine per matrix, restore the packed order and leave the attention output projection whole.
+  condition: The release exposes this independently selectable partial grouping. Appendix J.1 mentions separate
+    projections but its four training conditions compare whole versus per-head grouping. No partial-group validation
+    score is provided.
+  origin: paper-or-release
+  evidence: '''Give each attention head its own update'', linked pinned muon.py partial branch. Appendix J.1 pp.
+    37–38 describes the conventional groupings and lists the tested arms.'
+  section: give-each-attention-head-its-own-update
+- id: buffer-only-momentum
+  pass: full-report
+  problem: What if I want to smooth the gradient before the matrix solve without adding another copy of the current
+    gradient?
+  purpose: Use the released matrix caller's non-Nesterov option.
+  keywords:
+  - gradient history
+  - no lookahead
+  - disable Nesterov
+  - matrix momentum update
+  source_terms:
+  - nesterov=False
+  - momentum_buffer
+  - Muon
+  operation: Update B←βB+g from gradients of the training loss and pass B directly to the polar solver. Retain the
+    same matrix group, fallback, original-shape scaling and independent decay when comparing it to the Nesterov
+    branch.
+  condition: The pinned code implements this switch. The report's reference profile enables Nesterov with β=0.95.
+    The paper does not report a matched loss for disabling it.
+  origin: paper-or-release
+  evidence: '''The training caller and its fallback'', introductory profile and link to cf8f059 muon.py, conditional
+    immediately after updating momentum_buffer.'
+  section: the-training-caller-and-its-fallback
+- id: alignment-rate-option
+  pass: full-report
+  problem: Can the learning rate of a matrix depend on alignment between its momentum and its chosen direction?
+  purpose: Identify an optional release setting that changes the length of a matrix step.
+  keywords:
+  - per-layer update magnitude
+  - directional alignment
+  - matrix rate
+  - nuclear scaling
+  source_terms:
+  - nuclear_scaling
+  - adjust_lr_for_muon
+  - trace
+  operation: When enabled, the pinned caller passes g.bfloat16() and the returned direction u to adjust_lr_for_muon
+    and multiplies the matrix rate by trace(gᵀu) using those arguments. The original-shape multiplier can also be
+    active. Decay uses the base rate.
+  condition: The reference Hydra profile disables this switch. The trace product requires compatible operand types.
+    The direct kernel returns BF16, while the fast Gram kernel returns float64 and this caller supplies no matching
+    cast of u. In ideal common precision with an exact canonical polar factor, trace(Dᵀpolar(D)) equals the sum
+    of the positive singular values of D. Rounding or approximation changes the value.
+  origin: paper-or-release
+  evidence: '''The training caller and its fallback'', reference profile and cf8f059 muon.py, adjust_lr_for_muon
+    and its call after restoring the original shape.'
+  section: the-training-caller-and-its-fallback
+- id: ordinary-generator-initialization
+  pass: full-report
+  problem: Do I need new model parameters or a special model initialization when changing only the matrix optimizer?
+  purpose: Identify what the released next-token predictor initializes and returns at inference.
+  keywords:
+  - model initialization
+  - residual projection scale
+  - no new forward parameters
+  - tied vocabulary weight
+  - inference cost
+  source_terms:
+  - GPT-2
+  - predict_next
+  - residual projections
+  - tied vocabulary projection
+  operation: Initialize ordinary embeddings and linear weights with standard deviation 0.02, residual output projections
+    with 0.02/√(2N) at depth N, and linear biases at zero. Train the same causal transformer and tied vocabulary
+    projection; use its last-position logits for next-token probabilities.
+  condition: Polar Express changes training updates only. The released predictor serves the final weights without
+    optimizer state. This initialization is inherited and was not a separate ablation.
+  origin: paper-or-release
+  evidence: Training caller paragraph following predict_next and the pinned gpt_model.py initialization and tied-head
+    code.
+  section: the-training-caller-and-its-fallback
+- id: matrix-missing-or-zero
+  pass: full-report
+  problem: Should a layer take an optimizer step when it has no current gradient, or when its gradient is explicitly
+    zero?
+  purpose: Preserve the difference between an unused parameter and a connected parameter with zero current signal.
+  keywords:
+  - missing gradient
+  - zero gradient
+  - unused layer
+  - live parameter
+  - frozen parameter
+  - momentum history
+  source_terms:
+  - grad is None
+  - Nesterov buffer
+  - AdamW backup
+  operation: 'In both released optimizer groups skip a tensor whose gradient is absent, including decay and state
+    updates. For a present zero gradient execute the ordinary step: an old momentum, adaptive moments or decoupled
+    decay can move the weight.'
+  condition: With zero decay and cold state, a present zero gradient gives no movement with the zero-preserving
+    polynomial solver or ordinary AdamW. The released unthresholded thin SVD instead returns U Vᵀ even at an all-zero
+    matrix and can move the weight in an arbitrary direction. Its thresholded branch divides singular values by
+    their zero maximum in that case. An absent gradient skips all of these branches.
+  origin: paper-or-release
+  evidence: Caller introduction and section-ending 0.9025G₁ example; cf8f059 muon.py, skip conditions in each optimizer
+    branch.
+  section: the-training-caller-and-its-fallback
+- id: spectrum-gap-standard-control
+  pass: full-report
+  problem: Does preprocessing an isolated leading singular value help either a fixed or a fitted matrix solver?
+  purpose: Compare the optional initializer against ordinary normalization for each follow-on solver.
+  keywords:
+  - ordinary initialization
+  - spectral gap
+  - synthetic matrix
+  - preprocessing cost
+  - classical and fitted coefficients
+  source_terms:
+  - Figure 17
+  - standard initializer
+  - spectrum-aware initializer
+  - Newton–Schulz
+  operation: On the same synthetic 32×32 matrix with σ_j=j⁻⁵, compare ordinary normalization and gap-aware cubic
+    initialization for both fixed degree-five Newton–Schulz and Polar Express. Track spectral error by stage and
+    count the extra initializer in that budget.
+  condition: The figure favors the gap-aware start for each solver on this one constructed spectrum. It provides
+    no general timing advantage at equal wall time and no language-model result.
+  origin: paper-or-release
+  evidence: '''Exploit one separated leading singular value'', opening and closing paragraphs, Appendix I Figure
+    17, legend for both methods and both initializers.'
+  section: exploit-one-separated-leading-singular-value
+- id: gram-restart-length
+  pass: full-report
+  problem: How frequently should I return to the full rectangle when accumulating matrix products on its short side?
+  purpose: Choose between an inexpensive long segment and better conditioning from short restarts.
+  keywords:
+  - restart frequency
+  - rectangular matrix speed
+  - memory bandwidth
+  - conditioned multiplier
+  - kernel versus end-to-end time
+  source_terms:
+  - Figure 18
+  - restart intervals 1, 3 and 6
+  - Algorithm 3
+  operation: For six quintic stages compare segments of one, three and six. Length one recreates direct evaluation
+    in exact arithmetic when input and coefficients match. Length three forms two successive short-Gram segments.
+    Length six keeps one segment throughout.
+  condition: Figure 18 compares short sides 1,024, 2,048 and 4,096 as the aspect ratio changes. Length six nearly
+    halves kernel time at ratio four and gives about a fivefold kernel speedup at ratio 32. Appendix J.1 uses length
+    three in training and reports nearly equal full-run time for all arms.
+  origin: paper-or-release
+  evidence: '''Reuse the small Gram matrix on long rectangles'', restart discussion, and ''Give each attention head
+    its own update'', Figure 18 versus the text of Appendix J.1.'
+  section: reuse-the-small-gram-matrix-on-long-rectangles
+- id: shift-first-gram
+  pass: full-report
+  problem: How can I keep spurious negative eigenvalues in a finite-precision Gram matrix from destabilizing a polynomial
+    polar solve?
+  purpose: Stabilize the first compressed segment before applying the remaining polynomials.
+  keywords:
+  - negative eigenvalues from roundoff
+  - first segment shift
+  - short Gram matrix
+  - low precision instability
+  source_terms:
+  - Appendix J
+  - shift_eps
+  - Gram shift
+  operation: Add 10⁻³I to the first Gram matrix only. Use the unshifted Gram again on subsequent restarts. Appendix
+    J normalizes by ‖X‖F+10⁻³, while the training implementation scales the norm and coefficients separately and
+    uses float64.
+  condition: The shift changes the finite-step direction. The source compares the full restarted training implementation
+    against direct evaluation and does not isolate the shift's training effect.
+  origin: paper-or-release
+  evidence: '''Reuse the small Gram matrix on long rectangles'', first-shift paragraph, Appendix J p. 37 and FastApplyPolarExpress.'
+  section: reuse-the-small-gram-matrix-on-long-rectangles
+report_notes:
+- id: same-momentum-norm-control
+  pass: full-report
+  problem: Did changed directions help training, or did the new solver simply change how far each layer moved?
+  purpose: Distinguish changes in orientation from changes in step length.
+  keywords:
+  - norm-matched update
+  - same momentum
+  - direction versus magnitude
+  - control learning rate
+  - cosine
+  source_terms:
+  - per-matrix update norm
+  - shape scaling
+  - paired seeds
+  operation: Record competing matrix directions on identical momenta, including norms and cosine. Compare unmodified
+    training runs with arms in which each update norm is matched per matrix. Give them equal rate-search budgets,
+    examples, grouped parameters, model initialization and schedule.
+  condition: This report proposes the comparison. The original loss difference also reflects the finite polynomial
+    response, normalization and possibly different per-layer rates. Residual gains would be evidence for an orientation
+    effect.
+  origin: report-proposal
+  evidence: Final paragraph of 'What the experiments establish' and the preceding supplemental-factory caveat.
+  section: what-the-experiments-establish
+- id: resume-muon-or-switch
+  pass: full-report
+  problem: How can I replace the matrix solver in an existing run and tell when the change first affects predictions?
+  purpose: Preserve learned weights and optimizer history at a warm substitution.
+  keywords:
+  - existing checkpoint
+  - resume training
+  - same predictions
+  - switch approximation
+  - live optimizer state
+  source_terms:
+  - Existing Muon run
+  - tied embedding
+  - checkpoint
+  operation: Keep the model weights, hidden-matrix momentum, fallback state, sharing, scale, decay and grouping.
+    Change only the matrix approximation. The same checkpoint gives the same logits and next pre-update gradient
+    for the same batch and random state. The next matrix step can diverge.
+  condition: Applies to an existing compatible Muon run. Identical predictions immediately after replacement are
+    a consequence of unchanged forward computation. Later prediction gains require a training comparison.
+  origin: report-analysis
+  evidence: '''Existing Muon run'', first half of the paragraph.'
+  section: moving-the-method-to-another-training-run
+- id: cold-switch-adamw
+  pass: full-report
+  problem: How can I switch a pretrained model from adaptive updates to a matrix optimizer without discarding the
+    whole checkpoint?
+  purpose: Change the hidden-weight optimizer while preserving parameters and unaffected moments.
+  keywords:
+  - optimizer transfer
+  - cold switch
+  - pretrained weights
+  - reuse optimizer state
+  - tied embeddings
+  source_terms:
+  - AdamW to Muon
+  - moment conversion
+  - zero matrix buffer
+  operation: Keep the model weights and AdamW moments for tensors that remain in that group. Start newly created
+    Muon buffers at zero and record the transition. Retain the shared token weight and a single fallback state.
+  condition: This is a proposed experiment. The old second moments do not enter a polar update. Reusing first moments
+    would need a specified conversion between accumulation and bias-correction conventions. Direct evidence for
+    a cold start from AdamW is absent.
+  origin: report-proposal
+  evidence: '''Existing Muon run'', latter half of paragraph.'
+  section: moving-the-method-to-another-training-run
+- id: pooled-valid-tokens
+  pass: full-report
+  problem: How should tokens contribute equally when workers or accumulated microbatches contain different numbers
+    of valid targets?
+  purpose: Change gradient reduction for masked batches with unequal valid lengths.
+  keywords:
+  - padding
+  - unequal microbatch sizes
+  - pooled token loss
+  - distributed training
+  - gradient accumulation
+  source_terms:
+  - pooled_tokens
+  - ignore label −1
+  operation: Sum valid-token losses and gradient contributions across all microbatches and workers, divide once
+    by the global number of valid tokens and then clip. The example's pooled gradient is 0.175 versus 0.25 for equal
+    microbatch weighting.
+  condition: Requires a positive total valid count and an aggregation that counts every example once. The report
+    proposes this port. The paper's full equal-size FineWeb batches make the two reductions coincide.
+  origin: report-proposal
+  evidence: train_update pooled_tokens branch and paragraph with one and three valid targets.
+  section: the-training-caller-and-its-fallback
+- id: safe-retry
+  pass: full-report
+  problem: How can a failed mixed-precision update be retried with the same weights, optimizer history and training
+    data?
+  purpose: Avoid partially updated model and optimizer state after a numerical failure.
+  keywords:
+  - retry training step
+  - rollback optimizer state
+  - nonfinite update
+  - data cursor
+  - reproducible training
+  source_terms:
+  - private candidates
+  - checkpoint
+  - finite checks
+  operation: Stage state and weights for all participating tensors, check the numerical results in storage precision,
+    then commit the model, state, schedule and input position together. For an in-place failure restore a coherent
+    checkpoint including random state.
+  condition: The benchmark updates in place. Whole-update staging can add a model-sized allocation. These are portable
+    recovery proposals, without measured resource or training benefits in this paper.
+  origin: report-proposal
+  evidence: train_update end and paragraph following predict_next; 'Resources and unsuitable inputs' gives memory
+    implications.
+  section: the-training-caller-and-its-fallback
+- id: frozen-shared-weight
+  pass: full-report
+  problem: What happens when I freeze a weight that is shared by the token input and vocabulary prediction?
+  purpose: Determine which gradient contributions and optimizer state can still change the tied parameter.
+  keywords:
+  - frozen parameter
+  - freeze embedding
+  - tied weights
+  - shared head
+  - absent gradient
+  - live trainable weight
+  source_terms:
+  - tied vocabulary weight
+  - AdamW backup
+  - None gradient
+  operation: With a live tied weight, combine the embedding and prediction contributions and apply one fallback
+    update. With the shared tensor frozen and no gradient, neither contribution updates it, its moments or its decay.
+    A present all-zero gradient can still move an otherwise live parameter through momentum or decay.
+  condition: The report deduces this behavior from storage sharing and the caller's absent-gradient check. No frozen-embedding
+    training arm, frozen-model accuracy or result for separately freezing only one use is reported.
+  origin: report-analysis
+  evidence: Training caller paragraphs on missing gradients, shared embedding and freezing; 'Existing Muon run'
+    on preserved shared storage.
+  section: the-training-caller-and-its-fallback
+- id: transfer-and-retune
+  pass: full-report
+  problem: How can I compare two matrix solvers fairly after changing the model, data budget or learning-rate scale?
+  purpose: Separate a solver swap at matched settings from the effect of retuning.
+  keywords:
+  - matched training comparison
+  - paired seed
+  - token budget
+  - wall time
+  - rate sweep
+  - update-to-weight ratio
+  source_terms:
+  - Choose the effort that serves the task
+  - half equal twice
+  operation: Start with the five-stage conference table and the incumbent Muon settings. Give both solvers the same
+    local rate search and seed/token pairs. Match duration, decay and any ramp. Inspect held-out loss at equal tokens
+    and wall time, update norms relative to weight norms, and total step time.
+  condition: The local rates of half, equal and double are examples proposed by the report. More iterations or a
+    new lower bound warrant testing when sampled gradients miss relevant directions. A time or quality benefit on
+    other models is unresolved.
+  origin: report-proposal
+  evidence: '''Choose the effort that serves the task'', including its rate-search example, instability signs and
+    budget-extension condition.'
+  section: moving-the-method-to-another-training-run
+- id: rank-aware-reference
+  pass: full-report
+  problem: How should I check a matrix direction when some singular values are zero?
+  purpose: Measure error against the supported subspace without inventing an error on its nullspace.
+  keywords:
+  - rank deficient
+  - zero singular values
+  - support projector
+  - reference tolerance
+  - orthogonality check
+  source_terms:
+  - rank-aware SVD
+  - support projector
+  operation: Compute a higher-precision SVD on sampled momentum matrices, declare the tolerance used to retain positive
+    singular values, form U_rV_rᵀ, and compare PᵀP to V_rV_rᵀ for the tall orientation.
+  condition: The threshold changes the reference. The released unthresholded thin SVD can give a different nullspace
+    extension. The report proposes this check for numerical diagnosis on the new run.
+  origin: report-proposal
+  evidence: '''Choose the effort that serves the task'' and ''Apply the polynomials to one matrix'', rank-deficient
+    SVD paragraph.'
+  section: moving-the-method-to-another-training-run
+- id: whole-layer-or-shard
+  pass: full-report
+  problem: Can I apply a matrix optimizer independently on device shards of a layer?
+  purpose: Keep clear which logical matrix defines the direction.
+  keywords:
+  - sharded weights
+  - distributed matrix update
+  - gather logical layer
+  - blockwise update
+  - training memory
+  source_terms:
+  - tensor sharding
+  - logical gradient
+  - blockwise Muon
+  operation: Gather the logical gradient or compute equivalent distributed products when the full-layer polar direction
+    is required. If each shard is updated separately, evaluate that blockwise method as a different optimizer.
+  condition: A sliced matrix can have different singular vectors from the whole layer. A dense hidden map or declared
+    block is needed. The source comparison does not establish the quality or speed of a sharded port.
+  origin: report-proposal
+  evidence: '''Resources and unsuitable inputs'', first three sentences.'
+  section: moving-the-method-to-another-training-run
+- id: gap-guarded-transfer
+  pass: full-report
+  problem: How can I avoid an unstable gap-specific initialization if the leading value barely separates or almost
+    exhausts the matrix norm?
+  purpose: Specify a robust experimental wrapper around the single-outlier cubic.
+  keywords:
+  - power iteration
+  - near rank one
+  - unreliable spectral gap
+  - fallback
+  - matrix-vector products
+  source_terms:
+  - gap_polar
+  - δ
+  - 2J+1
+  operation: Use J power steps, compute z from the final vector, check that 1/√2+δ<z<1−δ, and solve the endpoint
+    equations in float64. If a check or solve fails, restart from the original matrix with the ordinary solver.
+    Avoid renormalizing the cubic's output before the scheduled stages.
+  condition: The margin and fallback are report proposals. This procedure costs 2J+1 matrix-vector products before
+    the cubic's two matrix products. Compare its whole cost with additional direct stages. No GPT training gain
+    was evaluated.
+  origin: report-proposal
+  evidence: gap_polar and final paragraph, including the diagonal and rank-one examples.
+  section: exploit-one-separated-leading-singular-value
+- id: gram-direct-recovery
+  pass: full-report
+  problem: How can I recover from a numerical failure in accelerated short-side matrix products?
+  purpose: Recover a fresh direct approximation from the untouched momentum matrix. Check the unshifted Gram recurrence
+    against direct evaluation under matched normalization, coefficients and precision.
+  keywords:
+  - nonfinite Gram update
+  - recompute direction
+  - restart from original
+  - kernel stability
+  - unshifted equivalence check
+  source_terms:
+  - gram_polar
+  - norm threshold
+  - direct fallback
+  operation: If a Gram intermediate is nonfinite or the segment result has an unusually large norm, discard that
+    candidate and recompute with the direct path from the original matrix. Compare unshifted implementations with
+    the same precision, coefficients and normalization to check algebraic equivalence.
+  condition: The released fast routine logs an unusual norm and returns its result. Fallback to direct computation
+    and the unshifted identity comparison are the report's proposals, with no measured training effect.
+  origin: report-proposal
+  evidence: gram_polar and the paragraph describing the release's norm warning.
+  section: reuse-the-small-gram-matrix-on-long-rectangles
+- id: eligible-adapter-only
+  pass: full-report
+  problem: If most of a model is frozen, which weights can actually benefit from replacing the matrix optimizer?
+  purpose: Restrict an optimizer substitution to the trainable matrices that receive the update.
+  keywords:
+  - frozen backbone
+  - partially trainable model
+  - trainable adapter
+  - live gradient
+  - limited matrix updates
+  source_terms:
+  - eligible hidden matrix
+  - missing gradient
+  - fallback
+  - frozen parameters
+  operation: Identify the physical tensors that remain trainable, then apply the matrix route only to eligible hidden
+    dense weights with gradients. A frozen layer, frozen tied vocabulary weight or all-vector trainable group receives
+    no new polar direction. The prediction path is initially identical after a solver-only swap.
+  condition: This is an inference from optimizer grouping, tied storage and absence checks. The source benchmarks
+    pretraining with live hidden matrices. It does not measure the quality of an adapter-only or frozen-backbone
+    run.
+  origin: report-analysis
+  evidence: '''Resources and unsuitable inputs'', ''Existing Muon run'', and training caller''s per-tensor branches
+    and freezing example.'
+  section: moving-the-method-to-another-training-run
+- id: matrix-cost-and-memory
+  pass: full-report
+  problem: What memory and computation should I count when estimating the cost of replacing the matrix optimizer?
+  purpose: Distinguish optimizer state and temporary matrix products from model inference.
+  keywords:
+  - optimizer memory
+  - state per parameter
+  - matrix workspace
+  - peak allocation
+  - inference cost
+  source_terms:
+  - direct solver workspace
+  - momentum matrix
+  - AdamW moments
+  operation: Count one momentum matrix per live hidden weight, two moments and a step counter per fallback tensor,
+    the shared table, and workspace of order bk+k² for an active b-by-k matrix. Measure the maximum concurrent allocation,
+    including any transactional staging, and full training-step time.
+  condition: This accounting comes from the report's inspection of the solver. The paper gives no direct-kernel
+    peak-memory measurement. With a fixed model and batch, the new operations have no role in its forward or inference
+    path.
+  origin: report-analysis
+  evidence: '''Resources and unsuitable inputs'', optimizer state, workspace and peak-memory paragraph.'
+  section: moving-the-method-to-another-training-run

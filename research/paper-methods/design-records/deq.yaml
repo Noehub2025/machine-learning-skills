@@ -1,0 +1,465 @@
+report: ../deq-2019-deep-equilibrium-models.md
+choices:
+  - id: sequence-root
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I compute a hidden representation without choosing a fixed number of repeated layers?"
+    purpose: "Solve for a state that the shared input-conditioned update leaves unchanged."
+    keywords: ["implicit depth", "adaptive computation", "shared layers", "equilibrium state", "iteration budget", "repeated refinement in network depth"]
+    source_terms: ["deep equilibrium model", "fixed point", "root finding", "DEQ"]
+    operation: "Hold input and history fixed, solve f(z,x)-z=0 jointly over the current sequence, and feed the chosen root to the readout. Use an implicit gradient during training. Inference still pays for the root solve."
+    condition: "The repeated dimension is network depth; observed sequence positions retain their identity. Root iterations do not measure elapsed physical time or supply new forecast times. The finite stack interpretation needs convergence to the selected root. Invertibility of I minus the state Jacobian at a differentiable root gives a local sensitivity; it does not establish existence for all inputs or global uniqueness."
+    evidence: "Bai et al. Eqs. 3–11 and supplement A, with the first two paragraphs of What changed identifying network depth as the repeated dimension. The distinction from elapsed physical time follows from solving one state at the same input positions. Two causal instances appear under Implement the two sequence maps."
+    section: "what-changed"
+  - id: equilibrium-adjoint
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I differentiate a solved hidden state without storing its iterations?"
+    purpose: "Compute the response of an equilibrium to changes in its weights and inputs."
+    keywords: ["implicit differentiation", "differentiate a solver", "avoid storing iterations", "backward memory", "matrix-free gradient", "adjoint solve", "gradient through a solved state", "avoid storing intermediate states", "avoid saving every solver iteration for backward"]
+    source_terms: ["equilibrium backpropagation", "implicit function theorem", "vector–Jacobian product"]
+    operation: "At a differentiable root with state Jacobian J, solve (I-J) transpose times v equals the loss gradient at the root, using products with the transpose Jacobian. Apply v to derivatives of one shared map evaluation with respect to input and weights, and add direct head gradients."
+    condition: "Requires a regular local solution and adequate forward and backward solves. The numerical path that located the root is detached. A direct tape through a finite stack differentiates a different mapping."
+    evidence: "Bai et al. Eqs. 3–11 and supplement A adapt earlier recurrent backpropagation; Solve and differentiate shows the actual language-model gradient paths. Direct loss dependence contributes separately."
+    section: "what-changed"
+  - id: direct-iteration
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can repeated applications of a shared layer locate its stable state without a root solver's stored corrections?"
+    purpose: "Use successive substitution as an explicit equilibrium-seeking baseline."
+    keywords: ["fixed point iteration", "repeated shared update", "solver baseline", "no secant history"]
+    source_terms: ["direct iteration", "weight-tied stack", "staircase"]
+    operation: "Start from zero and repeatedly apply the same input-injected map, comparing f(z,x) with the old state. Read the iterated state, or use the finite stack at its selected depth."
+    condition: "A contraction is sufficient for convergence. A root can exist even if iteration oscillates; fixed finite depth alone supplies no certificate. Figure 2's curves belong to particular trained maps and samples."
+    evidence: "Bai et al., Fig. 1a and Fig. 2, plus Supplement Fig. 4; the first two figure paragraphs show direct fixed-point iteration and compare trained maps' residuals."
+    section: "what-the-diagrams-and-comparisons-establish"
+  - id: neumann-adjoint
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I approximate an equilibrium gradient with a fixed number of matrix-vector products?"
+    purpose: "Use a truncated series for the inverse adjoint without storing every recurrent state."
+    keywords: ["implicit differentiation", "fixed gradient budget", "matrix-free gradient", "avoid storing iterations", "equilibrium gradient"]
+    source_terms: ["Neumann-RBP", "truncated Neumann series", "recurrent backpropagation"]
+    operation: "Starting with the loss cotangent at a fixed point, accumulate its products with successive powers of J transpose up to a truncation depth. Apply the sum to parameter derivatives of the map."
+    condition: "A convergent series, for example when the spectral radius is below one, approximates the inverse; a short truncation can bias the gradient. This earlier work targets convergent recurrent networks."
+    evidence: "Liao et al., Reviving and Improving Recurrent Back-Propagation §4, Neumann-RBP. The predecessor paragraph identifies the separate method."
+    section: "what-changed"
+  - id: normal-equation-adjoint
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I compute an equilibrium gradient with a conjugate-gradient solver?"
+    purpose: "Convert the general adjoint equation into a symmetric normal system."
+    keywords: ["implicit differentiation", "matrix-free gradient", "equilibrium gradient", "symmetric linear solve"]
+    source_terms: ["CG-RBP", "conjugate gradients on normal equations", "recurrent backpropagation"]
+    operation: "For A=(I-J) transpose and endpoint seed b, solve A transpose A v=A transpose b by conjugate gradients using products with A and its transpose. Use v in the derivative of the fixed map with respect to its parameters."
+    condition: "Requires a regular fixed-point branch and the necessary forward and transpose products. Normal equations can worsen conditioning; the DEQ sequence benchmarks used Broyden instead."
+    evidence: "Liao et al. §4, CG-RBP, cited in the predecessor paragraph; the local adjoint equation appears immediately above."
+    section: "what-changed"
+  - id: joint-equilibria
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one implicit layer represent two equilibrium modules connected in sequence?"
+    purpose: "Make their states coordinates of a larger simultaneous root."
+    keywords: ["compose implicit layers", "multiple equilibria", "joint state", "simultaneous solve"]
+    source_terms: ["stacking DEQs", "joint fixed point", "supplement B"]
+    operation: "For a=f(a,x) followed by c=h(c,a), use the joint update (f(a,x),h(c,a)) on (a,c), solve it and return the c block."
+    condition: "Requires the combined width and compatible selected branches. This capacity argument supplies no equal-cost, trainability or uniqueness result."
+    evidence: "Bai et al. supplement B, discussed in the capacity paragraph."
+    section: "what-changed"
+  - id: finite-block-representation
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a single shared update represent a finite network with different weights in each layer?"
+    purpose: "Use additional hidden coordinates to hold each original stage."
+    keywords: ["convert untied layers", "represent a finite network", "weight sharing", "increased state width"]
+    source_terms: ["block construction", "weight tying", "supplement C"]
+    operation: "Give every original layer its own state block. Inject input into the first and update each later block only from its predecessor with the original affine map and nonlinearity. Read the final block after enough applications."
+    condition: "Uses the combined block width. It does not convert arbitrary untied weights to the same original width or establish equal compute or gradient behavior."
+    evidence: "Bai et al. supplement C, Eqs. 15–21, in the capacity paragraph, distinct from combining two equilibria."
+    section: "what-changed"
+  - id: finite-trellis
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I predict a sequence with a fixed number of shared causal updates and ordinary backpropagation?"
+    purpose: "Use the finite-depth gated convolution comparator and preserve explicit depth semantics."
+    keywords: ["fixed computation budget", "finite shared layers", "input injection", "causal sequence model", "explicit baseline"]
+    source_terms: ["TrellisNet", "weight-tied convolution", "60 and 70 layers"]
+    operation: "At each depth convolve the previous hidden sequence causally, inject the observation projection at each depth, apply gates and take hidden features after the chosen number of layers. Train by backpropagating the finite graph, with intermediate supervision in the cited comparator."
+    condition: "Penn Treebank's 60-layer comparator used auxiliary supervision. WikiText-103's 70-layer comparator had test perplexity 29.2; resource estimates exclude embeddings. The results compare whole systems."
+    evidence: "Bai et al., Trellis Networks §3 introduced the design. DEQ Tables 2–4 give the inherited comparison instances in the diagrams and comparisons table."
+    section: "what-the-diagrams-and-comparisons-establish"
+  - id: finite-tied-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can attention refine all positions repeatedly within a fixed compute budget?"
+    purpose: "Run a finite sequence of shared attention and feedforward transformations."
+    keywords: ["fixed computation budget", "shared layers", "iterative refinement", "causal sequence model", "explicit baseline"]
+    source_terms: ["weight-tied Transformer-XL", "16 tied layers", "WikiText-103"]
+    operation: "Repeat one shared attention/transition block to a chosen depth with causal context. Read the last layer for next-token prediction and differentiate through the finite stack."
+    condition: "The small 16-layer tied Transformer-XL row and DEQ comparison have 138M total parameters. Their perplexities 34.9 and 32.4 do not isolate an effect of tying or depth."
+    evidence: "DEQ Table 3, small rows, and the small Transformer row in this report. The earlier universal Transformer supplies the repeated-block idea; this instance is the measured tied Transformer-XL."
+    section: "what-the-diagrams-and-comparisons-establish"
+  - id: untied-context-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I compare equilibrium attention with a finite attention model that gives each layer its own weights?"
+    purpose: "Use the prior segment-recurrent Transformer as a separately selectable explicit predictor."
+    keywords: ["fixed computation budget", "untied layers", "causal sequence model", "segment memory", "explicit baseline"]
+    source_terms: ["Transformer-XL", "adaptive embeddings", "18-layer baseline"]
+    operation: "Apply a sequence of layer-specific causal attention and feedforward blocks with relative-position context from earlier segments; predict the next token from the final representation. The cited eighteen-layer comparison uses adaptive embeddings."
+    condition: "The eighteen-layer 110M baseline is untied. Its 23.6 test perplexity and 9.0 GB are for that system; the DEQ reached 23.2 and 3.7 GB. The memory benchmark excludes embeddings."
+    evidence: "Dai et al.'s Transformer-XL, inherited as the comparator in DEQ Table 3. The table specifies that weights are untied except where marked. See the 110M comparison in the report."
+    section: "what-the-diagrams-and-comparisons-establish"
+  - id: explicit-checkpoints
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I reduce backward memory while retaining the predictions of a finite stack?"
+    purpose: "Store only selected layer activations and recompute the missing forward segments during backpropagation."
+    keywords: ["checkpointing", "activation memory", "backward memory", "recompute activations", "preserve explicit depth", "memory-constrained training", "recompute intermediate estimates", "save intermediate states selectively"]
+    source_terms: ["gradient checkpointing", "70-layer TrellisNet", "WikiText-103"]
+    operation: "Apply activation checkpointing to a finite shared TrellisNet, retaining boundaries and recomputing intervening layers to obtain gradients of the same fixed-depth model."
+    condition: "Recomputation must reproduce the original updates and masks. The 70-layer WikiText-103 row has the same 29.2 perplexity and measured memory falls from 24.7 to 5.2 GB; embeddings were excluded."
+    evidence: "DEQ Table 3 and the WikiText-103 TrellisNet row document the explicit comparator with checkpointing, distinct from the implicit 3.3 GB system."
+    section: "what-the-diagrams-and-comparisons-establish"
+  - id: auxiliary-supervision
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can earlier layers of a finite predictor receive their own target signal?"
+    purpose: "Attach auxiliary task losses to selected intermediate depths during training."
+    keywords: ["deep supervision", "intermediate loss", "auxiliary targets", "early layers", "train finite stack"]
+    source_terms: ["TrellisNet auxiliary loss", "auxiliary loss frequency", "Penn Treebank"]
+    operation: "Use the target at each sequence position for the final representation and selected intermediate states, adding weighted intermediate losses to the final loss. Use the final layer for prediction."
+    condition: "Available explicit intermediate layers are required. The Penn Treebank comparison had auxiliary losses in the finite model and none in the DEQ; it did not isolate that intervention."
+    evidence: "Trellis Networks App. B.2, Eq. 15 defines the inherited choice. DEQ §5.2 / Table 2 and the 60-layer comparison identify its use."
+    section: "what-the-diagrams-and-comparisons-establish"
+  - id: forward-tolerance
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I reduce inference work when an approximate solved representation is adequate?"
+    purpose: "Vary the forward residual tolerance independently of the maximum number of steps."
+    keywords: ["adaptive computation", "solver accuracy", "residual tolerance", "inference latency", "accuracy budget"]
+    source_terms: ["forward epsilon", "Broyden tolerance", "validation perplexity"]
+    operation: "Stop when the root residual reaches a threshold, allowing a looser tolerance at prediction than in training, with a separate maximum step count. Use the returned state for the original readout."
+    condition: "Tolerance depends on the reduction, state dimensions and scale. Figure 3 gives validation perplexity, with sharp deterioration at loose settings, and does not give a latency guarantee."
+    evidence: "DEQ §5 and Fig. 3 left. Conversion, costs and limits contrasts published length-scaled thresholds with the released batch-aggregated norm and constants."
+    section: "what-the-diagrams-and-comparisons-establish"
+  - id: forward-step-cap
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I limit how many evaluations a predictor spends finding a state?"
+    purpose: "Give the forward root solver an explicit maximum number of steps as well as a residual target."
+    keywords: ["fixed computation budget", "iteration cap", "evaluation budget", "inference latency", "bounded work"]
+    source_terms: ["Broyden iterations", "iteration threshold", "Figure 3"]
+    operation: "Run capped root finding and use its estimate at inference. Vary the permitted steps and compare validation predictions; a cap and a residual stop control different aspects of the decision."
+    condition: "A hard cap can return an inaccurate state. Figure 3's benefits diminish at higher caps in the tested language model; a count omits the cost of each evaluation."
+    evidence: "DEQ §5.2 / Fig. 3 right and the analytical failure example under Solve and differentiate. Rejecting an unsolved row is the report's policy; the release uses its estimate."
+    section: "what-the-diagrams-and-comparisons-establish"
+  - id: gated-equilibrium
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can nearby sequence positions interact through gates at an implicitly determined depth?"
+    purpose: "Use an input-injected causal convolution as the map whose equilibrium supplies sequence features."
+    keywords: ["causal sequence model", "local interactions", "shared layers", "input injection", "gated memory"]
+    source_terms: ["DEQ-TrellisNet", "hidden and cell states", "Trellis map"]
+    operation: "Project the current and previous input into four gate channels, combine with causal convolution of the old hidden iterate, and retain or update the predecessor's cell through gates. Solve all current (hidden,cell) pairs together. Read hidden channels and carry the last full pair as history."
+    condition: "The pinned kernel-two, dilation-one case resets lagged input at the external segment boundary. Fixed history comes from the same stream. Published memory/runtime comparisons concern the whole model. The 180M-parameter WikiText-103 equilibrium model reached 29.0 perplexity at 3.3 GB versus 29.2 at 24.7 GB for the 70-layer finite system. The memory test excluded embeddings; training and inference time ratios were 2.40 and 1.64."
+    evidence: "DEQ §4.1 inherits the finite TrellisNet map; pinned release TrellisNetLSTMLayer.forward and get_output give gate order, readout channels and history. DEQ Tables 2–4 evaluate the equilibrium instance. The corresponding measurement and timing ratios appear in the report's comparison table and the paragraph below it."
+    section: "implement-the-two-sequence-maps"
+  - id: attention-equilibrium
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a shared attention layer keep the original input available while refining sequence features?"
+    purpose: "Inject token content directly into queries, keys and values of an equilibrium map."
+    keywords: ["causal sequence model", "input injection", "shared attention", "iterative refinement", "long context"]
+    source_terms: ["DEQ-Transformer", "QKV injection", "relative positions", "history padding"]
+    operation: "Project the inputs into three parts and add them to shared state-derived queries, keys and values at every map evaluation. Apply causal multihead attention with relative positions and available previous-segment memory, then residual feedforward processing. Solve for the joint state and predict from its features."
+    condition: "Causal masking and aligned previous hidden/input projections define the map. At finite solver tolerance the numerical shortcut may couple future entries if they were supplied. Solve only available context for generation. In the medium adaptive-embedding comparison, test perplexity was 23.2 versus 23.6 for 18 untied layers, with training/inference time ratios of 2.82/1.76. The small tied comparator is a different Table 3 row."
+    evidence: "DEQ §4.2 extends a tied Transformer; the pinned post-normalized release branch under Transformer map gives the window and aligned cache. Table 3 reports this whole model. DEQ Tables 3–4 and the resource-comparison paragraph supply the perplexities and times."
+    section: "implement-the-two-sequence-maps"
+  - id: locked-dropout
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I train a stochastic layer while allowing repeated evaluations of the same equation?"
+    purpose: "Keep dropout draws fixed throughout the forward solve and its corresponding derivative."
+    keywords: ["fixed random mask", "stochastic solver", "dropout", "consistent recomputation", "shared layers"]
+    source_terms: ["variational dropout", "locked dropout", "fixed masks"]
+    operation: "Draw masks for a segment, reuse them at the affected features across repeated map evaluations and the corresponding backward operation, and disable dropout at prediction."
+    condition: "Redrawing at each step changes the function whose root and derivative are sought. The tutorial broadcasts its indicated feature masks across time; individual release sites and probabilities differ."
+    evidence: "DEQ supplement E and the pinned historical map/mask implementations linked in this section. TrellisNet has earlier shared-mask dropout; no separate dropout-only score is attributed to the DEQ."
+    section: "implement-the-two-sequence-maps"
+  - id: broyden-root
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I solve a learned fixed-point equation without forming a dense Jacobian?"
+    purpose: "Update an inverse-Jacobian approximation from changes in state and residual."
+    keywords: ["root finding", "matrix-free solver", "secant update", "convergence", "implicit layer"]
+    source_terms: ["Broyden method", "low-rank updates", "residual root"]
+    operation: "Solve f(z,x)-z=0 from zero with an initial negative identity inverse approximation. Store rank-one corrections built from consecutive residual changes and apply the factors to obtain the next direction. Apply the same root-finding principle to the backward linear residual."
+    condition: "The original implementation allocates factors through the iteration cap. A secant update can fail to improve a step and does not establish uniqueness. The full-restart memory policy is a separate report proposal."
+    evidence: "DEQ §3, Eqs. 6 and 10–11 adapt the established Broyden algorithm; pinned broyden.py implements low-rank products. Fig. 2 shows sample behavior."
+    section: "solve-and-differentiate"
+  - id: finite-root-readout
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should training connect a numerical root to one differentiable map evaluation?"
+    purpose: "Use the released training readout and implement implicit gradients without recording the solver trajectory."
+    keywords: ["differentiate a solver", "detached solution", "training readout", "implicit gradient", "finite residual"]
+    source_terms: ["DEQFunc", "DummyDEQFunc", "recompute f"]
+    operation: "Solve without recording the iterations. During training evaluate the learned map again at the returned estimate, pass that output through the historical custom gradient using copied parameters and masks, and let the task loss update inputs, map and readout. At evaluation return the solver estimate."
+    condition: "At nonzero residual f(zhat) and zhat can differ, including the local derivative point. Reading zhat directly with a separate derivative evaluation is the report's tutorial alternative."
+    evidence: "Historical DEQFunc/DummyDEQFunc and Transformer forward/backward wrappers cited after train_batch. The text explicitly distinguishes tutorial and release."
+    section: "solve-and-differentiate"
+  - id: batch-stopping
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a solver stop and return an iterate for a batch of independent hidden states?"
+    purpose: "Use one residual statistic and stopping iteration for the batch while maintaining each sequence's secant factors."
+    keywords: ["batch independent solves", "solver stopping", "aggregate residual", "synchronized iterations"]
+    source_terms: ["batched Broyden", "lowest residual", "batch norm"]
+    operation: "Keep low-rank factors per sequence, evaluate a norm over the batch and state coordinates, and select a shared best step under the released stopping tests. Return the solver estimate."
+    condition: "Easy sequences can wait for others, and aggregate convergence does not certify each row. Factor storage is allocated up to the cap. The report's independent row solves have different semantics."
+    evidence: "Pinned 2019 broyden.py, DEQ wrappers and the passage following train_batch document the historical batch reduction."
+    section: "solve-and-differentiate"
+  - id: shallow-pretrain
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I initialize an equilibrium model from a shallow network before switching its training objective?"
+    purpose: "Pretrain the same map and readout by explicitly unrolling a few tied layers."
+    keywords: ["shallow pretraining", "warm start model", "convert a shared network", "initialize implicit layer"]
+    source_terms: ["explicit pretraining", "two tied layers", "WikiText-103 script"]
+    operation: "Start with a finite shared stack and ordinary backpropagation. Retain its shared weights when switching to root finding and implicit gradients. The released WikiText script used two explicit layers for 16,000 steps before the change."
+    condition: "Requires a compatible shared map and interfaces. Output equality at the switch requires additional conditions; preserving optimizer moments and checking old logits are report conversion decisions."
+    evidence: "DEQ supplement E describes optional shallow pretraining. The 2019 script cited here establishes the two-layer configuration, not an isolated performance gain."
+    section: "conversion-costs-and-limits"
+  - id: small-map-init
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I make the first solves of a newly initialized implicit layer more tractable?"
+    purpose: "Start the shared transformations with small weights before training."
+    keywords: ["initialize implicit layer", "solver stability", "weak initial updates", "near-zero weights"]
+    source_terms: ["small operator norm", "normal initialization", "DEQ §5.2"]
+    operation: "Draw the shared map weights close to zero as in the paper before root and adjoint solves, then train normally. Measure the initial residuals with the actual solver settings."
+    condition: "Small weights, gates or normalization alone do not prove contraction of the entire map. The paper's normal-distribution scale convention and the historical trainer's standard-deviation default differ."
+    evidence: "DEQ §5.2 and the near-zero initialization paragraph. The trainer offers a normal option with standard deviation 0.01; no exact checkpoint reconstruction is implied."
+    section: "conversion-costs-and-limits"
+  - id: causal-chunk
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I split a long causal equilibrium sequence into smaller solves?"
+    purpose: "Exploit one-way dependence across consecutive chunks while retaining earlier information needed downstream."
+    keywords: ["reduce sequence memory", "solve in chunks", "causal dependency", "long sequences", "cross-chunk gradient"]
+    source_terms: ["subsequence splitting", "supplement Eq. 22", "history padding"]
+    operation: "Solve successive chunks with the required preceding input/state available to later chunks. For equivalence to a joint training-segment gradient, propagate later losses back through those earlier states."
+    condition: "A short cache can omit needed context; detaching a within-segment boundary removes a gradient path. The historical Transformer keeps the immediately preceding internal chunk; outer histories are detached."
+    evidence: "DEQ supplement E Eq. 22 and the Costs paragraph distinguish the published causal argument from the pinned wrapper's effective context."
+    section: "conversion-costs-and-limits"
+  - id: limited-secant-window
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I cap the workspace used for a high-dimensional root or adjoint solve?"
+    purpose: "Keep only the latest low-rank secant updates in the inverse approximation."
+    keywords: ["limit solver memory", "bounded history", "limited-memory solver", "discard old factors"]
+    source_terms: ["limited-memory Broyden", "MDEQ", "latest m updates"]
+    operation: "In the multiscale model's forward and backward Broyden solves retain the latest m low-rank corrections and discard older ones. Apply the retained factors to each direction."
+    condition: "The published later implementation retains a moving window. Clearing the entire history when full is a separate report policy with a different next step. Memory still scales with state size."
+    evidence: "Bai et al., Multiscale DEQ, multiscale solver description and Appendix B.1, cited in the Conditional engineering change paragraph."
+    section: "conversion-costs-and-limits"
+  - id: jacobian-penalty
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can training discourage updates that make an equilibrium solver slow or unstable?"
+    purpose: "Regularize the local sensitivity of the learned map at the training root."
+    keywords: ["solver stability", "reduce solver iterations", "regularize sensitivity", "Jacobian penalty", "implicit layer"]
+    source_terms: ["Jacobian regularization", "Gaussian probe", "squared Frobenius norm"]
+    operation: "At the solved state draw a Gaussian probe, compute its vector–Jacobian product, divide its squared norm by state dimension, and add a weighted estimate to the task loss. Train with gradients through this penalty; prediction still uses a forward root solve."
+    condition: "Computing this penalty requires a derivative graph; it does not guarantee global contraction. For the later post-normalized WikiText Transformer, relative training time fell from 3.1 to 1.5 while test perplexity rose from 24.0 to 24.9."
+    evidence: "Bai et al. (2021), Jacobian regularization §4.2, §5 and Table 1. The paragraph following the restart proposal identifies this separate objective."
+    section: "conversion-costs-and-limits"
+  - id: multiscale-root
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can an implicit model coordinate representations at several resolutions?"
+    purpose: "Solve all interacting feature maps for a joint equilibrium and reuse them in different heads."
+    keywords: ["multiple resolutions", "coupled feature maps", "joint state", "implicit depth", "simultaneous solve"]
+    source_terms: ["multiscale deep equilibrium model", "MDEQ", "cross-resolution fusion"]
+    operation: "Initialize a state at each scale, inject image features at the finest scale, map and align feature messages across resolutions, and solve all states simultaneously. Apply the appropriate classification or dense prediction head and differentiate through the joint root."
+    condition: "The inputs, fusion map, readout and labels change from the original causal language models. The multiscale vision results do not establish transfer to a hypothetical forecasting task."
+    evidence: "Bai et al., Multiscale Deep Equilibrium Models §§3–4, linked in Where to transfer; the cited paper evaluates image classification and segmentation."
+    section: "conversion-costs-and-limits"
+  - id: universal-transformer
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a finite model refine token representations repeatedly without learning a separate attention block at each depth?"
+    purpose: "Use the same attention and transition weights on successive refinement steps."
+    keywords: ["shared layers", "shared attention", "iterative refinement", "weight tying", "finite depth"]
+    source_terms: ["universal Transformer", "recurrent stacking"]
+    operation: "At every recurrent depth update the positions in parallel with shared self-attention and a shared positionwise transition block; read the representations after the selected steps. Backpropagate through the steps."
+    condition: "This is a finite predecessor. The original model's handling of position and recurrence steps differs from the DEQ's fixed input-injected map. The 16-layer measured tied comparator is specifically Transformer-XL."
+    evidence: "Dehghani et al., Universal Transformers, cited by DEQ §4.2; the first paragraph identifies the inherited recurrent block. No DEQ Table 3 score is assigned to the original Universal Transformer."
+    section: "what-changed"
+  - id: input-injection
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a repeated layer keep receiving the original observation as it refines a hidden state?"
+    purpose: "Inject a fixed learned projection into the shared update at every depth or residual evaluation."
+    keywords: ["input injection", "retain original input", "repeated refinement", "shared layers", "input-conditioned fixed point"]
+    source_terms: ["Trellis input injection", "QKV injection", "zero initial state"]
+    operation: "Prepare the input projection once per sequence. Add it to the gated convolution inputs in DEQ-TrellisNet or to state-derived queries, keys and values in DEQ-Transformer; repeat the same injection as the state is solved. The adjoint trains this projection and its upstream embedding."
+    condition: "The injected inputs must remain fixed during a solve. The gated update and attention injection are different uses; the results do not isolate the effect of injection alone."
+    evidence: "DEQ §4, both published maps and pinned prepare_trellis/project_x operations. What changed attributes repeated input injection in the finite Trellis predecessor and distinguishes the Transformer QKV modification."
+    section: "implement-the-two-sequence-maps"
+  - id: segment-memory
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a causal attention predictor use earlier segments without reprocessing all their tokens?"
+    purpose: "Carry aligned hidden features and projected inputs into a later segment as fixed context."
+    keywords: ["segment memory", "reuse past context", "stream history", "causal attention", "detached history"]
+    source_terms: ["history padding", "Transformer-XL", "relative positions", "_update_mems"]
+    operation: "Carry aligned previous-segment equilibrium features and input projections into the new segment's windowed relative attention. Current queries can read earlier positions in the same stream and their own positions. Detach history across outer training segments, then store the required new entries for the next segment."
+    condition: "Cache only the same stream's chronological observations and use the effective attention window. Outer detachment truncates gradients. The map can solve the whole current segment jointly, which still requires prefix-only checks for generation at finite tolerance."
+    evidence: "DEQ §4.2 inherits segment context and relative positions from Transformer-XL. The pinned Transformer map and wrappers specify what is retained and detached."
+    section: "implement-the-two-sequence-maps"
+  - id: end-only-supervision
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an implicit predictor train from one terminal representation without layerwise targets?"
+    purpose: "Attach the task loss only to the equilibrium readout and send its gradient through the implicit map."
+    keywords: ["no intermediate losses", "terminal supervision", "final-state loss", "deep supervision alternative"]
+    source_terms: ["DEQ-TrellisNet without auxiliary losses", "Penn Treebank"]
+    operation: "Compute vocabulary predictions from the solved sequence state and apply the next-token likelihood there. Train the readout directly and the model through the equilibrium adjoint. There is no target attached to the interior root-finder steps."
+    condition: "The 60-layer Penn Treebank comparator used intermediate supervision. The DEQ result 57.1 versus 57.0 is a whole-system comparison and cannot isolate final-only supervision."
+    evidence: "DEQ §5.2 and Table 2 explicitly identify removal of auxiliary losses; see the Penn Treebank row."
+    section: "what-the-diagrams-and-comparisons-establish"
+  - id: temporal-conv-copy
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a finite convolutional sequence model retain a signal until a later cue?"
+    purpose: "Compare a causal temporal convolution against an equilibrium attention model on delayed copying."
+    keywords: ["delayed recall", "long-range memory", "causal sequence model", "copy baseline"]
+    source_terms: ["TCN", "temporal convolutional network", "copy memory T=400"]
+    operation: "Use causal temporal convolutions with dilations and residual blocks to produce positionwise outputs. Train the finite sequence predictor to repeat the ten symbols after the delayed cue."
+    condition: "DEQ Table 1 quotes the prior temporal convolution result for this synthetic task. Its parameter count is about 16,000 and loss 2.7e-5; there is no language-model conclusion."
+    evidence: "Bai et al.'s temporal convolutional network (DEQ reference 7) supplies the baseline architecture; DEQ Table 1 and the synthetic-copy row give the reported comparison."
+    section: "what-the-diagrams-and-comparisons-establish"
+  - id: lstm-copy
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a recurrent model remember earlier input until it is asked to reproduce it?"
+    purpose: "Compare sequential gated hidden and cell memory against jointly solved sequence features."
+    keywords: ["delayed recall", "long-range memory", "causal sequence model", "recurrent baseline"]
+    source_terms: ["long short-term memory", "LSTM", "copy memory T=400"]
+    operation: "Read inputs sequentially, use input/forget gates to update a memory cell, and expose its value through an output gate. Train the positionwise predictor on the synthetic copy targets."
+    condition: "DEQ Table 1 compares a roughly 14,000-parameter LSTM with the sequence model at delay 400. Its 0.0501 loss does not generalize to all recurrent predictors."
+    evidence: "Hochreiter and Schmidhuber's LSTM family is the earlier recurrent baseline; DEQ Table 1 and the synthetic-copy row identify its tested instance."
+    section: "what-the-diagrams-and-comparisons-establish"
+  - id: gru-copy
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a gated recurrent predictor keep or replace a single hidden state at each position?"
+    purpose: "Use a recurrent baseline with update and reset gates for delayed copying."
+    keywords: ["delayed recall", "long-range memory", "causal sequence model", "recurrent baseline"]
+    source_terms: ["gated recurrent unit", "GRU", "copy memory T=400"]
+    operation: "Read the input sequentially and use reset and update gates to combine a candidate with the previous hidden state. Predict the target copy sequence after the cue."
+    condition: "This is the other 14,000-parameter recurrent baseline in the same source row. Table 1 reports 0.0491 loss at delay 400; it does not establish general recurrent performance."
+    evidence: "Cho et al.'s gated recurrent unit, DEQ reference 14; Table 1, linked below the report's synthetic-copy row, supplies the comparison omitted from the row's abbreviated summary."
+    section: "what-the-diagrams-and-comparisons-establish"
+  - id: recurrent-backpropagation
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a recurrent predictor train from a stable endpoint without backpropagating through the trajectory that reached it?"
+    purpose: "Obtain the loss gradient from the steady-state equation using a second recurrence."
+    keywords: ["implicit differentiation", "differentiate a solver", "gradient through a solved state", "avoid storing intermediate states", "recurrent gradient"]
+    source_terms: ["recurrent backpropagation", "RBP", "Almeida and Pineda", "steady state"]
+    operation: "Hold the input fixed, run the recurrent dynamics to a stable state, and iterate the adjoint update v = b + J-transpose v at that endpoint, where b is the loss seed. Send the converged adjoint through the map's parameter derivatives."
+    condition: "The endpoint and adjoint iterations must converge on the local branch. The DEQ sequence models use a quasi-Newton solver instead. Truncating a Neumann expansion and running conjugate gradients on normal equations are distinct Liao variants."
+    evidence: "Predecessor paragraph and adjacent adjoint equation; Liao et al., Reviving and Improving Recurrent Back-Propagation §§2–4, identify the original Almeida/Pineda recurrence and distinguish their two variants."
+    section: "what-changed"
+  - id: history-or-zero-padding
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What should supply the missing predecessor at the boundary of a causal model's input segment?"
+    purpose: "Carry the previous segment's state when the stream continues or use a zero boundary when history is unavailable."
+    keywords: ["causal boundary", "segment history", "zero padding", "new stream", "state carryover"]
+    source_terms: ["TrellisNet history padding", "hidden/cell pair", "DEQTrellisNet"]
+    operation: "For a causal convolution use the required last state positions of the preceding sequence or zero padding as the left boundary. In the pinned kernel-two gated implementation, carry the most recent hidden/cell pair for a continuing stream; the lagged input projection is separately zero-padded at an external segment boundary."
+    condition: "Boundary history belongs to the same stream. Changing segment boundaries can change outputs even with matched weights. The paper does not measure an independent zero-versus-history ablation here."
+    evidence: "Bai et al. §4, Trellis networks, lists history padding and zero padding; Trellis map and prepare_trellis specify the pinned kernel-two input and state boundary."
+    section: "implement-the-two-sequence-maps"
+  - id: training-adjoint-tolerance
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should I control the numerical accuracy of gradients through an implicitly solved predictor?"
+    purpose: "Specify a separate residual tolerance for the backward linear solve."
+    keywords: ["adjoint accuracy", "backward tolerance", "implicit gradient", "residual tolerance", "gradient through a solved state"]
+    source_terms: ["forward/backward epsilon", "Broyden", "batched residual norm"]
+    operation: "For a training example first solve the nonlinear state equation, then solve the linear adjoint equation to its own tighter residual threshold before using its product for parameter and input gradients. Use only the forward solve for prediction."
+    condition: "Published absolute training thresholds are sqrt(T) times 1e-5 forward and 1e-8 backward. The pinned implementation uses different constants and scales with sqrt(batch size × solve length × state width). Numerical thresholds must be compared on the same norm."
+    evidence: "DEQ §5 Settings, and paragraph beginning 'Section 5.2 writes its near-zero initialization'; the forward-only tolerance sweep is in Fig. 3."
+    section: "conversion-costs-and-limits"
+report_notes:
+  - id: segment-prefix-replay
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can online predictions preserve a model's training-time segment boundaries?"
+    purpose: "Recompute each pending prefix from the last committed boundary until the segment is full."
+    keywords: ["streaming prediction", "preserve segment boundaries", "incremental observations", "causal evaluation"]
+    source_terms: ["stream_one", "pending prefix", "external segment"]
+    operation: "Keep raw uncommitted inputs per stream. On each new item solve the entire observed prefix from the previous committed history; return its last prediction. Commit new history only at the trained segment length."
+    condition: "Requires the same segmentation, fixed weights, evaluation masks and suitable numerical tolerance. May require up to S growing prefix solves per segment. It does not establish real-time service latency."
+    evidence: "Report's proposed stream_one caller and two-token Trellis example. The paper supplies the causal maps, not this serving protocol."
+    section: "streaming-with-a-trained-segment-boundary"
+  - id: checkpoint-conversion
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I test the immediate effect of switching a trained tied stack to an equilibrium readout?"
+    purpose: "Preserve the same shared map and compare logits before any training update."
+    keywords: ["warm start model", "convert a shared network", "preserve trained weights", "conversion test"]
+    source_terms: ["convert", "finite logits", "equilibrium readout"]
+    operation: "Restore the finite stack's parameters and compatible state, compare explicit outputs and root solutions on matched inputs/history, then switch readout and training derivative at a stream boundary if acceptable. Record prediction change and finite-state residual."
+    condition: "Requires identical vocabulary, map, head and input injection. Equality on an input need not preserve gradients; arbitrary untied checkpoints may require widening."
+    evidence: "Report convert pseudocode and scalar example extend the published shallow pretraining suggestion, supplement E."
+    section: "conversion-costs-and-limits"
+  - id: secant-restart
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I bound solver memory when fresh secant estimates are acceptable?"
+    purpose: "Try restarting the inverse approximation when its factor budget fills."
+    keywords: ["limit solver memory", "bounded history", "discard all factors", "restart policy"]
+    source_terms: ["root history m", "bounded-history restart"]
+    operation: "Set an explicit pair limit and clear the entire stored history before taking a new step once the limit is full. Compare with keeping all pairs at matched tolerances, iteration caps and precision."
+    condition: "A restart may slow the solve, change the root or cause failure. The later multiscale method instead keeps the most recent m pairs."
+    evidence: "Report's Conditional engineering change and root pseudocode; the scalar example shows the change at m=1. No measured result for this restart is claimed."
+    section: "conversion-costs-and-limits"
+  - id: causal-sensor
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can the sequence equilibrium be adapted to a forecast from continuous observations?"
+    purpose: "Replace the word-specific input and output with a sensor projection and regression head."
+    keywords: ["continuous forecasting", "causal prediction", "transfer sequence model", "sensor data"]
+    source_terms: ["forecast_segment", "Trellis map", "future reading"]
+    operation: "Inject only current and earlier sensor vectors, solve the gated causal hidden sequence and regress a future reading from hidden features. Train projection, map and nonzero-slope readout with squared error and implicit gradients."
+    condition: "Future targets must be withheld from the input. Match widths and injection distributions before reusing map weights. No measured accuracy or service latency for this transfer."
+    evidence: "Report's Where to transfer, forecast_segment and analytical gradient check. Published multiscale vision transfer provides a different empirical example."
+    section: "conversion-costs-and-limits"
+  - id: prefix-solve-check
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can I check that a numerical prediction for a prefix cannot depend on later observations?"
+    purpose: "Test the actual finite solver on the observed prefix rather than relying on causality of the learned update alone."
+    keywords: ["future information", "prefix-only evaluation", "causal prediction", "solver stopping", "unavailable observations"]
+    source_terms: ["analytical boundary checks", "global dot products", "prefix logits"]
+    operation: "Run the trained model on the actual observed prefix with the same committed history. Compare its logits with those obtained at that position in a longer solve under controlled tolerances before treating whole-sequence validation as a proxy."
+    condition: "A causal map prevents direct future attention, but global finite-iteration step sizes and stopping tests can still couple prefix and suffix. This numerical test is separate from preserving the trained external segmentation across future service calls."
+    evidence: "Report's analytical boundary checks after train_tokens: the two-token example, attention-window example and final paragraph before Streaming."
+    section: "solve-and-differentiate"
+  - id: checked-solver-state
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I prevent a failed forward or backward solve from advancing a stream or updating its model?"
+    purpose: "Coordinate numerical failure handling with history, optimizer and cursor updates."
+    keywords: ["failed solve", "guard training update", "residual acceptance", "transactional training", "stream state"]
+    source_terms: ["train_batch", "root status", "returned estimate"]
+    operation: "Check per-stream forward residuals and any training adjoint. Stage new histories, parameters and optimizer state on a copy and commit them together only after valid solves and finite updates. On failure retain input cursor and old state, including random masks for a retry."
+    condition: "Changes the historical pipeline, which uses a returned batch-level estimate. The report's procedure adds stricter acceptance and may decline an update that the released caller would use."
+    evidence: "Report's solver inputs, train_batch and paragraph starting 'A successful training update'; the historical wrappers linked there establish the best-estimate contrast."
+    section: "solve-and-differentiate"

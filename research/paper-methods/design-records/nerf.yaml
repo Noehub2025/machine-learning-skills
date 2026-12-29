@@ -1,0 +1,388 @@
+report: ../nerf-2020-neural-radiance-fields.md
+choices:
+  - id: per-scene-inverse-rendering
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I learn a spatial field when measurements combine contributions along lines of sight and I have no local targets?"
+    purpose: "Fit shared spatial parameters through a differentiable observation model."
+    keywords: ["indirect observations", "learn a continuous field", "overlapping views", "no depth labels", "predict a new view", "fit per scene", "instance-specific weights"]
+    source_terms: ["per-scene NeRF", "photometric loss", "novel view synthesis"]
+    operation: "Fit independent coarse and fine field networks for one scene. Query positions and view directions along calibrated rays, render two colors and compare both with the corresponding observed pixel. Deploy the trained field with the same camera and sampling conventions."
+    condition: "Needs overlapping calibrated views of a stable scene. Camera poses and bounds must be available at prediction. Hidden surfaces and a unique density decomposition are not identified by color alone."
+    evidence: "Sections 3–5 and the released training caller. Tables 1–2 evaluate views held out from the same scene."
+    section: "fit-a-scene-and-place-predictions-back-into-the-image"
+  - id: single-view-batch
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I form a training batch without keeping rays for every view in memory?"
+    purpose: "Keep a view and its target image together when sampling rays."
+    keywords: ["sample within one observation", "one view per update", "ray batch"]
+    source_terms: ["Blender config", "no_batching"]
+    operation: "Draw one training image and distinct pixel coordinates from it. Construct rays and target colors from the same camera and optimize both renders in one update."
+    condition: "This is the released Blender recipe. The loss samples one view at a time and the update count and batch size differ in the LLFF recipe."
+    evidence: "Blender reproduction config and released train loop. The study did not isolate the batching effect."
+    section: "fit-a-scene-and-place-predictions-back-into-the-image"
+  - id: across-view-batch
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one update combine observations from different viewpoints?"
+    purpose: "Shuffle paired rays and targets across the training views."
+    keywords: ["across views", "shuffle observations", "mixed view batch"]
+    source_terms: ["LLFF config", "global ray batching"]
+    operation: "Construct ray and color records for the training cameras, shuffle the records, draw the next batch and reshuffle when exhausted."
+    condition: "Keep targets paired with their original ray. The real forward-facing release holds out every eighth view."
+    evidence: "LLFF reproduction config and training caller use 4,096 rays per update."
+    section: "fit-a-scene-and-place-predictions-back-into-the-image"
+  - id: scene-rate-decay
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I reproduce a learning-rate schedule when fitting a coordinate field separately to each example?"
+    purpose: "Describe the decay in completed optimizer steps and recover the intended evaluation checkpoint."
+    keywords: ["update budget", "learning rate decay", "per-scene training", "stopping step"]
+    source_terms: ["Adam", "exponential decay", "paper_configs"]
+    operation: "Train both networks with Adam and apply a tenfold decay over the configured step count. Select the checkpoint for the declared comparison step."
+    condition: "Blender and LLFF release configurations set different batch sizes, decay lengths and target steps. The loop limit alone does not select the historical checkpoint."
+    evidence: "Section 5.3 and report comparison of published and released configurations."
+    section: "fit-a-scene-and-place-predictions-back-into-the-image"
+  - id: surface-ray-marcher
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "When one surface explains an observation, how can I learn where a ray meets it?"
+    purpose: "Predict a surface location before decoding its appearance."
+    keywords: ["surface intersection", "learn ray steps", "single surface color"]
+    source_terms: ["Scene Representation Networks", "recurrent ray marcher"]
+    operation: "Query the coordinate feature field repeatedly along the ray. A recurrent network selects steps and a decoder maps the feature at the final position to color."
+    condition: "This path produces one selected contribution per ray. Semi-transparent foreground and background require a different model of how contributions combine."
+    evidence: "Sitzmann et al. Algorithm 1 and section 3.2.2. NeRF's Appendix B identifies differences in baseline evaluation resolution."
+    section: "what-changed"
+  - id: bounded-world-rays
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should sample locations be specified in a bounded capture from several sides?"
+    purpose: "Make camera positions, directions and integration limits share a scene scale."
+    keywords: ["bounded object", "camera calibration", "near far planes", "world coordinates"]
+    source_terms: ["360-degree capture", "pinhole rays", "Blender near and far"]
+    operation: "Form the camera ray from the calibrated intrinsics and camera-to-world pose. Choose common world coordinates and bounds and sample along that ray. Scale distances and camera centers consistently when normalizing the scene."
+    condition: "Bounds are scene-specific. The Blender configuration uses 2 and 6. Resizing a view requires corresponding changes to the camera intrinsics."
+    evidence: "Appendix A and Blender release bounds in the camera-ray section."
+    section: "keep-the-viewing-direction-when-changing-ray-coordinates"
+  - id: forward-projection
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a forward-facing scene include a distant background in a bounded sampling interval?"
+    purpose: "Reparameterize depth while preserving the original direction for predicting appearance."
+    keywords: ["forward-facing capture", "unbounded depth", "distant background", "view direction"]
+    source_terms: ["normalized device coordinates", "NDC", "LLFF"]
+    operation: "Recenter cameras, shift each ray to the near plane and map it into normalized device coordinates for field sampling. Save the unit world direction before projecting and supply it to the color branch."
+    condition: "Requires compatible forward-facing views and a valid projection. Density uses length in the transformed space. This configuration changes how sample spacing varies with world depth."
+    evidence: "Appendices A and C and the pinned ray and render functions."
+    section: "keep-the-viewing-direction-when-changing-ray-coordinates"
+  - id: coordinate-frequency-bands
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a coordinate network represent variations at several spatial scales?"
+    purpose: "Supply fixed periodic features at multiple frequencies to a shared point predictor."
+    keywords: ["coordinate encoding", "fine spatial detail", "high frequency", "multiple scales", "encode fine detail from coordinates"]
+    source_terms: ["positional encoding", "frequency bands", "raw coordinate prefix"]
+    operation: "Map each position coordinate to sines and cosines with geometrically increasing frequencies. Apply a separate encoding to the viewing direction. Train downstream weights using the rendered pixel losses."
+    condition: "Equation 4 includes a pi factor. The release uses powers of two without pi and prepends raw coordinates. Preserve ordering and scale when reusing weights."
+    evidence: "Eq. 4, Figure 7 and the released embedding function. Table 2 compares the complete system with no encoding."
+    section: "query-the-same-field-at-every-point"
+  - id: directional-color
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one part of a field vary with viewing direction while its geometry stays fixed?"
+    purpose: "Separate the information available to the density and appearance heads."
+    keywords: ["view-dependent appearance", "moving highlights", "fixed geometry", "conditional output head"]
+    source_terms: ["view directions", "radiance", "density branch"]
+    operation: "Use only encoded positions in the trunk that supplies density and position features. Join the encoded unit direction with the position features to predict color. Render both networks' outputs with the same rule."
+    condition: "Needs overlapping directions at the same scene locations to constrain appearance. A higher angular bandwidth cannot recover unobserved surfaces."
+    evidence: "Sections 3 and 5, Figures 3 and 7. Removing the direction input reduced mean PSNR from 31.01 to 27.66 on the realistic synthetic scenes."
+    section: "query-the-same-field-at-every-point"
+  - id: position-skip
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can deeper pointwise layers retain access to the encoded query coordinates?"
+    purpose: "Reintroduce the original coordinate features at an intermediate depth."
+    keywords: ["coordinate skip connection", "preserve query coordinates", "concatenate input"]
+    source_terms: ["DeepSDF skip connection", "position trunk"]
+    operation: "After the fifth hidden activation concatenate its features with the initial encoded position. Subsequent layers process this wider vector before the density and feature outputs."
+    condition: "A checkpoint fixes the concatenation order and encoded width. Coarse and fine fields have independent weights."
+    evidence: "Inherited design attributed to DeepSDF. Figure 7 and the pinned network constructor specify the NeRF instance."
+    section: "query-the-same-field-at-every-point"
+  - id: visibility-compositing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should near and far contributors combine when one can partially obscure another?"
+    purpose: "Compute a measurement from ordered local densities and colors."
+    keywords: ["ordered aggregation", "occlusion", "transparency", "render through a volume"]
+    source_terms: ["emission–absorption", "transmittance", "volume rendering"]
+    operation: "Convert each nonnegative density and interval length to opacity. Multiply opacity by the transmittance left by nearer samples and sum the weighted colors in ray order. Multiply ray-time differences by direction length in the field's coordinates."
+    condition: "Requires front-to-back order and consistent units. The reported implementation rectifies density and bounds color with a sigmoid. Equal colors on a fully opaque ray may give no signal about where one surface ends."
+    evidence: "Section 4 Eqs. 1–3 and the released compositing routine. This uses the classical rendering law."
+    section: "turn-an-ordered-list-of-predictions-into-one-color"
+  - id: residual-background
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What color should a renderer return for unoccupied or partly transparent rays?"
+    purpose: "Account for light that passes through all of the sampled matter."
+    keywords: ["empty ray", "transparent background", "remaining opacity"]
+    source_terms: ["white_bkgd", "accumulated opacity", "terminal distance"]
+    operation: "Add the chosen background color weighted by residual transmittance. Composite transparent training targets with the same background. The release uses a long last segment and an offset in the transmittance product."
+    condition: "The finite far bound and a long terminal segment behave differently if the last density is positive. A fully empty ray can return the background without implying any depth."
+    evidence: "Rendered-color equation and the released renderer, as distinguished in the report."
+    section: "turn-an-ordered-list-of-predictions-into-one-color"
+  - id: density-logit-noise
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training regularize density estimates without adding noise to final predictions?"
+    purpose: "Perturb the predicted density before the opacity transformation during fitting."
+    keywords: ["train-only density noise", "spurious floaters", "noisy density"]
+    source_terms: ["raw_noise_std", "density regularization"]
+    operation: "Add Gaussian noise to the raw density logit before rectification during training. Disable it for deterministic evaluation."
+    condition: "The reported standard deviation of one is for real scenes. The report gives no isolated effect for this choice."
+    evidence: "Paper section 5.3 and pinned rendering code."
+    section: "turn-an-ordered-list-of-predictions-into-one-color"
+  - id: stratified-ray-samples
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I cover the depth range while varying the sampled positions across training steps?"
+    purpose: "Observe the continuous field at different depths without leaving large unsampled strata."
+    keywords: ["jitter query locations", "stratified sampling", "uniform ray coverage"]
+    source_terms: ["stratified sampling", "coarse samples"]
+    operation: "Sample one position per coarse interval during fitting. The release jitters an endpoint-inclusive grid using adjacent midpoints and uses fixed coarse depths at evaluation."
+    condition: "The paper describes equal-width strata. The corresponding implementation convention, ray bounds and training mode affect exact samples."
+    evidence: "Paper Eq. 2 and pinned two-pass renderer."
+    section: "allocate-extra-samples-and-evaluate-the-fine-field"
+  - id: hierarchical-sampling
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a renderer spend extra queries where a ray is likely to contribute visible color?"
+    purpose: "Use an inexpensive first estimate to allocate a second set of evaluations."
+    keywords: ["adaptive sampling", "allocate extra queries", "skip empty space", "importance along a ray"]
+    source_terms: ["hierarchical volume sampling", "inverse CDF", "coarse weights"]
+    operation: "Build an interval distribution from the coarse interior visibility weights, adding a small constant. Sample additional depths, detach them, sort the new and original positions together and evaluate the separate fine field at every resulting position."
+    condition: "The fine pass integrates using the new spacings. Interior intervals with zero mass can still get samples. At inference the release uses fixed inverse-cumulative-probability quantiles. The coarse network needs its own color loss because the sampled positions are detached."
+    evidence: "Section 5.2 and the released inverse sampler. Table 2 compares this two-network construction with a one-network uniform control."
+    section: "allocate-extra-samples-and-evaluate-the-fine-field"
+  - id: uniform-single-field
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When can a single field with evenly allocated queries replace two sampling stages?"
+    purpose: "Establish a baseline for the cost and benefit of a learned proposal."
+    keywords: ["uniform allocation", "one network per ray", "fixed query budget"]
+    source_terms: ["no hierarchical sampling", "256 samples"]
+    operation: "Use one field with 256 uniformly allocated ray queries for the published ablation. Render the resulting ordered samples without a coarse proposal or fine network."
+    condition: "Matches total point evaluations with the full model. It also changes the trainable networks, loss terms and evaluation locations."
+    evidence: "Table 2. The control averaged 30.06 dB against 31.01 for the full recipe on eight realistic synthetic objects."
+    section: "read-the-evidence-at-the-scale-of-the-decision"
+  - id: raw-coordinate-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a coordinate predictor recover the required detail directly from the original coordinates?"
+    purpose: "Measure the effect of removing the fixed frequency map."
+    keywords: ["raw coordinate input", "no encoding", "coordinate regression"]
+    source_terms: ["no positional encoding", "Table 2"]
+    operation: "Remove the periodic input mapping and train the remaining field and renderer with the corresponding raw inputs."
+    condition: "Input width also changes. This control does not isolate the contribution of every band or the effect of capacity alone."
+    evidence: "Table 2 reports 28.77 dB on the realistic synthetic set compared with 31.01 for the full system."
+    section: "read-the-evidence-at-the-scale-of-the-decision"
+  - id: view-independent-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Is a single appearance for each location sufficient across viewpoints?"
+    purpose: "Compare a position-only appearance model with a directional one."
+    keywords: ["diffuse appearance", "direction-independent output", "omit viewing direction"]
+    source_terms: ["no view directions", "view-independent color"]
+    operation: "Remove the direction input and predict color from the position-dependent field. Fit and render held-out views under the published setup."
+    condition: "A static field can still change visible color across pixels due to geometric visibility. The same point cannot change its own color with direction in this control."
+    evidence: "Table 2 gives 27.66 vs 31.01 dB for the position-only and full models on eight realistic synthetic scenes. Figure 4 illustrates a highlight error."
+    section: "read-the-evidence-at-the-scale-of-the-decision"
+  - id: frequency-budget
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How many bands should each query coordinate receive?"
+    purpose: "Compare frequency budgets at the available training-view coverage."
+    keywords: ["encoding bandwidth", "frequency sweep", "fine detail", "overfitting"]
+    source_terms: ["5 10 15 position bands", "directional frequencies"]
+    operation: "Compare three position-frequency budgets while scaling direction bandwidth proportionally and training the complete scene representation."
+    condition: "Both bandwidths vary. Coordinate units and available camera views constrain transfer to another scene."
+    evidence: "Table 2 reports 30.59, 31.01 and 30.81 dB for 5, 10 and 15 position bands respectively on realistic synthetic objects."
+    section: "read-the-evidence-at-the-scale-of-the-decision"
+  - id: view-coverage
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much observation coverage is needed to predict from a new viewpoint?"
+    purpose: "Measure dependence on the number of calibrated training views."
+    keywords: ["fewer observations", "camera coverage", "held-out viewpoints"]
+    source_terms: ["25 50 100 views", "view count"]
+    operation: "Fit the scene using different subsets of training views and evaluate on held-out viewpoints under the same benchmark."
+    condition: "View count is a proxy for angular and spatial coverage. No guarantee follows for a different camera arrangement."
+    evidence: "Table 2 gives 27.78, 29.79 and 31.01 dB with 25, 50 and 100 training views on the realistic synthetic group."
+    section: "read-the-evidence-at-the-scale-of-the-decision"
+  - id: footprint-encoding
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can predictions account for the region covered by an observation as sampling scale changes?"
+    purpose: "Antialias fine coordinate features over the measurement footprint."
+    keywords: ["sampling footprint", "aliasing", "changes of resolution", "integrate over a region", "account for the size of a query region"]
+    source_terms: ["Mip-NeRF", "conical frustum", "integrated positional encoding"]
+    operation: "Approximate each segment of a camera cone by a Gaussian and take the expected sinusoidal features under its mean and variance. Fit the shared field with these integrated features."
+    condition: "The directional extent and footprint depend on camera geometry. Mip-NeRF's full system also changes loss weighting and field sharing."
+    evidence: "Barron et al. sections 3–4 and Table 1, cited in the large-resolution-changes paragraph."
+    section: "adapt-a-fitted-field-only-where-the-residual-supports-the-change"
+  - id: reflection-parametrization
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a shared appearance model express narrow reflections as the view changes?"
+    purpose: "Make the angular input depend on the reflecting surface."
+    keywords: ["specular appearance", "surface normal", "roughness", "changing reflection"]
+    source_terms: ["Ref-NeRF", "reflected direction"]
+    operation: "Use an estimated surface normal to obtain the reflected direction and condition directional appearance on reflection and roughness."
+    condition: "Depends on the normal and appearance model. No guarantee that the fitted material is physically identifiable from the supplied images."
+    evidence: "Verbin et al., cited in the reflections paragraph. The original direction ablation is separate evidence."
+    section: "adapt-a-fitted-field-only-where-the-residual-supports-the-change"
+  - id: condition-on-source-views
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a trained model predict new views of an unseen object from a few observations?"
+    purpose: "Transfer a learned scene prior using features from available views of the new scene."
+    keywords: ["few-view reconstruction", "new object", "condition on a source view", "multi-scene training"]
+    source_terms: ["pixelNeRF", "source image features"]
+    operation: "Train across posed multi-view scenes. At prediction project each query into source-image feature grids and combine the sampled features with coordinates before rendering."
+    condition: "The source views must be available for the new object. Unseen texture is predicted from the prior. Original per-scene NeRF weights contain no such conditioning operation."
+    evidence: "Yu et al. sections 3–5 as summarized in the few-view row."
+    section: "adapt-a-fitted-field-only-where-the-residual-supports-the-change"
+  - id: local-multiplane-blending
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a model pretrained across scenes render nearby views without fitting a new scene network?"
+    purpose: "Represent each input view with a set of transparent depth planes and blend nearby views."
+    keywords: ["new scene without refitting", "forward-facing views", "pretrained view synthesis", "layered image", "nearby viewpoint"]
+    source_terms: ["Local Light Field Fusion", "LLFF", "multiplane image", "MPI"]
+    operation: "Local Light Field Fusion (Mildenhall et al., 2019) uses a pretrained three-dimensional convolutional network to predict a colored opacity grid in each input view's frustum. Reproject and alpha-composite its planes, then blend neighboring source-view renderings into the target view."
+    condition: "Needs suitably dense calibrated observations. In NeRF's real forward-facing split, LLFF had better learned perceptual distance (0.212 vs 0.250), while NeRF led on peak signal-to-noise ratio and structural similarity. Training costs across scenes differ."
+    evidence: "Evidence paragraph and original NeRF §6.2 and Table 1. The report gives the comparison and pretraining condition; §6.2 describes the comparator's actual representation."
+    section: "read-the-evidence-at-the-scale-of-the-decision"
+  - id: warped-voxel-baseline
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a bounded object be rendered from an explicit local grid learned from images?"
+    purpose: "Use a deformable color-and-opacity volume with a finite spatial resolution."
+    keywords: ["bounded object", "explicit voxel field", "volume rendering", "warped grid", "captured background"]
+    source_terms: ["Neural Volumes", "NV", "voxel grid", "warp grid"]
+    operation: "Neural Volumes (Lombardi et al.) trains a convolutional model to generate a discretized RGB and opacity volume and a lower-resolution spatial warp. March camera rays through the warped voxel grid and combine visible contributions to render a view."
+    condition: "The object must fit in the volume and the background must be captured separately. NeRF's Table 1 reports 26.05 dB for this comparator on realistic synthetic objects and no value for the forward-facing real set."
+    evidence: "Evidence section's first Table 1 citation, original NeRF §6.2 on Neural Volumes. The paper defines the 128³ volume and 32³ warp; the report's prose discusses other comparator details."
+    section: "read-the-evidence-at-the-scale-of-the-decision"
+  - id: centered-camera-rays
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How should a ray align with a pixel when the images contain samples at different resolutions?"
+    purpose: "Send the central ray through the middle of the pixel represented by its label."
+    keywords: ["pixel alignment", "multiscale sampling", "calibrated coordinates", "half-pixel shift"]
+    source_terms: ["Mip-NeRF", "Centered Pixels", "pixel centering"]
+    operation: "Barron et al. add a half-pixel offset in constructing a ray so its direction passes through the pixel center. Fit and evaluate with that same convention. This changes the ray location even without integrating a footprint."
+    condition: "Apply only with matching intrinsics and image coordinates. Mip-NeRF Table 1 tests centering in a NeRF baseline that already uses the area-weighted loss; it is a separate choice from conical footprint integration."
+    evidence: "Large resolution changes row in the adaptation section, Barron et al. multiscale Blender experiment, Table 1 and its Centered Pixels description."
+    section: "adapt-a-fitted-field-only-where-the-residual-supports-the-change"
+  - id: pixel-area-loss
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can training avoid giving a densely sampled high-resolution observation disproportionate weight?"
+    purpose: "Weight each observation's error by the area it represents in the original coordinate system."
+    keywords: ["unequal sampling density", "footprint area", "area-weighted loss", "multiscale supervision", "unequal resolution"]
+    source_terms: ["Mip-NeRF", "Area Loss", "pixel footprint"]
+    operation: "Barron et al. multiply each pixel's training loss by the area of its footprint in original-image units. A pixel from a quarter-linear-resolution image gets weight 16. Fit the field normally using the weighted contributions."
+    condition: "The count correction assumes the common reference image geometry and known scales of the multiscale dataset. It does not alter the ray encoding or provide missing within-pixel labels."
+    evidence: "Large resolution changes row in the adaptation table; Barron et al. multiscale Blender Table 1 includes NeRF + Area Loss and Mip-NeRF without Area Loss."
+    section: "adapt-a-fitted-field-only-where-the-residual-supports-the-change"
+  - id: shared-coarse-fine-field
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can successive query passes use the same predictor when their samples have different footprints?"
+    purpose: "Share field parameters between coarse and fine sampling and balance both training signals."
+    keywords: ["share prediction head", "coarse and fine passes", "shared network", "multiscale queries", "parameter budget"]
+    source_terms: ["Mip-NeRF", "single MLP", "coarse loss weight", "two-MLP ablation"]
+    operation: "Barron et al. evaluate a single footprint-conditioned field at both the stratified coarse and resampled fine locations. Update its weights from both photometric losses, using a 0.1 multiplier for the coarse loss. Both sampling passes still run."
+    condition: "Mip-NeRF compares sharing against its two-network ablation on multiscale Blender. It uses its own sampling intervals and integrated encodings; fitting one shared network is distinct from the 2020 uniform single-pass ablation."
+    evidence: "Large resolution changes row and linked Barron et al. §§3–4, Eq. 17 and Table 1, without Single MLP row."
+    section: "adapt-a-fitted-field-only-where-the-residual-supports-the-change"
+report_notes:
+  - id: conditional-depth
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "When does a rendered depth diagnostic have a meaningful value?"
+    purpose: "Interpret depth estimates only for rays with a contribution."
+    keywords: ["empty ray", "weighted depth", "invalid depth"]
+    source_terms: ["opacity mass", "conditional mean depth"]
+    operation: "Divide the weighted sum of ray depths by the accumulated visible mass. Mark a zero-mass pixel missing before division."
+    condition: "The result uses the ray parameter and blends multiple visible depths. A projected coordinate may require conversion to world units."
+    evidence: "Report analysis below the compositing block. This is a diagnostic rather than ground-truth surface supervision."
+    section: "turn-an-ordered-list-of-predictions-into-one-color"
+  - id: separate-validation-poses
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I select tuning parameters without reusing test views?"
+    purpose: "Keep view selection independent from final novel-view evaluation."
+    keywords: ["held-out camera", "checkpoint selection", "validation leakage"]
+    source_terms: ["LLFF every eighth", "validation poses"]
+    operation: "Reserve distinct validation cameras from the training portion. Select settings on them and evaluate the every-eighth test views only after selection."
+    condition: "The released LLFF setup uses the same indices for validation and test. All comparisons must receive the resulting training coverage."
+    evidence: "Report proposal in the LLFF split discussion."
+    section: "fit-a-scene-and-place-predictions-back-into-the-image"
+  - id: resume-scene-fit
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "What state should a per-scene fit preserve if it must continue the same training trajectory?"
+    purpose: "Restore the whole stochastic update rather than only rendered predictions."
+    keywords: ["resume training", "sampler cursor", "restore moments", "camera conventions"]
+    source_terms: ["coarse and fine checkpoints", "Adam state"]
+    operation: "Save both fields, optimizer moments, step counter, ray permutation and cursor, random state and coordinate conventions at the same accepted update. Restore together."
+    condition: "The release reconstructs the loop index and initializes a fresh optimizer. Historical weight reload alone is not evidence of exact continuation."
+    evidence: "Report continuation paragraph and pinned reload code."
+    section: "fit-a-scene-and-place-predictions-back-into-the-image"
+  - id: matched-proposal-control
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I measure the benefit of allocating the extra queries using learned visibility?"
+    purpose: "Compare sampling policies while keeping the networks and learning signals fixed."
+    keywords: ["sampling ablation", "matched compute", "uniform second pass"]
+    source_terms: ["two-network uniform additions"]
+    operation: "Keep both networks and their separate losses, replace only the extra depth draws with uniform samples, and compare at matched training and rendering time."
+    condition: "The original comparison changes several factors together. This suggested control has no reported result."
+    evidence: "Report interpretation of Table 2."
+    section: "read-the-evidence-at-the-scale-of-the-decision"
+  - id: ray-microbatches
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I fit a large batch of independent rays with less training memory?"
+    purpose: "Release chunk activations while preserving the intended full-batch update."
+    keywords: ["accumulate gradients", "training memory", "ray chunks"]
+    source_terms: ["global channel count", "ray tiling"]
+    operation: "Accumulate sums or equivalently weighted chunk gradients over complete ray records and step once after the full batch."
+    condition: "Requires the same random draws for corresponding examples and no cross-ray computation. An unweighted sum of chunk means misweights an incomplete chunk."
+    evidence: "Report analysis of the one-ray loss and proposed memory reduction."
+    section: "read-the-evidence-at-the-scale-of-the-decision"
+  - id: add-angular-band
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Can I adapt a fitted model to sharper directional variation while preserving its existing geometry?"
+    purpose: "Change only the fine appearance head with an initially function-preserving extension."
+    keywords: ["extend frozen network", "sharper highlights", "preserve density", "fine-tune new features"]
+    source_terms: ["zero new columns", "additional direction band"]
+    operation: "Append sine and cosine coordinates at one higher angular frequency with zero input columns in the fine view layer. Freeze all old parameters and optimize only the added columns against rendered colors."
+    condition: "Suitable when residuals follow viewing direction and angular coverage supports the change. Initial renders agree at matched samples. After fitting, color can change throughout the scene."
+    evidence: "The report develops this adapter and gives a gradient and initialization argument. Its benefit has not been measured."
+    section: "adapt-a-fitted-field-only-where-the-residual-supports-the-change"
+  - id: compare-angular-adapters
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I tell whether extra angular features help beyond simply fitting the old head longer?"
+    purpose: "Compare the trainable parameters and schedule at the same coverage and budget."
+    keywords: ["matched fine-tuning", "continue original head", "joint head tuning"]
+    source_terms: ["fine color head comparison"]
+    operation: "Compare continued training of the old head, training only the new columns and training the extended head jointly. Freeze trunks, share ray streams, use a separate validation split and measure highlight and diffuse residuals."
+    condition: "The original paper varied spatial and angular bandwidths together. The report's three-way test would isolate other explanations under its specified conditions."
+    evidence: "Proposed comparison following extend_fine_view."
+    section: "adapt-a-fitted-field-only-where-the-residual-supports-the-change"

@@ -1,0 +1,682 @@
+report: ../tensor-programs-v-2021-zero-shot-hyperparameter-transfer.md
+choices:
+- id: proxy-to-target-settings
+  pass: full-report
+  problem: How can I tune optimization cheaply on a narrow model and train one wider target without choosing settings using
+    a target sweep?
+  purpose: Search base settings on a proxy, then initialize and train the target independently with width-aware rules.
+  keywords:
+  - transfer hyperparameters across width
+  - zero-shot hyperparameter transfer
+  - narrow proxy
+  - wide target
+  - no target sweep
+  - same architecture family
+  source_terms:
+  - μTransfer
+  - maximal update parametrization
+  - conference Algorithm 1
+  operation: Search candidate base learning-rate schedules, initialization and forward constants at proxy width. Select
+    a complete setting using the declared proxy criterion and instantiate a new target with the same reference units and
+    width-aware parameter rules. Train the target and evaluate it on held-out data.
+  condition: This transfers settings, including relevant multipliers, rather than fitted parameters or optimizer moments.
+    A distinct target run still costs full training. A target result used to change the winner becomes target tuning.
+  origin: paper-or-release
+  evidence: Conference Algorithm 1 specifies the transfer. The report's portable caller selects complete finite proxy runs
+    on validation and separates target evaluation.
+  section: 4-select-proxy-settings-and-train-or-resume-the-target
+- id: mark-growing-axes
+  pass: full-report
+  problem: How can I tell whether a tensor's dimensions should affect width-dependent initialization and optimizer rates?
+  purpose: Mark growing axes per unique parameter using a base and a shape-only wider specification.
+  keywords:
+  - base shapes
+  - delta model
+  - width axes
+  - growing fan-in
+  - fixed vocabulary and classes
+  - convolution channels
+  source_terms:
+  - mup set_base_shapes
+  - DESCRIBE
+  - InfShape
+  operation: Compare corresponding shapes in an untrained base and delta. Record axis-level width status, roles and tied
+    aliases. For the target compute ratios only along marked axes. Keep vocabulary, output, input and kernel dimensions
+    fixed where they define the task.
+  condition: Use consistent topology for the shape mapping and rebuild both shape descriptions if depth changes. The wrapper
+    supports at most two growing axes. The proxy need not be the width reference.
+  origin: paper-or-release
+  evidence: The pinned shape functions and worked examples distinguish two-growing-axis hidden matrices from one-growing-axis
+    token embeddings.
+  section: 1-mark-width-axes-initialize-each-stored-parameter-once-and-construct-optimizer-groups
+- id: hidden-matrix-parameterization
+  pass: full-report
+  problem: How should I scale hidden matrix initialization and rates when widening fan-out and fan-in by different factors?
+  purpose: Preserve hidden feature updates using the matrix's actual axis ratios.
+  keywords:
+  - nonuniform widening
+  - hidden matrix learning rates
+  - fan-in scaling
+  - Adam versus SGD
+  - variance scale
+  source_terms:
+  - μP
+  - MuAdam
+  - MuSGD
+  - matrix groups
+  operation: Initialize a two-growing-axis matrix with entry standard deviation divided by the square root of its fan-in
+    ratio. For Adam divide its base rate by the fan-in ratio. For stochastic gradient descent multiply by the fan-out ratio
+    divided by the fan-in ratio.
+  condition: Order the axes by their role and keep fixed kernel axes out of the calculation. Apply the group factor on every
+    scheduled step. Distinct readout and finite parameter rules still apply.
+  origin: paper-or-release
+  evidence: The example from base shape (128,64) to (512,128) uses half the Adam rate and twice the SGD rate. Pinned groups
+    implement these factors.
+  section: 1-mark-width-axes-initialize-each-stored-parameter-once-and-construct-optimizer-groups
+- id: one-growing-axis-parameterization
+  pass: full-report
+  problem: How do input, embedding, and normalization vectors scale when only one dimension grows?
+  purpose: Keep their stored coordinate scale while treating adaptive and plain gradient descent rates differently.
+  keywords:
+  - input matrix initialization
+  - token embeddings
+  - normalization vector
+  - one width axis
+  - bias rates
+  source_terms:
+  - μP conference Table 3
+  - practical Table 12
+  - one-growing-axis vector group
+  operation: Keep their base stored entry scale as width changes. Use a fixed base rate with Adam and a rate multiplied
+    by the growing dimension's ratio under stochastic gradient descent. Initialize fixed gains and biases at their declared
+    constants.
+  condition: The parameter role matters even when matrix-shaped, as with a vocabulary by width embedding. Genuinely finite
+    scalars or output biases keep their base rates.
+  origin: paper-or-release
+  evidence: The paper coordinate table gives the factors. Block 1 separates a one-growing-axis embedding from a hidden matrix
+    with two growing axes.
+  section: construction-and-development
+- id: direct-untied-readout
+  pass: full-report
+  problem: How should I scale a directly stored untied readout when widening the last hidden layer?
+  purpose: Scale the stored output weights and retain an ordinary output contraction.
+  keywords:
+  - untied output projection
+  - direct readout storage
+  - inverse width initialization
+  - output learning rate
+  source_terms:
+  - μP conference Table 3
+  - Equation 4
+  - direct W
+  operation: Divide readout entry standard deviation and its native gradient-descent or Adam rate by the width ratio. Do
+    not add another inverse-width multiplier to the dot product in this convention.
+  condition: Requires an untied matrix. Coordinate equivalence with the factored convention assumes corresponding initialization,
+    forward bias placement, moment histories and consistent or negligible epsilon.
+  origin: paper-or-release
+  evidence: Conference Table 3 and Eq. 4 give the direct representation. The worked ratio-four example traces the matching
+    stochastic gradient descent update.
+  section: construction-and-development
+- id: factored-output-scaling
+  pass: full-report
+  problem: Can I move inverse-width readout scaling into the forward pass while keeping stored weights at base scale?
+  purpose: Use an output convention compatible with either a separate matrix or shared token weights.
+  keywords:
+  - factored readout
+  - divide pre-bias logits by width
+  - stored scale
+  - fixed vocabulary bias
+  source_terms:
+  - MuReadout
+  - supplement Table 12
+  - μP output multiplier
+  operation: Store the readout at base entry scale and divide the hidden-to-output contraction by the width ratio. Apply
+    any separately chosen output gain before optional fixed-width bias. Use width-proportional native stochastic gradient
+    descent rate or constant Adam rate for the stored readout.
+  condition: This convention must be applied once. Adding its forward divisor to direct-form weights shrinks them twice.
+    Use aligned coordinates and preserve the bias's role.
+  origin: paper-or-release
+  evidence: Supplement Table 12 and the pinned readout establish the factored rule. The independently selectable gain has
+    its own entry.
+  section: 2-run-the-tied-or-untied-readout-and-scaled-attention-through-a-training-step
+- id: tied-embedding-readout
+  pass: full-report
+  problem: Can input token embeddings and output weights share storage under width transfer?
+  purpose: Reuse one vocabulary-by-width tensor while applying the reciprocal ratio only on the output path.
+  keywords:
+  - tie input and output embeddings
+  - one parameter and optimizer state
+  - shared readout
+  - vocabulary size
+  source_terms:
+  - MuSharedReadout
+  - shared E
+  - practical μP
+  operation: Use one tensor for input lookup and output contraction. Initialize it once, scale the output contraction by
+    inverse width ratio, and apply the sum of both gradient contributions in one optimizer update.
+  condition: The lexical input must retain usable initial embeddings; independently zeroing the shared output would erase
+    them. With the pinned nonsquare constructor use no bias or allocate the correct vocabulary bias explicitly.
+  origin: paper-or-release
+  evidence: The practical table and pinned shared readout support the tying. The gradient trace sums two and three before
+    a single update.
+  section: 2-run-the-tied-or-untied-readout-and-scaled-attention-through-a-training-step
+- id: inverse-head-width-attention
+  pass: full-report
+  problem: How can I stabilize attention logit changes as the head dimension grows?
+  purpose: Use a contraction scale that divides by actual head width while matching the standard rule at a chosen base.
+  keywords:
+  - attention scaling
+  - inverse head dimension
+  - query key dot product
+  - width-stable logits
+  - head count
+  source_terms:
+  - μP attention
+  - c_att
+  - expanded Appendix B
+  operation: Multiply permitted query-key dot products by a width-independent constant divided by actual head dimension
+    before softmax. Choose the square root of the base head dimension to match standard scaling at the base.
+  condition: When only head count changes and head dimension stays fixed the multiplier stays fixed. Maintain the same masking
+    and compute over permitted keys. This differs from inverse square root at wider head dimension.
+  origin: paper-or-release
+  evidence: The worked example uses 1/8 at head width 64 and 1/32 at width 256. The pinned example and README specify the
+    constant convention.
+  section: 2-run-the-tied-or-untied-readout-and-scaled-attention-through-a-training-step
+- id: zero-untied-output-initialization
+  pass: full-report
+  problem: How can I make initial token logits identical across widths without zeroing the backbone?
+  purpose: Optionally initialize the untied readout to zero while letting it learn from its first update.
+  keywords:
+  - zero readout initialization
+  - uniform initial logits
+  - untied output
+  - postpone hidden gradients
+  source_terms:
+  - μP zero readout
+  - expanded Appendices B and D
+  operation: Initialize the untied output matrix and optional corresponding bias to zero. Its initial probabilities are
+    uniform. Train it using the nonzero hidden features and loss residual, allowing logit gradients to reach the hidden
+    stack once the readout moves.
+  condition: Do not apply to a shared lexical embedding. Hidden representations receive zero logit gradient at the initial
+    zero readout, though the readout may receive a nonzero gradient.
+  origin: paper-or-release
+  evidence: The readout paragraph and expanded appendices give zero initialization as an optional limit-matching technique
+    and explain first-step behavior.
+  section: 2-run-the-tied-or-untied-readout-and-scaled-attention-through-a-training-step
+- id: zero-query-initialization
+  pass: full-report
+  problem: Can I start attention with equal scores over permitted keys and still let the query head learn?
+  purpose: Initialize the query projection separately from key and value weights.
+  keywords:
+  - zero query initialization
+  - uniform masked attention
+  - fused query key value
+  - trainable query
+  source_terms:
+  - μP zero query
+  - expanded Appendix D
+  - permitted keys
+  operation: Set the query projection to zero so the initial scores are equal over permitted keys. Keep distinct key and
+    value representations so a nonzero upstream signal can move queries.
+  condition: If query, key and value weights are stored in a fused matrix, zero only the query slice. The score-path key
+    gradient is initially zero. An additional zero readout can delay upstream gradient arrival.
+  origin: paper-or-release
+  evidence: The report's training trace and expanded appendices distinguish this option from zeroing all hidden weights.
+  section: 2-run-the-tied-or-untied-readout-and-scaled-attention-through-a-training-step
+- id: width-adjusted-weight-decay
+  pass: full-report
+  problem: How can I keep per-update decoupled shrinkage comparable when optimizer groups use different width-scaled rates?
+  purpose: Adjust each decay coefficient inversely to its rate factor, or explicitly hold the coefficient fixed.
+  keywords:
+  - decoupled weight decay
+  - constant learning rate times decay
+  - MuAdamW
+  - width-scaled groups
+  source_terms:
+  - mup optim default decay adjustment
+  - MuAdamW
+  - group decay
+  operation: In the release's default adjustment divide each base decay coefficient by that group's width rate factor. For
+    decoupled decay this preserves the rate-times-decay product. Use the optional fixed-decay flag when that is the intended
+    comparison.
+  condition: Coupled decay enters gradients and moments and changes more than the multiplicative shrink. A stable shrink
+    factor does not establish transfer of the best regularization on held-out data.
+  origin: paper-or-release
+  evidence: Block 1 and the pinned optimizer groups describe the default adjustment and its optional override.
+  section: 1-mark-width-axes-initialize-each-stored-parameter-once-and-construct-optimizer-groups
+- id: adam-stabilizer-scaling
+  pass: full-report
+  problem: What if Adam's stabilizing constant materially changes optimizer steps across widths?
+  purpose: Treat epsilon in the same parameter coordinates and denominator convention across proxy and target.
+  keywords:
+  - Adam epsilon
+  - denominator stabilizer
+  - fan-in
+  - inside versus outside square root
+  - mixed precision
+  source_terms:
+  - μP expanded Appendix B.3
+  - MuAdam
+  - optimizer epsilon
+  operation: For width-scaled gradient coordinates follow the appendix rule, scaling an outside-root epsilon with inverse
+    fan-in and an inside-root epsilon with inverse fan-in squared in that convention. Keep actual stabilizer units explicit
+    in comparisons.
+  condition: The released wrapper leaves epsilon intact. The theoretical rates assume epsilon is negligible or transformed
+    consistently. Preserve denominator form; the two conventions cannot be equated by keeping the same number.
+  origin: paper-or-release
+  evidence: Expanded Appendix B.3 and the release discussion distinguish the theoretical rule from the pinned wrapper's
+    behavior.
+  section: 1-mark-width-axes-initialize-each-stored-parameter-once-and-construct-optimizer-groups
+- id: attach-shapes-without-rescaling
+  pass: full-report
+  problem: How can I load a width-aware checkpoint without accidentally scaling its fitted output tensors again?
+  purpose: Restore base-shape metadata separately from one-time initializer conversion.
+  keywords:
+  - resume μP checkpoint
+  - reattach base shapes
+  - no rescaling
+  - stored tied parameters
+  - parameter metadata
+  source_terms:
+  - set_base_shapes rescale_params
+  - MuReadout
+  - release README
+  operation: Reattach matching shape metadata with rescaling disabled to loaded weights, or attach it to a new model and
+    subsequently restore the actual saved weights and optimizer state. Use one initializer conversion per fresh unique tensor.
+  condition: Validate architecture and parameter identities within the exact run. Framework initializer conversion mutates
+    a shared embedding through the readout, so initialize the shared parameter once. A narrow checkpoint cannot serve as
+    a wide-model resume.
+  origin: paper-or-release
+  evidence: The pinned shape implementation and example explain one-time square-root ratio conversion and the release README's
+    loaded path.
+  section: 1-mark-width-axes-initialize-each-stored-parameter-once-and-construct-optimizer-groups
+- id: schedule-preserves-group-scales
+  pass: full-report
+  problem: How can I keep parameter-role-specific width scaling while changing the base learning-rate schedule?
+  purpose: Apply each optimizer group's fixed width factor after evaluating its scheduled base rate.
+  keywords:
+  - retain optimizer group factors
+  - learning-rate schedule
+  - warmup
+  - group multiplier
+  - target horizon
+  source_terms:
+  - μTransfer
+  - UPDATE
+  - step_factor
+  operation: For each step compute the scheduled base rate for each original group and multiply by that parameter's width
+    factor before its update. Carry the whole base schedule family and record its horizon conversion when training duration
+    changes.
+  condition: A schedule that overwrites all native group rates destroys width scaling. The published duration transfer is
+    empirical. Same task and parameter definitions remain necessary.
+  origin: paper-or-release
+  evidence: The UPDATE and TRANSFER caller preserve each group's factor and the configuration as a whole. The use section
+    distinguishes width and horizon decisions.
+  section: 2-run-the-tied-or-untied-readout-and-scaled-attention-through-a-training-step
+- id: activation-magnitude-check
+  pass: full-report
+  problem: How can I cheaply spot activation blowup across widths before running a full search?
+  purpose: Track characteristic coordinate size at corresponding modules and steps.
+  keywords:
+  - coordinate check
+  - mean absolute activation
+  - width stability
+  - logits and embeddings
+  - release hook
+  source_terms:
+  - mup coord_check
+  - mean absolute value
+  - Expanded Appendix D.1
+  operation: Build models at several widths, train for a few steps, and record mean absolute values of named activations
+    at each initial and updated forward. Inspect embeddings and attention and output scores together.
+  condition: Use comparable named tensors, positions, settings and batches. The release defaults to training-mode outputs
+    and begins its labeling at one. Scale checks do not measure held-out quality.
+  origin: paper-or-release
+  evidence: The pinned hook and caller implement the release statistic. The two-coordinate case changes mean magnitude from
+    one to two.
+  section: 3-check-coordinates-before-investing-in-a-sweep
+- id: activation-change-check
+  pass: full-report
+  problem: How can I isolate whether wider training updates are making logits move more without confusing that with initialization
+    scale?
+  purpose: Measure per-coordinate variation of each tensor's change from its own initial value.
+  keywords:
+  - change from initialization
+  - coordinate check
+  - training signal scale
+  - output logit blowup
+  - attention logits
+  source_terms:
+  - Expanded Figure 5
+  - standard deviation of change
+  - μP
+  operation: At a selected width save each monitored initial activation, reevaluate the same positions after updates, and
+    compare the standard deviation of the coordinatewise difference across widths.
+  condition: Compare current values with their own width's initialization. Fixed inputs and controlled randomness support
+    the change comparison. Do not substitute the absolute activation statistic.
+  origin: paper-or-release
+  evidence: Expanded Figure 5 measures change from initialization and shows standard parametrization's logit and attention-scale
+    blowup. The report illustrates the difference between the two statistics.
+  section: 3-check-coordinates-before-investing-in-a-sweep
+- id: reverse-width-diagnosis
+  pass: full-report
+  problem: Can I reproduce attention or logit blowup cheaply without rerunning the full-size network?
+  purpose: Anchor the width-aware coordinates at the failing wide model and map its setup back to a cheap width.
+  keywords:
+  - reverse transfer
+  - map unstable wide settings to narrow model
+  - attention blowup
+  - numerical diagnostics
+  source_terms:
+  - Conference supplement K
+  - Figure 21
+  - REVERSE_DIAGNOSE
+  operation: Use each failing wide shape as the base and match its initialization, native rates and forward constants in
+    that coordinate system. Build a cheap model using the resulting ratios and trace its training outputs and failures.
+  condition: Preserve key architecture, precision and relevant data behavior. Width mismatch alone need not explain every
+    failure. Using cheap width as the base simulates a different reference.
+  origin: paper-or-release
+  evidence: Supplement K reproduces attention-logit blowup on a narrow WikiText-2 model. The ratio-one-quarter example gives
+    four times the wide base hidden Adam rate in the diagnostic model.
+  section: 5-diagnose-a-wide-model-failure-at-small-width
+- id: fixed-compute-versus-candidates
+  pass: full-report
+  problem: How do I compare narrow proxy and direct target searches at the same estimated tuning compute?
+  purpose: Let narrower fits buy more trials under a common approximate compute budget.
+  keywords:
+  - equal compute search
+  - estimated tuning FLOPs
+  - proxy coverage
+  - budget-matched tuning
+  source_terms:
+  - μTransfer conference Figure 5
+  - IWSLT14
+  - BLEU
+  operation: Under the same selection metric, allocate comparable estimated tuning compute and let each search fit as many
+    configurations as that budget allows. Compare its selected model over repeated searches.
+  condition: Count final target training separately. Comparable estimated compute does not imply equal trial counts or equal
+    elapsed time.
+  origin: paper-or-release
+  evidence: Conference Figure 5 and the IWSLT14 evidence compare 64 quarter-width proxy candidates with five direct ones,
+    giving median validation BLEU 35.33 versus 35.00 and lower quartiles 35.27 versus 33.62 over the repeated search.
+  section: what-the-diagrams-establish
+- id: transfer-horizon-examples
+  pass: full-report
+  problem: Can a proxy trained for fewer steps guide pretraining a much longer target run?
+  purpose: Use a shorter proxy horizon while transferring optimization settings and declaring the new schedule.
+  keywords:
+  - short proxy training
+  - long target pretraining
+  - schedule horizon
+  - smaller tuning budget
+  source_terms:
+  - μTransfer BERT
+  - 100,000 proxy steps
+  - million-step target
+  operation: Search settings on a small transformer at the shorter pretraining horizon, select a base configuration, and
+    instantiate and train the target at the longer horizon with the width-aware recipe.
+  condition: This transfer in task and architecture family is empirical. Record changes in duration and schedule. Downstream
+    fine-tuning settings in the cited experiment were picked separately.
+  origin: paper-or-release
+  evidence: The BERT evidence table describes 256 proxy configurations at 100,000 steps and a million-step target, with
+    BERT-large test loss 1.683 versus 1.731 for the defaults.
+  section: evidence-and-possible-causes
+- id: compute-budgeted-cerebras-transfer
+  pass: full-report
+  problem: Can I transfer settings from small language-model experiments when target models have a different compute allocation?
+  purpose: Reuse a width-aware proxy search under a declared token policy.
+  keywords:
+  - language model proxy tuning
+  - token budget
+  - compute policy
+  - batch transfer
+  - gradient-noise regime
+  source_terms:
+  - Cerebras-GPT Appendix G
+  - μTransfer
+  - 40M proxy
+  operation: Search base settings on the small language model, then apply the same width-aware parameter conventions to
+    separately trained targets in the tested model range.
+  condition: The later recipes use their own initialization units and compute policy. Similar base values are not general
+    defaults. Batch transfer depends on gradient-noise regime.
+  origin: other-publication
+  evidence: Cerebras-GPT Appendix G reports 200 settings on a 40M model for 600M tokens and transfer to models from 111M
+    to 2.7B parameters.
+  section: evidence-and-possible-causes
+- id: equal-candidate-search
+  pass: full-report
+  problem: If I can run the same number of candidate models at each width, does direct target search find better settings?
+  purpose: Compare search quality at equal candidate coverage and record the resulting compute difference.
+  keywords:
+  - same candidate count
+  - direct target tuning
+  - width proxy
+  - fixed number of configurations
+  source_terms:
+  - μTransfer conference Figure 5
+  - IWSLT14
+  - BLEU
+  operation: Compare narrow proxy and target tuning while evaluating the same number of candidates and applying the stated
+    selection rule. Record the target-evaluation results and different search costs.
+  condition: This is a benchmark control after relaxing the equal-compute constraint. Direct target tuning spends more compute
+    per comparable fixed-horizon candidate. The retained report gives the direction without an exact numeric readout for
+    this arm.
+  origin: paper-or-release
+  evidence: Conference Figure 5 reports the direct target search slightly ahead at equal candidate count in this experiment.
+    The 64-versus-five counts and 35.33-versus-35.00 medians belong to the equal-compute arm.
+  section: what-the-diagrams-establish
+- id: retuned-standard-global-rate
+  pass: full-report
+  problem: Can retuning one ordinary global learning rate close the gap with width-aware parameter groups?
+  purpose: Test a conventional parametrization with its own width-specific best rate.
+  keywords:
+  - standard parametrization
+  - retune global learning rate
+  - widening control
+  - wider model training loss
+  source_terms:
+  - Conference Figures 1 and 3
+  - standard parametrization
+  - SP
+  operation: Fit models at different widths under the standard setup, sweeping the single global rate separately at each
+    width and comparing the minimum training loss to the width-aware runs.
+  condition: The retuned comparator can inspect performance at each width and is not a target-blind transfer. Changing width
+    and training coordinates also changes how rates affect different parameters.
+  origin: paper-or-release
+  evidence: Conference Figures 1 and 3 show drifting standard minima and higher attainable training loss in the widest plotted
+    cases despite retuning.
+  section: what-the-diagrams-establish
+- id: keep-fixed-decay-coefficient
+  pass: full-report
+  problem: Can I hold each decay coefficient fixed while scaling learning rates by width?
+  purpose: Disable automatic decay compensation and inspect the consequences of changed per-step shrinkage.
+  keywords:
+  - fixed weight decay coefficient
+  - opt out of group adjustment
+  - changing decoupled shrinkage
+  - width-scaled rates
+  source_terms:
+  - mup optim
+  - optional decay-adjustment flag
+  - MuAdamW
+  operation: Keep each original group's decay coefficient instead of dividing by its rate factor. Apply that group's width-scaled
+    learning rate during training.
+  condition: In decoupled decay this lets rate-times-decay change. In coupled decay regularization enters the Adam moments.
+    This option is separate from establishing transfer of the regularization benefit.
+  origin: paper-or-release
+  evidence: Block 1 and the pinned optimizer implement the flag. The report explains how its result differs from preserving
+    the product.
+  section: 1-mark-width-axes-initialize-each-stored-parameter-once-and-construct-optimizer-groups
+- id: convert-fresh-default-initializer
+  pass: full-report
+  problem: How can I turn framework-default initialized readout tensors into the library's stored width convention?
+  purpose: Convert once when setting base shapes on a fresh model.
+  keywords:
+  - framework default initializer
+  - readout shape conversion
+  - square root width ratio
+  - no double initialization
+  source_terms:
+  - set_base_shapes
+  - MuReadout
+  - rescale_params
+  operation: When attaching base shapes to a freshly initialized model, multiply the default MuReadout weight and bias by
+    the square root of the width ratio once. Treat ordinary linear biases under the separate fan-in rule.
+  condition: The forward applies the factored readout convention. A tied readout conversion changes the shared embedding
+    too, so initialize its shared storage once. Another rule is needed when drawing custom stored tensors.
+  origin: paper-or-release
+  evidence: Block 1 describes the default conversion and warns against applying it after loading fitted tensors.
+  section: 1-mark-width-axes-initialize-each-stored-parameter-once-and-construct-optimizer-groups
+- id: input-embedding-multiplier
+  pass: full-report
+  problem: Can I tune input feature magnitude independently of embedding weights and output logit scaling?
+  purpose: Select a width-independent multiplier on the token input contribution.
+  keywords:
+  - input embedding gain
+  - embedding multiplier
+  - width-independent forward constant
+  - tuning narrow proxy
+  source_terms:
+  - μTransfer input multiplier
+  - GPT experiment
+  - token lookup
+  operation: Multiply the embedding lookup by a chosen constant before adding positional embeddings. Keep the stored parameter's
+    initializer and output-side multiplier separate. Transfer the selected constant with the base recipe.
+  condition: A tied model uses the same stored matrix in the output path without automatically applying this input multiplier
+    there. The GPT setting does not establish a general default.
+  origin: paper-or-release
+  evidence: The FORWARD block specifies placement. The GPT search paragraph reports choosing factor 10 from its proxy sweeps.
+  section: 2-run-the-tied-or-untied-readout-and-scaled-attention-through-a-training-step
+- id: transfer-across-transformer-depth
+  pass: full-report
+  problem: Can I carry optimization settings to a deeper transformer as well as a wider one?
+  purpose: Check whether finite low-loss regions align when depth changes within the family.
+  keywords:
+  - depth transfer
+  - width transfer boundary
+  - residual normalization placement
+  - depth-sensitive initialization
+  source_terms:
+  - μTransfer Conference Figure 4
+  - pre-normalization
+  - post-normalization
+  operation: Sweep the chosen optimization or initialization setting across transformer depths and compare low-loss regions.
+    Rebuild base and delta descriptions for the new topology while keeping corresponding parameter units aligned.
+  condition: Depth transfer is an empirical extension of width rules. The WikiText-2 sweeps show weaker initialization-scale
+    alignment across depths and fragility with post-residual normalization.
+  origin: paper-or-release
+  evidence: Conference Figure 4 distinguishes width and depth rows. The WMT evidence varies width and head count in a post-normalization
+    host without testing depth transfer.
+  section: what-the-diagrams-establish
+- id: manual-proxy-landscape-selection
+  pass: full-report
+  problem: Can I pick a complete target recipe by inspecting proxy learning curves at two training budgets?
+  purpose: Select optimization and forward constants from a landscape of cheap runs with failed trials retained in cost.
+  keywords:
+  - manual hyperparameter selection
+  - proxy training landscape
+  - failed trials
+  - target recipe
+  - different token budgets
+  source_terms:
+  - μTransfer GPT-3 6.7B
+  - proxy width 256
+  - conference Tables 4–7
+  operation: Inspect the proxy sweeps at four and sixteen billion tokens, including divergences. Choose base rate 0.006,
+    initialization multiplier 2.5 and embedding multiplier 10 and transfer the chosen configuration to a fresh target run.
+  condition: This historical GPT recipe did not apply the report's deterministic mean-validation ranking. The final target
+    precision, position scheme and decay schedule differed from the baseline rerun, limiting causal attribution.
+  origin: paper-or-release
+  evidence: The report's GPT evidence identifies 350 and 117 scheduled trials, 286 and 80 completed without divergence,
+    and a separate final target fit.
+  section: evidence-and-possible-causes
+- id: output-readout-multiplier
+  pass: full-report
+  problem: Can I tune the amplitude of the readout contraction without changing its width law or input embeddings?
+  purpose: Expose the readout-side gain as its own width-independent choice.
+  keywords:
+  - output multiplier
+  - output_mult
+  - readout gain
+  - pre-bias logit scale
+  source_terms:
+  - MuReadout
+  - MuSharedReadout
+  - pinned microsoft/mup layer.py
+  operation: Set output_mult in the readout and multiply the hidden features by this constant before dividing by the width
+    multiplier and applying the affine readout. For a tied model, keep the shared embedding tensor and leave its input lookup
+    gain unchanged.
+  condition: The pinned readout defaults to one. Apply the required width divisor once and leave vocabulary bias after the
+    scaling. Only the gain changes in this intervention.
+  origin: paper-or-release
+  evidence: The pinned MuReadout constructor and forward method implement the independent scalar. MuSharedReadout inherits
+    it. The report traces the pre-bias placement. This entry carries no isolated training gain.
+  section: 2-run-the-tied-or-untied-readout-and-scaled-attention-through-a-training-step
+- id: attention-logit-multiplier
+  pass: full-report
+  problem: Can I tune the attention score amplitude independently of the inverse head-width rule?
+  purpose: Expose the numerator in the example attention contraction without changing head dimension.
+  keywords:
+  - attention multiplier
+  - attn_mult
+  - logit gain
+  - inverse head width
+  source_terms:
+  - pinned Transformer model.py
+  - μP attention
+  - c_att
+  operation: Set the example's attention multiplier separately and multiply permitted query–key scores by its square root
+    divided by head width before softmax.
+  condition: Use the example's square-root convention, preserve the width divisor and masking, and retain the separate input
+    and output multipliers.
+  origin: paper-or-release
+  evidence: The pinned Transformer example documents this control. The report's base-head-width example illustrates placement
+    and scale without attributing a measured gain.
+  section: 2-run-the-tied-or-untied-readout-and-scaled-attention-through-a-training-step
+report_notes:
+- id: second-proxy-rerank
+  pass: full-report
+  problem: Can an intermediate width help break ties between narrow-model settings while still training only one target?
+  purpose: Spend a reserved portion of the search budget validating a short list at another width.
+  keywords:
+  - two proxies
+  - shortlist reranking
+  - intermediate width
+  - fixed total search cost
+  - one target fit
+  source_terms:
+  - TWO_PROXY
+  - candidate ledger
+  - conference Figure 5 motivation
+  operation: Rank cheap configurations, re-evaluate the top K at an intermediate width, and train the target once with the
+    intermediate winner. Enforce one total budget covering fits, evaluation, failed work and worst-case candidate costs.
+  condition: Intermediate width must be strictly between proxy and target. A shortlist of one cannot change the winner.
+    Compare with spending the same budget on additional cheap candidates. The proposal has not been run.
+  origin: report-proposal
+  evidence: The proposed caller and worked cap example reserve work before training and reject a budget of seven with required
+    upper bound eight.
+  section: specific-limits-and-candidate-improvement
+- id: atomic-diagnostic-update
+  pass: full-report
+  problem: How can I report exactly where a width trial fails without saving partial optimizer state or distorted coordinate
+    summaries?
+  purpose: Treat each update and observation as one provisional unit until numeric checks pass.
+  keywords:
+  - nonfinite logits
+  - committed update
+  - rejected coordinate trace
+  - resume state
+  - detailed failure status
+  source_terms:
+  - UPDATE
+  - FORWARD
+  - coordinate observer
+  operation: Stage parameters, buffers, moments, random state, data position and observer readings. Reject the whole stage
+    on a failed forward, missing gradient, or nonfinite required value while reporting the first failed operation and its
+    location.
+  condition: These are the report's portable safeguards rather than a claim about every release failure path. A rejected
+    observation is not included in completed-step coordinates.
+  origin: report-proposal
+  evidence: The UPDATE and reverse-diagnostic examples separate a nonfinite attention-score failure tagged before softmax
+    from committed observations.
+  section: 2-run-the-tied-or-untied-readout-and-scaled-attention-through-a-training-step

@@ -1,0 +1,432 @@
+report: ../neural-ode-2018-continuous-depth.md
+choices:
+  - id: continuous-depth
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a network learn continuous evolution while a numerical solver controls the work per input?"
+    purpose: "Request states along one learned trajectory without specifying a new network layer for every step."
+    keywords: ["adaptive computation", "learn a velocity field", "continuous dynamics", "states at arbitrary times", "requested physical times"]
+    source_terms: ["Neural ODE", "continuous depth", "function evaluations"]
+    operation: "Define a shared, time-dependent state derivative, give the solver the initial state and requested times, and return integrated states to the caller. Loss gradients train the field and the surrounding layers."
+    condition: "The solver can evaluate between output times; compare tolerance, failed solves and actual task error. Equal field-call counts need not imply equal cost."
+    evidence: "Sections 1–3 and Figures 1–3 distinguish evaluation times, reported states and workload."
+    section: "what-changed-and-what-the-results-support"
+  - id: residual-classifier-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a fixed sequence of transformations provide a classification baseline for a continuous state model?"
+    purpose: "Compare discrete-depth feature extraction at the same task interface."
+    keywords: ["fixed depth baseline", "discrete residual steps", "compare continuous computation"]
+    source_terms: ["ResNet", "six residual blocks", "MNIST"]
+    operation: "Downsample twice, compose six discrete residual blocks, and map final features to class scores. Train by labeled classification loss with ordinary backpropagation; use the last features to predict."
+    condition: "This is the paper's digit benchmark; the discrete network differs in parameter count and sharing, so the accuracy comparison cannot isolate the solver."
+    evidence: "Table 1 and report's image classification comparison row: 0.41% error for 0.60M parameters versus 0.42% for the 0.22M ODE network."
+    section: "what-changed-and-what-the-results-support"
+  - id: discrete-planar-flow
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a finite stack of invertible updates transform a density?"
+    purpose: "Provide a discrete alternative to integrating a velocity and divergence."
+    keywords: ["explicit density update", "invertible rank-one transform", "discrete normalizing flow"]
+    source_terms: ["planar flow", "log determinant"]
+    operation: "Starting from a base draw, add u times a scalar activation of an affine projection at each layer and subtract its log absolute Jacobian determinant from the running log density. In Fig. 4 fit the flow against an evaluable target by reverse divergence."
+    condition: "Use valid invertible updates. Budgets and optimizers in the continuous/discrete comparison differ."
+    evidence: "Rezende and Mohamed, Section 4; subject paper Eq. 7 and Fig. 4 use the inherited architecture at varying depths; Fig. 5 illustrates continuous-flow likelihood fitting."
+    section: "what-changed-and-what-the-results-support"
+  - id: recurrent-sequence-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a discrete recurrent predictor forecast from sparse observations without an explicit time-gap input?"
+    purpose: "Use a values-only recurrent baseline for the extrapolation task."
+    keywords: ["recurrent forecasting baseline", "forecast sparse observations", "values only", "no time gaps", "irregular sampling"]
+    source_terms: ["RNN baseline", "spirals", "Table 2"]
+    operation: "Feed observations to a 25-hidden-unit recurrent network and train to minimize negative Gaussian log likelihood. Use its recurrent predictions to extrapolate the series."
+    condition: "The paper also trained a version given time-to-next-observation. Table 2 reports only one RNN row, so the per-variant scores are unresolved."
+    evidence: "Chen et al. §5.1, paragraphs before Table 2, specify both RNN inputs and training loss. The sequence prediction row in the report explicitly flags the missing variant-specific results."
+    section: "what-changed-and-what-the-results-support"
+  - id: continuous-adjoint
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a trajectory loss train a dynamical model without storing the tape for every solver step?"
+    purpose: "Limit activation storage across integration steps."
+    keywords: ["avoid storing iterations", "backward memory", "low memory gradients", "differentiate without storing all solver steps", "adjoint sensitivities", "avoid saving every solver iteration for backward"]
+    source_terms: ["continuous adjoint", "augmented backward solve"]
+    operation: "Save requested states and integrate an augmented system backward for state and parameter sensitivities; add the direct loss gradient at each observed output and reanchor at saved boundaries."
+    condition: "Needs suitable differentiable dynamics and accurate numerical backward integration. It targets continuous sensitivities, not necessarily the derivative of the finite solver program."
+    evidence: "Conference supplement Apps. B–D and pinned backward implementation; Figure 2 shows intermediate gradient jumps."
+    section: "solve-the-forward-problem-and-differentiate-it"
+  - id: time-gradients
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model learn or differentiate the times at which a trajectory is read?"
+    purpose: "Return gradients for requested times as well as the initial state and field weights."
+    keywords: ["learn evaluation times", "gradients for integration limits", "multiple observation losses"]
+    source_terms: ["time sensitivity", "adjoint jumps"]
+    operation: "Contract the local field with the upstream state gradient at a requested time and accumulate the initial-time contribution alongside adjoints."
+    condition: "Keep the initial state fixed for the solver's own time derivative; explicit dependence of the encoder or outer loss on time has separate gradients."
+    evidence: "Conference supplement and December backward implementation, with the report's constant-field calculus check."
+    section: "solve-the-forward-problem-and-differentiate-it"
+  - id: tape-through-solver
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When must the gradient follow the numerical operations actually used to produce the output?"
+    purpose: "Differentiate the finite solver program used for the loss."
+    keywords: ["exact gradient of discrete computation", "backpropagate through solver steps", "tape memory"]
+    source_terms: ["direct differentiation", "Runge–Kutta", "RK-Net"]
+    operation: "Keep the forward solver's differentiable operations and backpropagate the task loss through those steps to the field and ordinary layers. RK-Net used this route through a Runge–Kutta integrator and predicted from the endpoint."
+    condition: "Activation cost depends on retained internal stages. Table 1 changes discretization as well as gradient method and does not establish an isolated accuracy advantage."
+    evidence: "Table 1 reports 0.47% MNIST test error for the 0.22M-parameter RK-Net; solver section distinguishes the tape and continuous pullback."
+    section: "solve-the-forward-problem-and-differentiate-it"
+  - id: classification-endpoint
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can continuous evolution replace only the shape-preserving part of a predictor?"
+    purpose: "Integrate a learned feature state before an unchanged kind of task readout."
+    keywords: ["classification from terminal state", "continuous feature transformation", "shape-preserving dynamics"]
+    source_terms: ["ODENet", "ODEBlock", "autonomous convolutional field"]
+    operation: "Use the stem to change spatial resolution. Integrate the stem state with a shape-preserving velocity field; pass the terminal state to the classification head and train by label loss."
+    condition: "Velocity is a derivative; do not add the input inside the field to imitate a residual output. The December ODEfunc takes t as an argument but ignores it."
+    evidence: "Table 1; the December classifier ODEfunc and ODEBlock implement an autonomous field with two convolutions and a terminal state readout. The report reconstructs its convolutional stem option."
+    section: "image-classifier"
+  - id: solver-at-prediction
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can numerical accuracy and the cost of a learned flow be adjusted at prediction time?"
+    purpose: "Trade solver work against prediction quality without changing weights."
+    keywords: ["adjust inference accuracy", "variable compute budget", "tolerance versus latency"]
+    source_terms: ["implicit Adams", "Dormand–Prince", "rtol", "atol"]
+    operation: "Run the learned field with a chosen solver and local error tolerances; measure field evaluations and the change in the returned predictions."
+    condition: "Published classifier used implicit Adams; the archived example defaults to Dormand–Prince. Internal tolerances do not give a task-error bound."
+    evidence: "Figure 3 and the archived classifier settings described in Image classifier."
+    section: "image-classifier"
+  - id: latent-initial-state
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can sparse observations condition an entire trajectory at irregular query times?"
+    purpose: "Use a single uncertain starting state to link all predictions for one series."
+    keywords: ["coherent trajectory sample", "unevenly sampled history", "predict at new times", "extrapolate a series", "predict at a requested forecast horizon", "physical time", "forecast at irregular times", "time series with uneven observations", "future time between sampling points"]
+    source_terms: ["latent ODE", "reverse recognition RNN", "variational posterior"]
+    operation: "Encode observations in reverse chronological order, infer a distribution for the initial state, sample once, integrate the learned field to the requested times and decode observations. Train encoder, field and decoder using observation likelihood and the posterior-to-prior penalty."
+    condition: "A single initial draw couples the path. The historical example uses equally spaced slices and is not a replication of the irregular-sampling experiment; timestamps and mask inputs in the report are tutorial choices."
+    evidence: "Section 5, App. D, Figure 6 and Table 2; evidence is on synthetic spirals."
+    section: "latent-trajectory-for-irregular-observations"
+  - id: sample-from-prior
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a trajectory model generate a new sequence without past observations?"
+    purpose: "Use a learned decoder and dynamics for unconditional generation."
+    keywords: ["generate a full path", "unconditional trajectory", "sample initial state"]
+    source_terms: ["latent ODE prior", "generative model"]
+    operation: "Draw the starting latent state from the model prior rather than the recognition posterior, integrate it across the chosen times, and decode all states using the same draw."
+    condition: "An unconditional draw does not condition on an observed history; draw observation noise as well when the output should be an observation rather than its mean."
+    evidence: "Section 5's generative construction; the report distinguishes prior and conditional calls."
+    section: "latent-trajectory-for-irregular-observations"
+  - id: event-observation-process
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the timing of observations itself supply a training signal?"
+    purpose: "Use periods with no observed events as well as recorded event times."
+    keywords: ["informative sampling times", "no events in a window", "irregular observation process"]
+    source_terms: ["inhomogeneous Poisson process", "intensity", "exposure"]
+    operation: "Learn a positive rate from the latent state, add log rates at events and subtract the integrated rate across the observation window, jointly with any value likelihood."
+    condition: "Requires a meaningful event process, known exposure and suitable timestamps. A scheduled examination is not evidence of such an event mechanism."
+    evidence: "Section 5 and Figure 7; report separates multiple value measurements at an event from distinct events."
+    section: "latent-trajectory-for-irregular-observations"
+  - id: continuous-density
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a continuous transformation return a probability density for an observation?"
+    purpose: "Account for local changes in volume along an invertible path."
+    keywords: ["score observations", "continuous change of variables", "likelihood under a flow", "score held-out observations"]
+    source_terms: ["continuous normalizing flow", "negative divergence"]
+    operation: "Integrate the state and the negative trace of the velocity Jacobian; integrate back to the base distribution for data log likelihood or forward from a base draw for generation."
+    condition: "Requires a known base density and unique reversible flow. Solving states without the density correction cannot provide the requested likelihood."
+    evidence: "Section 4, change-of-variables proof, Fig. 5; report cross-checks the sign against the release."
+    section: "continuous-normalizing-flow"
+  - id: additive-planar-field
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can more components contribute to a flow without forming a dense determinant?"
+    purpose: "Compute an exact divergence from simple component derivatives."
+    keywords: ["tractable density", "additive velocity", "exact trace"]
+    source_terms: ["planar units", "scalar gates", "trace linearity"]
+    operation: "Sum time-gated planar velocities and sum their analytic divergences; integrate the resulting state and density derivative."
+    condition: "This computational argument is for the specified field. The later code's vector gates and mean aggregation are a different variant."
+    evidence: "Section 4 and Eq. 8 versus the June Eq. 10; report compares later released planar field."
+    section: "continuous-normalizing-flow"
+  - id: match-target-density
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a generative transformation be fitted when a differentiable target density is known?"
+    purpose: "Train from base draws without supervised observation pairs."
+    keywords: ["unnormalized target density", "match known distribution", "reverse KL"]
+    source_terms: ["density matching", "reverse Kullback–Leibler divergence"]
+    operation: "Sample the base, transform forward, and minimize the generated log density minus target log density at the generated points."
+    condition: "Requires differentiable target scores up to an additive constant. This differs from maximizing likelihood of available observations."
+    evidence: "Section 4 known-target experiment, Fig. 4; report notes unequal comparison budgets."
+    section: "continuous-normalizing-flow"
+  - id: fit-data-density
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a continuous generative transformation be fitted when only samples are available?"
+    purpose: "Obtain maximum-likelihood training without evaluating a target density."
+    keywords: ["density estimation from samples", "score observed data", "negative log likelihood", "score held-out observations"]
+    source_terms: ["continuous normalizing flow", "density estimation"]
+    operation: "Integrate each data point backward, combine its base log density with the volume correction, and train on the negative mean data log density."
+    condition: "Needs a specified base distribution and computable divergence. The known-target reverse-divergence training loss is not interchangeable."
+    evidence: "Section 4 and Fig. 5, with the released likelihood example cross-checked in the report."
+    section: "continuous-normalizing-flow"
+  - id: augment-state
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a smooth, reversible trajectory represent a transformation barred by its original state space?"
+    purpose: "Add coordinates in which a path can move around a topological obstruction."
+    keywords: ["avoid trajectory crossing", "augment state dimensions", "flow topology"]
+    source_terms: ["Augmented Neural ODEs"]
+    operation: "Append zero-initialized extra coordinates to each input, evolve the enlarged state and apply the task readout to the result."
+    condition: "A classifier may read selected features. A density on the original observations needs a valid probability construction; discarding new coordinates is insufficient."
+    evidence: "Dupont et al., Sections 3–4, cited in Reuse, failure and cost."
+    section: "reuse-failure-and-cost"
+  - id: checkpoint-discrete-gradient
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a solver train with less tape while following the forward discretization?"
+    purpose: "Recompute and differentiate forward steps instead of reconstructing the state via an inverse solve."
+    keywords: ["reverse reconstruction unstable", "discrete gradient checkpointing", "differentiate without storing all solver steps", "avoid saving every solver iteration for backward"]
+    source_terms: ["ANODE", "checkpointing", "discretize then optimize"]
+    operation: "Save forward checkpoints and recompute local forward operations to differentiate those operations; trade saved states against repeated computation."
+    condition: "Match the actual fixed forward program. The report's fixed-grid implementation supplies only initial-state and parameter gradients, not time gradients."
+    evidence: "ANODE, Sections III–IV; report provides a separate explicit fixed-grid replay."
+    section: "reuse-failure-and-cost"
+  - id: adaptive-checkpoints
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can backward differentiation follow the mesh that an adaptive solver accepted?"
+    purpose: "Avoid replaying inaccurate reverse trajectories in adaptive integration."
+    keywords: ["accepted adaptive steps", "recover forward trajectory", "adaptive checkpoint gradients", "avoid saving every solver iteration for backward"]
+    source_terms: ["Adaptive Checkpoint Adjoint", "ACA"]
+    operation: "Retain accepted steps and states needed to reproduce forward updates and differentiate local steps."
+    condition: "A replay with frozen accepted steps omits derivatives of the step-selection controller; solver history requirements depend on the method."
+    evidence: "Zhuang et al., Section 3, as contrasted with fixed-grid replay in the report."
+    section: "reuse-failure-and-cost"
+  - id: time-gap-rnn
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a discrete recurrent predictor use nonuniform spacing between successive observations?"
+    purpose: "Give a recurrent baseline an explicit elapsed-time feature for irregularly sampled inputs."
+    keywords: ["recurrent forecasting baseline", "forecast sparse observations", "time to next observation", "irregular sampling", "time-aware recurrent input", "irregular time between observations", "observation time gaps"]
+    source_terms: ["RNN with concatenated time difference", "spirals", "Table 2"]
+    operation: "Concatenate the time difference to the next observation with the current observed value and feed both to the recurrent predictor. Train the Gaussian-likelihood variant and use the recurrent model for forecasts."
+    condition: "Requires the relevant gaps to be available when the predictor processes the observations. Gaps between past measurements do not by themselves tell a forecast head how far into the future it should predict. The paper gives one RNN error row for two described variants; it cannot establish a gap-only benefit or validate a new multi-horizon readout."
+    evidence: "Chen et al. §5.1, baseline paragraph before Table 2, directly specifies the second RNN. The report's comparison row notes the aggregate result."
+    section: "what-changed-and-what-the-results-support"
+  - id: shallow-classifier
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I compare a deep feature transformation against a shallow classifier of similar parameter count?"
+    purpose: "Use the reported single-hidden-layer fully connected comparator."
+    keywords: ["classification baseline", "fixed computation budget", "shallow classifier", "parameter count comparison"]
+    source_terms: ["one-layer MLP", "300 hidden units", "MNIST"]
+    operation: "Map the digit input through a dense hidden layer of 300 units and a class readout. Deliver its classification rather than an ODE-solved feature."
+    condition: "The original table quotes an earlier result rather than a jointly retrained matched-budget experiment. Its 0.24M parameters are close to 0.22M in the ODE and RK networks."
+    evidence: "Chen et al. §3 Table 1, 1-Layer MLP row credited to LeCun et al. (1998): test error 1.60%. The report's classification row cites this table but lists only the residual and integration models."
+    section: "what-changed-and-what-the-results-support"
+  - id: euler-residual
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can fixed-depth state updates be interpreted as a discretized dynamical model?"
+    purpose: "Design a finite predictor by stepping along a learned velocity on a predetermined grid."
+    keywords: ["fixed computation budget", "Euler update", "discrete residual steps", "shared dynamics"]
+    source_terms: ["forward Euler", "residual network", "Haber and Ruthotto"]
+    operation: "At each depth add a chosen step size times the learned velocity to the current state. With a common field, repeated steps approximate its continuous evolution; a finite network can also use depth-specific parameters."
+    condition: "The discrete output and derivative depend on the chosen mesh and updates. An untied pretrained stack does not in general specify a unique smooth shared field."
+    evidence: "Haber and Ruthotto §§2–3, cited in the opening paragraph; Chen et al. §1 Eq. 1 uses this earlier residual-as-discretization interpretation."
+    section: "what-changed-and-what-the-results-support"
+  - id: variational-draw
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an uncertain inferred starting state provide a differentiable training sample for all predictions in a series?"
+    purpose: "Reparameterize one draw from a recognition distribution and regularize it toward the prior."
+    keywords: ["latent sampling", "reparameterization", "uncertainty over starting state", "variational inference", "coherent trajectory sample"]
+    source_terms: ["diagonal Gaussian", "evidence lower bound", "recognition RNN", "latent ODE"]
+    operation: "Use the reverse recognition network to obtain mean and scale, form one initial draw as mean plus scale times standard Gaussian noise, decode its integrated states and train encoder, dynamics and decoder using observation likelihood and the prior penalty."
+    condition: "One draw is shared across the trajectory. The appendix uses a sampled bound; the December demonstration computes the Gaussian penalty analytically, on contiguous uniformly spaced slices."
+    evidence: "Kingma and Welling §2 supply the inherited reparameterization method. Chen et al. §5 and App. D and the December latent_ode.py implement this sequence use."
+    section: "latent-trajectory-for-irregular-observations"
+  - id: regular-slice-demo
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I implement a latent trajectory learner when observations come on regular, contiguous windows?"
+    purpose: "Use the authors' values-only recognition demonstration with an explicitly limited sampling scheme."
+    keywords: ["learn latent dynamics", "values-only recognition", "regular sampling", "contiguous windows", "trajectory model"]
+    source_terms: ["December latent_ode.py", "reverse recognition network", "spirals"]
+    operation: "Sample contiguous equal-grid slices, feed only the observed values into the reverse recurrent encoder, sample its Gaussian initial state, and decode a trajectory integrated with a two-hidden-layer field. Train using observation likelihood and the analytic Gaussian prior penalty."
+    condition: "The paper's tests took irregular random subsets and used a different field configuration. This demo cannot independently reproduce the Table 2 extrapolation comparison."
+    evidence: "Pinned December 2018 latent_ode.py, described immediately after train_series; the report's identifier, mask and explicit timestamp handling are tutorial additions."
+    section: "latent-trajectory-for-irregular-observations"
+  - id: conv-stem
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an input be downsampled before a shape-preserving state transformation?"
+    purpose: "Change resolution with ordinary strided convolutions outside the evolution block."
+    keywords: ["reduce resolution", "downsampling stem", "shape-preserving dynamics", "convolutional feature extraction"]
+    source_terms: ["conv downsampling option", "ODENet stem", "MNIST"]
+    operation: "Apply a valid 3-by-3 projection to 64 channels, followed by two stride-two 4-by-4 convolutions with padding one. Normalize and rectify after the first two convolutions, then feed the lower-resolution tensor to the field or discrete feature stack."
+    condition: "This is the selectable convolutional stem in the pinned example. No isolated test result for this stem is documented."
+    evidence: "December odenet_mnist.py, downsampling_method=conv; report classifier input paragraph gives the strides, sizes and activation placement."
+    section: "image-classifier"
+  - id: residual-stem
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an input be downsampled through residual blocks before a shape-preserving transformation?"
+    purpose: "Allow a shortcut path across each reduction of spatial resolution."
+    keywords: ["reduce resolution", "downsampling stem", "residual shortcut", "strided projection"]
+    source_terms: ["res downsampling option", "ResBlock", "MNIST"]
+    operation: "Project the grayscale input to 64 channels with a valid 3-by-3 convolution, then apply two stride-two residual blocks. Each block aligns the shortcut with a stride-two 1-by-1 convolution. Feed the reduced state to the classifier feature stage."
+    condition: "The pinned example offers this as its default stem. The experiment does not isolate its benefit over the ordinary convolutional stem."
+    evidence: "December odenet_mnist.py, downsampling_method=res and ResBlock, reachable from Image classifier. The prose names the residual alternative."
+    section: "image-classifier"
+  - id: time-parameterized-flow
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one continuous flow change its transformation as integration proceeds?"
+    purpose: "Use time to generate the field's parameters and turn individual units up or down."
+    keywords: ["time-dependent dynamics", "time-varying weights", "learn when components act", "hypernetwork"]
+    source_terms: ["scalar gates", "hypernetwork", "time-dependent planar flow"]
+    operation: "Map scalar time to the planar parameters and a scalar gate for each unit, then weight its velocity by the gate. Integrate the time-varying summed field and its associated negative divergence."
+    condition: "The paper uses scalar gates. The classifiers and the latent spiral example need not use a time-dependent field. Width and time dependence were not isolated in Fig. 4."
+    evidence: "Chen et al. §4, Time-dependent dynamics and Fig. 4; the Flow inputs paragraph distinguishes scalar-gated summed units from later release code."
+    section: "continuous-normalizing-flow"
+  - id: vector-gated-flow
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a flow control each output coordinate of a unit separately over time?"
+    purpose: "Use the authors' later vector-gated field and average its unit contributions."
+    keywords: ["time-dependent dynamics", "coordinate gates", "additive velocity", "mean aggregation", "hypernetwork"]
+    source_terms: ["2019 planar field", "2020 CNF example", "vector gates"]
+    operation: "Generate planar weights, biases and one gate per output coordinate from scalar time. Multiply each output direction by its sigmoid gate, compute unit velocities, and average them. Integrate this velocity and the associated negative divergence."
+    condition: "This is the authors' 2019/2020 code variant. The 2018 equations use scalar gates and a sum; the 2018 experimental figures cannot be assigned to the later implementation."
+    evidence: "March 2019 author gist and July 2020 CNF.forward/HyperNetwork linked in this section; the 2019 source uses an analytic trace and the 2020 example uses automatic differentiation."
+    section: "continuous-normalizing-flow"
+  - id: exact-autodiff-trace
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a density model compute its exact divergence without deriving a special expression for every field?"
+    purpose: "Build the trace from individual coordinate derivatives of the learned velocity."
+    keywords: ["exact trace", "generic divergence", "automatic differentiation", "density correction"]
+    source_terms: ["trace_df_dz", "Jacobian diagonal", "continuous normalizing flow"]
+    operation: "For each output coordinate differentiate its sum over independent rows with respect to the input, extract the matching input coordinate per row and accumulate. Use the negative sum as the log-density derivative. Keep the derivative graph for training."
+    condition: "Needs independent rowwise transformations; a dense D-dimensional field can require D reverse products per evaluation. A special analytic planar trace has different costs."
+    evidence: "2020 torchdiffeq cnf.py, trace_df_dz and CNF.forward, linked after the flow caller; the report explains the need for derivatives through the trace."
+    section: "continuous-normalizing-flow"
+  - id: batched-integration
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can independent example trajectories share field evaluations in one solver call?"
+    purpose: "Treat the batch as a larger joint state and integrate on one adaptive mesh."
+    keywords: ["batch independent solves", "shared adaptive grid", "batch throughput", "combined dynamics"]
+    source_terms: ["ODE minibatching", "concatenated states", "error control"]
+    operation: "Concatenate independent input states into one system, evaluate the shared field in a batch and let the solver control error jointly to return the separate outputs."
+    condition: "A difficult row can increase evaluations for the whole group, and some reductions can hide a row's error. The original paper reports qualitatively that batching did not substantially increase evaluations in its experiments."
+    evidence: "Chen et al. §6 Minibatching supplies the published procedure; the final cost paragraph draws out shared-grid implications. Comparing independent difficult cases is a report diagnostic."
+    section: "reuse-failure-and-cost"
+  - id: adams-forward
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an implicit numerical method advance a learned feature state?"
+    purpose: "Use the multistep integrator from the published classifier experiment."
+    keywords: ["choose integration method", "multistep solver", "implicit time step", "adaptive computation"]
+    source_terms: ["implicit Adams", "LSODE", "VODE"]
+    operation: "Integrate the learned feature velocity over the classifier interval with the implicit Adams method; a step involves solving for its consistent update. Use the continuous adjoint to train without taping the internal implicit iterations."
+    condition: "The authors used the SciPy/Fortran solver setup. Table 1 evaluates the complete ODE-Net and does not isolate the effect of the integrator."
+    evidence: "Chen et al. §3, Software and Table 1; the Image classifier paragraph contrasts this published method with the later example."
+    section: "image-classifier"
+  - id: dormand-prince-forward
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an adaptive explicit integrator advance a learned feature state?"
+    purpose: "Use the error-controlled Runge–Kutta path offered by the released classifier."
+    keywords: ["choose integration method", "explicit time step", "adaptive computation", "solver default"]
+    source_terms: ["Dormand–Prince", "torchdiffeq", "relative and absolute tolerance"]
+    operation: "Integrate the classifier field from zero to one with the library's default Dormand–Prince solver and the example's relative and absolute tolerances. Return the terminal state. The script defaults to differentiating directly but can select an adjoint."
+    condition: "Describes the December 2018 example. The original Table 1 does not assign an accuracy result to this later solver/library configuration."
+    evidence: "Pinned December odenet_mnist.py ODEBlock and linked library default, as distinguished in the Image classifier paragraph."
+    section: "image-classifier"
+  - id: observed-state-reanchor
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can reverse integration use known forward states when a loss reads several trajectory points?"
+    purpose: "Shorten reconstruction intervals and include all intermediate losses in their gradients."
+    keywords: ["backward memory", "checkpointing", "multiple observation losses", "reverse reconstruction unstable", "save requested states"]
+    source_terms: ["adjoint jumps", "December adjoint.py", "reanchor"]
+    operation: "Record the requested output states. Solve the augmented dynamics backward one interval at a time, start each interval at the corresponding saved forward value, and add each observation's direct loss gradient to the continuing adjoint."
+    condition: "This still differentiates continuous dynamics, and reconstruction can fail inside an interval. It does not replay and differentiate the finite forward steps."
+    evidence: "Chen et al. §2 and Fig. 2 specify adjoint jumps; pinned December adjoint.py and the report's pullback show the reanchoring to returned states."
+    section: "solve-the-forward-problem-and-differentiate-it"
+report_notes:
+  - id: identity-insertion
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a new dynamical block enter an existing predictor without changing its initial predictions?"
+    purpose: "Test a learned continuous transformation at a compatible interface."
+    keywords: ["preserve pretrained predictions", "identity insertion", "zero output projection"]
+    source_terms: ["zero field", "fixed-step integration"]
+    operation: "Insert a constant-width field with a zero output projection between existing modules; initially its integrated endpoint equals its input. Train the new branch and eligible old weights."
+    condition: "Preserve existing normalization, buffers and randomness for equality checks; the report did not test downstream gains."
+    evidence: "Report proposal and first-update analysis in Reuse, failure and cost."
+    section: "reuse-failure-and-cost"
+  - id: gradient-check
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can an unstable reverse solve be distinguished from a discretization mismatch?"
+    purpose: "Diagnose two reasons for disagreement between trajectory gradients."
+    keywords: ["reverse instability", "finite difference solver gradient"]
+    source_terms: ["contracting field", "central difference"]
+    operation: "Compare adjoint and discrete gradients to finite differences of the same fixed forward loss, reducing step size and varying perturbation with matched draws."
+    condition: "A contracting field amplifies reverse reconstruction error; an accurate continuous solution can still differentiate a different objective than a finite program."
+    evidence: "Report's contracting-field example and distinction before fixed-grid replay."
+    section: "reuse-failure-and-cost"
+  - id: batch-work
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "When does solving several inputs together hide a numerical or runtime problem?"
+    purpose: "Check whether one difficult sample changes solver work or error for other rows."
+    keywords: ["adaptive batch overhead", "per-sample tolerance", "shared solver mesh"]
+    source_terms: ["field evaluations", "shared adaptive grid"]
+    operation: "Compare batched and independent solves on difficult and representative inputs; inspect task outputs and measure forward and backward work separately."
+    condition: "The report identifies possible mechanisms, not a measured degradation on a deployed dataset."
+    evidence: "Final cost paragraph; distinguish order of returned states from workspace within a step."
+    section: "reuse-failure-and-cost"
+  - id: observation-alignment
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can predictions at repeated or unsorted times retain their correspondence to observed targets?"
+    purpose: "Keep individual observations separate while sharing latent states at equal times."
+    keywords: ["duplicate forecast times", "align query identifiers", "masked targets"]
+    source_terms: ["sorted unique times", "record identifiers"]
+    operation: "Integrate once per distinct requested time, map each record back to its original identifier, and score each valid independent target once."
+    condition: "The recognition inputs and masks here are a tutorial extension. Several attributes recorded at one event must not create extra time events."
+    evidence: "Report's teaching caller and example with query times 3, 1, 3."
+    section: "latent-trajectory-for-irregular-observations"
+  - id: fixed-mesh-replay
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I differentiate a specific fixed-step solver while keeping only one local derivative graph at a time?"
+    purpose: "Replay each saved forward step and accumulate initial-state and weight gradients."
+    keywords: ["discrete gradient", "fixed-grid replay", "reverse reconstruction unstable", "no time gradients"]
+    source_terms: ["fixed_grid_S", "Runge–Kutta replay", "step-local tape"]
+    operation: "Save each forward step's state, time and size; recreate that Runge–Kutta step under a local differentiation tape in reverse order, accumulating parameter contributions and observation seeds. Bind the custom gradient to the solver call once."
+    condition: "Holds all times and the mesh fixed. This tutorial spends one stored state per step and does not deliver time gradients. ANODE and Adaptive Checkpoint Adjoint supply related published techniques, not this exact caller."
+    evidence: "Report proposal fixed_grid_S and its scalar multi-output check in Reuse, failure and cost, compared there with ANODE §§III–IV and Adaptive Checkpoint Adjoint §3."
+    section: "reuse-failure-and-cost"
+  - id: reference-mesh
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can I check a continuous model on a deterministic forward mesh?"
+    purpose: "Implement a transparent finite program whose numerical gradient can be tested."
+    keywords: ["reference integrator", "fixed computation mesh", "controlled gradient check"]
+    source_terms: ["classical fourth-order Runge–Kutta", "rk_step", "maximum step"]
+    operation: "Divide each requested interval into equal substeps no longer than H and take classical fourth-order Runge–Kutta steps, keeping the states at the requested endpoints. Optionally retain step inputs for replay."
+    condition: "Four field evaluations per accepted step. This is the report's chosen reference implementation. The RK-Net comparison identifies direct differentiation through Runge–Kutta but does not identify this program as the trained model."
+    evidence: "Report's Primitives, rk_step and solve, with checked calls and a local budget; Chen et al. Table 1 supplies only the separate RK-Net comparison."
+    section: "solve-the-forward-problem-and-differentiate-it"

@@ -1,0 +1,575 @@
+report: ../vggt-2025-visual-geometry.md
+choices:
+  - id: pairwise-alignment
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can two-view predictors reconstruct a larger collection of views?"
+    purpose: "Combine overlapping estimates in one world frame."
+    keywords: ["align pairs", "many views", "stitch partial reconstructions"]
+    source_terms: ["DUSt3R", "global alignment", "point maps"]
+    operation: "Predict pixel-aligned points for both images of each pair in the first image's frame. Optimize their alignment across pairs to assemble the scene."
+    condition: "Needs a suitable pair graph and a shared alignment. No metric length is supplied by this procedure."
+    evidence: "DUSt3R §§3.2–3.4, cited as the pairwise predecessor. VGGT Table 2 compares complete methods on DTU."
+    section: "what-changed"
+  - id: joint-many-view
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can observations from many views jointly influence each reconstruction in a single network pass?"
+    purpose: "Share scene information before decoding each view."
+    keywords: ["many views together", "joint reconstruction", "avoid pair alignment"]
+    source_terms: ["Fast3R", "multi-view reconstruction"]
+    operation: "Encode many images jointly so the per-view geometry estimates can use other images before decoding."
+    condition: "The choice to process views jointly predates VGGT. The details of the alternating stages and joint supervision are specific to VGGT."
+    evidence: "Fast3R cited in What changed as an independently published joint approach."
+    section: "what-changed"
+  - id: calibration-preserving-crop
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should training transform images and geometric labels on the same grid?"
+    purpose: "Keep camera coordinates, query pixels and dense labels aligned after resizing."
+    keywords: ["align labels after resize", "transformed intrinsics", "crop coordinates"]
+    source_terms: ["principal point", "long side", "multiple of 14"]
+    operation: "Resize the long side, crop the short side around the principal point to a patch-compatible size, and transform the associated intrinsics and pixel labels consistently."
+    condition: "Needs calibration and a known crop. Padding locations are outside the observed image. Per-view color changes need not alter geometry."
+    evidence: "Supplement Appendix B training preprocessing. Recovering original coordinates using a stored transform is the report's engineering explanation."
+    section: "pack-views-without-losing-the-pixel-coordinates"
+  - id: width-first-loader
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can inputs with different aspect ratios share a batch in a released image encoder?"
+    purpose: "Preserve the chosen feature scale with a common width."
+    keywords: ["mixed image sizes", "crop tall images", "variable height"]
+    source_terms: ["quick-start loader", "crop mode"]
+    operation: "Fix the width, round the scaled height to a patch multiple, crop tall images and pad differing shapes to the batch maximum."
+    condition: "Cropping removes source pixels. Coordinates in the source image require the actual transform used for that view."
+    evidence: "Pinned quick-start loader, default path described in the paragraph after prepare."
+    section: "pack-views-without-losing-the-pixel-coordinates"
+  - id: padded-loader
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a square input preserve the full field of view?"
+    purpose: "Letterbox the resized content to a common shape."
+    keywords: ["retain image borders", "different aspect ratio", "pad to square"]
+    source_terms: ["pad mode", "loaders"]
+    operation: "Use the released loader's pad mode, resize to a patch-compatible size, and fill unused space with white."
+    condition: "Padding adds no observations. The demo has a different square transform and pixel convention."
+    evidence: "Pinned loaders, pad mode, compared with the default crop path and COLMAP demo in the same passage."
+    section: "pack-views-without-losing-the-pixel-coordinates"
+  - id: demo-square
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can low-resolution geometry and a higher-resolution tracker use the same photos?"
+    purpose: "Share a padded coordinate frame across the two resolutions."
+    keywords: ["align two resolutions", "coordinate conversion", "retain field of view"]
+    source_terms: ["COLMAP demo", "1024 square", "518"]
+    operation: "Center the photo on a black square, create the demo's 1024 grid and resample to 518 for geometry. Scale camera and track coordinates when associating the outputs."
+    condition: "Padding and source-pixel validity need to follow the transform. This is the public demo path, distinct from the paper's training preprocessing."
+    evidence: "Pinned COLMAP demo and loaders, paragraph following pack_queries."
+    section: "pack-views-without-losing-the-pixel-coordinates"
+  - id: pretrained-patch-encoder
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a joint model reuse spatial features from a pretrained encoder for each view?"
+    purpose: "Start from aligned grid features before exchanging information between views."
+    keywords: ["pretrained spatial features", "per-view encoder", "patch tokens"]
+    source_terms: ["DINOv2-L/14", "registers"]
+    operation: "Normalize each image for the pretrained encoder, take the normalized patch rows, and insert the aggregator's own special tokens."
+    condition: "Retain each patch's position and view. The image encoder's special tokens are excluded from the patch rows."
+    evidence: "Pinned aggregator in encode, backed by VGGT §3.2. This is an inherited pretrained encoder used inside VGGT."
+    section: "exchange-information-and-decode-per-view-features"
+  - id: reference-role
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a shared model distinguish the observation that defines its reference frame?"
+    purpose: "Mark one view as the reference while treating the other views consistently."
+    keywords: ["reference input", "designate a reference", "per-view summary"]
+    source_terms: ["camera token", "register tokens", "first view"]
+    operation: "Prepend a learned camera token and four registers to each patch sequence, using distinct learned parameters for the reference view and the remaining views. Read the camera state for pose prediction."
+    condition: "Moving a different view to the reference position changes its role and the resulting scene features."
+    evidence: "VGGT §3.3 and pinned aggregator role indexing in encode."
+    section: "exchange-information-and-decode-per-view-features"
+  - id: grid-positions
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can patch attention preserve a two-dimensional position across groups of views?"
+    purpose: "Encode local row and column positions in attention scores."
+    keywords: ["spatial layout", "two-dimensional positions", "same grid across views"]
+    source_terms: ["two-dimensional rotary positions", "query/key normalization"]
+    operation: "Normalize queries and keys, rotate separate head-channel halves by row and column, and reserve the zero coordinates for special tokens."
+    condition: "The coordinates repeat across views, so they do not by themselves identify the reference. The weights and coordinate order matter when reusing the release."
+    evidence: "Pinned attention and aggregator, first paragraph of this section and encode."
+    section: "exchange-information-and-decode-per-view-features"
+  - id: alternate-axes
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can samples exchange information across groups and still model detail within each group?"
+    purpose: "Alternate within-group attention with attention over the entire input."
+    keywords: ["local and global context", "within and across views", "mix groups"]
+    source_terms: ["alternating-attention", "frame attention", "global attention"]
+    operation: "Apply per-frame self-attention and joint self-attention over all frames in alternating blocks. Decode several views from the shared states."
+    condition: "The release runs frame first. Figure 2 draws the opposite order. Complexity of a joint block grows with total tokens."
+    evidence: "VGGT §§3.2–3.3 and Table 5 compared this against global-only and cross-attention. Pinned aggregator identifies execution order."
+    section: "exchange-information-and-decode-per-view-features"
+  - id: tap-local-global
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What should a dense readout receive when the encoder has within-group and joint features at several depths?"
+    purpose: "Let the readout see both feature states at each chosen depth."
+    keywords: ["multiscale readout", "intermediate features", "combine local and global"]
+    source_terms: ["DPT", "concatenate frame and global tokens"]
+    operation: "Save the frame and global features at four stages and concatenate them along channels for each readout. Send the global state alone to the next encoder stage."
+    condition: "The cache and continuing encoder have different widths. Preserve row order and remove the special rows before reshaping patches."
+    evidence: "Pinned aggregator and DPT head, encode and dense passages."
+    section: "exchange-information-and-decode-per-view-features"
+  - id: dense-pyramid
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can several layers of one token grid produce dense predictions at the original coordinates?"
+    purpose: "Fuse features at different scales into a separate decoder for each task."
+    keywords: ["dense readout", "spatial feature fusion", "multiscale decoder"]
+    source_terms: ["DPT", "stage resamplers", "fusion blocks"]
+    operation: "Reshape tapped patch rows into grids, project and resample them to different scales, then fuse from coarse to fine. Predict full-resolution depth or point maps, or a half-resolution grid for tracking."
+    condition: "Readouts have separate weights. The released geometry heads add a spatial encoding, while the tracking head supplies features for a later query-dependent step."
+    evidence: "Pinned DPT head, dense pseudocode, resampling and position branches."
+    section: "exchange-information-and-decode-per-view-features"
+  - id: refine-pose-token
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can coarse camera estimates be refined jointly without repeatedly encoding the images?"
+    purpose: "Update the pose and lens parameters by iterative residual prediction."
+    keywords: ["iterative pose refinement", "calibration across views", "camera parameters"]
+    source_terms: ["camera head", "AdaLN", "pose encoding"]
+    operation: "Start with the per-view camera features, modulate them using the previous nine values, exchange information across views and add predicted corrections. Detach the previous pose between iterations."
+    condition: "The released model predicts the first camera as well. Its angle representation assumes a centered pinhole lens."
+    evidence: "Pinned camera head, camera and decode functions. Components and saved array order follow the release."
+    section: "turn-camera-encodings-and-depth-into-comparable-points"
+  - id: direct-world-points
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can each observed pixel report a scene point without decoding camera parameters?"
+    purpose: "Produce a dense reconstruction directly in the common frame."
+    keywords: ["direct coordinates", "point cloud without cameras", "dense geometry"]
+    source_terms: ["point map", "direct head"]
+    operation: "Decode signed three-dimensional coordinates and confidence from the joint features for each pixel. Retain these world-frame coordinates for the direct cloud."
+    condition: "Uses a common first-view convention and provides relative scale. The camera head can be skipped for this output."
+    evidence: "VGGT §§3–4 and Table 3: ten-view ETH3D aligned overall distance 0.709. Pinned DPT activations and emit_cloud show how coordinates are returned."
+    section: "turn-camera-encodings-and-depth-into-comparable-points"
+  - id: depth-unprojection
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can camera predictions and a depth field jointly reconstruct the scene?"
+    purpose: "Recover each pixel's world position from its depth and viewing ray."
+    keywords: ["reconstruct geometry", "camera and depth", "common coordinate frame"]
+    source_terms: ["unprojection", "extrinsics", "depth head"]
+    operation: "Decode poses and focal lengths, solve for each local pixel ray, multiply by forward depth, then transform the resulting point into the shared world frame."
+    condition: "Use forward camera depth, consistent pixel transforms and appropriate pinhole calibration. The evaluation aligns clouds up to similarity."
+    evidence: "VGGT Table 3: aligned overall distance 0.677 against 0.709 for direct points in the same ten-view ETH3D comparison."
+    section: "turn-camera-encodings-and-depth-into-comparable-points"
+  - id: query-track
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a selected location be followed across several unordered views?"
+    purpose: "Associate one reference pixel with a position and visibility in each view."
+    keywords: ["track a point", "pixel correspondence", "follow selected locations", "track the same point across overlapping views", "locate a clicked detail in another view"]
+    source_terms: ["query-conditioned tracker", "correlation pyramid"]
+    operation: "Sample a reference feature at the query, use a multilevel correlation pyramid to update positions and feature states, anchor the source coordinate after each iteration and return per-view coordinates, visibility and confidence. The tracker detaches coordinates between iterations but continues updating feature states."
+    condition: "Queries and images must share the processed pixel frame. The released seven-level tracker requires enough feature pixels for six pooling steps and has no temporal-order encoding or persistent state. Its original confidence-target objective is unresolved."
+    evidence: "Pinned tracking head and modules, tracks. Conference §4.4 evaluates relative pose derived from matches."
+    section: "query-pixels-and-keep-their-identity-through-tracking"
+  - id: virtual-tracks
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can many tracked queries share information without computing all pairs of tracks?"
+    purpose: "Use learned rows to exchange information between tracks within each view."
+    keywords: ["share information between tracks", "latent interaction", "many queries"]
+    source_terms: ["virtual tracks", "cross-attention", "CoTracker"]
+    operation: "Update tracks across views, read real track rows into virtual rows, mix the virtual rows and write their features back to each real track."
+    condition: "Other queries in the set can change an individual answer. Processing query subsets separately can therefore change the output."
+    evidence: "Pinned tracker blocks, six update blocks in tracks and discussion of splitting a query set."
+    section: "query-pixels-and-keep-their-identity-through-tracking"
+  - id: matches-to-pose
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can matched image locations estimate relative camera pose without using a pose regression head?"
+    purpose: "Turn tracked keypoints into robust pairwise pose estimates."
+    keywords: ["relative pose from correspondences", "outlier rejection", "match two views"]
+    source_terms: ["ALIKED", "essential matrix", "ScanNet-1500"]
+    operation: "Detect query keypoints, track each to the other image, estimate an essential matrix with outlier rejection, and recover the relative pose."
+    condition: "The benchmark measures pose from the whole pipeline. It does not identify raw correspondence accuracy."
+    evidence: "VGGT §4.4 and Table 4, final paragraph of Query pixels."
+    section: "query-pixels-and-keep-their-identity-through-tracking"
+  - id: scene-normalization
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can geometrically related targets remain consistent when every scene has unknown scale and origin?"
+    purpose: "Use one scene transform for cameras, point maps and depth."
+    keywords: ["unknown physical scale", "per-scene normalization", "common frame"]
+    source_terms: ["camera zero", "mean valid point radius"]
+    operation: "Express camera extrinsics and points relative to the first camera. Compute the mean valid point radius in that scene and divide point coordinates, forward depths and camera translations by it."
+    condition: "The same scale must apply to all three targets. The scale statistic is available when constructing targets, not required for inference."
+    evidence: "Supplement Appendix B Eq. 1 and release normalization. The report distinguishes implementation clipping and count offsets."
+    section: "assemble-supervision-and-make-one-update"
+  - id: confidence-loss
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can dense prediction training weigh uncertain observations without assigning zero weight to every difficult pixel?"
+    purpose: "Learn a confidence alongside geometry with an error cost and a confidence penalty."
+    keywords: ["uncertain pixels", "dense regression", "confidence weighting"]
+    source_terms: ["confidence-weighted loss", "log confidence", "gradient loss"]
+    operation: "Train dense point/depth heads using confidence-weighted regression with a logarithmic penalty and spatial-gradient supervision."
+    condition: "The confidence is a learned weight. The published families leave some mask and reduction conventions open. Release fine-tuning and portable reconstruction use different details."
+    evidence: "VGGT Supplement Appendix B. See dense_loss and the paragraph about the later training example for provenance."
+    section: "assemble-supervision-and-make-one-update"
+  - id: joint-supervision
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can several predictions about the same scene teach the features used by a single deployed head?"
+    purpose: "Supervise complementary geometry, pose and correspondence outputs jointly."
+    keywords: ["auxiliary supervision", "train multiple heads", "use one head at inference"]
+    source_terms: ["multitask learning", "camera depth point track losses"]
+    operation: "Backpropagate camera, point-map, depth and tracking supervision through their own heads into the common scene encoder. At prediction use any needed combination of trained heads, with a reference pixel required for correspondence coordinates."
+    condition: "Requires the relevant training targets. The release example omits some tasks and cannot reproduce the original complete training path."
+    evidence: "VGGT Supplement Appendix B and Table 6. All losses together gave aligned direct-point distance 0.709 in the ETH3D ablation."
+    section: "assemble-supervision-and-make-one-update"
+  - id: track-supervision
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can camera calibration and depth supply supervision for point correspondences?"
+    purpose: "Train coordinate and visibility predictions from geometry across views."
+    keywords: ["automatic correspondence labels", "track supervision", "occlusion"]
+    source_terms: ["projected tracks", "visibility", "reprojection"]
+    operation: "Project calibrated reference points into the other views, compare available target-view depth observations to establish visibility, then train visible location regression and visibility classification together with a tracking weight of 0.05 in the multi-task objective."
+    condition: "Loss families and the tracking coefficient are documented. Handling unknown pixels and reduction details in the portable loop are not fully specified by the authors."
+    evidence: "Supplement Appendix B and released positive-label generator. The example loss raises an exception on predicted tracks."
+    section: "assemble-supervision-and-make-one-update"
+  - id: scene-sampler
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can batches contain varied numbers of views without letting large scenes consume the entire update?"
+    purpose: "Sample related views within a scene and budget the total frames in a batch."
+    keywords: ["variable views per scene", "frame budget", "sample related observations"]
+    source_terms: ["2–24 frames", "48 frames", "similarity filter"]
+    operation: "Select eligible sequences, sample 2 to 24 frames per scene and pack scenes to 48 frames. Exclude frames judged too dissimilar to the query."
+    condition: "Training sequences shorter than 24 are excluded. The numerical similarity threshold is not reported. Separate scenes have separate attention and target scales."
+    evidence: "VGGT Supplement Appendix B, sampler paragraph following paper_step."
+    section: "assemble-supervision-and-make-one-update"
+  - id: release-head-fit
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a pretrained geometry encoder be adapted when only depth and camera labels are available?"
+    purpose: "Update the released camera and depth branches using the available targets."
+    keywords: ["freeze backbone", "fine-tune readouts", "partial supervision"]
+    source_terms: ["MultitaskLoss", "frozen aggregator", "camera and depth"]
+    operation: "Freeze the aggregator, enable camera and depth in the example configuration, and train the configured readouts with the release's masks, stage weights and reductions."
+    condition: "The camera loss, weighted by five, requires more than 100 valid reference pixels in a scene; depth requires at least 100 valid pixels pooled over the batch. Tracking loss raises NotImplementedError. This release does not reproduce original joint training."
+    evidence: "Pinned trainer, default configuration and loss code. Later release example differs from Supplement Appendix B."
+    section: "assemble-supervision-and-make-one-update"
+  - id: global-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can every observation read every group without alternating two kinds of attention block?"
+    purpose: "Use the same joint attention pattern at all layers."
+    keywords: ["all-to-all across views", "global context", "global-only control"]
+    source_terms: ["global self-attention only", "Table 5"]
+    operation: "Run self-attention on the combined tokens of all frames at every attention layer, then decode the direct point maps."
+    condition: "Matched layer and parameter counts in the ETH3D comparison. No run-to-run variation is reported."
+    evidence: "VGGT §4.5 Table 5. Global-only overall distance 0.827 versus 0.709 for the alternating construction."
+    section: "decide-whether-to-refine-and-what-to-measure"
+  - id: other-frame-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can each group read other groups while excluding its own observations from that attention step?"
+    purpose: "Use each frame as queries and other frames as the source of keys and values."
+    keywords: ["cross-group information", "cross-view attention", "other views only"]
+    source_terms: ["cross-attention", "Table 5"]
+    operation: "Update each frame from the tokens of the other frames using cross-attention. Evaluate the resulting per-pixel scene coordinates."
+    condition: "Multiple frames are required for this cross-frame source. Matched number of layers and parameters do not imply equal runtime."
+    evidence: "Decide whether to refine, ETH3D comparison paragraph. The cited conference §4.5 paragraph immediately before Table 5 specifies each frame attending to tokens of all other frames; Table 5 gives overall distance 1.061."
+    section: "decide-whether-to-refine-and-what-to-measure"
+  - id: omit-camera
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a shared geometry predictor be trained without a camera regression objective?"
+    purpose: "Keep the other three sources of supervision when removing direct pose feedback."
+    keywords: ["no camera loss", "auxiliary task ablation", "pose supervision"]
+    source_terms: ["without camera supervision", "Table 6"]
+    operation: "Train the point, depth and track tasks while removing the camera loss. Evaluate the direct point map."
+    condition: "The tested arm removes the loss. Constructing the other targets can still require calibration."
+    evidence: "VGGT Table 6, row without the camera objective: aligned ETH3D overall distance 0.834."
+    section: "decide-whether-to-refine-and-what-to-measure"
+  - id: omit-depth
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does a point predictor need a separate depth regression loss when it already has other geometric targets?"
+    purpose: "Train without the auxiliary depth loss."
+    keywords: ["no depth loss", "auxiliary task ablation", "depth supervision"]
+    source_terms: ["without depth supervision", "Table 6"]
+    operation: "Train point, camera and track tasks without the separate depth prediction loss. Score direct point maps."
+    condition: "This ablation does not establish that raw depth is unnecessary to construct other labels."
+    evidence: "VGGT Table 6, row without the depth objective: aligned ETH3D overall distance 0.727."
+    section: "decide-whether-to-refine-and-what-to-measure"
+  - id: omit-tracks
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a dense geometry predictor be trained without the correspondence objective?"
+    purpose: "Keep camera, depth and point supervision and omit tracking feedback."
+    keywords: ["no track labels", "auxiliary task ablation", "omit correspondence loss"]
+    source_terms: ["without track supervision", "Table 6"]
+    operation: "Fit the shared model using camera, depth and point targets. Omit training on the track objective and score the direct geometry head."
+    condition: "The metric measures aligned geometry. It does not establish tracking quality without tracking supervision."
+    evidence: "VGGT Table 6, row without track supervision: aligned ETH3D overall distance 0.790."
+    section: "decide-whether-to-refine-and-what-to-measure"
+  - id: feed-forward-poses
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can multiple cameras be estimated within one forward pass?"
+    purpose: "Deliver predicted cameras without a scene-specific numerical fit."
+    keywords: ["low latency camera pose", "avoid iterative optimization", "direct reconstruction"]
+    source_terms: ["feed-forward VGGT", "camera AUC"]
+    operation: "Decode relative camera estimates from the joint features and return them without bundle adjustment."
+    condition: "Evaluated on random sets of ten views. Area under the accuracy-threshold curve through 30 degrees uses pairwise relative rotation and translation direction; these scores do not measure absolute translation distance."
+    evidence: "VGGT Table 1, feed-forward rows; 85.3 and 88.2 AUC on RealEstate10K and CO3Dv2 at about 0.2 seconds on an H100."
+    section: "decide-whether-to-refine-and-what-to-measure"
+  - id: bundle-refinement
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When does refining predicted scene geometry against correspondences justify extra prediction time?"
+    purpose: "Improve relative camera estimates by minimizing reprojection error."
+    keywords: ["refine camera estimates", "joint fit after prediction", "reprojection"]
+    source_terms: ["bundle adjustment", "VGGT + BA"]
+    operation: "Initialize a scene from predicted cameras and points and refine them jointly against observed correspondences."
+    condition: "Requires informative correspondences and solver time. The exact benchmark solver options are unknown. Some Image Matching Challenge scenes overlap MegaDepth training scenes despite different photos."
+    evidence: "VGGT Table 1 scored 93.5 and 91.8 on the two ten-view camera benchmarks at about 1.8 seconds. Supplement Table A reports a separate comparison."
+    section: "decide-whether-to-refine-and-what-to-measure"
+  - id: demo-geometry-export
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a caller limit the size of a dense scene export?"
+    purpose: "Retain confident points with their associated source pixels and colors."
+    keywords: ["compact point cloud", "filter uncertain points", "limit exported points"]
+    source_terms: ["COLMAP demo", "depth confidence"]
+    operation: "Compute the depth-derived cloud, filter by depth confidence and sample at most 100,000 positions using the same selection for all output fields."
+    condition: "A threshold of five is a demo default for a learned weight. It does not specify an error probability."
+    evidence: "Released COLMAP demo, paragraph immediately above refine_optional."
+    section: "decide-whether-to-refine-and-what-to-measure"
+  - id: demo-geometry-solver
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a higher-resolution point tracker refine a lower-resolution camera estimate?"
+    purpose: "Put matched pixels, predicted points and camera calibration on compatible grids before optimization."
+    keywords: ["multiresolution refinement", "match tracks to depth", "refine reconstruction"]
+    source_terms: ["VGGSfM tracker", "PyCOLMAP", "SIMPLE_PINHOLE"]
+    operation: "Use the separate VGGSfM tracker at 1024 resolution. Map each query to its 518-grid confidence and initial world point, rescale intrinsics, gate observations by visibility and reprojection error, compact matched observations and run PyCOLMAP bundle adjustment."
+    condition: "The demo's default camera averages the two focal lengths. The tracker, camera model and solver defaults differ from the portable fixed-intrinsics example."
+    evidence: "Pinned COLMAP demo and reconstruction builder. These source settings do not identify the exact Table 1 solver."
+    section: "decide-whether-to-refine-and-what-to-measure"
+  - id: render-requested-view
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a network synthesize an image at a specified new viewpoint without knowing all source camera poses?"
+    purpose: "Condition a dense color prediction on target-view rays."
+    keywords: ["novel view synthesis", "query by viewpoint", "unposed input views"]
+    source_terms: ["Plücker rays", "target RGB", "VGGT NVS"]
+    operation: "Encode the target camera rays as tokens alongside image tokens, process them jointly, and train a dense head to output target pixel colors."
+    condition: "Requires a target viewpoint and training views with color supervision. Table 7 uses different input sizes and training data across models."
+    evidence: "VGGT §4.6, Table 7 and the final application paragraph."
+    section: "adapt-the-camera-model-when-the-principal-point-can-move"
+  - id: dynamic-track-features
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can geometry-pretrained features help track moving points across video frames?"
+    purpose: "Replace a dynamic tracker's image features and adapt the combined network."
+    keywords: ["moving objects", "dynamic tracking", "transfer geometry features"]
+    source_terms: ["CoTracker2", "Kubric"]
+    operation: "Replace the original CoTracker2 image features with VGGT tracking features and fine-tune the entire modified tracker on Kubric sequences. Predict point tracks on dynamic videos with the adapted system."
+    condition: "This is a new trained system. Static-scene correspondence quality does not imply the same gain for dynamic video."
+    evidence: "VGGT §4.6 Table 8. Visible-point accuracy changes from 78.9 to 84.0 on RGB-Stacking and 76.1 to 77.5 on DAVIS."
+    section: "adapt-the-camera-model-when-the-principal-point-can-move"
+  - id: refine-principal-point
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can uncertain lens centers be estimated after a multi-view reconstruction has been registered?"
+    purpose: "Fit a shared lens parameter when enough views constrain it."
+    keywords: ["off-center optics", "principal point correction", "calibrate lens center"]
+    source_terms: ["COLMAP", "global bundle adjustment"]
+    operation: "Register views with an initial principal point, then enable shared principal-point refinement in a final global bundle adjustment."
+    condition: "Needs sufficient geometric constraints and an appropriate shared camera model. A known coordinate change can be applied directly."
+    evidence: "COLMAP FAQ on principal-point refinement cited in the report. No VGGT benchmark tests this option."
+    section: "adapt-the-camera-model-when-the-principal-point-can-move"
+  - id: per-view-forward-depth
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a multi-view predictor return a depth image without building a point cloud?"
+    purpose: "Produce positive forward camera depth and a learned per-pixel weight from joint scene features."
+    keywords: ["dense depth estimate", "depth only", "skip pose and unprojection", "optical axis depth"]
+    source_terms: ["depth head", "DPT", "exp activation"]
+    operation: "Apply the dedicated dense head to the shared multiview cache to predict a scalar depth logit and a confidence logit per pixel. Exponentiate the first and return one plus the exponential of the second. The output's depth is the local camera z coordinate."
+    condition: "The model learns relative scene scale. A probability interpretation of the weight or conversion to metric units requires additional evidence. The point-cloud evaluation combines depth with a separately decoded camera."
+    evidence: "Turn camera encodings opening paragraph and emit_cloud; Exchange information dense final branches and linked release head activations. Table 3 measures reconstructed points, not an isolated depth error."
+    section: "turn-camera-encodings-and-depth-into-comparable-points"
+  - id: camera-supervision
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a shared geometric model be taught a camera pose and focal length for each input view?"
+    purpose: "Supervise the per-view camera encoding in the common scene frame."
+    keywords: ["pose regression loss", "camera labels", "pinhole angles", "first view reference", "joint geometry supervision"]
+    source_terms: ["camera loss", "Huber", "quaternion", "field of view"]
+    operation: "Express extrinsics relative to view zero, scale translations consistently with depth/point labels, encode rotation with a consistent quaternion convention and focal lengths as field-of-view angles, then train the predicted camera encoding with a Huber loss. Gradients reach the camera head and the trainable shared encoder in joint training."
+    condition: "Assumes valid centered pinhole labels on the processed image. The supplement states the loss family; the portable delta, exact reductions, sign-tie conventions and last-stage-only training in paper_step are report choices. The later fine-tuning example uses a different camera loss."
+    evidence: "Assemble supervision, targets, paper_step, and quaternion paragraph, Supplement Appendix B. Table 6 compares retaining/removing this loss on aligned direct geometry."
+    section: "assemble-supervision-and-make-one-update"
+  - id: release-camera-stages
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can released camera supervision use refinement stages with a minimum amount of reference geometry?"
+    purpose: "Mask unreliable training scenes and weight intermediate camera outputs by stage and parameter group."
+    keywords: ["intermediate camera supervision", "stage weighted regression", "partial labels", "reference frame valid points"]
+    source_terms: ["MultitaskLoss", "0.6 stage decay", "example camera loss"]
+    operation: "In the later fine-tuning example, keep the cameras of scenes whose first frame has more than 100 valid points. For each of four stages average absolute translation, quaternion and angle errors separately with weights 1, 1 and 0.5. Combine with stage weights 0.6^(3-r), divide by four, and weight the camera task by five."
+    condition: "The example freezes the aggregator, updating the enabled camera/depth readouts. The threshold uses reference pixels per scene. It differs from the pooled depth threshold and from the original supplement's camera loss. No separate score for this rule."
+    evidence: "Assemble supervision final paragraph, pinned trainer/config and loss; Decide whether to refine worked 100/101-pixel example. The release example is a later training path."
+    section: "assemble-supervision-and-make-one-update"
+  - id: release-depth-spatial
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a fine-tuning loss supervise depth values and their spatial changes when valid-pixel counts vary?"
+    purpose: "Combine raw, confidence-weighted and multiscale spatial errors under the release's masks."
+    keywords: ["depth gradients", "neighbor residuals", "multi-scale spatial loss", "sparse valid pixels", "confidence regression"]
+    source_terms: ["regression_loss", "98th percentile", "grid strides 1 2 4 8"]
+    operation: "On at least 100 valid depth pixels pooled over the batch, combine a raw norm error, confidence-weighted norm minus log penalty, and spatial residual differences. The default depth spatial term samples four strides, clips neighbor differences and normalizes by valid pixel count. Raw and weighted terms have separate 98th-percentile filters when large enough."
+    condition: "This is the later frozen-aggregator camera/depth example. Depth remains active at exactly 100 pooled valid pixels, even if the camera branch has no qualifying scene. No independent ablation of these reductions is reported."
+    evidence: "Assemble supervision final paragraph and Decide whether to refine second paragraph on the exact release masks, filters and grid reductions; pinned loss code."
+    section: "decide-whether-to-refine-and-what-to-measure"
+  - id: activation-checkpointing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a jointly encoded multi-view training batch fit in accelerator memory?"
+    purpose: "Recompute intermediate activations during backward propagation on the original grouped inputs."
+    keywords: ["activation checkpointing", "recompute activations", "training memory", "joint scene batch"]
+    source_terms: ["activation checkpointing", "bfloat16", "64 A100"]
+    operation: "Use activation checkpointing and bfloat16 precision during training of the joint scene model. Keep the same sampled views and order when recomputing, so attention and scene-defined supervision still use the original sample."
+    condition: "The reported 160,000-step training run used both techniques and 64 A100 accelerators for nine days; the paper does not isolate their effects. Independently encoding views in gradient accumulation changes the forward calculation."
+    evidence: "Assemble supervision, publication training settings paragraph; Supplement Appendix B. Reusing the sampled scene order for recomputation is a report deduction from the joint encoder."
+    section: "assemble-supervision-and-make-one-update"
+  - id: view-count-budget
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does adding more jointly observed views change backbone cost at the same image resolution?"
+    purpose: "Vary scene view count under a fixed backbone and time the resulting attention."
+    keywords: ["number of views", "variable observation count", "attention memory", "backbone latency", "resolution held fixed"]
+    source_terms: ["Supplement Table B", "FlashAttention v3", "H100"]
+    operation: "Increase the views in one scene while keeping 336-by-518 images, the joint backbone and hardware fixed. Use the full set together so joint attention includes all tokens, and measure forward latency and peak memory."
+    condition: "H100 backbone-only measurements with FlashAttention v3: 10/100/200 views took 0.14/3.12/8.75 s and used 3.63/21.15/40.63 GB. Dense heads, query tracking, exports and optional refinement cost extra. This timing sweep does not measure geometry quality."
+    evidence: "Decide whether to refine final paragraph, Supplement F Table B. The per-frame dense-head estimate and backbone timing use different denominators."
+    section: "decide-whether-to-refine-and-what-to-measure"
+  - id: original-dynamic-tracker
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the benefit of substituting geometric features in a video tracker be assessed?"
+    purpose: "Keep the dynamic tracker's ordinary image feature extractor as a comparator."
+    keywords: ["dynamic tracking baseline", "original image features", "matched tracking metric", "moving points"]
+    source_terms: ["CoTracker2", "Table 8", "ordinary image features"]
+    operation: "Run the original CoTracker2 tracker with its usual image features to predict point trajectories in dynamic video. Compare with the combined system in which VGGT features replace those inputs and the modified tracker is fine-tuned."
+    condition: "Table 8 compares whole tracking systems. The completed report documents which features were replaced and the metric, but does not recover the baseline's full training procedure. DAVIS and RGB-Stacking have different outcomes."
+    evidence: "Adapt the camera model, closing application paragraph; conference §4.6, Table 8. Baseline visible-point accuracy 78.9 on RGB-Stacking and 76.1 on DAVIS; average Jaccard 61.8 on DAVIS."
+    section: "adapt-the-camera-model-when-the-principal-point-can-move"
+report_notes:
+  - id: stream-dense-heads
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can decoding use less memory while keeping joint evidence from all views?"
+    purpose: "Reuse the joint features when decoding smaller groups of frames."
+    keywords: ["memory for many views", "decode in chunks", "cache scene features"]
+    source_terms: ["per-frame DPT", "joint cache"]
+    operation: "Encode the complete scene once and decode independent per-view dense features in chunks from the same cache."
+    condition: "Valid in evaluation mode up to numerical differences. Splitting the backbone or query tracker changes the inputs to attention."
+    evidence: "Report deduction from encode and dense, with backbone-only timing in Supplement Table B. No measured decoder speedup is attributed."
+    section: "exchange-information-and-decode-per-view-features"
+  - id: change-query-reference
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can a caller track user-selected points from several reference images?"
+    purpose: "Preserve the right reference role and original identity through each run."
+    keywords: ["arbitrary query view", "reorder views", "track identifiers"]
+    source_terms: ["track_requests", "reference roles"]
+    operation: "For each requested reference, move it to index zero, transform its coordinates, re-encode the reordered scene and restore original IDs in the results."
+    condition: "Reordering an existing cache does not change which tokens received reference parameters. Chunking queries can alter their interactions."
+    evidence: "Portable track_requests procedure derived from the released reference-dependent tracker and encoder."
+    section: "query-pixels-and-keep-their-identity-through-tracking"
+  - id: set-exact-frame
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can a relative reconstruction be delivered in the exact coordinate frame of the first camera?"
+    purpose: "Change the world frame consistently after predicting poses."
+    keywords: ["change reference frame", "align all poses", "coordinate transform"]
+    source_terms: ["extrinsics", "first pose"]
+    operation: "Apply the first predicted rigid transform to all points and compose every predicted extrinsic with its inverse."
+    condition: "First predicted pose need not be identity. Changing only the first reported pose breaks the common geometry."
+    evidence: "Report's rigid-transform derivation following emit_cloud, based on the release coordinate conventions."
+    section: "turn-camera-encodings-and-depth-into-comparable-points"
+  - id: external-metric-scale
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can a reconstruction with unknown scale be expressed in physical units?"
+    purpose: "Calibrate all scene coordinates with a measured distance."
+    keywords: ["metric reconstruction", "real units", "known baseline"]
+    source_terms: ["similarity scale", "camera centers"]
+    operation: "Divide a trusted physical baseline by the predicted distance between its cameras. Multiply depths, points and translations by that one scale."
+    condition: "Needs measured nonzero separation and a reliable predicted baseline. Photographs alone do not guarantee physical scale."
+    evidence: "Report's engineering derivation in the first paragraph; Supplement A and F bound the original task."
+    section: "adapt-the-camera-model-when-the-principal-point-can-move"
+  - id: frozen-lens-offset
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a pretrained pinhole camera predictor accommodate unknown off-center optics without changing its other heads?"
+    purpose: "Fit an additive two-coordinate lens correction from frozen camera features."
+    keywords: ["adapt intrinsics", "freeze encoder", "principal point correction"]
+    source_terms: ["principal point offset", "oracle calibration"]
+    operation: "Zero-initialize a two-output readout, add its normalized offsets to the decoded center, and train only the readout against measured centers. Validate both center and cloud errors on held-out cameras."
+    condition: "Needs measured calibration and compatible focal length and distortion. A known crop already determines its coordinate transform. Other heads stay frozen."
+    evidence: "Report proposal, corrected_camera and fit_offset. The zero-offset equality follows algebraically; no tested correction gain is reported."
+    section: "adapt-the-camera-model-when-the-principal-point-can-move"
+  - id: guarded-solver
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can refinement fail safely when matches do not constrain the scene?"
+    purpose: "Keep the initial reconstruction when the fit is disconnected, degenerate or unsuccessful."
+    keywords: ["solver fallback", "degenerate camera geometry", "unconstrained scale"]
+    source_terms: ["fixed-gauge bundle adjustment", "rank check"]
+    operation: "Filter observations, require a connected incidence graph and nonzero baseline, fix pose and scale gauge, fit a sparse reprojection objective, and accept only a finite converged nondegenerate fit."
+    condition: "This caller keeps separate focal lengths fixed. Thresholds and solver tolerance need validation at the sensor's scale."
+    evidence: "Report's refine_optional and following paragraph. Its guards and gauge are not a reconstruction of the paper's solver."
+    section: "decide-whether-to-refine-and-what-to-measure"
+  - id: transform-known-calibration
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How should a known optical-center offset introduced during cropping be handled?"
+    purpose: "Propagate the measured calibration through the image transform for geometry prediction."
+    keywords: ["known crop", "calibration already measured", "rectify lens", "apply transformed intrinsics", "oracle calibration"]
+    source_terms: ["processed-grid calibration", "A times K", "known principal point"]
+    operation: "Apply the known crop/resize transform to the measured original intrinsics, use the resulting principal point on the processed grid for unprojection, and compare against the centered-camera estimate. For known incompatible optics, rectification is another option if enough observed area remains."
+    condition: "Requires measured calibration and the actual image transform. This is a direct correction or an oracle, distinct from estimating an unknown offset from features. Does not establish that retaining old depth and pose will improve the final cloud."
+    evidence: "Adapt the camera model, known crop paragraph; Pack views after pack_queries specifies K'=AK. No independent held-out gain was measured."
+    section: "adapt-the-camera-model-when-the-principal-point-can-move"
+  - id: offset-first-update
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "What can a zero-initialized camera correction change on the first gradient update?"
+    purpose: "Distinguish preserved outputs at conversion from gradients that can separate offsets during fitting."
+    keywords: ["function preserving initialization", "first update", "frozen backbone", "gradient cancellation", "initial predictions"]
+    source_terms: ["Wc and bc", "normalized Huber center residual", "frozen lens offset"]
+    operation: "With zero weights and biases the corrected camera equals the original on finite features. Sum the normalized center-loss derivatives for the bias and the feature-weighted derivatives for each weight row. The rows can separate only when these sums differ."
+    condition: "Requires trusted transformed center labels and a frozen finite feature extractor. Opposite clipped derivatives can cancel. Predicted depth/direct points remain fixed; an updated center changes unprojected geometry without changing the direct head."
+    evidence: "Adapt the camera model, paragraph after predict_offset_cloud, including the point shift −D e/f_x. Analytical result for the proposed readout, not a trained outcome."
+    section: "adapt-the-camera-model-when-the-principal-point-can-move"
+  - id: offset-transfer-test
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a lens-center adaptation be assessed against simpler available calibration choices?"
+    purpose: "Require improvement in the geometry the user will consume alongside reduced center-label error."
+    keywords: ["calibration oracle", "held-out cameras", "cloud error", "frozen feature readout", "deployment validation"]
+    source_terms: ["frozen-head fitting", "unchanged pretrained inference", "oracle calibration"]
+    operation: "Compare the unchanged and zero-offset models first, then measured transformed intrinsics, frozen-head fitting and, if justified, last-block tuning with its other outputs rechecked. Hold out physical cameras, scenes and crop patterns and score both calibrated centers and aligned clouds under comparable budgets."
+    condition: "A calibrated center improvement can fail to improve geometry if depth or pose is limiting. Scene/view-order feature caches depend on crop and grouping. The report's suggested new-head rate sweep and schedule have no measured result."
+    evidence: "Adapt the camera model, paragraphs before convert and after the gradient analysis, and final cache paragraph. The rate anchor comes from later release settings; the comparison and acceptance test are proposed."
+    section: "adapt-the-camera-model-when-the-principal-point-can-move"

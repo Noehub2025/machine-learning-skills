@@ -1,0 +1,1151 @@
+report: ../qlora-2023-quantized-language-model-finetuning.md
+choices:
+- id: nf4-codebook
+  pass: full-report
+  problem: How can four-bit weight indices reflect a roughly normal distribution?
+  purpose: Use a distribution-specific quantization table for the frozen projections.
+  keywords:
+  - normal quantiles
+  - NF4
+  - four bit storage
+  source_terms:
+  - Figure 7
+  - Appendix H
+  operation: Use normal-quantile representatives normalized to the endpoints, with one exact zero. Store the nearest supported
+    index for each normalized weight.
+  condition: The table has seven negatives and eight positives plus zero. Match the historical binary32 constants and tie
+    thresholds for interoperability.
+  origin: paper-or-release
+  evidence: Figure 7 and Appendix H, cited kernel.
+  section: encode-and-decode-the-frozen-weight
+- id: plain-block-scales
+  pass: full-report
+  problem: Can blocks of weight values share a scale while keeping scale storage in floating point?
+  purpose: Retain the simple blockwise baseline without metadata quantization.
+  keywords:
+  - plain scales
+  - absmax blocks
+  - no double quantization
+  source_terms:
+  - block size 64
+  - encode plain
+  operation: Partition the stored scalar order into blocks of 64, divide by each block absolute maximum and retain those
+    scales in 32-bit floating point.
+  condition: An ordinary full block spends half a bit per weight on its scale. Budget for other tensor metadata and high-precision
+    layers.
+  origin: paper-or-release
+  evidence: Encoding pseudocode and storage comparison.
+  section: encode-and-decode-the-frozen-weight
+- id: centered-nested-scales
+  pass: full-report
+  problem: How can scale metadata take less space without changing the weight codebook?
+  purpose: Compress first-level magnitudes separately from four-bit weights.
+  keywords:
+  - double quantization
+  - scale metadata
+  - nested absmax
+  source_terms:
+  - functional.py
+  - dynamic eight-bit map
+  operation: Center first-level maxima by their tensor mean and quantize the residuals in groups of 256 with the dynamic
+    byte map and second-level absolute maxima. Restore the offset on decode.
+  condition: Store the writer's maps, offset and shape. Full-block saving is approximately 0.373 bits per weight before
+    additional metadata.
+  origin: paper-or-release
+  evidence: Encode and decode blocks, bit accounting.
+  section: encode-and-decode-the-frozen-weight
+- id: high-nibble-first-packing
+  pass: full-report
+  problem: Which two weight indices does a packed byte restore in row-major order?
+  purpose: Interoperate with the documented packing convention.
+  keywords:
+  - packing order
+  - first weight high nibble
+  - four bit layout
+  source_terms:
+  - pinned kernel
+  - hexadecimal 07 F7
+  operation: Flatten the weight, pack the earlier index in the high nibble and use the original shape and count to discard
+    unused storage on decoding.
+  condition: The report's explicit zero-block and portable tie rule do not establish exact behavior in every backend.
+  origin: paper-or-release
+  evidence: Kernel citation and three-weight example.
+  section: encode-and-decode-the-frozen-weight
+- id: alternative-float4-format
+  pass: full-report
+  problem: How can an exponent-based four-bit format serve as the codebook control?
+  purpose: Compare a floating four-bit representation with normal-quantile coding.
+  keywords:
+  - float4 comparison
+  - E2M1
+  - weight codebook ablation
+  source_terms:
+  - Table 2
+  - E2M1 Float4
+  operation: Run the reported four-bit floating representation with two exponent and one mantissa bits as a quantization
+    comparator.
+  condition: Table 2 reports mean zero-shot perplexity 31.07 across the listed model families. Nested NF4 reaches 27.41
+    under a different scale path, which limits codebook-only attribution.
+  origin: paper-or-release
+  evidence: Figure 2 and Table 2 paragraph.
+  section: encode-and-decode-the-frozen-weight
+- id: blockwise-eight-bit-optimizer-predecessor
+  pass: full-report
+  problem: Can optimizer-state values use blockwise eight-bit storage?
+  purpose: Recognize a different use of dynamic coding from scale compression.
+  keywords:
+  - eight bit optimizer
+  - optimizer state quantization
+  - dynamic coding predecessor
+  source_terms:
+  - Dettmers earlier optimizers
+  - '2110.02861'
+  operation: Represent optimizer values through block-local scaling and a dynamic eight-bit code to reduce optimizer-state
+    storage.
+  condition: The historical 65B QLoRA launcher uses 32-bit paged optimizer moments. Paging controls residency independently
+    of precision.
+  origin: other-publication
+  evidence: Earlier eight-bit optimizers citation and paging section.
+  section: when-the-method-changes-the-decision
+- id: frozen-four-bit-backbone-adapter-gradients
+  pass: full-report
+  problem: How can earlier trainable adapters receive gradient through a compressed projection?
+  purpose: Compute with decoded frozen weights while updating only adapter factors.
+  keywords:
+  - frozen quantized backbone
+  - activation gradient
+  - dequantization computation
+  source_terms:
+  - Figure 1
+  - MatMul4Bit backward
+  operation: Decode and cast base weights for multiplication, add the low-rank branch and propagate input gradients through
+    the frozen base. Keep decoded weights out of the optimizer.
+  condition: Storage and compute dtypes differ. Count dequantization work and scratch over forward and backward.
+  origin: paper-or-release
+  evidence: Linear pseudocode and derivative paragraph.
+  section: train-adapters-through-the-decoded-model
+- id: zero-product-quantized-initialization
+  pass: full-report
+  problem: Can a four-bit adapter attach with no initial change to the decoded model?
+  purpose: Retain the quantized starting function while keeping one factor trainable immediately.
+  keywords:
+  - zero output initialization
+  - decoded base
+  - first step down factor
+  source_terms:
+  - Kaiming uniform
+  - zero B
+  operation: Initialize the input factor randomly and the output factor to zero. Apply the saved multiplier to the low-rank
+    product.
+  condition: This preserves the decoded function, whose outputs can differ from those of the original floating-point model.
+  origin: paper-or-release
+  evidence: Training caller and normalized weight trace.
+  section: train-adapters-through-the-decoded-model
+- id: broad-linear-targeting
+  pass: full-report
+  problem: Can a quantized model recover capacity by tuning projections across the transformer?
+  purpose: Make adapter coverage a selectable intervention.
+  keywords:
+  - all linear targets
+  - broad adapter placement
+  - exclude language model head
+  source_terms:
+  - find_all_linear_names
+  - Figures 4–5
+  operation: Attach factors to eligible transformer linear sites while excluding the language-model head in the checked
+    setup.
+  condition: Module coverage differs from factor width. Keep optimizer effort and target sets explicit in comparisons.
+  origin: paper-or-release
+  evidence: Model setup and published module sweep in rating section.
+  section: train-adapters-through-the-decoded-model
+- id: rank-sweep-at-matched-targets
+  pass: full-report
+  problem: How can I measure the marginal value of rank when adapter coverage is fixed?
+  purpose: Separate factor width from which projections receive adapters.
+  keywords:
+  - rank sweep
+  - matched module coverage
+  - adapter capacity
+  source_terms:
+  - Figure 4
+  - Appendix C.2
+  - Alpaca
+  operation: Within broad linear coverage, compare ranks 8, 16, 32 and 64 on four-bit LLaMA-7B adapted to Alpaca and read
+    ROUGE-L. For each rank the figure shows hyperparameter combinations with three seeds per combination.
+  condition: The figure shows a weak rank effect at broad coverage for this four-bit setting. Appendix C.2 describes a wider
+    search space. Figure 5 compares different placements and includes 16-bit full-tuning controls rather than a 16-bit adapter
+    rank sweep.
+  origin: paper-or-release
+  evidence: Report comparison paragraph and paper Figure 4 and Appendix C.2.
+  section: reconstruct-the-two-order-chat-rating
+- id: module-coverage-sweep
+  pass: full-report
+  problem: Does adapting a broader set of projections improve the quantized model at comparable rank?
+  purpose: Choose module coverage independently of the factor-width sweep.
+  keywords:
+  - module coverage
+  - adapter placement ablation
+  - target subsets
+  source_terms:
+  - Figures 4–5
+  - Alpaca
+  operation: Compare all linear transformer, attention-only and feed-forward-only placement in Figure 5. The checked broad
+    release excludes the language-model head.
+  condition: Figure 5 reports Alpaca Rouge-L for LLaMA-7B by seed. Other target subsets in Appendix C.2 are part of a wider
+    search and do not necessarily have a Figure 5 result.
+  origin: paper-or-release
+  evidence: Final rating paragraph.
+  section: reconstruct-the-two-order-chat-rating
+- id: target-only-supervision
+  pass: full-report
+  problem: How can an instruction pair tune only on the response portion of the packed sequence?
+  purpose: Exclude prompt labels while preserving prompt context.
+  keywords:
+  - answer only loss
+  - collator masking
+  - ignore prompt targets
+  source_terms:
+  - DataCollatorForCausalLM
+  - train_on_source false
+  operation: Tokenize source and target separately, concatenate them, set source and padded labels to ignore and use shifted
+    next-token labels.
+  condition: A source left empty with all turns in the target changes the meaning of this mask. Truncation can remove the
+    nominal end token.
+  origin: paper-or-release
+  evidence: Pack and OpenAssistant boundary paragraphs; paper Table 9 compares source exclusion and inclusion using five-shot
+    MMLU at 7B, 52,000 examples and four data settings.
+  section: train-adapters-through-the-decoded-model
+- id: prompt-inclusive-supervision
+  pass: full-report
+  problem: Can the same instruction collator supervise prompt positions as well as responses?
+  purpose: Make source label coverage a distinct choice.
+  keywords:
+  - train on source
+  - prompt inclusive
+  - input loss
+  source_terms:
+  - train_on_source
+  - formatting and collator
+  operation: Use source token IDs as labels for the source portion before the normal next-token shift; retain target labels
+    and ignore padding.
+  condition: Separately tokenized spans and length limits determine which labels remain.
+  origin: paper-or-release
+  evidence: Pack and collator notes; paper Table 9 studies prompt inclusion on five-shot MMLU at 7B and 52,000 examples
+    across four data settings.
+  section: train-adapters-through-the-decoded-model
+- id: top-path-conversation-target
+  pass: full-report
+  problem: How can ranked conversation trees become a flat causal training set?
+  purpose: Train on paths that follow preferred replies.
+  keywords:
+  - conversation tree
+  - whole transcript target
+  - user turns in loss
+  source_terms:
+  - OpenAssistant OASST1
+  - Table 9
+  - '9846'
+  operation: Follow the top-ranked reply at each level. Supply the selected conversation as the target and an empty source.
+  condition: User turns inside the target remain supervised even with source masking. This differs from masking by speaker.
+  origin: paper-or-release
+  evidence: OpenAssistant paragraph.
+  section: train-adapters-through-the-decoded-model
+- id: paged-fp32-optimizer
+  pass: full-report
+  problem: Can the same optimizer state migrate off device under memory pressure?
+  purpose: Lower the device-residency requirement during updates.
+  keywords:
+  - paged AdamW
+  - managed memory
+  - pageable optimizer moments
+  source_terms:
+  - 65B launcher
+  - pinned optimizer
+  - '100000'
+  operation: Use 32-bit AdamW moments; allocate managed buffers at the release threshold of 100,000 parameter elements and
+    normal device buffers below it. Prefetch managed state for update.
+  condition: Needs unified-memory support and sufficient transfer capacity. The paper's similar speed observation compares
+    paged and regular optimizers at 65B, 48 GB and batch size 16. It does not quantify rare long-batch migration traffic.
+  origin: paper-or-release
+  evidence: Paging introduction and update block.
+  section: page-optimizer-state-at-the-update-boundary
+- id: unpinned-device-optimizer-buffers
+  pass: full-report
+  problem: Can small optimizer tensors remain on device without migration?
+  purpose: Avoid the paging path for state below the release threshold.
+  keywords:
+  - small tensors stay on device
+  - mixed managed and resident moments
+  - threshold for optimizer allocations
+  source_terms:
+  - pinned optimizer
+  - ordinary buffers
+  operation: With paging enabled, allocate regular device buffers for optimizer tensors below 100,000 parameter elements.
+    Keep managed allocation for the eligible larger tensors.
+  condition: The threshold is specific to the pinned release and this choice keeps the optimizer in paged mode. The fully
+    unpaged option keeps all buffers resident regardless of size.
+  origin: paper-or-release
+  evidence: Paging introduction and allocation pseudocode.
+  section: page-optimizer-state-at-the-update-boundary
+- id: mmlu-single-token-scoring
+  pass: full-report
+  problem: How can a causal model score a multiple-choice task without generating text?
+  purpose: Read the candidate-token logits before the first answer token.
+  keywords:
+  - multiple choice logits
+  - contextualized answer tokens
+  - classify before generating
+  source_terms:
+  - MMLU
+  - five shot
+  - callback
+  operation: Read logits one position before the first labeled answer. The callback tokenizes each of A through D independently
+    with special tokens disabled, selects its first token ID, and returns the highest-scoring of those four candidates.
+  condition: The tested prompts are five-shot. Verify that standalone letter IDs match contextual single-token continuations
+    and are distinct. The released callback expects only answer and end tokens as unmasked labels. Subject aggregation is
+    a separate operation.
+  origin: paper-or-release
+  evidence: Report prediction pseudocode and pinned qlora.py lines 739–762 for answer IDs and first-answer logits.
+  section: produce-predictions-and-assess-the-comparison
+- id: chat-nucleus-generation
+  pass: full-report
+  problem: How do the chat evaluation runs sample a response for later judging?
+  purpose: Match the stochastic generation stage and keep those answers fixed across judges.
+  keywords:
+  - top p generation
+  - nucleus sampling
+  - sampling temperature
+  source_terms:
+  - top p 0.9
+  - temperature 0.7
+  - chat evaluation
+  operation: Scale logits by temperature, retain the shortest descending probability prefix reaching the top-p mass and
+    sample from renormalized probabilities until EOS or limit.
+  condition: Rerunning generation for each order confounds an order comparison. Save the same response IDs.
+  origin: paper-or-release
+  evidence: Opening paragraph of the rating section.
+  section: reconstruct-the-two-order-chat-rating
+- id: reference-first-numeric-rating
+  pass: full-report
+  problem: How can we measure numeric preference when the reference is shown first?
+  purpose: Expose order effects in relative chat scoring.
+  keywords:
+  - reference first
+  - response order control
+  - numeric judge
+  source_terms:
+  - Table 4
+  - Vicuna
+  - GPT-3.5
+  operation: Present the reference before the candidate for every fixed question. Sum each model's scores and divide candidate
+    total by reference total.
+  condition: The 96.65% ratio uses Guanaco 65B versus the released ChatGPT GPT-3.5 reference, judged by GPT-4 on the same
+    80 Vicuna prompts with reference first. Use displayed answer IDs because file names disagree with contents.
+  origin: paper-or-release
+  evidence: Rating pseudocode and Table 4 reconstruction.
+  section: reconstruct-the-two-order-chat-rating
+- id: candidate-first-numeric-rating
+  pass: full-report
+  problem: How can we measure numeric preference when the candidate is shown first?
+  purpose: Keep the other order as its own comparison arm.
+  keywords:
+  - candidate first
+  - reversed presentation
+  - numeric judge
+  source_terms:
+  - Table 4
+  - Vicuna
+  - Guanaco
+  operation: Present the candidate before the reference for the same responses and average by aggregate score ratio for
+    this order.
+  condition: The 101.95% ratio uses Guanaco 65B versus the released ChatGPT GPT-3.5 reference, judged by GPT-4 on the same
+    80 Vicuna prompts with candidate first. Match answer IDs and score scale.
+  origin: paper-or-release
+  evidence: Rating pseudocode and Table 4 reconstruction.
+  section: reconstruct-the-two-order-chat-rating
+- id: two-order-score-mean
+  pass: full-report
+  problem: How can two presentation orders feed one relative numerical summary?
+  purpose: Report both components and their equal-weight average.
+  keywords:
+  - order balanced relative score
+  - average two ratios
+  - aggregate judge scores
+  source_terms:
+  - Table 4
+  - 99.3 percent
+  operation: Compute one ratio of aggregate ratings for each matched presentation order and average those two ratios equally.
+  condition: The 99.3% Table 4 mean combines two documented orders for Guanaco 65B versus the released ChatGPT GPT-3.5 reference,
+    judged by GPT-4 on the 80 Vicuna prompts. The report did not reconstruct the confidence interval.
+  origin: paper-or-release
+  evidence: Numeric rating pseudocode and verification paragraph.
+  section: reconstruct-the-two-order-chat-rating
+- id: win-tie-loss-elo
+  pass: full-report
+  problem: How can categorical preferences rank a set of chat models?
+  purpose: Convert paired outcomes to Elo comparisons rather than numeric ratings.
+  keywords:
+  - Elo
+  - pairwise wins and ties
+  - match order
+  source_terms:
+  - Appendix E
+  - EVAL_README
+  operation: Label each match by model identity and score a win, tie or loss as one, one half or zero. Update both ratings
+    using the previous pair of ratings and randomize match sequences for the study.
+  condition: Results depend on model set and judges. The report's permutation percentile calculation is a portable sensitivity
+    analysis.
+  origin: paper-or-release
+  evidence: Evaluation guide and Elo block.
+  section: reconstruct-the-two-order-chat-rating
+- id: human-response-comparison
+  pass: full-report
+  problem: Can human judgments provide a control for model-based chat evaluation?
+  purpose: Compare preference measurements under a different judge population.
+  keywords:
+  - human judge
+  - evaluator disagreement
+  - response preference
+  source_terms:
+  - Figure 6
+  - Appendix E
+  operation: Evaluate generated candidate responses with the human comparison assessment and keep that set of judgments
+    distinct from model judgments.
+  condition: Match questions and answers when interpreting disagreement; reported judgments concern the evaluated benchmark.
+  origin: paper-or-release
+  evidence: Human comparison form and Appendix E discussion.
+  section: produce-predictions-and-assess-the-comparison
+- id: full-tuning-control
+  pass: full-report
+  problem: When can conventional full fine-tuning provide a comparator for a compressed adapter?
+  purpose: Compare a wider trainable parameter set within the supported study scope.
+  keywords:
+  - full fine tuning
+  - task baseline
+  - quantized adapter comparison
+  source_terms:
+  - Table 7
+  - full fine-tuning
+  - Appendix C.1
+  operation: Fine-tune all weights of the smaller encoder and encoder-decoder models in the Section 4 and Appendix C.1 comparisons.
+  condition: The study only has this control in part of its experimental range. Larger models may not fit.
+  origin: paper-or-release
+  evidence: Full-tuning scope in the rating section and paper Section 4, Appendix C.1; distinct from the Figure 5 Alpaca
+    study.
+  section: reconstruct-the-two-order-chat-rating
+- id: floating-point-low-rank-adapter
+  pass: full-report
+  problem: Can a frozen model use an additive adapter without first compressing the base?
+  purpose: Preserve floating-point base fidelity while training small task factors.
+  keywords:
+  - floating point LoRA
+  - unquantized frozen backbone
+  - additive factors
+  source_terms:
+  - original LoRA
+  operation: Keep the pretrained matrix at the selected floating precision, learn the additive low-rank branch and propagate
+    through the base to earlier layers.
+  condition: Match sites, scale and data if testing quantization effects. Its base storage differs from QLoRA.
+  origin: other-publication
+  evidence: Original LoRA citation and comparison section.
+  section: when-the-method-changes-the-decision
+- id: joint-quantization-and-factor-initialization
+  pass: full-report
+  problem: Can quantized weights and initial adapters be chosen together to approximate a full-precision base?
+  purpose: Use a conversion that can change both components.
+  keywords:
+  - joint quantization
+  - low rank compensation
+  - iterative residual
+  source_terms:
+  - LoftQ
+  operation: Jointly choose a quantized frozen base and low-rank factors for the starting approximation; the documented
+    method can iterate.
+  condition: Access to original values is needed. The one-pass alternative in the report holds the decoded base fixed.
+  origin: other-publication
+  evidence: LoftQ citation and residual paragraph.
+  section: adapt-the-recipe-or-reject-it
+- id: int4-comparison-arm
+  pass: full-report
+  problem: How does integer four-bit storage compare with floating and quantile formats?
+  purpose: Keep the integer comparison as its own quantizer choice.
+  keywords:
+  - Int4
+  - integer weight quantization
+  - quantizer control
+  source_terms:
+  - Figure 2
+  - Table 2
+  - Int4
+  operation: Use the paper's integer four-bit weight quantizer and test the frozen model's perplexity.
+  condition: Table 2 reports mean perplexity 34.34 across listed model families. Comparisons with nested NF4 can also change
+    scale storage.
+  origin: paper-or-release
+  evidence: Paper Table 2 linked in encoding section.
+  section: encode-and-decode-the-frozen-weight
+- id: e3m0-float4-comparison-arm
+  pass: full-report
+  problem: Can a four-bit floating quantizer allocate its magnitude bits to exponents without a mantissa?
+  purpose: Compare an alternate exponent layout in the same evaluation.
+  keywords:
+  - E3M0
+  - Float4 with no mantissa
+  - format comparison
+  source_terms:
+  - Figure 2
+  - Table 2
+  - Float4 E3M0
+  operation: Quantize the frozen weights with the E3M0 branch and measure the published zero-shot perplexity.
+  condition: Table 2 reports mean perplexity 29.48. The nested NF4 comparison does not isolate all format factors.
+  origin: paper-or-release
+  evidence: Paper Table 2 linked in encoding section.
+  section: encode-and-decode-the-frozen-weight
+- id: eight-bit-base-tuned-adapter
+  pass: full-report
+  problem: Can trained adapters use an eight-bit base to compare memory and approximation error?
+  purpose: Use the paper's eight-bit integer backbone condition.
+  keywords:
+  - Int8 backbone
+  - eight bit base LoRA
+  - quantized base comparator
+  source_terms:
+  - Appendix C.1
+  - Table 7
+  - Int8
+  operation: Use an eight-bit integer backbone and train adapter factors through it in the comparison.
+  condition: This changes frozen weight format and is unrelated to eight-bit optimizer-state precision.
+  origin: paper-or-release
+  evidence: Paper Appendix C.1 Table 7 linked from the paper in the report.
+  section: encode-and-decode-the-frozen-weight
+- id: frozen-quantization-only-evaluation
+  pass: full-report
+  problem: What does a weight format change before introducing any adaptation?
+  purpose: Measure the quantization-only behavior on the pretrained model.
+  keywords:
+  - zero shot quantizer
+  - no tuning
+  - frozen perplexity
+  source_terms:
+  - Figure 2
+  - Table 2
+  operation: Store the pretrained weights in each chosen format and score the frozen model under the reported zero-shot
+    evaluation without training new adapters.
+  condition: Compare common checkpoints, benchmark and precision. This is not the proposed same-data supervised tuning comparison.
+  origin: paper-or-release
+  evidence: Figure 2 and Table 2 discussion.
+  section: encode-and-decode-the-frozen-weight
+- id: split-quantized-serving
+  pass: full-report
+  problem: Can inference load small factors on the exact quantized base without folding their products into it?
+  purpose: Retain the released split operator and adapter reload contract.
+  keywords:
+  - split quantized inference
+  - adapter reload
+  - reuse exact packed base
+  source_terms:
+  - QLoRA setup
+  - MatMul4Bit
+  operation: Reload the packed base and adapters onto their exact named sites. Decode weights for their forward multiply
+    and add the floating adapter output separately.
+  condition: This operator admits different generation rules. The report's deterministic greedy decoding and dense merge
+    are separate proposals.
+  origin: paper-or-release
+  evidence: Restore pseudocode, model setup and Deployment sections.
+  section: produce-predictions-and-assess-the-comparison
+- id: attention-only-placement
+  pass: full-report
+  problem: Can adaptation focus on attention without attaching to feed-forward projections?
+  purpose: Give attention-only placement its own comparator.
+  keywords:
+  - attention-only LoRA
+  - no feed-forward factors
+  - target condition
+  source_terms:
+  - Figure 5
+  - LLaMA-7B
+  operation: Train adapters on attention projections alone for the reported Alpaca comparison.
+  condition: Rouge-L over runs shares the figure's model and data. This choice is separate from broad and feed-forward-only
+    placement.
+  origin: paper-or-release
+  evidence: Figure 5 in the paper linked from the rating section.
+  section: reconstruct-the-two-order-chat-rating
+- id: feedforward-only-placement
+  pass: full-report
+  problem: Can adaptation focus on feed-forward projections and leave attention untouched?
+  purpose: Record the distinct feed-forward-only arm.
+  keywords:
+  - feedforward only
+  - no attention adapters
+  - target coverage
+  source_terms:
+  - Figure 5
+  - LLaMA-7B
+  operation: Train adapters only on feed-forward sites for the reported Alpaca study.
+  condition: The scope is the Figure 5 LLaMA-7B configuration and Rouge-L readout.
+  origin: paper-or-release
+  evidence: Figure 5 in the paper linked from the rating section.
+  section: reconstruct-the-two-order-chat-rating
+- id: key-query-placement
+  pass: full-report
+  problem: Can a target search update two attention projections that form the matching scores?
+  purpose: Preserve the key-and-query subset from the published search space.
+  keywords:
+  - key query adapters
+  - attention score projections
+  - site search
+  source_terms:
+  - Appendix C.2
+  - key plus query
+  operation: Place adapter factors in key and query and omit other projections in this target configuration.
+  condition: Appendix C.2 lists this search setting. Do not assume a separate reported score for it.
+  origin: paper-or-release
+  evidence: Paper Appendix C.2, linked from the comparisons in the rating section.
+  section: reconstruct-the-two-order-chat-rating
+- id: attention-and-feedforward-output-placement
+  pass: full-report
+  problem: Can a target search add the feed-forward output projection to attention adaptation?
+  purpose: Keep a partial feed-forward placement option independently searchable.
+  keywords:
+  - attention plus feedforward output
+  - down projection
+  - target subset
+  source_terms:
+  - Appendix C.2
+  - feed-forward output
+  operation: Install adapters at attention sites and at the feed-forward output, without covering all feed-forward projections.
+  condition: This is a documented search option rather than a general rank recommendation.
+  origin: paper-or-release
+  evidence: Paper Appendix C.2, linked from the comparisons in the rating section.
+  section: reconstruct-the-two-order-chat-rating
+- id: query-value-placement-baseline
+  pass: full-report
+  problem: Can a quantized adaptation study compare the common query-and-value layout?
+  purpose: Keep the referenced standard narrow target arrangement.
+  keywords:
+  - query value only
+  - common LoRA arrangement
+  - narrow target set
+  source_terms:
+  - Appendix D.2
+  - LoRA setup
+  operation: Adapt queries and values while leaving the remaining projection types outside the adapter target list.
+  condition: This is the referenced common setup discussed in the appendix. Broad coverage in the tested recipe is another
+    choice.
+  origin: paper-or-release
+  evidence: Paper Appendix D.2, linked from adaptation discussions.
+  section: reconstruct-the-two-order-chat-rating
+- id: adapter-dropout-sweep
+  pass: full-report
+  problem: Can the amount of adapter dropout be tuned separately from quantizer and rank?
+  purpose: Measure regularization sensitivity on the low-rank branch.
+  keywords:
+  - rank independent dropout
+  - adapter dropout sweep
+  - regularization setting
+  source_terms:
+  - Appendix C.2
+  - Appendix D
+  operation: Compare dropout values zero, 0.05 and 0.1 for the adapter branch in the reported search.
+  condition: The 65B launcher uses 0.05. Model-specific choices do not establish a common optimum.
+  origin: paper-or-release
+  evidence: Adaptation recipe and paper Appendix C.2.
+  section: adapt-the-recipe-or-reject-it
+- id: gradient-checkpointing
+  pass: full-report
+  problem: Can fine-tuning store fewer activations even when weights already fit in four bits?
+  purpose: Trade activation retention for recomputation in backward.
+  keywords:
+  - activation checkpointing
+  - backward memory
+  - recompute intermediates
+  source_terms:
+  - 65B launcher
+  - gradient checkpointing
+  - Appendix J
+  operation: Checkpoint selected forward states and recompute intermediate activations during backward. Keep already configured
+    weight storage and optimizer residency.
+  condition: Measure full-update memory and time. Paging alone does not reduce activations before any optimizer state exists.
+  origin: paper-or-release
+  evidence: Pinned launcher in paging section and memory discussion in paper.
+  section: page-optimizer-state-at-the-update-boundary
+- id: sixteen-bit-adapter-control
+  pass: full-report
+  problem: Can the effect of four-bit base storage be compared to a 16-bit base at fixed adapter structure?
+  purpose: Use the study's higher-precision adaptation comparison.
+  keywords:
+  - BF16 base
+  - 16 bit adapter baseline
+  - match tuning data
+  source_terms:
+  - Table 3
+  - Alpaca
+  - FLAN v2
+  operation: Keep the LLaMA base in BFloat16 and tune additive adapters on Alpaca or FLAN v2. Measure five-shot MMLU separately
+    for each of the four model sizes from 7B to 65B and each dataset.
+  condition: Match the selected adapters and data when comparing weight formats. The evaluated model retains a frozen base
+    rather than updating all base weights.
+  origin: paper-or-release
+  evidence: Paper Section 4 and Table 3, BFloat16 row. Equal weighting of its eight displayed cells gives the reported mean
+    of 53.0%.
+  section: reconstruct-the-two-order-chat-rating
+- id: full-tune-alpaca-recipe-control
+  pass: full-report
+  problem: What full-tuning result is a fairer comparator for an instruction-tuned seven-billion-parameter model?
+  purpose: Keep the tuned baseline and original default reference distinct.
+  keywords:
+  - retuned full fine tuning
+  - tuned Alpaca reference
+  - learning rate and batch search
+  source_terms:
+  - Alpaca (ours)
+  - Figure 5
+  - ROUGE-L
+  operation: Update all LLaMA-7B weights using the study's improved 16-bit Alpaca setup. Choose learning rate and batch
+    size from the Appendix D.2 search and evaluate generated responses with ROUGE-L.
+  condition: Appendix D.2 searches rates from 0.000001 to 0.00005 and batch sizes from 8 to 128. The tuned and Stanford
+    default points are separate runs, with the comparison specific to the given model and dataset.
+  origin: paper-or-release
+  evidence: Paper Figure 5 Alpaca (ours) points and Appendix D.2 comparison scope.
+  section: reconstruct-the-two-order-chat-rating
+- id: pretrained-weight-principal-subspace
+  pass: full-report
+  problem: Can an adapter start from the leading directions of the pretrained weight while preserving a compensating base?
+  purpose: Choose which part of the pretrained weight becomes trainable.
+  keywords:
+  - principal directions
+  - compensating residual base
+  - spectral adaptation
+  source_terms:
+  - PiSSA
+  - principal components
+  operation: Put leading singular components of the original weight in the trainable factors and subtract their effective
+    update from the frozen base at conversion.
+  condition: Preservation before quantization depends on exact decomposition and precision. The quantized residual version
+    has its own contract.
+  origin: other-publication
+  evidence: Linked PiSSA report in residual initialization section.
+  section: adapt-the-recipe-or-reject-it
+- id: unpaged-fp32-optimizer
+  pass: full-report
+  problem: Can an adapter update keep all optimizer moments on its device throughout training?
+  purpose: Use the regular optimizer as the paging-off reference.
+  keywords:
+  - paging off
+  - regular AdamW
+  - full device-resident optimizer state
+  source_terms:
+  - is_paged=False
+  - get_state_buffer
+  - QLoRA Section 4
+  operation: Select ordinary AdamW with 32-bit moments and disable managed paging. Allocate each parameter's moment buffers
+    on that parameter's device regardless of size. Update parameters from local statistics.
+  condition: The allocation requires enough device memory for all states and live intermediates. This is a different control
+    from keeping only small tensors resident with paging enabled.
+  origin: paper-or-release
+  evidence: Pinned bitsandbytes optimizer.py lines 304–324 shows the unpaged branch. Paper Section 4 compares regular and
+    paged speed for 65B on 48 GB graphics devices at batch size 16 without quantifying rare paging spikes.
+  section: page-optimizer-state-at-the-update-boundary
+- id: mmlu-equal-subject-aggregation
+  pass: full-report
+  problem: How can subject accuracy comparisons weight small subjects and large subjects equally?
+  purpose: Aggregate per-question decisions with one equal contribution per subject.
+  keywords:
+  - MMLU subject macro average
+  - equal subject weighting
+  - grouped evaluation
+  source_terms:
+  - subject_scores
+  - np.mean
+  - qlora.py
+  operation: Group the predicted labels and references by subject. Compute exact classification accuracy in each subject
+    group and give every nonempty group one equal weight in the overall score.
+  condition: Subject membership and per-question labels are inputs. A pooled per-question accuracy gives large groups more
+    weight. The method can aggregate predictions from distinct compatible answer scorers.
+  origin: paper-or-release
+  evidence: Report two-subject arithmetic example and pinned qlora.py lines 765–779.
+  section: produce-predictions-and-assess-the-comparison
+- id: float4-base-tuned-adapter
+  pass: full-report
+  problem: How does a floating four-bit weight format perform after training adapters through the frozen base?
+  purpose: Compare a Float4 adaptation run with the same instruction-tuning task in other formats.
+  keywords:
+  - FP4 adapter training
+  - Float4 frozen weights
+  - fine-tuning format control
+  source_terms:
+  - QLoRA Table 3 Float4
+  - Alpaca
+  - FLAN v2
+  operation: Quantize the frozen base into the study's Float4 format. Train additive low-rank adapters through the decoded
+    base, then evaluate the tuned models by five-shot MMLU.
+  condition: Table 3 uses LLaMA 7B, 13B, 33B and 65B with two tuning datasets and reports 52.2% mean across its eight model-and-data
+    cells. Frozen-only perplexity uses a different protocol. Table 7 separately reports the adapted Float4 comparison on
+    RoBERTa-large GLUE and T5 Super-NaturalInstructions.
+  origin: paper-or-release
+  evidence: Paper Section 4 Table 3 Float4 row and Appendix C.1 Table 7 QLoRA FP4 row. Report encoding section links the
+    paper and training section describes the frozen path.
+  section: train-adapters-through-the-decoded-model
+- id: nf4-double-quantization-tuned-adapter
+  pass: full-report
+  problem: How does a four-bit normal-quantile base with compressed scales perform after supervised adaptation?
+  purpose: Use the tested combination of normal-quantile coding, nested quantization and adapter tuning.
+  keywords:
+  - NF4 plus double quantization
+  - matched instruction tuning
+  - quantized adapter comparison
+  source_terms:
+  - QLoRA Table 3 NFloat4 + DQ
+  - Alpaca
+  - FLAN v2
+  operation: Store selected base matrices in NormalFloat 4 with compressed block scales, keep the base frozen and train
+    the low-rank factors through the decoded model. Evaluate each resulting model by five-shot MMLU.
+  condition: The evaluated row jointly uses the codebook, nested scales and adapter recipe. Table 3 uses LLaMA 7B, 13B,
+    33B and 65B on Alpaca or FLAN v2. Its published mean is 53.1%. This aggregate belongs to the combined run recipe.
+  origin: paper-or-release
+  evidence: Paper Section 4 Table 3 NFloat4 + DQ row. Appendix C.1 Table 7 supplies a separate T5 cohort and score scale.
+  section: train-adapters-through-the-decoded-model
+- id: stanford-default-full-tune-alpaca
+  pass: full-report
+  problem: How does the original full-tuning configuration perform before improving its learning rate and batch size?
+  purpose: Preserve the published reference with its own training settings.
+  keywords:
+  - Stanford Alpaca default
+  - original full fine tuning
+  - baseline before retuning
+  source_terms:
+  - Stanford-Alpaca
+  - Figure 5
+  - ROUGE-L
+  operation: Fully fine-tune LLaMA-7B on Alpaca using the original Stanford recipe. Its release specifies batch size 128,
+    learning rate 2e-5, three epochs, maximum length 512 and zero weight decay.
+  condition: Figure 5 plots seed-level ROUGE-L on Alpaca. The listed settings describe the published Stanford recipe. Appendix
+    D.2 describes a separate full-tuning search without reporting each point's winning configuration.
+  origin: paper-or-release
+  evidence: Paper Figure 5 Stanford-Alpaca label and Appendix D.2. Stanford's own training settings are documented at https://github.com/tatsu-lab/stanford_alpaca#fine-tuning.
+  section: reconstruct-the-two-order-chat-rating
+- id: instruction-subsample-size-control
+  pass: full-report
+  problem: How much does collecting more examples from the same instruction corpus help a fixed-duration adaptation run?
+  purpose: Compare the number of training examples independently of dataset identity or number of passes.
+  keywords:
+  - instruction dataset size
+  - subsample count
+  - fixed epoch exposure
+  source_terms:
+  - Appendix D.6
+  - Table 10
+  - 50k 100k 150k
+  operation: Subsample one eligible corpus to 50,000, 100,000 or 150,000 examples, hold the number of epochs fixed for that
+    comparison and train adapters on the selected data.
+  condition: Chip2, Unnatural Instructions and FLAN v2 are evaluated separately. Compare five-shot MMLU only for the same
+    corpus and number of epochs when reading the size effect.
+  origin: paper-or-release
+  evidence: Paper Appendix D.6 and Table 10, rows within each dataset and epoch column.
+  section: adapt-the-recipe-or-reject-it
+- id: instruction-epoch-count-control
+  pass: full-report
+  problem: Can another pass over the same instruction subset improve downstream performance?
+  purpose: Evaluate repetition separately from increasing sample count.
+  keywords:
+  - instruction tuning duration
+  - epoch sweep
+  - repeated exposure
+  source_terms:
+  - Appendix D.6
+  - Table 10
+  - one two three epochs
+  operation: Train on the same sized subset of one corpus and compare runs after one, two and three epochs using five-shot
+    MMLU.
+  condition: The study crosses duration with dataset and sample count. This choice increases example exposures and computation
+    even when unique examples stay fixed.
+  origin: paper-or-release
+  evidence: Paper Appendix D.6 and Table 10, epoch columns within each dataset and sample-count row.
+  section: adapt-the-recipe-or-reject-it
+- id: matched-size-instruction-corpus-control
+  pass: full-report
+  problem: Can corpus choice affect results when example count and training epochs are held fixed?
+  purpose: Choose among different instruction data distributions under a matched count.
+  keywords:
+  - instruction data source
+  - match sample count
+  - corpus choice
+  source_terms:
+  - Appendix D.6
+  - Table 10
+  - Chip2
+  - Unnatural Instructions
+  - FLAN v2
+  operation: Train otherwise comparable adapters on equally sized subsets drawn from the three named corpora, using the
+    same number of epochs. Measure five-shot MMLU after training.
+  condition: The source datasets differ in construction and distributions. These matched-count comparisons estimate the
+    effect of the source as a package.
+  origin: paper-or-release
+  evidence: Paper Appendix D.6 and Table 10, matching size row and epoch columns across the three datasets.
+  section: adapt-the-recipe-or-reject-it
+- id: guanaco-65b-single-device-recipe
+  pass: full-report
+  problem: What combination enabled adaptation of a 65-billion-parameter language model on one 48 GB device?
+  purpose: Bind the reported device fit to the complete released training recipe.
+  keywords:
+  - Guanaco 65B single device
+  - 48 GB QLoRA
+  - four-bit training recipe
+  source_terms:
+  - 65B launcher
+  - NF4
+  - double quantization
+  - paged AdamW
+  operation: Use NF4 with nested scales and higher-precision computation, attach factors to transformer linear targets outside
+    the language-model head and tune on OASST1. The released launcher pairs activation checkpointing with 32-bit paged AdamW,
+    rank 64, alpha 16, dropout 0.05 and learning rate 0.0001. Use one example per microbatch and 16 accumulation steps for
+    1,875 updates.
+  condition: The paper reports one 48 GB accelerator for its 65B run. Launcher settings describe the named released recipe.
+    This observation does not identify one knob's isolated memory effect or guarantee a different runtime fits.
+  origin: paper-or-release
+  evidence: Paper Sections 1, 3–4 and Appendix D; report Adapt the recipe section links the pinned 65B launcher and release
+    optimizer defaults.
+  section: adapt-the-recipe-or-reject-it
+report_notes:
+- id: deterministic-quantized-serving
+  pass: full-report
+  problem: Can a quantized adapter be served with reproducible next-token selection?
+  purpose: Restore the same decoded base and use a fixed generation rule.
+  keywords:
+  - greedy decode
+  - deterministic generation
+  - split serving
+  source_terms:
+  - lowest id argmax
+  - saved scale
+  operation: Restore exact packed weights, tokenizer and adapter metadata; disable adapter dropout and emit only token suffixes
+    selected greedily within bounds.
+  condition: This is a portable deployment choice. The paper's scored chat outputs use stochastic generation.
+  origin: report-proposal
+  evidence: Prediction pseudocode and rating introduction.
+  section: produce-predictions-and-assess-the-comparison
+- id: dense-merge-from-decoded-base
+  pass: full-report
+  problem: Can a trained quantized adapter become one dense serving matrix?
+  purpose: Materialize the additive update on the decoded base in a separate copy.
+  keywords:
+  - merge quantized adapter
+  - dense decoded export
+  - requantization error
+  source_terms:
+  - decoded base
+  - deployment logits
+  operation: Compute effective weight from the decoded matrix and scaled factor product, cast for deployment and compare
+    logits and chosen tokens.
+  condition: Requantization adds an independent approximation. Adapter files depend on the saved decoded base identity.
+  origin: report-proposal
+  evidence: Deployment paragraph.
+  section: adapt-the-recipe-or-reject-it
+- id: fixed-base-residual-initialization
+  pass: full-report
+  problem: Can the starting adapter compensate for the already chosen weight quantization?
+  purpose: Use a one-time rank-limited correction before further tuning.
+  keywords:
+  - quantization residual initialization
+  - fixed codebook
+  - truncated SVD
+  source_terms:
+  - LoftQ relation
+  - fixed decoded base
+  operation: Factor the residual between original floating weights and decoded base by truncated singular value decomposition,
+    assign scaled factors and reset optimizer state.
+  condition: Requires original floating values and conversion workspace. Lower matrix error does not establish better held-out
+    performance.
+  origin: report-proposal
+  evidence: Residual pseudocode and conclusion.
+  section: adapt-the-recipe-or-reject-it
+- id: open-zero-singular-slots
+  pass: full-report
+  problem: How can unused initialized directions learn when a residual factorization has zero singular values?
+  purpose: Preserve an inactive slot's zero output while opening its gradient path.
+  keywords:
+  - zero singular slots
+  - one random factor
+  - gradient recovery
+  source_terms:
+  - residual init
+  - zero retained singular values
+  operation: Initialize one side of a zero-singular slot with a random vector while keeping the opposite side at zero.
+  condition: Using zeros on both sides suppresses both task gradients. The operation does not alter the initial product.
+  origin: report-proposal
+  evidence: Residual factorization and first-step discussion.
+  section: adapt-the-recipe-or-reject-it
+- id: global-valid-token-reduction
+  pass: full-report
+  problem: How can unequal microbatch lengths contribute proportionally to a causal language objective?
+  purpose: Keep one vote per eligible next-token target.
+  keywords:
+  - global token mean
+  - variable length batches
+  - correct loss denominator
+  source_terms:
+  - portable caller
+  - IGNORE
+  operation: Sum eligible cross entropy over workers and microbatches and divide by the global valid count once. Align the
+    labels and logits at the next-token boundary.
+  condition: The checked release uses its trainer's reduction. Averaging microbatch means is a different objective for unequal
+    counts.
+  origin: report-proposal
+  evidence: Train block and unequal-length example.
+  section: train-adapters-through-the-decoded-model
+- id: prebatch-recovery-checkpoint
+  pass: full-report
+  problem: How can a paged update recover after only some parameter tensors have been written?
+  purpose: Restore one complete update boundary with data and optimizer state.
+  keywords:
+  - partial update recovery
+  - atomic checkpoint
+  - durable prebatch snapshot
+  source_terms:
+  - portable safety mode
+  - managed writes
+  operation: Persist the full last completed train state before consuming the batch. On partial failure synchronize outstanding
+    writes and restore all weights, moments, clocks, cursor and random state together.
+  condition: Extra host input and output can be expensive. The release's adapter save callback alone cannot restore the
+    whole job.
+  origin: report-proposal
+  evidence: Training and paging pseudocode.
+  section: page-optimizer-state-at-the-update-boundary
+- id: order-percentiles-from-permutations
+  pass: full-report
+  problem: How sensitive is a ranking to the ordering of an existing fixed match set?
+  purpose: Estimate order sensitivity separately from generalization to new questions.
+  keywords:
+  - Elo order sensitivity
+  - fixed match shuffle
+  - permutation percentiles
+  source_terms:
+  - seeded_permutation
+  - portable percentiles
+  operation: Permute the same uniquely labeled match set repeatedly, recompute the ratings from the same starts and report
+    quantiles over the resulting ratings.
+  condition: These percentiles concern order variation. The paper's exact resampling needs its historical procedure.
+  origin: report-proposal
+  evidence: Elo block and following qualification.
+  section: reconstruct-the-two-order-chat-rating
+- id: matched-codebook-and-scale-controls
+  pass: full-report
+  problem: How can a new task isolate accuracy changes from weight compression and scale compression?
+  purpose: Compare each change with matched task data and adapter coverage.
+  keywords:
+  - matched quantization controls
+  - NF4 without nested scales
+  - quantization alone
+  source_terms:
+  - proposed comparison
+  - Figure 2
+  - Table 2
+  operation: Evaluate quantization alone, floating additive adapters with matched sites, plain-scale NF4 tuning and nested-scale
+    tuning on the same examples.
+  condition: Keep checkpoint, target coverage, compute precision and tuning budget explicit. Full tuning is a separate optional
+    control.
+  origin: report-proposal
+  evidence: Final paragraph of the rating section.
+  section: reconstruct-the-two-order-chat-rating
+- id: scale-controlled-rank-trial
+  pass: full-report
+  problem: How can rank effects be tested without changing the adapter multiplier at the same time?
+  purpose: Vary width at fixed scale or explicitly factor the scale change into a trial.
+  keywords:
+  - fixed alpha over rank
+  - isolate rank
+  - rank scale control
+  source_terms:
+  - Appendix D
+  - 65B settings
+  operation: Adjust alpha as rank changes to hold the multiplier fixed, or record a separate scale intervention. Compare
+    unchanged training and equal-budget retuning.
+  condition: Keep token budget, train mask and target sites stable; diagnose gradient norms and held-out retention.
+  origin: report-proposal
+  evidence: First adaptation paragraph.
+  section: adapt-the-recipe-or-reject-it
+- id: higher-precision-domain-head
+  pass: full-report
+  problem: Can a quantized backbone support a new labeled prediction head?
+  purpose: Train a new head without applying the backbone's storage rule to it.
+  keywords:
+  - new classification head
+  - vision-language transfer
+  - mixed precision
+  source_terms:
+  - domain classifier
+  - higher-precision head
+  operation: Carry the frozen preprocessing and projections into the new task, keep an explicit trainable head in higher
+    precision and include it in artifacts and memory accounting.
+  condition: Requires weight and activation-gradient access. Preserve tied parameter semantics and test the new task separately.
+  origin: report-proposal
+  evidence: Vision-language transfer paragraph.
+  section: adapt-the-recipe-or-reject-it
+- id: requantize-merged-effective-weight
+  pass: full-report
+  problem: Can a merged serving matrix recover a compressed representation?
+  purpose: Make the second approximation a deliberate deployment choice.
+  keywords:
+  - post merge requantization
+  - second quantization error
+  - dense merge precision
+  source_terms:
+  - deployment precision
+  - decoded base
+  operation: Form the merged effective weight and then run the deployment quantizer on that combined matrix. Compare logits
+    and selected outputs to the split path.
+  condition: Numerical agreement is empirical and requires choosing the same inputs, tokenizer and deployment precision.
+  origin: report-proposal
+  evidence: Deployment paragraph.
+  section: adapt-the-recipe-or-reject-it
+- id: whole-completion-scoring
+  pass: full-report
+  problem: How can answer options spanning more than one token be scored?
+  purpose: Use candidate completion scores rather than a four-single-token lookup.
+  keywords:
+  - multi token choice
+  - whole completion scoring
+  - contextualized tokenizer
+  source_terms:
+  - MMLU portability boundary
+  operation: Evaluate complete candidate token continuations when the single-token contract fails.
+  condition: The report does not choose a length normalization or historical scoring protocol for this extension.
+  origin: report-proposal
+  evidence: Paragraph after the multiple-choice pseudocode.
+  section: produce-predictions-and-assess-the-comparison
+- id: portable-packed-weight-guards
+  pass: full-report
+  problem: How can a portable writer resolve unused nibbles and degenerate zero blocks?
+  purpose: Make its serialized boundary cases explicit.
+  keywords:
+  - zero-block encoding
+  - deterministic padding
+  - nearest tie
+  source_terms:
+  - encode portable rule
+  - finite casts
+  operation: For a zero block use the zero code, pad an unused nibble with that code and apply the chosen lower-index nearest
+    tie rule. Validate casts and decoded outputs before acceptance.
+  condition: This defines the portable format. Exact historical byte interoperability requires the kernel's thresholds and
+    table.
+  origin: report-proposal
+  evidence: First encoding block and three-value example.
+  section: encode-and-decode-the-frozen-weight
+- id: pooled-item-accuracy-comparison
+  pass: full-report
+  problem: What changes if every question contributes equally instead of every subject?
+  purpose: Make the consequence of a pooled denominator visible.
+  keywords:
+  - micro average
+  - pooled question accuracy
+  - subject imbalance
+  source_terms:
+  - report two-subject example
+  - item-weighted accuracy
+  operation: Pool correct predictions and question counts across subjects and divide once by the summed count. Contrast
+    with averaging each subject's accuracy first.
+  condition: In the report's toy example, one correct one-question subject and a wholly wrong nine-question subject give
+    0.1 pooled accuracy versus 0.5 equal-subject accuracy. This is an analytical comparison rather than an alternative reported
+    benchmark result.
+  origin: report-analysis
+  evidence: Report prediction section's worked aggregation example.
+  section: produce-predictions-and-assess-the-comparison

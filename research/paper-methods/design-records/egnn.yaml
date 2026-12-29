@@ -1,0 +1,630 @@
+report: ../egnn-2021-equivariant-graph-networks.md
+choices:
+  - id: invariant-edge-message
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an interaction depend on geometry and the identities of both endpoints in any spatial frame?"
+    purpose: "Learn a directed scalar description shared by the feature and coordinate updates."
+    keywords: ["invariant edge features", "relative distance", "node types", "rotations and reflections", "pair node features with edge features"]
+    source_terms: ["squared norm", "edge operation", "EGCL"]
+    operation: "Concatenate receiver and sender scalar states, their current squared separation and invariant edge attributes. Apply two learned affine–Swish stages to produce one message per directed pair."
+    condition: "Use the same old state for every edge in the layer and the same parameters across pairs. Raw Cartesian components in a scalar network invalidate the symmetry argument."
+    evidence: "P1 Eqs. 3–6 and Appendix C define the coupled layer and nonlinearities. C1 models/gcl.py E_GCL.edge_model implements its directed edge map."
+    section: 32-networks-and-synchronous-updates
+  - id: scalar-feature-update
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a position predictor remember more than the current distances between particles?"
+    purpose: "Carry a scalar state from one interaction to the next."
+    keywords: ["scalar memory", "neighbor sum", "receiver identity", "residual message passing"]
+    source_terms: ["node operation", "feature aggregation", "residual connection"]
+    operation: "Sum the directed messages at each receiver, concatenate its incoming state and apply a two-layer network. Add the old state when widths match. Later edge coefficients read the new states."
+    condition: "The feature sum keeps multiplicity. Coordinate increments use a separate mean. The first autoencoder layer changes width and omits the residual."
+    evidence: "P1 Eqs. 5–6, Appendix C and C1 models/ae.py AE_EGNN specify the residual and its first-layer exception. Table 2 compares entire predictors."
+    section: 32-networks-and-synchronous-updates
+  - id: coordinate-displacement
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can predicted positions translate, rotate and reflect with their inputs without spherical harmonics?"
+    purpose: "Move each point along a learned combination of relative directions in any spatial dimension."
+    keywords: ["equivariant position update", "relative displacement", "rigid motion", "coordinate prediction", "neighbor mean"]
+    source_terms: ["coordinate function", "EGCL", "E(n)"]
+    operation: "Map each invariant edge message to one scalar, multiply by receiver minus sender position, average over the other nodes and add to the receiver coordinate. Read incoming distances again at the next layer."
+    condition: "The scalar coefficients can differ across directions. Neither opposite pair forces nor conservation follows. All nodes update synchronously, and vector inputs must transform with the points."
+    evidence: "P1 Eq. 4 and Appendix A give the construction and proof. Section 3.2 of the report separates the scalar sum from the spatial mean."
+    section: 32-networks-and-synchronous-updates
+  - id: neighbor-restriction
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I restrict which points exchange information in a dense equivariant layer?"
+    purpose: "Limit coordinate and feature messages to a supplied neighborhood."
+    keywords: ["sparse neighborhoods", "local points", "quadratic all pairs", "neighbor selection"]
+    source_terms: ["neighborhood N(i)", "restricted message exchange"]
+    operation: "Replace the all-other-nodes sums in both the feature and position updates by sums over selected neighbors."
+    condition: "P1 specifies the restricted sums, without testing a radius, when to rebuild edges, or how to normalize a changing degree. The neighborhood must transform consistently. The report's fixed-input radius rule is separate."
+    evidence: "P1 §3 after Eq. 4 and §3.3 describe this option. Report §6.3 gives the narrower, untested implementation."
+    section: 63-local-neighborhoods-and-coordinate-stability
+  - id: small-coordinate-exit
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can learned coordinate changes start small while their hidden weights still receive gradient?"
+    purpose: "Keep the interaction displacement initially close to zero."
+    keywords: ["near identity", "coordinate stability", "small output weights", "first gradient"]
+    source_terms: ["Xavier uniform", "gain 0.001", "coordinate MLP"]
+    operation: "Initialize the bias-free final coordinate map with Xavier uniform gain 0.001. Its hidden features remain active, and the exit can immediately change the predicted displacement."
+    condition: "The velocity and scalar residual branches have their own initializations. A small nonzero gain differs from an exactly zero exit. Remaining tutorial initialization rules are not historical defaults."
+    evidence: "C1 models/gcl.py E_GCL.__init__ and models/egnn_clean/egnn_clean.py. Report §3.3 derives the gradient consequence."
+    section: 33-initialization-gradients-and-boundary-traces
+  - id: fixed-input-velocity
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I use observed motion to predict a particle's position at a fixed future horizon?"
+    purpose: "Preserve vector direction while allowing speed, charge and interactions to change a forecast."
+    keywords: ["initial velocity", "trajectory endpoint", "future positions", "fixed horizon", "particle motion", "endpoint position error", "prediction at a fixed interval"]
+    source_terms: ["EGNN_vel", "velocity type inputs", "N-body"]
+    operation: "Embed speed as a scalar, use charge products on all ordered pairs, and scale the same observed velocity by a learned scalar from each layer's incoming node state. Add it and the mean interaction displacement to the position. Train four width-64 layers by endpoint squared error and return the final coordinates."
+    condition: "Keep particle identities, velocity frame and horizon aligned. Intermediate increments have no calibrated time step. The last outgoing scalar update has no effect on this head. Code also supplies initial squared distance."
+    evidence: "P1 Eq. 7, §5.1, Table 2 and Appendix C.1. At 3,000 training trajectories the full predictor scored 0.0071 mean squared error. C1 n_body_system/model.py EGNN_vel.forward reuses input velocity."
+    section: 41-fixed-horizon-particle-positions
+  - id: initial-distance-attribute
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should an interaction retain its starting separation as the hidden positions move?"
+    purpose: "Let every layer compare current geometry with the observed geometry."
+    keywords: ["persistent edge feature", "original distances", "initial frame", "particle charge"]
+    source_terms: ["loc_dist", "egnn_vel", "edge attributes"]
+    operation: "In both the egnn_vel and rf_vel release branches, concatenate initial squared separation to the pair's charge product and hold these attributes fixed while the usual layer recomputes current squared separation."
+    condition: "The paper specifies the charge product alone for this task. Widen the edge input for the release variant. No comparison isolates the value of the added distance."
+    evidence: "C1 main_nbody.py train, egnn_vel and rf_vel branches, versus P1 §5.1 and Appendix C.1."
+    section: 41-fixed-horizon-particle-positions
+  - id: radial-flow-field
+    origin: other-publication
+    pass: full-report
+    problem: "How can a continuous flow move points equivariantly using geometry alone?"
+    purpose: "Build a position field from distances without learned particle states."
+    keywords: ["distance-only field", "time-dependent flow", "relative directions", "symmetric density"]
+    source_terms: ["Köhler radial field", "equivariant flow"]
+    operation: "For each point sum relative displacements weighted by scalar functions of pair distance and time; use this as the velocity field of a continuous flow."
+    condition: "Distance and time enter scalar weights and the same rule applies to all pairs. Invertibility and likelihood need the flow construction. A finite stack of coordinate shifts does not inherit them."
+    evidence: "Köhler, Klein and Noé, Equivariant Flows, §5 Eq. 1 (R1). P1 §4 and Table 1 adapt the radial field as a predecessor."
+    section: 1-coverage-and-construction
+  - id: radial-particle-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How good is an interaction forecast without learned node states?"
+    purpose: "Use a distance-and-charge field as a smaller equivariant endpoint predictor."
+    keywords: ["radial field baseline", "no hidden node features", "particle dynamics", "bounded interaction"]
+    source_terms: ["Radial Field", "RF_vel", "tanh"]
+    operation: "Weight relative positions by a radial network reading separation and charge product, with a tanh exit. Add the observed velocity scaled from its speed, accumulate coordinates over four layers and fit endpoint squared error."
+    condition: "At width 64, this baseline reached 0.0104 error against EGNN's 0.0071 on 3,000 training trajectories. The bounded coefficient and individually selected rate are part of that comparison."
+    evidence: "P1 Table 2, Appendix C.1 (Radial Field), and C1 models/gcl.py GCL_rf_vel show the added velocity, speed and bounded coefficient. C1 main_nbody.py also provides initial squared separation to rf_vel, in addition to charge; P1 describes charge and current geometry. The release does not verify the exact historical configuration."
+    section: 2-what-the-diagrams-and-evidence-establish
+  - id: cartesian-particle-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "What accuracy does ordinary learned message passing give if I supply raw positions and velocities?"
+    purpose: "Check whether the forecast benefits from building coordinate symmetry into the model."
+    keywords: ["ordinary graph network", "Cartesian features", "non-equivariant baseline", "particle forecasting"]
+    source_terms: ["GNN", "Graph Neural Network", "position decoder"]
+    operation: "Embed observed Cartesian position and velocity components as features, use charge products as edge attributes, apply four ordinary message layers and map the last node state to three coordinates. Fit the same endpoint labels."
+    condition: "P1 matched the edge and node network forms, depth and width 64, and selected learning rates separately. This model scored 0.0107 on the five-particle setting. Generic message passing can use other inputs with different symmetry."
+    evidence: "P1 Table 2, Fig. 2, Appendix C.1, GNN paragraph; C1 main_nbody.py train and n_body_system/model.py GNN."
+    section: 2-what-the-diagrams-and-evidence-establish
+  - id: ballistic-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How much of a trajectory endpoint can be predicted by continuing the observed velocity?"
+    purpose: "Measure the contribution of interactions against straight-line motion."
+    keywords: ["ballistic motion", "no interactions", "constant velocity", "forecast baseline"]
+    source_terms: ["Linear", "Linear_dynamics"]
+    operation: "Add a scalar time multiplier times the observed velocity to each observed position. The released Linear_dynamics learns one shared multiplier from endpoint labels."
+    condition: "Works with aligned observed velocities at a common horizon and ignores all other particles. P1 reports 0.0819 endpoint error on the five-particle benchmark."
+    evidence: "P1 §5.1 and Table 2 give the linear motion baseline; C1 n_body_system/model.py Linear_dynamics defines the learned scalar. The separate identity and affine baselines in the release have no identified Table 2 result."
+    section: 2-what-the-diagrams-and-evidence-establish
+  - id: tensor-particle-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a particle forecast carry directional information in hidden tensors at fixed input positions?"
+    purpose: "Evaluate spherical-harmonic convolutions as an alternative to moving a coordinate carrier."
+    keywords: ["tensor features", "spatial filters", "particle prediction", "directional messages"]
+    source_terms: ["Tensor Field Network", "TFN"]
+    operation: "Use kernels built from distance-dependent weights and spherical harmonics to map between rotation types; sum the resulting messages and update tensor states. The particle experiment used a four-layer Tensor Field Network to predict aligned endpoints."
+    condition: "The authors selected degree 2 and 32 features with rectified nonlinearities from their search. The 0.0155 error and 0.0343 s forward pass cover that implementation and a batch of 100 on a GTX 1080 Ti."
+    evidence: "P1 Table 1, §4, Table 2 and Appendix C.1, Tensor Field Network paragraph, attribute the construction to Thomas et al. and specify this comparison."
+    section: 2-what-the-diagrams-and-evidence-establish
+  - id: attention-tensor-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I weight interactions selectively while propagating rotating tensor features?"
+    purpose: "Compare equivariant attention against the coordinate-update forecast."
+    keywords: ["equivariant attention", "tensor particle baseline", "spatial attention"]
+    source_terms: ["SE(3)-Transformer", "divergence", "vector types"]
+    operation: "Use invariant attention weights to combine equivariant tensor-valued neighbor messages. Fit a four-layer endpoint predictor to the particle trajectories."
+    condition: "P1 selected degree 3, 64 features and divergence 1, with rectified nonlinearities and independent tuning. Error was 0.0244, forward time 0.1346 s per batch of 100 on the reported device."
+    evidence: "P1 §4, Table 2 and Appendix C.1, SE(3)-Transformers paragraph, identify Fuchs et al.'s attention alternative and the selected settings."
+    section: 2-what-the-diagrams-and-evidence-establish
+  - id: all-pairs-adjacency-input
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a shallow graph encoder see disconnected nodes and missing edges when reconstructing known topology?"
+    purpose: "Expose all candidate pairs to each encoder under comparison."
+    keywords: ["nonedges as inputs", "isolated nodes", "complete graph", "featureless graph reconstruction"]
+    source_terms: ["adjacency as edge attribute", "all-node exchange"]
+    operation: "Supply the binary adjacency bit to each directed pair of distinct nodes, including zero-valued nonedges. Use the explicit node list and retain one latent output per node in input order."
+    condition: "The objective reconstructs the same adjacency provided to the encoder. It does not test prediction of unknown links or graph generation. All four learned encoders in the comparison exchange messages globally."
+    evidence: "P1 §5.2, Fig. 5 and Appendix C.2. C1 graph.py and ae_datasets/d_creator.py support the report's isolate-handling caveat."
+    section: 42-featureless-graph-autoencoding
+  - id: random-latent-coordinates
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can nodes with identical neighborhoods get distinct embeddings without persistent node identifiers?"
+    purpose: "Break node symmetry with random coordinates whose transformations the encoder respects."
+    keywords: ["featureless nodes", "symmetric cycle", "random positions", "graph reconstruction", "exchangeable noise"]
+    source_terms: ["equivariant graph autoencoder", "Gaussian coordinates"]
+    operation: "Draw independent Gaussian coordinates for each node at each presentation, start scalar features at one, and run the four-layer coordinate-updating encoder on the complete adjacency-attributed graph. Pass final coordinates to the distance decoder. Train encoder and decoder jointly."
+    condition: "With latent dimension eight, the full system missed 0.06% and 0.11% of potential edges on Community Small and Erdős–Rényi test graphs. For samplewise relabeling the same draw must travel with each node."
+    evidence: "P1 §§5.2, D.1, Figs. 3 and 5; C1 models/ae.py AE_EGNN.encode. The random-feature control also helps, so the whole improvement cannot be assigned to equivariance."
+    section: 42-featureless-graph-autoencoding
+  - id: distance-adjacency-decoder
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a set of node embeddings reconstruct symmetric edge probabilities without graph matching?"
+    purpose: "Read each pair independently of the latent coordinate frame."
+    keywords: ["radial decoder", "pair probabilities", "distance to edge", "latent graph compression"]
+    source_terms: ["Eq. 9", "graph autoencoder", "binary cross entropy"]
+    operation: "Apply a shared affine function of squared latent distance and a sigmoid to each off-diagonal pair. Train the slope and intercept with the encoder using summed pairwise binary cross entropy; output adjacency in the original node order."
+    condition: "The two decoder parameters are unconstrained. Pair probabilities are symmetric; drawing all of them still takes quadratic output space. The code removes the diagonal."
+    evidence: "P1 §5.2 Eq. 9 and Appendix C.2; C1 models/ae.py AE_parent.decode_from_x and AE_EGNN.decode. P1 attributes the decoder to Liu et al."
+    section: 42-featureless-graph-autoencoding
+  - id: constant-feature-graph-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can topology alone give distinct embeddings to anonymous nodes in a reconstruction baseline?"
+    purpose: "Measure what ordinary message passing can recover without symmetry-breaking features."
+    keywords: ["identical node inputs", "ordinary autoencoder", "anonymous cycle", "structural embeddings"]
+    source_terms: ["GNN", "featureless graph", "Eq. 2"]
+    operation: "Start with the same feature at each node, pass adjacency bits over all pairs, update ordinary scalar states and project each final state to a node embedding for pair decoding. Fit summed reconstruction loss."
+    condition: "Automorphic nodes can remain indistinguishable. The eight-dimensional test baseline missed 1.29% and 4.62% of pairs on Community Small and Erdős–Rényi. The published experiment did not isolate every decoder difference."
+    evidence: "P1 §§5.2, C.2, Figs. 3 and 5. C1 models/ae.py AE with noise_dim=0 and main_ae.py use a learned coordinatewise decoder for this GNN."
+    section: 42-featureless-graph-autoencoding
+  - id: noise-feature-graph-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can random features break graph symmetries without any equivariant coordinate layers?"
+    purpose: "Test the benefit of distinguishing otherwise identical nodes in an ordinary encoder."
+    keywords: ["random node features", "noise baseline", "anonymous nodes", "graph symmetry"]
+    source_terms: ["Noise-GNN", "Gaussian noise", "Liu et al."]
+    operation: "Give each node a fresh independent Gaussian feature vector, then use the ordinary graph encoder, all-pair adjacency input and embedding decoder as in the constant-feature control. Fit the same reconstruction objective."
+    condition: "Here noise enters ordinary features; the encoder does not require rigid-motion equivariance in that space. At dimension eight the two test error rates fell to 0.44% and 1.25%; the separate 100-graph sweep evaluates training-set fit."
+    evidence: "P1 §5.2, Appendix C.2, Fig. 5 (left versus right) and Table 4; C1 models/ae.py AE.encode. P1 traces this input choice to Liu et al."
+    section: 2-what-the-diagrams-and-evidence-establish
+  - id: radial-graph-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can geometry alone transform random node positions into an embedding of an observed graph?"
+    purpose: "Compare a coordinate-only autoencoder with a coupled feature-and-coordinate encoder."
+    keywords: ["radial-only graph encoder", "no node states", "random coordinates", "graph reconstruction"]
+    source_terms: ["Radial Field", "AE_rf"]
+    operation: "Initialize random node coordinates, weight each relative displacement from its norm and the adjacency bit, aggregate into coordinates across four layers and decode squared distances using a learned slope and intercept. Train with binary cross entropy."
+    condition: "This graph comparator has no fixed velocity or evolving scalar feature state. It missed 1.19% and 1.63% of potential edges on the two test sets at the principal embedding size."
+    evidence: "P1 §5.2, Fig. 5, Appendix C.2; C1 models/ae.py AE_rf and models/gcl.py GCL_rf. The particle radial control uses a different output nonlinearity and input velocity."
+    section: 42-featureless-graph-autoencoding
+  - id: absent-edge-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How much reconstruction accuracy comes from the graph simply being sparse?"
+    purpose: "Compare pair error with a majority prediction that requires no learned embedding."
+    keywords: ["sparse graph baseline", "empty graph", "predict missing edge", "class imbalance"]
+    source_terms: ["Baseline", "all edges missing", "F1"]
+    operation: "Return a zero adjacency matrix for every input graph and compare every candidate edge with its observed label."
+    condition: "The test baseline missed 31.79% of pairs on Community Small and 25.13% on Erdős–Rényi, with zero F1 on both. It gives no node representation or positive-edge signal."
+    evidence: "P1 §5.2, Fig. 5 left table, and C1 models/ae.py Baseline.forward."
+    section: 2-what-the-diagrams-and-evidence-establish
+  - id: latent-dimension
+    origin: paper-or-release
+    pass: full-report
+    problem: "How many latent coordinates per node does graph reconstruction need?"
+    purpose: "Choose embedding dimension separately from hidden-layer width."
+    keywords: ["embedding capacity", "latent dimension", "random geometry", "reconstruction cost"]
+    source_terms: ["Table 4", "n = 4, 6, 8", "Community Small"]
+    operation: "Vary the dimension of the Gaussian coordinates and final node embeddings while retaining width 64 and the pair-decoding task. Compare error and F1 against ordinary and noise-feature encoders at each dimension."
+    condition: "Community Small error at dimension four was 2.19% for EGNN and 1.45% for ordinary GNN; EGNN reached 0.06% at eight. Unit-variance noise also changes the distribution of squared distances."
+    evidence: "P1 Appendix D.1 Table 4 headers and text specify 4, 6 and 8; the caption lists 2, 4 and 8. Report §6.2 derives the initial scale change."
+    section: 62-width-latent-dimension-and-units
+  - id: per-axis-graph-decoder
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the graph decoder learn which embedding dimensions matter to a pair?"
+    purpose: "Allow different weights on squared coordinate differences in a learned embedding."
+    keywords: ["anisotropic pair decoder", "coordinate-specific decoder", "ordinary graph embedding"]
+    source_terms: ["AE_parent.decode_from_x", "learnable_dec", "fc_dec"]
+    operation: "In the released ordinary and Noise-GNN autoencoders, apply a learned affine map to the vector of componentwise squared differences and pass its scalar result through a sigmoid."
+    condition: "Symmetry under exchanging the endpoints survives. General rotations of the latent axes need not preserve the result, unlike the EGNN scalar-distance decoder. This is a release distinction, without a decoder-only experiment."
+    evidence: "C1 models/ae.py AE.decode and AE_parent.decode_from_x, main_ae.py AE(...learnable_dec=1); P1 Eq. 9 specifies a scalar distance function."
+    section: 42-featureless-graph-autoencoding
+  - id: latent-shrinkage
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a graph autoencoder shrink the latent cloud after every coordinate update?"
+    purpose: "Identify the released coordinate regularizer when comparing reconstructions or porting weights."
+    keywords: ["coordinate shrinkage", "origin attraction", "latent scale", "translation behavior"]
+    source_terms: ["AE_EGNN.encode", "reg"]
+    operation: "After every released equivariant encoder layer subtract reg times each new coordinate from itself, before the next layer or the final distance decoder."
+    condition: "The default reg in main_ae.py is 0.001. With shrinkage a common translation is rescaled each layer, though distances remove that common shift. P1's base layer lacks this term."
+    evidence: "C1 models/ae.py AE_EGNN.encode, main_ae.py reg option, versus P1 Eqs. 3–6; report §4.2 explains the translation consequence."
+    section: 42-featureless-graph-autoencoding
+  - id: fixed-molecular-geometry
+    origin: paper-or-release
+    pass: full-report
+    problem: "Must node positions change between layers to predict a scalar that stays the same under rotations and reflections?"
+    purpose: "Keep measured geometry fixed while refining atom features."
+    keywords: ["fixed positions", "static geometry", "distance-only scalar prediction", "molecular property"]
+    source_terms: ["QM9", "skip Eq. 4", "invariant EGNN"]
+    operation: "Use the same measured separations throughout seven width-128 scalar layers with learned edge gates over all distinct valid atoms, including explicit hydrogens. Fit a separate graph prediction per property."
+    condition: "P1 reports trying both moving and fixed coordinates without noticing improvement from moving them; Table 3 reports the fixed model. The comparison gives no quantified coordinate-only effect. Splits differ for DimeNet++."
+    evidence: "P1 §5.3, Table 3 and Appendix C.3; C1 qm9/models.py removes the coordinate network."
+    section: 43-molecular-scalar-properties
+  - id: soft-edge-gates
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a point graph learn how much each pair contributes when the data provide no links?"
+    purpose: "Learn independent strengths for candidate directed interactions."
+    keywords: ["learn adjacency", "unknown bonds", "soft edges", "edge gating", "unobserved relations", "select neighbors without observed links"]
+    source_terms: ["edge inference", "sigmoid", "phi_inf"]
+    operation: "Map each current invariant edge message through an affine map and sigmoid and multiply that message by its gate before receiver aggregation. The QM9 model gates all valid atom pairs at fixed coordinates."
+    condition: "Gates need not sum to one, be symmetric or represent physical bonds. The general released moving layer passes the gated message into the coordinate network too; the QM9 coordinate path is absent."
+    evidence: "P1 §3.3 Eq. 8 and Appendix C.3; C1 qm9/models.py and models/gcl.py E_GCL.edge_model give the two uses."
+    section: 43-molecular-scalar-properties
+  - id: charge-power-features
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an atom encoder expose both species identity and nuclear-charge scale?"
+    purpose: "Choose scalar input features without injecting coordinate axes."
+    keywords: ["atom type", "nuclear charge", "input encoding", "one-hot", "explicit hydrogens"]
+    source_terms: ["charge_power", "charge_scale", "QM9"]
+    operation: "Use five atom-type indicators for H, C, N, O and F; in the release multiply each indicator by normalized nuclear charge raised to powers zero, one and two, flatten to fifteen scalar channels and embed to width 128."
+    condition: "The paper describes atom-type features. Use the saved charge scale and vocabulary for the released variant; no ablation isolates these polynomial features."
+    evidence: "P1 §5.3; C1 main_qm9.py and qm9/utils.py preprocess_input. Report §4.3 spells out the fifteen channels."
+    section: 43-molecular-scalar-properties
+  - id: molecular-sum-readout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I predict one scalar from a variable number of node features without relying on their order?"
+    purpose: "Transform each valid node, sum its features within the sample, and predict from that sum."
+    keywords: ["graph readout", "mask padding", "sum pooling", "molecular scalar", "whole graph", "pool local features", "pool atom features"]
+    source_terms: ["node decoder", "graph decoder", "QM9"]
+    operation: "Map atom states through a shared two-layer head, mask padding, sum within each molecule, and map the sum through a second two-layer head to the normalized property. Train with molecule-level absolute error."
+    condition: "The graph-level nonlinearity can break additivity across disconnected systems. The scalar head cannot return oriented vector components. Table 3 reports distinct units for the separate models."
+    evidence: "P1 §5.3 and Appendix C.3 displayed readout; C1 qm9/models.py. The sum is confirmed by both despite one use of 'averaged' in the appendix."
+    section: 43-molecular-scalar-properties
+  - id: molecular-target-normalization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a molecular regressor learn residual targets and still return the requested physical units?"
+    purpose: "Fix target references and scales before fitting each property."
+    keywords: ["target standardization", "mean absolute deviation", "thermochemical subtraction", "physical unit output"]
+    source_terms: ["QM9", "charge reference", "mean and MAD"]
+    operation: "For each property use its declared target units; subtract applicable thermochemical atom contributions, then the training mean, and divide by training mean absolute deviation. Fit absolute error and reverse the transforms to return the requested quantity."
+    condition: "The released loader enables thermochemical subtraction for applicable targets. Positive scale, matching atom references and unit conversion matter; the historical processed targets were not authenticated."
+    evidence: "P1 §5.3 and Appendix C.3 specify normalization. C1 qm9/dataset.py, qm9/utils.py and main_qm9.py identify subtraction, scaling and training-only statistics."
+    section: 43-molecular-scalar-properties
+  - id: continuous-distance-filter
+    origin: other-publication
+    pass: full-report
+    problem: "How can distance change each feature that a neighbor contributes while positions stay fixed?"
+    purpose: "Use an invariant geometry-dependent filter on neighbor features."
+    keywords: ["distance filter", "fixed coordinates", "scalar molecular message", "radial convolution", "filter neighbor features by distance", "interatomic distance"]
+    source_terms: ["SchNet", "continuous-filter convolution"]
+    operation: "Multiply transformed sender features by a learned filter of pair distance, sum over neighbors and update each atom's scalar state. Fit the readout for the molecular property of interest."
+    condition: "SchNet is a prior invariant molecular design in EGNN's comparison. Table 3 gives property-specific QM9 errors for the entire systems; it cannot isolate the effect of the filter."
+    evidence: "Schütt et al., SchNet, continuous-filter convolution; P1 §4 and Table 1 spell out its edge operation, and §5.3 Table 3 reports the external baseline."
+    section: 1-coverage-and-construction
+  - id: persistent-vector-channels
+    origin: other-publication
+    pass: full-report
+    problem: "How can local interactions carry directional information between neighborhoods without moving atom positions?"
+    purpose: "Maintain learned scalar and vector features on each atom."
+    keywords: ["directional memory", "vector propagation", "fixed positions", "compact local cutoff"]
+    source_terms: ["PaiNN", "equivariant message passing", "vector convolution"]
+    operation: "In PaiNN initialize scalar states from species and vectors at zero. Build vector messages from edge directions and transformed neighboring vectors with invariant weights; update scalar and vector states at fixed coordinates."
+    condition: "On the aspirin energy/force task, widening ablated networks kept parameter counts close. Disabling vector propagation raised force mean absolute error from 0.371 to 0.441 kcal/mol/Å. This was a PaiNN control, not an EGNN ablation."
+    evidence: "Schütt et al., PaiNN (R3), §§3.3, 4.1 and 5.3.1, Table 4, no vector propagation versus full model."
+    section: 2-what-the-diagrams-and-evidence-establish
+  - id: vector-interaction-control
+    origin: other-publication
+    pass: full-report
+    problem: "Should propagated vector features also interact locally when updating scalars?"
+    purpose: "Distinguish transporting direction from using the relative orientation of two feature vectors."
+    keywords: ["vector interaction", "directional features", "dot product ablation", "local scalar update"]
+    source_terms: ["PaiNN", "scalar product", "Table 4"]
+    operation: "In PaiNN form an invariant scalar product of two learned channel transforms of the atom's vector state and use it in the scalar update. Remove that term while retaining vector propagation to test its contribution."
+    condition: "On aspirin, full-model force error 0.371 became 0.420 without this product, 0.507 without both it and propagation, and 1.194 with scalar features alone (kcal/mol/Å). Ablated widths differed to approximately match parameters."
+    evidence: "Schütt et al., PaiNN (R3), §§4.1, 5.3.1 and Table 4. The comparisons concern that energy/force problem, not the EGNN endpoint task."
+    section: 2-what-the-diagrams-and-evidence-establish
+  - id: chirality-frame
+    origin: other-publication
+    pass: full-report
+    problem: "How can a geometric graph distinguish a three-dimensional configuration from its mirror image?"
+    purpose: "Encode an oriented local frame before mixing scalar and vector observations."
+    keywords: ["mirror images", "enantiomers", "handedness", "chirality", "proper rotations", "molecular chirality"]
+    source_terms: ["GCPNet", "geometry-complete perceptron", "local frames"]
+    operation: "Construct edge-local frames from centered positions using a displacement and a cross-product direction, complete the frame and express vector features against it. Feed frame-dependent scalars into scalar/vector message updates."
+    condition: "The frame must be defined on the local geometry. The method preserves proper rotations and translations while allowing reflection-sensitive labels. Tested on the cited paper's chirality task, not in EGNN."
+    evidence: "Morehead and Cheng, Geometry-Complete Perceptron Networks (R4), §3.2.1 frame equations and §2 chirality results; report §8.1 distinguishes its signed-volume proposal."
+    section: 81-handedness-is-erased
+  - id: energy-gradient-force
+    origin: other-publication
+    pass: full-report
+    problem: "How can I predict forces at each site that agree with one potential energy?"
+    purpose: "Use a differentiable scalar energy instead of learning independent displacement vectors."
+    keywords: ["conservative force", "energy gradient", "force supervision", "fixed geometry", "scalar potential", "derive forces from energy", "molecular force prediction"]
+    source_terms: ["PaiNN", "potential energy surface", "negative gradient"]
+    operation: "PaiNN uses scalar and vector atom states at fixed geometry, sums learned scalar atomic energies and returns minus the gradient of the total with respect to each coordinate. Its molecular-dynamics training uses reference energies and forces."
+    condition: "Include contributions from every site depending on a coordinate. Learning from force residuals requires derivatives through the energy gradient. Direct EGNN endpoint updates have no such constraint."
+    evidence: "Schütt et al., PaiNN (R3), §§4.1 and 5.2, energy/force prediction. Report §8.2 separately proposes a fixed-coordinate EGNN backbone."
+    section: 82-equivariant-displacements-are-not-conservative-forces
+  - id: direction-normalization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a layer reduce the effect of very long displacement vectors?"
+    purpose: "Compare the published code's direction normalization with its unnormalized update."
+    keywords: ["normalized direction", "long displacement", "detached norm", "stability"]
+    source_terms: ["norm_diff", "normalize", "coord2radial"]
+    operation: "Keep squared separation as a scalar edge input. The experiment class optionally divides the direction by distance plus one; the later clean class divides by detached distance plus epsilon. Both then multiply by the learned scalar coefficient."
+    condition: "Only the clean denominator stops gradients through the norm. They define different functions and backward paths. The base paper uses unnormalized displacement, and no isolated accuracy result is reported for these options."
+    evidence: "C1 models/gcl.py E_GCL.coord2radial and models/egnn_clean/egnn_clean.py E_GCL.coord2radial; report §6.3 distinguishes its own smooth alternative."
+    section: 63-local-neighborhoods-and-coordinate-stability
+  - id: component-clip
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens to a rotation guarantee when an implementation limits individual coordinate increments?"
+    purpose: "Detect an implementation choice that can change the promised transformation behavior."
+    keywords: ["coordinate clipping", "rotation failure", "overflow", "componentwise cap"]
+    source_terms: ["torch.clamp", "coord_model"]
+    operation: "The experiment class clamps each Cartesian component of each weighted relative displacement to [-100,100] before averaging at its receiver. The later clean example omits this clamp."
+    condition: "When active, this operation can distinguish rotated copies of the same displacement. A code comment describes it as inactive; no historical activations were measured here."
+    evidence: "C1 models/gcl.py E_GCL.coord_model; compare the clean class's coord_model. Report §3.3 gives an explicit rotated-vector counterexample."
+    section: 33-initialization-gradients-and-boundary-traces
+  - id: task-learning-rate
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which optimization settings belong to a reproduced endpoint, graph, or property experiment?"
+    purpose: "Match training schedule and checkpoint metric to the selected task."
+    keywords: ["cosine decay", "fixed learning rate", "task-specific training", "validation criterion"]
+    source_terms: ["Adam", "weight decay", "QM9", "autoencoder"]
+    operation: "Use per-model constant rates in particle prediction (batch 100); graph reconstruction uses batch one and selects minimum validation binary cross entropy, with paper rate 0.0001 versus released cosine decay; QM9 uses batch 96 and cosine decay from 0.0005, or 0.001 for orbital energies and gap."
+    condition: "Durations were 10,000, 100 and 1,000 epochs in the respective main settings. The QM9 script advances its scheduler in evaluation too. These recipes describe original contexts and carry no equal-budget guarantee when transferred."
+    evidence: "P1 Appendices C.1–C.3, C1 main_ae.py train, main_nbody.py and main_qm9.py. Report §5 contrasts a successful-update schedule."
+    section: 5-train-select-and-return-a-model
+  - id: repeated-atom-attributes
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can later graph layers use the original node attributes directly as well as the current hidden features?"
+    purpose: "Test an input skip connection at every scalar update."
+    keywords: ["persistent atom attributes", "original input features", "node skip connection", "atom identity"]
+    source_terms: ["node_attr", "h0", "E_GCL_mask"]
+    operation: "The released molecular model optionally concatenates the original atom features to the incoming hidden state and summed edge messages in each layer's node network. The original features also initialize the network normally."
+    condition: "The main QM9 script disables this option by default. Enabling it changes the node map input width. No property score isolates the benefit of repeated attributes."
+    evidence: "C1 qm9/models.py EGNN.forward, models/gcl.py E_GCL.node_model and main_qm9.py node_attr flag; report §4.3 identifies the optional path."
+    section: 43-molecular-scalar-properties
+  - id: pair-loss-weighting
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should a larger graph contribute more reconstruction loss because it has more candidate pairs?"
+    purpose: "Preserve the pair weighting of the published autoencoder."
+    keywords: ["sum versus mean", "graph size weighting", "binary edge loss", "reconstruction supervision"]
+    source_terms: ["summed binary cross entropy", "batch one", "validation BCE"]
+    operation: "Train on the sum of binary cross entropy over all directed candidate pairs of each graph; the symmetric target and decoder represent each unordered off-diagonal pair twice. Use batch one and select by validation binary cross entropy."
+    condition: "A larger graph contributes more terms; averaging first by its candidate-pair count changes empirical weighting and effective step size. The released decoder zeros the diagonal and its target is zero there."
+    evidence: "P1 Eq. 9, §5.2 and Appendix C.2; C1 main_ae.py train and losess.py vae_loss use summed loss. The tutorial's larger-batch convention is identified separately in the report."
+    section: 42-featureless-graph-autoencoding
+  - id: training-set-sparsity-probe
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I test whether a graph encoder can even fit sparse or nearly complete graphs?"
+    purpose: "Evaluate a controlled training-set fit apart from held-out reconstruction."
+    keywords: ["sparsity sweep", "training memorization", "graph density", "reconstruction capacity", "F1"]
+    source_terms: ["Erdős–Rényi", "Figure 5", "overfitting"]
+    operation: "For each edge probability from 0.1 to 0.9, generate a small set of 100 random graphs, train the compared encoders for 10,000 epochs with 16-dimensional node embeddings, and measure reconstruction F1 on those same graphs."
+    condition: "This tests in-sample fit at different sparsities. The test-set panel instead uses separately generated splits, including an Erdős–Rényi dataset at edge probability 0.25 and principal latent dimension eight."
+    evidence: "P1 §5.2, Fig. 5 right versus left and Appendix C.2 dataset/recipe passages; report §2 identifies the distinct experiments."
+    section: 2-what-the-diagrams-and-evidence-establish
+  - id: moving-molecular-geometry
+    origin: paper-or-release
+    pass: full-report
+    problem: "Could moving hidden atom coordinates improve a scalar molecular property prediction even though the observed geometry is static?"
+    purpose: "Test the coordinate path as an internal representation while keeping the output a molecular scalar."
+    keywords: ["moving versus fixed geometry", "hidden atom positions", "QM9 ablation", "same scalar target"]
+    source_terms: ["coordinate update", "Eq. 4", "molecular property prediction"]
+    operation: "Start with measured atom positions, enable the equivariant displacement update alongside the node-state update, and use the resulting separations in later messages. Predict the property from pooled scalar node features and train against the same kind of molecular label."
+    condition: "P1 says the authors tried both and observed no improvement from updating positions. Table 3 gives the fixed-geometry system. It provides neither per-target moving-geometry scores nor a matched-run recipe. The release's QM9 class removes the coordinate path."
+    evidence: "P1 §5.3 paragraph comparing use versus omission of Eq. 4 and Appendix C.3 scalar readout; C1 qm9/models.py E_GCL_mask. Report §§2 and 4.3 identify the fixed model underlying the table."
+    section: 43-molecular-scalar-properties
+  - id: "trajectory-sample-size-control"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does the amount of training data affect endpoint forecasts when the model enforces geometric symmetry?"
+    purpose: "Measure prediction error as the number of independent training trajectories varies."
+    keywords: ["sample efficiency","limited trajectory data","training set size","geometric symmetry"]
+    source_terms: ["Figure 2","N-body","training partition"]
+    operation: "Generate a new pool of 50,000 trajectories, vary how many enter training from 100 to 50,000, and keep the validation and test partitions used in the earlier study."
+    condition: "This sweep measures endpoint error in the charged-particle simulator. The paper's runtime comparison used a different training partition and does not establish a runtime curve over these sample sizes."
+    evidence: "EGNN Figure 2 and Appendix C.1 give the ranges and shared evaluation partitions. The report discusses the sample-efficiency interpretation and competing explanations in §2."
+    section: "2-what-the-diagrams-and-evidence-establish"
+report_notes:
+  - id: coordinate-only-gradient
+    origin: report-analysis
+    pass: full-report
+    problem: "Which final-layer weights can learn when a model returns coordinates alone?"
+    purpose: "Avoid updating a scalar branch with no consumer."
+    keywords: ["unused parameters", "no gradients", "last node update", "position-only head"]
+    source_terms: ["outgoing node state", "coordinate coefficient"]
+    operation: "Trace the endpoint, graph decoder or denoising loss from the final coordinates. Drop the last node-state update if it has no downstream head; retain the edge and coordinate paths and all earlier consumed scalar states."
+    condition: "A scalar molecular head consumes the final node state, so the omission changes that model. A nonzero decay update would not supply a missing task gradient."
+    evidence: "Report §3.3 derives the dependency from P1 Eqs. 3–6 and the output contracts in §§4.1–4.3."
+    section: 33-initialization-gradients-and-boundary-traces
+  - id: soft-vector-cap
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I cap a displacement while preserving its direction under rotations?"
+    purpose: "Bound the magnitude of a vector update."
+    keywords: ["displacement cap", "vector clipping", "rotation-preserving stability"]
+    source_terms: ["norm cap", "coordinate increment"]
+    operation: "Multiply a nonzero vector by the smaller of one and the positive cap divided by its norm. Leave the zero vector unchanged."
+    condition: "A scalar, frame-independent cap preserves orthogonal transformations but changes the function once reached. Compare cap activation and task error; no run establishes a benefit."
+    evidence: "Report §3.3, paragraph following the component-clipping counterexample."
+    section: 33-initialization-gradients-and-boundary-traces
+  - id: random-draw-validation
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I compare graph encoders when the same graph gets new random coordinates?"
+    purpose: "Hold stochastic evaluation inputs and their node alignment fixed across candidates."
+    keywords: ["fixed noise bank", "stochastic checkpoint selection", "permutation test", "random node alignment"]
+    source_terms: ["per-draw graph loss", "seeded encoding"]
+    operation: "Save a bank of draws keyed by graph and node, relabel the same draw with its node, average complete per-draw losses for validation and return one identified encoding or average pair probabilities for an explicit ensemble."
+    condition: "Independent resampling tests equality in distribution. Raw latent coordinates cannot be averaged across unaligned frames. More draws cost proportionally more evaluations."
+    evidence: "Report §4.2, validation and conditional equivariance paragraphs; §5 specifies the fixed-bank selection metric. No evaluation bank was tested."
+    section: 42-featureless-graph-autoencoding
+  - id: depth-change
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a pretrained position network accept an extra layer without changing its initial output?"
+    purpose: "Open a new residual path while preserving both scalar and coordinate computations."
+    keywords: ["function-preserving depth", "insert layer", "zero exit", "recovery tuning"]
+    source_terms: ["node-residual exit", "coordinate exit", "velocity exit"]
+    operation: "Copy the old model. Insert an equal-width residual layer with random hidden weights, zero final scalar and coordinate exits and, in velocity mode, zero final velocity weights and bias. Give new parameters fresh optimizer state."
+    condition: "No extra normalization, shrinkage or stochastic path. Hidden weights receive signal after their exits open. Removal generally changes later distances and needs a recovered comparison."
+    evidence: "Report §6.1, insertion rules and depth-reduction comparison. Initial preservation is analytical; adapted accuracy is untested."
+    section: 61-more-or-fewer-layers
+  - id: latent-scale-control
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I change the number of latent coordinates without confusing capacity with initial distances?"
+    purpose: "Control how Gaussian input dimension changes the scale read by the decoder."
+    keywords: ["latent dimension", "noise variance", "distance scale", "dead padded coordinates"]
+    source_terms: ["expected squared distance", "Gaussian coordinates"]
+    operation: "For a fresh comparison draw each coordinate with standard deviation sqrt(reference dimension/new dimension). Compare this with unit variance, keeping the validation draws and tuning budget comparable."
+    condition: "Unit Gaussian noise has expected squared separation 2n. Zero padding preserves a checkpoint's distances but leaves added coordinates permanently zero under the radial update. Nonzero noise can open those directions at the cost of a function change."
+    evidence: "Report §6.2 derives the variance and zero-padding behavior; P1 Table 4 tests dimension, without this scale control."
+    section: 62-width-latent-dimension-and-units
+  - id: unit-conversion
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I change coordinate units without changing a saved model's physical prediction?"
+    purpose: "Preserve scalar coefficients and decoded edges across a length-unit change."
+    keywords: ["unit conversion", "distance scale", "checkpoint transfer", "decoder slope"]
+    source_terms: ["squared-distance column", "speed embedding", "alpha"]
+    operation: "Convert positions and velocities to saved units and outputs back. Alternatively, for a length multiplier a and fixed time units divide speed weights by a and squared-distance columns by a squared; scale latent draws by a and divide decoder slope by a squared."
+    condition: "The weight conversion applies to the documented base paths with unnormalized directions, consistent ancillary lengths and unchanged scalar targets. Verify corresponding outputs and reset optimizer state if adapting."
+    evidence: "Report §6.2 derives the conversion and gives a decoder trace. No empirical conversion or resumed training was checked."
+    section: 62-width-latent-dimension-and-units
+  - id: radius-pairs
+    origin: report-proposal
+    pass: full-report
+    problem: "How can an all-pair position network process a larger point set?"
+    purpose: "Choose a fixed local graph and a receiver normalization that matches the new degree."
+    keywords: ["radius graph", "sparse messages", "local geometry", "changing coordinates", "degree normalization"]
+    source_terms: ["input radius", "receiver degree"]
+    operation: "Build directed neighbors inside a fixed radius from valid input positions before the first layer. Use only those pairs throughout, sum features and average vector increments by actual receiver degree, treating an empty mean as zero."
+    condition: "Useful work scales with actual neighbor density and search. It misses interactions outside the original graph even if points later approach. Check degree-specific errors and coordinate changes after retraining."
+    evidence: "Report §6.3 proposes a specific graph policy beyond P1 §3's general neighborhood option. R2 §§4.2–4.3 explains the limits of local geometric information."
+    section: 63-local-neighborhoods-and-coordinate-stability
+  - id: smooth-radius
+    origin: report-proposal
+    pass: full-report
+    problem: "How can local interactions vanish continuously as a pair leaves its cutoff?"
+    purpose: "Keep graph membership changes from jumping the feature or position update."
+    keywords: ["smooth cutoff", "continuous forces", "receiver degree discontinuity", "coincident points"]
+    source_terms: ["cosine envelope", "fixed kappa"]
+    operation: "Weight both scalar and vector contributions by a cosine envelope of original separation that reaches zero at the radius. Divide vector sums by a fixed positive training degree statistic. Use the smooth extension in squared distance near zero."
+    condition: "The neighbor graph is built from inputs, and coordinate derivatives must include the envelope. A changing integer degree or hard neighbor rank cap introduces a separate discontinuity. No training measured this choice."
+    evidence: "Report §6.3, cutoff expression and near-zero series, plus §8.2 for its use in force prediction."
+    section: 63-local-neighborhoods-and-coordinate-stability
+  - id: smooth-direction
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I shorten long learned coordinate increments while retaining derivatives through their directions?"
+    purpose: "Use a smooth length normalization that remains finite for coincident inputs."
+    keywords: ["direction normalization", "differentiable norm", "coincident points", "force gradients"]
+    source_terms: ["regularized relative displacement"]
+    operation: "Divide displacement by sqrt(squared distance plus epsilon squared); keep the unnormalized squared distance as a separate scalar. Differentiate through the denominator."
+    condition: "Choose a positive physical length epsilon and retune the coordinate exit because the multiplier now has length units. Compare with lower learning rate and reduced depth. This differs from both released normalizers."
+    evidence: "Report §6.3 final paragraph explicitly proposes the smooth denominator and defines the comparison."
+    section: 63-local-neighborhoods-and-coordinate-stability
+  - id: point-denoiser
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I predict a corrected position for each noisy point when clean correspondence is known?"
+    purpose: "Apply equivariant position updates to point denoising."
+    keywords: ["point cloud denoising", "aligned noisy clean points", "surface oversmoothing", "maximum displacement"]
+    source_terms: ["local receiver means", "scan-mean position error"]
+    operation: "Build fixed radius pairs from noisy positions, embed invariant measurements or constants, run four width-64 coordinate layers with small exits, and train against aligned clean points using a per-scan mean squared distance. Return coordinates in physical units."
+    condition: "Split by object or acquisition. Validate the noise regime, geometry and displacement bound, and compare fresh training with any justified transfer. No denoising experiment was run."
+    evidence: "Report §7, pseudocode, data and selection paragraphs."
+    section: 7-cross-scenario-use-a-complete-denoising-proposal
+  - id: signed-volume
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a scalar readout distinguish mirror images without prescribing an ordering of neighbors?"
+    purpose: "Create a chirality-sensitive scalar for a three-dimensional neighborhood."
+    keywords: ["handedness", "enantiomers", "mirror pairs", "signed volume"]
+    source_terms: ["scalar triple product", "three neighbor moments"]
+    operation: "Form three displacement sums with independently learned invariant neighbor weights. Take their scalar triple product and add it through a zero-initialized exit to a consumed node state. Train on labels that distinguish the relevant reflections."
+    condition: "The volume can vanish for coplanar or indistinguishable moment vectors. Proper rotations preserve it and reflections reverse its sign. Test paired mirrors; unchanged-label reflection augmentation is inappropriate."
+    evidence: "Report §8.1 proposes this particular operation and separates it from R4's published local frames."
+    section: 81-handedness-is-erased
+  - id: fixed-geometry-force-potential
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a scalar EGNN learn a potential from labeled energies, forces, or both?"
+    purpose: "Use physically consistent energy and force outputs with the available supervision."
+    keywords: ["energy-only training", "force-only labels", "mixed derivatives", "additive energy", "force units"]
+    source_terms: ["negative coordinate gradient", "energy tolerance", "force scale"]
+    operation: "Hold physical coordinates fixed, use differentiable distances and a smooth cutoff, sum scalar atom energies and fixed references, then differentiate for forces. Train only the available terms, with graph means, atom/component force means and training-only physical scales."
+    condition: "Keep the energy graph for combined backpropagation. Force-only data leave the energy offset free; energy-only training skips the force derivative. A missing label is never a zero target. Check force and energy errors separately before any simulation."
+    evidence: "Report §§6.4 and 8.2 specify this EGNN adaptation and its losses/selection. R3 supplies an energy-gradient precedent, not evidence for this recipe."
+    section: 82-equivariant-displacements-are-not-conservative-forces
+  - id: velocity-verlet
+    origin: report-proposal
+    pass: full-report
+    problem: "Once a force model exists, how can positions and velocities be advanced through physical time?"
+    purpose: "Supply an integrator missing from an endpoint position predictor."
+    keywords: ["physical timestep", "trajectory rollout", "masses", "velocity Verlet"]
+    source_terms: ["half-step velocity", "force reevaluation"]
+    operation: "Take a half-step in velocity from current force and masses, move positions one full step, rebuild neighbors, evaluate the new force, and apply the second velocity half-step."
+    condition: "Use positive masses, consistent units and a validated step size. Check the entire state before committing it; compare with smaller-step trajectories. No simulation was reported for this proposal."
+    evidence: "Report §8.2 final paragraph. Its integration proposal is separate from P1's fixed-horizon supervision."
+    section: 82-equivariant-displacements-are-not-conservative-forces
+  - id: edge-memory
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a complete-graph geometric layer fit in memory without discarding interactions?"
+    purpose: "Trade extra computation for reduced storage while retaining the same aggregation."
+    keywords: ["edge memory", "chunk messages", "checkpointing", "distance caching"]
+    source_terms: ["global receiver sums", "perceptron recomputation"]
+    operation: "Process edges in chunks, combine their sums and use the full intended receiver denominators. Checkpoint perceptron activations and recompute them on the backward pass; cache distances across layers only for fixed geometry."
+    condition: "Do not change graph or loss weighting when grouping edges. Floating-point summation order can change results. Reconstruction still emits quadratic outputs if every probability is requested."
+    evidence: "Report §8.3, cost accounting and memory reduction paragraphs. No throughput or memory saving was measured."
+    section: 83-information-and-cost-limits
+  - id: selection-and-clock
+    origin: report-proposal
+    pass: full-report
+    problem: "How should I choose among coordinate, adjacency and scalar predictors when their outputs and training signals differ?"
+    purpose: "Match checkpoint selection to the deployed task and advance schedules only on successful training updates."
+    keywords: ["task metric", "checkpoint selection", "scheduler on evaluation", "singleton graphs"]
+    source_terms: ["graph-mean endpoint error", "summed binary cross entropy", "physical-unit MAE"]
+    operation: "Select by graph-mean endpoint error, fixed-bank mean summed pair loss, or physical-unit mean absolute property error as appropriate. Keep the earliest equal checkpoint, validate without advancing the learning rate and retain preprocessing and decoder state."
+    condition: "Zero-pair examples have no graph reconstruction signal. Reject invalid updates without advancing optimizer state. These tutorial conventions differ from the released training/evaluation scripts."
+    evidence: "Report §5, training loop, selection and pair-error paragraphs. C1 main_qm9.py supplies the scheduler discrepancy."
+    section: 5-train-select-and-return-a-model
+  - id: mechanism-controls
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I distinguish the effect of geometric equivariance from capacity or easier optimization?"
+    purpose: "Plan a comparison that changes the coordinate path while holding other advantages in view."
+    keywords: ["confounded baseline", "equal tuning budget", "rotation augmentation", "sample efficiency"]
+    source_terms: ["Table 2", "Figure 2", "equivariance ablation"]
+    operation: "Compare scalar networks with and without the equivariant coordinate path, add a rotation-augmentation control, and run unchanged recipes and equal-budget retuning. Assess endpoint error and measured cost separately."
+    condition: "P1's particle baselines differ in activation, capacity and selected learning rates. Complete aligned distances can determine geometry up to isometry, while finite aggregation or local cutoffs can lose it. No proposed controlled study was run."
+    evidence: "Report §2 interprets P1 Table 2, Fig. 2, Appendix C.1 and R2 Propositions 9–11."
+    section: 2-what-the-diagrams-and-evidence-establish

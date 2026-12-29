@@ -1,0 +1,641 @@
+report: ../instant-ngp-2022-multiresolution-hash-encoding.md
+choices:
+  - id: multilevel-hash-features
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a field store fine local detail under a fixed memory limit when occupied locations are unknown?"
+    purpose: "Give each query trainable local features at several resolutions with bounded storage per level."
+    keywords: ["coordinate encoding", "fine spatial detail", "bounded memory", "trainable local features", "multiscale representation", "coordinate regression", "encode fine detail from coordinates"]
+    source_terms: ["multiresolution hash encoding", "hash table", "geometric resolution schedule", "multilinear interpolation"]
+    operation: "Map the coordinate into the common bounding box. At geometrically spaced resolutions use dense corner addresses while all vertices fit and hash the integer corners into a capped table otherwise. Multilinearly interpolate each level and concatenate the vectors before the decoder. Train the visited rows and decoder jointly from the task loss and retain both for inference."
+    condition: "Separate levels have separate tables. Every visit contributes its weighted gradient, even when several corners or observations hit a shared row. Collisions can cancel updates. Other levels and neighboring rows may distinguish the locations; a unique representation is not guaranteed."
+    evidence: "Paper Eqs. 2–4, Fig. 3 and report make_levels, address, encode, scatter. The paper convention counts intervals; the release checkpoint layout differs."
+    section: build-one-encoding-and-backpropagate-through-it
+  - id: gpu-grid-layout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the feature lookup reproduce a fitted field from a checkpoint built with a shifted lattice?"
+    purpose: "Preserve the exact row addresses and interpolation weights used at fitting."
+    keywords: ["checkpoint compatibility", "coordinate offsets", "table addressing", "feature layout", "boundary queries"]
+    source_terms: ["tiny-cuda-nn", "GridEncodingTemplated", "grid_index", "half-cell shift", "allocated row count"]
+    operation: "Use the release's scale Nbase·b^l−1 and lower vertex floor(scale·x+0.5). Allocate the level using ceil(scale)+1 positions per axis, pad row counts to multiples of eight and cap them. Take the address modulo the allocated rows. Keep auxiliary order, offsets and channel layout."
+    condition: "The pinned kernel has no paper-style last-cell clamp. Equal output widths do not recover a different layout. The inspected revision does not identify the exact executable behind each published figure."
+    evidence: "GPU convention paragraph, pinned tiny-cuda-nn grid.h and common_device.h, contrasted with paper Eqs. 2–4."
+    section: which-convention-does-the-released-gpu-code-use
+  - id: raw-coordinate-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a network store a detailed field in its weights using only coordinates as input?"
+    purpose: "Measure the cost and quality of learning a spatial field directly from raw coordinates."
+    keywords: ["no encoding", "raw coordinate baseline", "fine detail", "coordinate regression", "no feature memory"]
+    source_terms: ["Figure 2a", "no encoding", "fast NeRF"]
+    operation: "Give unencoded spatial coordinates to the larger multilayer perceptron in the authors' fast ray renderer. Fit its weights from the rendered-color loss and use it on held-out rays without learned spatial tables."
+    condition: "The figure compares one scene at 11,000 steps. Input encoding and decoder size both vary across configurations. This larger raw model is distinct from the small decoder applied to a trainable grid."
+    evidence: "Experiments, Fig. 2 comparison and its cited paper, panel (a): 18.56 dB, 11:28, 411k decoder and zero encoding parameters."
+    section: what-the-experiments-establish
+  - id: fixed-frequency-baseline
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a field represent fine detail without maintaining trainable features for individual locations?"
+    purpose: "Store scene information in a dense decoder fed by fixed multiscale coordinate features."
+    keywords: ["coordinate encoding", "fixed multiscale basis", "fine spatial detail", "periodic input", "no trainable spatial table", "encode fine detail from coordinates"]
+    source_terms: ["frequency encoding", "fast NeRF", "Mildenhall et al.", "Figure 2b"]
+    operation: "Transform position and direction with fixed axis-aligned sine/cosine features. Appendix D specifies 16 position bands, four direction bands, a seven-hidden-layer density network and a one-hidden-layer color network, both width 256. Fit the networks from rendered pixel errors in the authors' accelerated renderer and retain the fixed encodings and weights for prediction."
+    condition: "The same-host comparator changes decoder size, rate and occupancy-dependent rays per sample budget. Table 2 reports 30.056 dB at five minutes against 33.176 for the full hash system on eight scenes."
+    evidence: "Lineage first row, paper App. D; What the experiments establish, Fig. 2 and Table 2. Fig. 2b reaches 22.90 dB at 11,000 steps on one scene."
+    section: what-the-method-inherits-and-adds
+  - id: single-dense-grid
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can learned features at one spatial resolution replace a large coordinate network?"
+    purpose: "Use a collision-free lookup and a small decoder as a single-resolution baseline."
+    keywords: ["dense grid", "one spatial resolution", "trainable local features", "collision-free coordinates", "trilinear interpolation"]
+    source_terms: ["Figure 2c", "single resolution dense grid", "128 cubed"]
+    operation: "Trilinearly interpolate 16-channel spatial features in one dense 128³ grid. Train the visited vertices and a 10k-weight decoder from the fast renderer's pixel loss and keep both for new queries."
+    condition: "Every allocated part of the box consumes storage. The fixed-step demonstration reports 33.6M encoding parameters, 1:09 training time and 22.35 dB for one scene. This is distinct from both the uncapped multilevel and capped hash controls."
+    evidence: "Experiments, Fig. 2 row and linked paper Fig. 2(c) and surrounding text; source inspection identifies the single-resolution panel absent from the project page."
+    section: what-the-experiments-establish
+  - id: multilevel-dense-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can several collision-free grids supply local detail at different spatial scales?"
+    purpose: "Compare multilevel interpolation before imposing a cap that forces unrelated corners to share weights."
+    keywords: ["dense multilevel features", "coordinate encoding", "multiscale representation", "no hash collisions", "trainable local features"]
+    source_terms: ["dense grid multi resolution", "Figure 2d", "concatenated level features"]
+    operation: "Use eight co-located, fully allocated trainable grids with two feature channels each, ranging from 16 cubed to 173 cubed vertices. Interpolate corners within each and concatenate to 16 channels for the small decoder. Backpropagate rendered-color error into decoder and grid vertices."
+    condition: "The Fig. 2 configuration uses 16.3M encoding parameters and a 10k-weight decoder, 23.62 dB in 1:26 at 11,000 steps on one scene. Storage grows with the chosen dimensions and finest resolution."
+    evidence: "Lineage table dense multilevel features and the paper's Fig. 2(d), described in the experiments comparison. This is a separate arm from the mesh-derived NGLOD comparator."
+    section: what-the-method-inherits-and-adds
+  - id: octree-feature-sum
+    origin: other-publication
+    pass: full-report
+    problem: "How can a field store features near a known surface and combine its coarse and fine descriptions?"
+    purpose: "Use the surface geometry to choose a sparse octree and accumulate its interpolated features."
+    keywords: ["surface known in advance", "local feature grid", "geometry-aware storage", "sum multiscale features", "level of detail"]
+    source_terms: ["Neural Geometric Level of Detail", "NGLOD", "octree", "feature summation"]
+    operation: "In Takikawa et al.'s Neural Geometric Level of Detail, construct a mesh-derived octree, interpolate its spatial features at each participating level and sum them for decoding. The sparse support concentrates representation around the supplied geometry."
+    condition: "Requires a reference mesh and supported queries. Its sum of levels differs from the concatenation in the Instant-NGP authors' reimplementation, so their measured SDF scores belong to the modified comparator."
+    evidence: "Lineage table, dense multilevel features or NGLOD row, linked NGLOD publication and paper App. B."
+    section: what-the-method-inherits-and-adds
+  - id: octree-concat-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "What collision-free alternative can a signed-distance field use when a reference surface is available?"
+    purpose: "Compare hash tables with geometry-aware storage while keeping multilevel features distinct at the decoder."
+    keywords: ["known surface", "collision-free coordinates", "geometry-aware storage", "multiscale feature concatenation", "shape reconstruction"]
+    source_terms: ["modified NGLOD", "mesh-derived octree", "Appendix B"]
+    operation: "Build the comparator's octree around the reference mesh. Interpolate corner features only on supported parts of the domain, concatenate level outputs and fit the decoder and features to signed distances."
+    condition: "The octree has privileged geometry and narrower query support. Fig. 7 reports cow overlap 0.9777 for this comparator vs 0.9812 for hash and lizard 0.9911 vs 0.9872. Results differ by shape."
+    evidence: "Lineage NGLOD row; paper App. B and experiments SDF row distinguish the authors' concatenating comparator from original NGLOD's sum."
+    section: what-the-method-inherits-and-adds
+  - id: adaptive-block-grid
+    origin: other-publication
+    pass: full-report
+    problem: "When can many nearby queries share the cost of generating their own local feature grid?"
+    purpose: "Use an adaptive spatial partition and generate local features only for the blocks in use."
+    keywords: ["adaptive coordinate network", "local grid generation", "amortized feature computation", "spatial partition"]
+    source_terms: ["ACORN", "adaptive coordinate network", "tree subdivision"]
+    operation: "Martel et al.'s adaptive coordinate network uses an auxiliary network to produce a dense local feature grid within a leaf of a spatial partition. Interpolate that grid for coordinate queries in the leaf and decode the resulting features."
+    condition: "Generating a grid has a cost that can be amortized over several queries in the same leaf. The quoted image-fit comparison spans different implementations and includes fused kernels and a smaller decoder in the hash system."
+    evidence: "Experiments image-fit row and cited paper §5.1; Instant-NGP §2, tree-subdivision paragraph alongside Fig. 2, describes the local grid generator. Tokyo PSNR 38.59 dB is a matched quality milestone."
+    section: what-the-experiments-establish
+  - id: table-row-budget
+    origin: paper-or-release
+    pass: full-report
+    problem: "How much table memory buys better reconstruction before memory traffic limits speed?"
+    purpose: "Vary the maximum number of independently trainable rows at each resolution."
+    keywords: ["memory budget", "hash collisions", "table size", "quality versus throughput", "fine detail"]
+    source_terms: ["T", "per-level rows", "Figures 2 and 4", "cache pressure"]
+    operation: "At fixed levels and channels, change the per-level table cap, reinitialize and refit each scene. Compare held-out quality, time and memory under the same hardware and training protocol."
+    condition: "In Fig. 2, increasing the cap from 2^14 to 2^19 raised one-scene PSNR from 22.61 to 24.58 at 11,000 steps. Fig. 4 shows throughput can worsen as a level exceeds cache capacity; the result depends on hardware."
+    evidence: "Experiments first two comparison rows; paper Figs. 2(e,f), 4 and §4."
+    section: what-the-experiments-establish
+  - id: levels-versus-channels
+    origin: paper-or-release
+    pass: full-report
+    problem: "At a given feature-memory budget, should more capacity go to distinct scales or more channels per scale?"
+    purpose: "Trade level count, per-row width and table cap under a similar upper storage bound."
+    keywords: ["number of levels", "feature width", "channels per scale", "memory allocation", "fixed parameter budget"]
+    source_terms: ["F L T", "Figure 5", "two features per level", "half-precision atomic update"]
+    operation: "Train configurations varying channels F, levels L and cap T at roughly fixed F·L·T. Compare quality against training time on image, signed-distance and radiance-field fits."
+    condition: "Actual allocation differs when coarse levels fit densely. F=2 with L=16 did well on the authors' RTX 3090, while F=1 missed an efficient paired half-precision update. The comparison is hardware- and task-dependent."
+    evidence: "Experiments Figures 4–5 row, paper Fig. 5 and §4."
+    section: what-the-experiments-establish
+  - id: linear-decoder
+    origin: paper-or-release
+    pass: full-report
+    problem: "How much does a nonlinear readout add after the coordinate features have already been learned?"
+    purpose: "Replace the nonlinear decoder by a linear combination of the learned grid features."
+    keywords: ["linear readout", "nonlinear decoder control", "trainable local features", "representation ablation"]
+    source_terms: ["Figure 11", "linear decoder", "microphone"]
+    operation: "Train the spatial table representation with a linear readout in place of the multilayer decoder. Compare the resulting render with the nonlinear version after the same one-minute limit."
+    condition: "The selected microphone crop showed more noise and weaker specular detail with the linear version. It cannot count collisions resolved by nonlinear processing or establish a benefit on every scene."
+    evidence: "Experiments, image fit and decoder ablation row, paper Fig. 11."
+    section: what-the-experiments-establish
+  - id: decoder-size-sweep
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a field decide whether more computation is needed in its density and view-conditioned appearance decoders?"
+    purpose: "Compare decoder widths and color depth before allocating more spatial storage."
+    keywords: ["decoder width", "color network depth", "view-dependent appearance", "capacity allocation", "architecture sweep"]
+    source_terms: ["Figure 10", "Lego", "density network", "color network"]
+    operation: "Keep the density decoder at one hidden layer while varying its width and the color decoder's width and depth. Train each complete representation for the specified step budget and compare held-out view quality against elapsed seconds."
+    condition: "Fig. 10 is one Lego scene at 31,000 steps. It varies both widths, so it cannot independently establish a gain from widening only the color branch while freezing a fitted spatial field."
+    evidence: "Operational limits, appearance row, Fig. 10 and source inspection pp. 9–10. The frozen-table color-only check in that row is a report proposal."
+    section: operational-limits-and-closest-alternatives
+  - id: smoothstep-interpolation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the spatial encoder have smoother derivatives across grid-cell boundaries without adding more neighbors?"
+    purpose: "Change the interpolation weights within each cell while retaining the corners."
+    keywords: ["smooth gradients", "coordinate derivatives", "cell boundaries", "interpolation kernel", "normal quality"]
+    source_terms: ["smoothstep", "Appendix A", "linear interpolation", "level offsets"]
+    operation: "Replace each within-cell fraction f with f²(3−2f) before combining corner features. Offset levels to avoid aligned stationary points, then concatenate and decode as before."
+    condition: "This keeps the same corner count. The decoder's rectifiers can still introduce kinks. The authors report poorer reconstruction and use ordinary multilinear interpolation for the main results."
+    evidence: "Operational limits final paragraph and paper Appendix A comparing smoothstep with the standard interpolation."
+    section: operational-limits-and-closest-alternatives
+  - id: image-field-fit
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a representation memorize one dense field with a small pointwise decoder?"
+    purpose: "Fit local features and decoder directly from known coordinate/value pairs."
+    keywords: ["coordinate regression", "direct supervision", "fit one field", "image reconstruction", "trainable local features", "per signal", "fit each new field separately", "between observed locations", "instance-specific fit", "different signals fitted separately"]
+    source_terms: ["gigapixel image", "Tokyo", "linear RGB readout", "mean squared error"]
+    operation: "Sample image pixel locations and target RGB. Decode each interpolated multilevel feature vector to color and train both tables and decoder using mean squared color error. Query the same coordinate convention to return colors at requested indices."
+    condition: "This is fitting one observed image. The report's half-pixel query convention is a portable example. Image fitting does not supply a prior or supervision for a new photograph."
+    evidence: "Choose the caller, Image bullet and point_batch; §5.1, Fig. 6, and the experiments image-fit row reporting the Tokyo quality milestone."
+    section: choose-the-caller-from-the-training-signal
+  - id: sdf-sampling
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a field see both boundary detail and space well away from the boundary during training?"
+    purpose: "Allocate signed-distance samples among the volume, surface and a thin neighborhood."
+    keywords: ["near-boundary sampling", "coverage of empty space", "training distribution", "shape supervision", "thin interfaces"]
+    source_terms: ["signed distance function", "area-weighted triangle sampling", "logistic perturbations", "Appendix C"]
+    operation: "For a reference mesh, draw one eighth of positions uniformly in its volume, one half on area-weighted triangles, and three eighths near those triangles using independent logistic perturbations with standard deviation r/1024. Query the distance oracle at each sampled position."
+    condition: "Depends on mesh geometry, spatial bounds and reliable target signs. The report's redraw of an out-of-cube perturbation is a portable boundary choice. The published mixture does not isolate its effect on normals."
+    evidence: "Signed distance bullet, paper §5.2 and App. C; point_batch consumes the resulting paired locations and target distances."
+    section: choose-the-caller-from-the-training-signal
+  - id: sdf-relative-error
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a continuous field predict a signed quantity accurately close to its zero set?"
+    purpose: "Weight absolute distance errors more heavily near the reference boundary."
+    keywords: ["signed scalar field", "relative error", "near-zero target", "surface reconstruction", "direct supervision"]
+    source_terms: ["signed distance function", "mean absolute percentage error", "SDF", "zero level set"]
+    operation: "Train spatial features and a scalar decoder on signed distances by minimizing |prediction−target|/(|target|+0.01). The oracle uses nearest-triangle distance and 32 sign rays for general meshes. Query the fitted field for a signed scalar and classify by its sign or extract the zero surface."
+    condition: "Inside is negative. Units affect the 0.01 stabilizer. Uncertain signs contaminate supervision; volume overlap can conceal inaccurate surface normals."
+    evidence: "Choose the caller, point_batch and Signed distance function bullet; §§5.2, C and Fig. 7. The report's bounded redraw is separate."
+    section: choose-the-caller-from-the-training-signal
+  - id: cache-direct
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a renderer reuse sparse noisy samples to estimate a dense field updated online?"
+    purpose: "Train a per-location predictor from occasional expensive samples and query it at current shading points."
+    keywords: ["online regression", "noisy targets", "sparse supervision", "rapidly updated field", "direct prediction"]
+    source_terms: ["neural radiance caching", "path tracer", "first vertex", "direct radiance"]
+    operation: "Concatenate multilevel spatial features with fixed direction and material inputs, decode RGB radiance directly, update the tables and decoder each frame from occasional path-traced targets and predict radiance for feature-buffer queries."
+    condition: "Requires a renderer with aligned locations, features and compatible linear radiance targets. Fig. 9 reports 133 vs 147 frames/s for the compared configurations including training; it does not isolate factorization or loss effects."
+    evidence: "Choose the caller, cache paragraph, point_batch and Online neural radiance caching bullet; paper §5.3, Figs. 8–9 and linked Müller et al. caching work."
+    section: choose-the-caller-from-the-training-signal
+  - id: cache-reflectance-factoring
+    origin: other-publication
+    pass: full-report
+    problem: "How can a known multiplicative factor constrain a noisy positive output before supervision?"
+    purpose: "Predict the residual factor and restore the known material contribution before measuring and returning the output."
+    keywords: ["known output factor", "multiplicative constraint", "factor out reflectance", "noisy supervision", "online prediction"]
+    source_terms: ["neural radiance caching", "diffuse plus specular reflectance", "reflectance factorization"]
+    operation: "Müller et al.'s radiance-cache formulation allows a factored output: multiply the network's raw RGB result by total diffuse plus specular reflectance by channel. Use that product for both radiance loss and prediction; a channel with zero reflectance has zero derivative to its raw output."
+    condition: "Needs known compatible reflectance values per query in training and inference. The report documents this inherited cache interface; the hash system's Fig. 9 does not separate the effect of factorization."
+    evidence: "Choose the caller opening and factored branch in point_batch, citing the 2021 radiance-caching work, Table 1 and Eq. 5. The review confirms the inherited direct/factored distinction."
+    section: choose-the-caller-from-the-training-signal
+  - id: cache-luminance-weight
+    origin: other-publication
+    pass: full-report
+    problem: "How can a regression loss downweight high-intensity observations when individual training targets are noisy?"
+    purpose: "Normalize squared error by a brightness estimate from the current prediction with its gradient stopped."
+    keywords: ["noisy regression targets", "relative squared error", "detached denominator", "high dynamic range", "bright samples"]
+    source_terms: ["radiance cache loss", "prediction luminance", "stop_gradient", "Müller et al. Eq. 5"]
+    operation: "In Müller et al.'s caching loss, divide mean squared channel error in linear RGB by the squared luminance of the predicted radiance plus 0.01. Stop the gradient through this denominator and update from the weighted numerator. Use actual radiance after any reflectance factor is restored."
+    condition: "The renderer supplies occasional noisy radiance targets. Prediction returns radiance directly, without applying loss normalization. No isolated weighting comparison appears in the hash paper's cache results."
+    evidence: "Choose the caller, point_batch and linked 2021 radiance-caching Eq. 5. The 2022 study's spatial encoding changes the field representation."
+    section: choose-the-caller-from-the-training-signal
+  - id: directional-volume-field
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a predictor vary appearance with viewing direction while keeping attenuation a property of location?"
+    purpose: "Separate density estimation from the appearance head and train both through whole-ray observations."
+    keywords: ["indirect observations", "fixed geometry", "view-dependent appearance", "conditional output head", "ray supervision", "coordinate encoding", "fit per scene"]
+    source_terms: ["NeRF", "spherical harmonics", "density network", "color network", "log density"]
+    operation: "Decode position's multilevel features to 16 channels including a log density. Exponentiate that scalar for attenuation and concatenate all 16 original outputs with 16 real spherical-harmonic coefficients of unit viewing direction. Decode color and supervise the rendered pixel, updating both networks and visited spatial rows."
+    condition: "Calibrated posed images and compatible direction basis, lengths and unit scene bounds are required for the illustrated case. The density network can be queried separately for occupancy. Table 2 scores the whole accelerated system."
+    evidence: "Field query section, density_query and field_query; §5.4, App. E and pinned NerfNetwork wiring. The release feeds the log density into the color head too."
+    section: a-field-query-is-not-yet-a-nerf-pixel
+  - id: bounded-or-hdr-output
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should an appearance decoder represent bounded values versus values with very high dynamic range?"
+    purpose: "Choose the color activation and interpret truncation error in the resulting output units."
+    keywords: ["bounded outputs", "positive unbounded output", "high dynamic range", "color activation", "early termination error"]
+    source_terms: ["sigmoid", "exponential RGB", "HDR", "clamped exponential", "density backward factor"]
+    operation: "Use a sigmoid color head for bounded RGB or an exponential for high-dynamic-range radiance. The pinned implementation limits the exponential color logits to [−10,10]. It also uses an exponential of clipped density logits in the density backward pass even though the forward density is unclamped."
+    condition: "Both outputs require consistent target units. A remaining transmittance bounds omitted absolute color per channel for unit-range colors and backgrounds; it supplies no such absolute bound for general HDR."
+    evidence: "Field query and paragraph after nerf_batch, including the release activation functions. Portable finite-value checks and ordinary exponential derivative are distinguished there."
+    section: a-field-query-is-not-yet-a-nerf-pixel
+  - id: visibility-compositing
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should a measurement combine ordered local contributions when earlier ones can hide later ones?"
+    purpose: "Train from the combined observation with attenuation determined by intervening material."
+    keywords: ["ordered aggregation", "occlusion", "transparency", "ray-integrated measurements", "no depth labels"]
+    source_terms: ["NeRF", "volume rendering", "transmittance", "ordered intervals"]
+    operation: "Sort each ray's samples by depth, convert density times local interval length into opacity, weight sample color by remaining transmittance and add surviving background on a completed ray. Train on rendered pixel RGB with the paper's squared error, backpropagating through density and appearance to the shared spatial features."
+    condition: "Empty occupancy-masked spans contribute zero assumed density. Each retained sample uses its local step, never the entire distance across a skipped span. Ray identity and ordering must survive compact batching."
+    evidence: "Field query section, render, nerf_batch and two-sample example; §5.4 and App. E. This is the rendering interface inherited from NeRF and used by the 2022 system."
+    section: a-field-query-is-not-yet-a-nerf-pixel
+  - id: occupancy-skipping
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an expensive field avoid queries in likely empty regions while still discovering missed material during fitting?"
+    purpose: "Maintain a separate periodically refreshed occupancy estimate to choose which samples reach the field."
+    keywords: ["skip empty space", "adaptive sampling", "spatial culling", "allocate field queries", "thin geometry"]
+    source_terms: ["occupancy grid", "density bitfield", "decayed maximum", "uniform refresh probes"]
+    operation: "Update an auxiliary grid from detached density probes every 16 optimizer steps using decayed recent maxima. Include uniform probes and probes in occupied cells after initialization. Skip field evaluations in cells below the threshold and revisit the grid as the field changes."
+    condition: "The paper uses recent density; pinned code stores optical thickness and thresholds against the smaller of 0.01 and a grid mean. Missing a region suppresses its rendering signal until rediscovered. The all-true fallback in the teaching loop is a report addition."
+    evidence: "Second grid section, App. E.2, refresh and following GPU comparison; pinned update_density_grid_nerf. Occupancy stores neither color nor trainable grid features."
+    section: why-a-second-grid-is-necessary-for-the-accelerated-renderer
+  - id: cascaded-step-selection
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a renderer cover a larger physical region without evaluating every distant interval at the finest spacing?"
+    purpose: "Choose a distance-dependent step and a compatible occupancy scale."
+    keywords: ["far-field sampling", "multi-scale traversal", "distance-dependent steps", "large scene", "coarse distant queries"]
+    source_terms: ["occupancy cascades", "128 cubed grids", "t/256", "Appendix E"]
+    operation: "Use up to five successively wider occupancy grids. Grow the proposed ray step with distance t/256 within the minimum and scene-scaled maximum. Among covering grids use the finest with cell width exceeding the step. Skip empty intervals while preserving ray ordering and local lengths."
+    condition: "The bounded, single-grid teaching example uses a fixed step and does not implement this cascade. Both the coordinate frame and scene scale set the meaning of distances."
+    evidence: "Second grid section, paragraph after refresh; paper Appendix E and cited traversal kernels."
+    section: why-a-second-grid-is-necessary-for-the-accelerated-renderer
+  - id: terminate-opaque-rays
+    origin: paper-or-release
+    pass: full-report
+    problem: "When can a renderer stop evaluating the remaining contributors to an observation?"
+    purpose: "Terminate a ray when earlier samples leave sufficiently little transmission."
+    keywords: ["early termination", "remaining transmittance", "opaque foreground", "query budget", "tail truncation"]
+    source_terms: ["transmittance threshold", "epsilon", "pre-sample cutoff", "residual background"]
+    operation: "Accumulate samples front to back and retire rays once the surviving transmittance is below threshold. In the pinned training compositor, check before the next sample: if another sample is skipped, drop the tail; if the last consumed sample merely crosses the cutoff, add the remaining background."
+    condition: "A tail bound by remaining transmittance per channel requires unit-range colors and background. The teaching loop computes retained samples before the check, so it does not obtain the full GPU speed benefit."
+    evidence: "Field query section, render and post-nerf_batch paragraph; paper App. E.1 and pinned training compositor distinguish immediate and pre-sample termination."
+    section: a-field-query-is-not-yet-a-nerf-pixel
+  - id: sample-budget-ray-packing
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a batch stay close to a compute limit when different measurements require very different numbers of field evaluations?"
+    purpose: "Pack complete observations under a budget measured in field queries."
+    keywords: ["variable samples per observation", "fixed compute budget", "packed batch", "variable ray counts", "owner index"]
+    source_terms: ["ray packing", "field samples", "Table 3", "compact rays"]
+    operation: "Compact samples from whole rays into contiguous evaluation batches toward a fixed field-sample budget. Carry the owning ray through packing, combine its ordered predictions for the pixel loss and update from the resulting variable number of rays."
+    condition: "The paper's 2^18 budget for NeRF is in network queries. Hash and frequency configurations can admit different numbers of labeled pixels under equal sample budgets because their occupied regions differ."
+    evidence: "Field query introduction, §5.4, App. E and Table 3 in the experiments section. The teaching loop's fixed ray count is a separate convenience."
+    section: a-field-query-is-not-yet-a-nerf-pixel
+  - id: release-huber-loss
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an observation loss reduce the weight of large residuals when fitting a field?"
+    purpose: "Use a robust loss on rendered pixels in the released recipe."
+    keywords: ["large residuals", "robust observation loss", "photometric supervision", "Huber loss"]
+    source_terms: ["NeRF base.json", "Huber pixel loss", "paper squared error"]
+    operation: "Compare rendered and target pixel values with Huber loss in the pinned NeRF base configuration, propagating its pixel gradients through compositing to both networks and the sampled table rows. The loss does not enter inference."
+    condition: "The published paper describes squared error. Default release settings also use inference averaging, so Table 2 supplies no isolated evidence for the loss change."
+    evidence: "Second grid section final paragraph and pinned configs/nerf/base.json; source inspection records that the training kernel uses the configured loss."
+    section: why-a-second-grid-is-necessary-for-the-accelerated-renderer
+  - id: averaged-inference-field
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can prediction use a smoothed history of learned parameters rather than the latest training step?"
+    purpose: "Maintain an exponential moving average as the inference copy of a fitted field."
+    keywords: ["averaged inference weights", "parameter averaging", "smoothed predictions", "restore inference state"]
+    source_terms: ["exponential moving average", "NeRF base.json", "ema.h"]
+    operation: "The pinned NeRF base configuration wraps the optimizer with an exponential moving average of trained parameters. Retain the averaged inference copy with the matching encoder and decoder layout. The paper-level teaching path uses current weights."
+    condition: "A snapshot of the latest trainable weights alone does not preserve the averaged evaluator. Table 2 gives no isolated comparison of inference averaging."
+    evidence: "Second grid section final paragraph and Train the tables and decoder together, continuation paragraph; pinned base configuration and tiny-cuda-nn ema.h in the source inspection."
+    section: why-a-second-grid-is-necessary-for-the-accelerated-renderer
+  - id: sparse-parameter-clock
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an optimizer avoid moving local table weights that receive exactly zero gradient in the current update?"
+    purpose: "Track adaptive optimizer history only over updates made to each scalar table parameter."
+    keywords: ["sparse updates", "per-parameter step count", "zero gradient", "shared row collisions", "local table weights"]
+    source_terms: ["Adam", "per-scalar clocks", "tiny-cuda-nn", "zero data gradient", "matrix L2"]
+    operation: "Sum the weighted gradients from all visits to a table row. In the pinned Adam kernel, skip a scalar table entry when its total gradient is zero and leave its weight, moments and clock unchanged. For other entries advance local moments and count; matrix weights receive their own decay and continue advancing."
+    condition: "A shared row can have a zero sum even when queried. Reproducing the update needs saved moments, counts, precision and the convention for epsilon and bias correction."
+    evidence: "Train the tables and decoder together, update and its opening paragraph; paper §4 and pinned tiny-cuda-nn Adam kernel."
+    section: train-the-tables-and-decoder-together
+  - id: mixed-precision-master
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can fast field evaluations use low-precision parameters while optimizer updates retain more precision?"
+    purpose: "Keep a higher-precision master copy for fitting."
+    keywords: ["mixed precision", "master weights", "inference storage", "small updates", "half precision"]
+    source_terms: ["half-precision active parameters", "full-precision master", "GPU"]
+    operation: "Use half-precision active weights for field computations and update their full-precision master during training. Synchronize the active representation with the learned parameters and include the master and optimizer state when continuing training."
+    condition: "The full-precision teaching pseudocode does not model all hardware arithmetic. Total training memory includes master values, moments, activations and any inference-average copy in addition to active weights."
+    evidence: "Train the tables and decoder together, paragraph following update; paper §4. The quality and speed results include the rest of the GPU system."
+    section: train-the-tables-and-decoder-together
+  - id: zip-footprint
+    origin: other-publication
+    pass: full-report
+    problem: "How should learned grid features represent a measurement footprint when viewing scale changes?"
+    purpose: "Average features over the region seen by the measurement before decoding."
+    keywords: ["footprint averaging", "aliasing", "camera zoom", "resolution changes", "multiscale observation", "spatial filtering", "account for the size of a query region"]
+    source_terms: ["Zip-NeRF", "six frustum samples", "grid multisampling"]
+    operation: "Zip-NeRF (Barron et al.) samples six representative locations within a ray frustum and averages grid features while accounting for scale before predicting the rendered measurement."
+    condition: "Requires footprint geometry and a renderer supporting scale-dependent sampling. The later system also changes its proposal machinery. Ordinary multilevel point lookup in Instant-NGP does not perform this filter."
+    evidence: "Operational limits, camera-zoom row and linked Zip-NeRF work; source inspection, Adjacent research, distinguishes multisampling from proposal changes."
+    section: operational-limits-and-closest-alternatives
+  - id: cloud-path-supervision
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a learned volume use path-traced observations as its training signal for a rendering approximation?"
+    purpose: "Distinguish an exploratory volume demonstrator from the measured scene-reconstruction benchmarks."
+    keywords: ["path-tracing supervision", "volume rendering", "online field approximation", "direct volume supervision"]
+    source_terms: ["cloud experiment", "Figure 13", "neural volume"]
+    operation: "Fit a radiance and density field directly to the noisy output of a volumetric path tracer for the cloud demonstration, then render with the fitted representation. The paper compares the learned and path-traced real-time images with an offline reference."
+    condition: "The Fig. 13 system is preliminary and uses a different training and rendering budget from NeRF. The written report does not reconstruct the full cloud caller or indicate that new-view NeRF metrics apply."
+    evidence: "Operational limits final paragraph and cited paper Fig. 13; source inspection records ten seconds of fitting and different samples per pixel at a shared 32 ms render time."
+    section: operational-limits-and-closest-alternatives
+  - id: fixed-frequency-sdf
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a signed-distance field fit fine variation without any learned spatial table?"
+    purpose: "Use fixed multiscale coordinate features and store the shape in a dense decoder."
+    keywords: ["fixed multiscale basis", "coordinate encoding", "signed distance regression", "fine spatial detail", "boundary accuracy"]
+    source_terms: ["SDF frequency baseline", "sine and cosine waves", "Figure 7", "Appendix D"]
+    operation: "Encode positions with ten axis-aligned cascades of sine/cosine features, then fit an eight-layer, width-128 decoder to signed distances. For this baseline the authors use relative squared error and surface perturbations with standard deviation r/128."
+    condition: "The hash recipe uses a different decoder, relative absolute error and r/1024 perturbations. Fig. 7's 11,000-step comparison cannot isolate the encoding under the same supervision and sampling conditions."
+    evidence: "Experiments SDF comparison and linked Fig. 7; paper Appendix D specifies baseline architecture, rate and both SDF-specific changes."
+    section: what-the-experiments-establish
+  - id: triangle-wave-cache
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a rapidly updated field encode its coordinates without storing trainable spatial rows?"
+    purpose: "Use fixed periodic coordinates when online predictions and updates share a tight frame budget."
+    keywords: ["fixed multiscale basis", "coordinate encoding", "online regression", "no feature memory", "fast predictions"]
+    source_terms: ["triangle wave encoding", "neural radiance cache", "NRC baseline", "Figure 9"]
+    operation: "In the radiance-caching comparison, replace the learned hash position features by fixed axis-aligned triangle waves across ten frequency cascades, concatenate the other cache inputs and train the three-layer, width-64 network online from sparse path samples. Query the live cache on the current feature buffer."
+    condition: "Fig. 9 records 147 frames/s for the wave baseline and 133 for hash at 1920×1080 including online fitting. The hash rendered sharper shadow detail in the selected views. This is a cache comparison, not the sinusoidal NeRF baseline."
+    evidence: "Experiments SDF and online caching row, linked Fig. 9 and paper Appendix D. The wave encoding is inherited from Müller et al.'s earlier caching system."
+    section: what-the-experiments-establish
+  - id: random-frequency-alternative
+    origin: paper-or-release
+    pass: full-report
+    problem: "Would randomly oriented fixed waves improve on axis-aligned waves as a field input?"
+    purpose: "Compare a fixed random coordinate basis against the deterministic frequency baseline."
+    keywords: ["coordinate encoding", "fixed features", "oblique patterns", "random directions", "fine detail"]
+    source_terms: ["Fourier features", "Tancik et al.", "axis-aligned frequency encoding", "Appendix D"]
+    operation: "Replace the deterministic spatial frequency encoding by the Fourier feature alternative of Tancik et al., fitting the field network on its observations as before. Keep the realized mapping for prediction."
+    condition: "Appendix D reports no better results than the axis-aligned frequencies. The report and appendix do not specify detailed per-task settings, random draws or measurements for this comparison."
+    evidence: "Lineage fixed-frequency row and the Appendix D linked by the experiments section; the appendix's closing paragraph gives the qualitative comparison."
+    section: what-the-method-inherits-and-adds
+  - id: unsigned-to-signed-distance
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can surface geometry supply signed distance labels when the mesh is not known to be watertight?"
+    purpose: "Generate spatial targets from nearest triangles and directional escape tests."
+    keywords: ["label generation", "signed scalar field", "inside outside label", "geometry oracle", "mesh supervision"]
+    source_terms: ["signed distance oracle", "32 stab rays", "nearest-triangle distance", "Appendix C"]
+    operation: "Find the unsigned distance to the closest triangle and trace 32 rays in directions distributed on the sphere from each training position. The authors classify a point as outside if any ray escapes to infinity and otherwise as inside. Apply this sign to the distance before training the scalar field."
+    condition: "Requires triangle geometry and queries at the same points used for learning. Finite rays can give unreliable labels for incompatible geometry. On a reliably watertight mesh the paper notes a cheaper nearest-surface-normal sign alternative."
+    evidence: "Choose the caller, Signed distance bullet and cited Appendix C.2; the report treats triangle tracing as a separate producer. The alternative sign test is restricted to watertight meshes."
+    section: choose-the-caller-from-the-training-signal
+  - id: fixed-step-bounded-rays
+    origin: paper-or-release
+    pass: full-report
+    problem: "When is a constant step along each viewing ray an appropriate sampling baseline?"
+    purpose: "Use a fixed spatial interval tied to the scale of a bounded scene."
+    keywords: ["uniform ray coverage", "fixed ray steps", "bounded volume", "constant spatial spacing", "ray sampling"]
+    source_terms: ["synthetic unit cube", "minimum ray step", "Appendix E.1"]
+    operation: "In the synthetic unit-cube setup sample along the ray with step √3/1024, combine the samples using opacity and remaining transmission, and retain occupancy skipping for the accelerated system. The step refers to distance on a unit ray in the scene coordinates."
+    condition: "The spacing depends on the cube scale. The separate large-scene choice grows steps with distance. Holding step size fixed is necessary when studying the impact of the occupancy mask on missed geometry."
+    evidence: "Second grid section and preceding render pseudocode; paper App. E.1 distinguishes its synthetic and extended-scene step policies."
+    section: why-a-second-grid-is-necessary-for-the-accelerated-renderer
+  - id: finest-grid-spacing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a spatial field resolve the smallest useful variations without confusing resolution with table capacity?"
+    purpose: "Set the finest grid spacing in physical coordinates while retaining coarse coverage and a specified cap."
+    keywords: ["finest resolution", "fine spatial detail", "grid spacing", "spatial scale", "fixed memory", "coordinate encoding"]
+    source_terms: ["Nmax", "geometric resolution schedule", "per-level T", "Table 1"]
+    operation: "Choose grid endpoints and the number of levels, spread the resolutions geometrically, and cap rows per level separately. In separate trained systems the authors used half the gigapixel image width for the finest image resolution, 2048 times scene size for signed distances and NeRF, and 2^19 for the online cache."
+    condition: "Finer cells do not guarantee distinguishable features under hash collisions or supply supervision absent from the images or sampled surface. Changing Nmax with fixed L also moves intermediate grids and is not a checkpoint conversion."
+    evidence: "The second paragraph of Adapt an existing fit, cited Table 1 and paper §§4–5, gives each task's original endpoints. The report proposes the separate appended-level conversion for fitted weights."
+    section: "adapt-an-existing-fit-without-discarding-the-scene"
+  - id: nearest-grid-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a coordinate lookup return one learned value per level when interpolation is unnecessary?"
+    purpose: "Use a piecewise-constant grid as an alternative to weighting all neighboring vertices."
+    keywords: ["no interpolation", "piecewise constant field", "one row lookup", "blocky output", "spatial discontinuities"]
+    source_terms: ["Nearest", "GridEncodingTemplated", "grid_index", "single vertex"]
+    operation: "In the pinned tiny-cuda-nn nearest branch, compute the shifted lattice position, index one vertex per level and return its row to the decoder. The embedding gradient for that query goes to the selected row only; the kernel sets its coordinate derivative to zero."
+    condition: "Can introduce visible jumps when crossing cell boundaries. The paper's main experiments use multilinear interpolation; the no-interpolation branch has no matched reported reconstruction score here."
+    evidence: "The release-convention section links tiny-cuda-nn grid.h at cb06141d, especially lines 189–226 and 388–391. The linked paper's §3 discussion of multilinear interpolation describes the blocky discontinuity."
+    section: "which-convention-does-the-released-gpu-code-use"
+  - id: sampled-corner-gradient
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a grid encoder reduce table-gradient writes while retaining the interpolated feature in the forward pass?"
+    purpose: "Send a level's parameter update to one selected corner as a training-only option."
+    keywords: ["fewer gradient writes", "sparse updates", "sampled backward pass", "table gradients", "shared rows"]
+    source_terms: ["stochastic_interpolation", "kernel_grid_backward", "one corner"]
+    operation: "With the release option enabled, compute the usual interpolated forward feature. In backward, use one pseudorandom sample per position and level, compare that same scalar with each axis fraction to choose a corner, and add the full incoming gradient to the selected row."
+    condition: "The default is disabled. The shared variate across axes differs from independent multilinear corner sampling; no claim of an unbiased full-corner gradient or accuracy equivalence follows. Inference still uses the chosen forward interpolation."
+    evidence: "The release-convention section links cb06141d grid.h. Its forward kernel and lines 393–409 and 1372 show the selected corner, unit gradient weight and default. The source-inspection entry on grid kernels identifies the optional behavior."
+    section: "which-convention-does-the-released-gpu-code-use"
+  - id: xor-hash-address
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should a grid assign otherwise distinct fine-scale vertices to a fixed number of learned rows?"
+    purpose: "Use a cheap integer address rule with some contiguous access along one axis."
+    keywords: ["hash addressing", "fixed row budget", "spatial locality", "collision sharing", "fine grid memory"]
+    source_terms: ["spatial hash", "XOR", "prime multipliers", "Equation 4"]
+    operation: "At a level too large for collision-free storage, multiply each integer vertex coordinate by its dimension's fixed prime (one on the first axis), combine products by bitwise XOR and take the row index modulo the table size. For levels that fit, use a dense address. Interpolate neighboring rows as usual."
+    condition: "Hashing concerns integer vertices, not continuous query points. No collisions are resolved by probing. Sharing an address also shares the fitted embedding and accumulated gradients."
+    evidence: "The report's address and collision example, Müller et al. Eq. 4 and §6 Choice of hash function; the pinned release differs in row padding and modulo convention."
+    section: "build-one-encoding-and-backpropagate-through-it"
+  - id: alternate-hash-addresses
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which fixed table mappings trade spatially coherent lookups for reconstruction quality?"
+    purpose: "Compare how a fixed-budget spatial encoder computes its row indices before turning to a learned hash."
+    keywords: ["hash addressing", "cache locality", "coherent row lookup", "spatial tiling", "quality versus speed"]
+    source_terms: ["PCG32", "space-filling curve", "dense tiling", "Choice of hash function"]
+    operation: "Müller et al. tested a PCG32-based hash, ordered low bits of vertex coordinates along a space-filling curve while hashing high bits, and used repeating dense tiles as an address mapping. These alter which fine vertices share rows, retaining the learned multilevel decoder and interpolation."
+    condition: "Reported results are qualitative: PCG32 incurred more cost without better reconstruction; preserving more locality gave a small speed gain and worse reconstruction. Exact bit partition, curve and PCG seed mapping are not provided in this report or the cited discussion."
+    evidence: "Operational limits distinguishes a proposed learned hash from the studied fixed address rule. Its cited Müller et al. §6, Choice of hash function, documents these three actual comparisons. The variants are recorded at the level the source specifies."
+    section: "operational-limits-and-closest-alternatives"
+  - id: octree-sum-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should a mesh-derived octree combine its scale features before or after the decoder input?"
+    purpose: "Test elementwise addition against concatenation under a comparable trainable-parameter budget."
+    keywords: ["sum multiscale features", "feature aggregation", "mesh-derived octree", "equal parameters", "signed distance"]
+    source_terms: ["NGLOD implementation", "Appendix B", "summation", "concatenation"]
+    operation: "The Instant-NGP authors compared summing interpolated octree features across participating levels with concatenating them. Train the octree features and decoder on signed distances. The concatenating variant exposes each level separately and was used as their reported comparator."
+    condition: "The authors report better reconstruction for concatenation at equal trainable-parameter count in their implementation. Figure 7's scores are for the modified concatenating model; they are not scores for the sum control or the original NGLOD system."
+    evidence: "The lineage table contrasts their implementation and Takikawa et al.; Müller et al. Appendix B states that they compared summation at equal trainable-parameter count."
+    section: "what-the-method-inherits-and-adds"
+  - id: octree-level-start
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a trainable multilevel grid avoid many concurrent updates to a tiny number of coarse vertices?"
+    purpose: "Start octree feature lookups at a finer level and compare with looking up the entire hierarchy."
+    keywords: ["coarse-level contention", "sparse gradients", "skip coarse levels", "lookup budget", "octree features"]
+    source_terms: ["NGLOD comparator", "level 4", "entire hierarchy", "Appendix B"]
+    operation: "In their geometry-aware comparator, Müller et al. start feature queries at octree level 4, matching coarsest resolution 16 for the hash model. They test this against querying features from the entire hierarchy, where many GPU updates hit the same few coarse entries."
+    condition: "This concerns their mesh-derived octree comparator. They report no reconstruction loss from omitting coarse lookups in their experiment. An all-level hash model has a different allocation and no such measured result here."
+    evidence: "The report's lineage table cites Müller et al. Appendix B, especially the configuration and paragraph comparing lookup from level 4 with the entire hierarchy."
+    section: "what-the-method-inherits-and-adds"
+  - id: watertight-normal-sign
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a reliable closed mesh provide signed-distance labels without shooting multiple escape rays per point?"
+    purpose: "Use the nearest surface normal to determine the side of the surface under suitable mesh assumptions."
+    keywords: ["label generation", "closed mesh", "normal orientation", "signed distance", "geometry oracle", "cheaper sign test"]
+    source_terms: ["watertight mesh", "closest triangle normals", "Appendix C.2 footnote 3"]
+    operation: "Query the nearest triangle or triangles for unsigned distance and use their normals to determine sign instead of tracing a set of stab rays. Feed the resulting signed scalar into the training signal used by the point decoder."
+    condition: "Requires an appropriate watertight mesh and usable normals. The implemented alternative is disabled by default because the authors' ordinary meshes need not satisfy this condition. The multiray rule is a separate implemented option."
+    evidence: "Signed distance bullet links Müller et al. Appendix C.2; footnote 3 states that the normal-based procedure was implemented, cheaper, and disabled by default. No separate fixed-budget score is reported."
+    section: "choose-the-caller-from-the-training-signal"
+  - id: octree-supported-sdf-sampling
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can signed-distance training respect a model whose features exist only near a reference surface?"
+    purpose: "Draw volume queries inside the supported leaf cells instead of throughout the whole bounding cube."
+    keywords: ["known support", "near-surface only", "coverage of empty space", "training distribution", "octree leaf sampling"]
+    source_terms: ["NGLOD comparator", "Octree sampling", "Appendix C.1"]
+    operation: "For the modified NGLOD comparator, replace the uniform-cube part of the training mixture by choosing a random octree leaf and drawing a uniform position in its voxel. Retain the surface and near-surface draws; their small perturbations rarely exit the tree."
+    condition: "Requires the reference mesh and constructed octree. This changes the sampler and effective domain relative to the hash field, which is queryable throughout the box. A uniform leaf draw should not be called uniform over arbitrary physical volume."
+    evidence: "The report's SDF bullet links Appendix C.1, Octree sampling for NGLOD; the lineage and Fig. 7 comparison state the different domains."
+    section: "choose-the-caller-from-the-training-signal"
+  - id: original-nerf-control
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a field use a coarse prediction to allocate fine samples and retain view-dependent colors without learned spatial tables?"
+    purpose: "Use the original two-stage ray sampling and coordinate network as an external reconstruction baseline."
+    keywords: ["coarse to fine ray sampling", "indirect observations", "view-dependent appearance", "fixed multiscale basis", "new views", "ray supervision"]
+    source_terms: ["Mildenhall et al.", "original NeRF", "hierarchical sampling", "Table 2"]
+    operation: "Train coarse and fine coordinate networks from posed RGB views through differentiable rendering. Sample coarse locations, draw additional fine locations from the coarse ray weights, and evaluate the fine network over the combined samples for the rendered pixel. Use position for density and position plus viewing direction for color."
+    condition: "The original NeRF row in Table 2 is a published external result. The Instant-NGP authors' optimized frequency-encoding implementation shares their occupancy marcher, uses its own decoder/rate and is a different comparator."
+    evidence: "Table 2 row in What the experiments establish; Müller et al. §5.4 and Appendix E.2 distinguish the original NeRF and occupancy-guided rendering. The report's lineage table links Mildenhall et al. for the original model. External average 31.005 dB."
+    section: "what-the-experiments-establish"
+  - id: mip-nerf-control
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a coordinate model represent the area projected by each pixel when rendering at different scales?"
+    purpose: "Train a footprint-aware radiance field as an alternative to point-sampled spatial tables."
+    keywords: ["footprint averaging", "aliasing", "resolution changes", "spatial filtering", "multi-scale observation", "ray rendering", "account for the size of a query region"]
+    source_terms: ["mip-NeRF", "integrated positional encoding", "Gaussian frustum", "Table 2"]
+    operation: "Barron et al. approximate each conical frustum along a ray with a Gaussian. Feed the expected sinusoidal position features under that distribution to a radiance field and learn from rendered pixel colors. Wider footprints attenuate higher frequencies."
+    condition: "The external method needs pixel footprint information; its original training and rendering budget differ from the accelerated hash system. Zip-NeRF's six-point grid feature average is a later, separate method."
+    evidence: "The Table 2 comparison in What the experiments establish cites the published mip-NeRF row: eight-scene average 33.090 dB and Materials 30.71. Its frustum encoding comes from Barron et al., mip-NeRF §3, as cited by Müller et al."
+    section: "what-the-experiments-establish"
+  - id: neural-sparse-voxel-control
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a representation progressively learn where spatial features are needed when the surface geometry is initially unknown?"
+    purpose: "Fit a sparse voxel field and skip its empty regions when rendering other views."
+    keywords: ["adaptive spatial partition", "prune empty space", "coarse to fine", "sparse voxel grid", "trainable local features", "render new views"]
+    source_terms: ["Neural Sparse Voxel Fields", "NSVF", "Liu et al.", "sparse voxel octree", "Table 2"]
+    operation: "Liu et al. organize voxel-bounded implicit fields in a sparse octree and learn the voxel support progressively with differentiable ray marching from posed RGB images. Skip empty voxels when rendering. This ties the sparse spatial representation to the learned support."
+    condition: "This external comparison differs from the Instant-NGP representation, where a separate occupancy estimate can also accelerate a fixed-frequency field. Different renderers, compute environments and training times prevent an isolated attribution to pruning or hashing."
+    evidence: "The cited Table 2 under What the experiments establish includes the external NSVF arm (31.739 dB mean); Müller et al. §2 and §5.4 describe progressive refinement and culling by Liu et al. (2020). The authors' main report table summarized only the NeRF and mip-NeRF external values."
+    section: "what-the-experiments-establish"
+  - id: summed-grid-features
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should several learned spatial scales be kept separate or combined before the decoder?"
+    purpose: "Reduce the width of a coordinate encoding by summing its interpolated level features."
+    keywords: ["sum multiscale features", "combine scales", "reduce input width", "decoder cost", "feature aggregation"]
+    source_terms: ["concatenation vs reduction", "Müller et al. §6", "L times F", "F channels"]
+    operation: "After interpolating a vector of width F from each level of the trainable grid, add the vectors componentwise and feed the resulting F channels to the decoder. Concatenation delivers L·F channels instead and keeps scale identities explicit. Train encoder and decoder for their chosen interface."
+    condition: "In their applications the authors preferred concatenation with F=2. Increasing F in the sum arm can improve the available width but raises lookup cost. The published octree sum/concatenation comparison is a separate matched-parameter experiment."
+    evidence: "Operational limits gives the query/storage costs and the original encoding; the linked paper §6, Concatenation vs. reduction, specifies the alternative and its assessed tradeoff. Appendix B supplies a separate octree comparison."
+    section: "operational-limits-and-closest-alternatives"
+  - id: supersample-rendered-pixels
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When can a fast point-sampled renderer approximate a footprint or camera effect by directly averaging many image samples?"
+    purpose: "Spend additional rendering time on multiple samples for each output pixel."
+    keywords: ["footprint averaging", "aliasing", "multiple rays per pixel", "depth of field", "render time", "brute force sampling", "account for the size of a query region"]
+    source_terms: ["Figure 12", "128 samples", "supersampling", "defocus"]
+    operation: "Use the fitted fast field and renderer to trace multiple rays per output pixel, accumulating the colors. The authors show defocus by accumulating 128 samples per pixel at 1080p in five seconds on one RTX 3090."
+    condition: "This is an inference-time sampling choice and costs additional rays. A single point lookup into the multiresolution hash grid has no pixel footprint. The interactive 10-frame/s example is a different scene/display condition."
+    evidence: "The report's source-inspection record, pp. 9–10, Fig. 12, identifies the separate capture and interactive timings. The experiment section links Müller et al. §5.4 and Figs. 10–12, where the authors describe brute-force multi-ray rendering."
+    section: "what-the-experiments-establish"
+report_notes:
+  - id: prediction-preserving-capacity
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a fitted table split interfering locations without changing their predictions at conversion?"
+    purpose: "Duplicate old entries into their new addresses, then allow descendants to learn separately."
+    keywords: ["preserve predictions", "increase table capacity", "split shared parameters", "hash collisions", "checkpoint conversion"]
+    source_terms: ["double_capacity", "power-of-two budget", "hash to dense", "reset split moments"]
+    operation: "Double the paper-convention per-level cap. For a still-hashed level, initialize new row j from old row j modulo T; when a level becomes dense, copy the old addressed value for each vertex. Keep unchanged levels and decoder, reset moments and clocks only on split levels and compare matched point and ray predictions before continuing."
+    condition: "Requires unchanged bounds, resolutions, channel layout and hash plus the specified power-of-two budget. Compare against resetting the same old moments without growth. Released padded addressing and any inference-average copy require their own mapping."
+    evidence: "Increase table capacity, double_capacity and the split-row hand example. Immediate preservation follows analytically under the stated address relation; no continuation benefit was measured."
+    section: increase-table-capacity-while-preserving-predictions-at-conversion
+  - id: prediction-preserving-finer-grid
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a fitted field gain a finer spatial scale without moving its old coordinates or changing its output immediately?"
+    purpose: "Append one finer grid and zero its new connections into the decoder."
+    keywords: ["preserve predictions", "add a finer level", "new input features", "local detail", "checkpoint expansion"]
+    source_terms: ["append_finer", "zero incoming columns", "auxiliary inputs", "sparse Adam clocks"]
+    operation: "Keep every old resolution and table, append an independently initialized finer table and insert zero columns before the auxiliary inputs in the first consuming matrix. Preserve old states and zero new moments and clocks. Continue with the original objective and deploy the expanded field."
+    condition: "Only the density decoder consumes position in NeRF. Assumes no normalization across the enlarged vector. The new columns can receive a first gradient, while the new table starts receiving signal only through nonzero columns. Check fixed-point and fixed-ray predictions and held-out errors."
+    evidence: "Add a finer level, append_finer and following gradient discussion. The report proposes the conversion and compares matched continuation and changed-group rates; no fitted outcome is available."
+    section: add-a-finer-level-when-the-existing-intervals-are-too-wide
+  - id: freeze-occupancy-comparison
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a renderer tell whether missing thin structure was removed by a sampling mask?"
+    purpose: "Render the same fitted field with and without culling."
+    keywords: ["missing thin detail", "skip empty space", "sampling mask", "false-negative occupancy", "fixed ray comparison"]
+    source_terms: ["all cells occupied", "stored occupancy bits", "step size"]
+    operation: "Replay identical rays and step lengths through the frozen field, first using its stored occupancy mask and then treating all cells as occupied. Change step size in a separate comparison and inspect differences at the missed object."
+    condition: "When the mask removed training supervision, the frozen field itself may lack the feature; an unchanged output does not prove that culling never harmed training. This test alone cannot supply missing scene observations."
+    evidence: "Operational limits, thin geometry row, and the frozen-field comparison against all cells occupied in that passage. This is a report diagnostic."
+    section: operational-limits-and-closest-alternatives
+  - id: matched-field-and-renderer
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a speed comparison distinguish the cost of local field queries from changes in the renderer's sampling decisions?"
+    purpose: "Cross encoding with decoder width and replay identical field queries before timing the complete systems."
+    keywords: ["matched compute", "fixed queries", "quality versus time", "separate renderer cost", "encoding comparison"]
+    source_terms: ["common occupancy", "fixed ray intervals", "crossed decoder width"]
+    operation: "Keep the renderer, observations, seed, precision, loss, hardware and camera conventions fixed. Vary capacity at fixed decoder, cross encodings with decoder width and compare both equal field-query counts and time to target quality. Repeat with system-specific occupancy for the end-to-end score."
+    condition: "A fixed field-sample budget can cover different numbers of labeled rays. Report both counts, memory and validation time. The published eight-scene results do not isolate any of these factors."
+    evidence: "Experiments closing paragraph, derived from the Fig. 2 and Table 2/3 comparisons. The proposed controls were not run."
+    section: what-the-experiments-establish
+  - id: frozen-spatial-color-test
+    origin: report-proposal
+    pass: full-report
+    problem: "How can directional residuals be tested without changing a fitted model's spatial features?"
+    purpose: "Vary the appearance decoder with the position representation held fixed."
+    keywords: ["view-dependent error", "directional residuals", "frozen spatial features", "color head", "held-out angles"]
+    source_terms: ["fixed position tables", "color-network capacity", "Materials"]
+    operation: "Measure error on held-out viewing angles, then test additional color-network capacity with position tables frozen before increasing spatial table size. Compare errors at matched observations and rendering cost."
+    condition: "Needs calibrated views with enough angular coverage. The published Lego sweep varied density width as well as color width/depth. Materials motivates a test elsewhere, without isolating a diagnosis."
+    evidence: "Operational limits, appearance row and its citations to Fig. 10 and Table 2. The frozen spatial field comparison is a report proposal."
+    section: operational-limits-and-closest-alternatives
+  - id: occupancy-initialization-fallback
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a newly initialized field receive gradients when the first occupancy estimate rejects every region?"
+    purpose: "Start with all cells eligible and restore full coverage if a refresh finds none."
+    keywords: ["empty occupancy mask", "initialization dead zone", "training coverage", "no gradient", "sampling fallback"]
+    source_terms: ["all-true bits", "refresh", "synthetic single grid"]
+    operation: "Initialize the portable bounded renderer's bits to true. After computing a refreshed binary mask from the decayed density estimate, set all bits to true if none qualify so that subsequent sampled rays may receive a gradient."
+    condition: "The report provides this fallback for a single synthetic grid, outside the publication's occupancy rule. Uniform detached probes remain necessary when only some regions are missing. It is not an empirical accuracy result."
+    evidence: "Second grid section, opening paragraph and refresh pseudocode. The text explicitly labels this fallback a teaching choice."
+    section: why-a-second-grid-is-necessary-for-the-accelerated-renderer

@@ -1,0 +1,366 @@
+report: ../mambaout-2025-gated-convolutional-vision-backbones.md
+choices:
+  - id: causal-gated-convolution
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a language model choose which local convolution features to expose without reading future tokens?"
+    purpose: "Use a sigmoid gate on causal convolutional values."
+    keywords: ["causal convolution", "local context", "past only", "multiplicative gate", "ordered observations with no future context", "past and present inputs only"]
+    source_terms: ["Dauphin et al.", "gated linear unit", "gated convolution"]
+    operation: "Compute a causal convolutional value path and a parallel gate from the sequence; multiply values elementwise by sigmoid gate activations for the next layer."
+    condition: "Causal filter alignment matters. MambaOut's centered 2D filter and GELU gate change both access and gating."
+    evidence: "First paragraph, Dauphin et al. Eq. 1."
+    section: "what-changed"
+  - id: causal-selective-mixer
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can local filtering and a gate also carry information beyond the filter on a stream?"
+    purpose: "Add a selective recurrent state on the filtered value branch."
+    keywords: ["long history", "bounded state", "past only", "selective retention", "causal local convolution"]
+    source_terms: ["Mamba", "selective state-space model", "SSM"]
+    operation: "Project separate paths, convolve the value path causally, activate it and run an input-dependent state-space update. Multiply by the other gate path and project back."
+    condition: "Keep sequential order and the recurrent state for long-range effects. Its absence from MambaOut changes the operator; the paper compared separately trained models."
+    evidence: "First paragraph, original Mamba §3, compared with MambaOut Eqs. 8–11."
+    section: "what-changed"
+  - id: four-direction-scan
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can an ordered state-space scan collect context on both sides of an image site?"
+    purpose: "Use multiple directional traversals of the grid."
+    keywords: ["full image", "noncausal spatial context", "directional scan", "both sides", "global communication"]
+    source_terms: ["VMamba", "four scan routes", "cross-scan"]
+    operation: "Scan the spatial grid along four ordered routes with a recurrent mixer, restore each output to its grid coordinates and combine directional outputs."
+    condition: "Each scan is directional but their combination can use both sides. Replacing it with a centered finite kernel in another architecture does not preserve a trained model."
+    evidence: "First and final paragraphs, VMamba §3; the report contrasts the combined output with the ViT mask control."
+    section: "what-changed"
+  - id: split-band-filters
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can different channel groups aggregate different shapes of local neighborhoods?"
+    purpose: "Filter some channels with square or directional bands and bypass the rest."
+    keywords: ["partial channel convolution", "horizontal vertical band", "split spatial and identity", "anisotropic filter"]
+    source_terms: ["InceptionNeXt", "band filters", "partial-channel strategy"]
+    operation: "Split feature channels, apply square, horizontal-band and vertical-band filters to different subsets, and retain an identity path for remaining channels."
+    condition: "Exploits spatial axes with consistent meaning. It precedes the MambaOut split, which instead uses one centered square filter on a subset of expanded values."
+    evidence: "First paragraph, InceptionNeXt §3.2 as cited in the source record."
+    section: "what-changed"
+  - id: fully-visible-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When can an image token use all later and earlier tokens for classification?"
+    purpose: "Test fully visible Transformer attention in a classification backbone."
+    keywords: ["bidirectional attention", "unmasked attention", "whole image", "access future sites"]
+    source_terms: ["fully visible attention", "Figure 3", "ViT"]
+    operation: "Allow every image query to attend every patch, train the vision Transformer and classify the whole image."
+    condition: "The full image must be available. Tiny and Small achieved 72.2% and 79.8% vs the causal counterparts' 70.6% and 78.9%. These are mask controls on Transformers."
+    evidence: "Last paragraph, supplied Figs. 2–3; not an ablation of the MambaOut filter."
+    section: "what-changed"
+  - id: causal-mask-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does restricting each site to a prefix affect a classifier whose whole input is available?"
+    purpose: "Test an ordered, past-only attention baseline on the same task."
+    keywords: ["causal mask", "no future positions", "triangular attention", "ordered prefix", "mask comparison"]
+    source_terms: ["causal attention", "ViT", "Figure 3"]
+    operation: "Mask scores from each query to later patch positions under the chosen order, train that vision Transformer and use its classification readout."
+    condition: "The mask removes future access even though the image is offline. In the Tiny/Small classification control the masked rows reached 70.6%/78.9%. This single route differs from four combined directional scans."
+    evidence: "Last paragraph, supplied Figure 3 full-visibility vs causal bars."
+    section: "what-changed"
+  - id: gated-local-mixer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a grid backbone mix tokens without scans or attention while keeping a learned gate?"
+    purpose: "Use a partial-channel centered convolution inside a gated residual block."
+    keywords: ["scan free", "local mixing", "gated convolution", "partial channels", "spatial bypass", "local image backbone"]
+    source_terms: ["GatedCNNBlock", "MambaOut", "GELU", "depthwise convolution"]
+    operation: "Normalize each site, project to gate and expanded values. Apply a centered depthwise spatial filter only to the selected value channels; concatenate the untouched and filtered values, multiply by GELU(gate), project, apply training-time drop path and add the input shortcut."
+    condition: "Needs a regular visible 2D grid. At expansion 8/3 and Q=C roughly three eighths of expanded values are filtered; q=1 does not filter them all. The classifier has no persistent scan state."
+    evidence: "GatedCNNBlock, gated_block pseudocode and C=3 worked example; the supplement's Algorithm 1 omits the release's stochastic depth."
+    section: "implement-a-block-and-its-caller"
+  - id: gated-branch-drop
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a gated residual model regularize its branch without dropping the identity path?"
+    purpose: "Drop the transformed residual separately for each image during training."
+    keywords: ["stochastic depth", "samplewise branch drop", "whole residual", "regularization"]
+    source_terms: ["drop path", "GatedCNNBlock", "peak residual drop"]
+    operation: "After the output projection sample one keep mask per image, divide retained branches by keep probability, and add the input. Increase the drop probability with block index; each evaluation branch contributes once."
+    condition: "Requires a residual shortcut; differs from independently dropping feature values. The paper's peak rates depend on backbone size."
+    evidence: "gated_block and features, plus the paragraph on the dropped-sample trace; Fit and evaluate lists the variant-specific peaks."
+    section: "implement-a-block-and-its-caller"
+  - id: pyramid-backbone
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one scan-free network expose spatial maps at several scales?"
+    purpose: "Build a hierarchical convolutional backbone with explicit stage transitions."
+    keywords: ["multiscale feature maps", "spatial pyramid", "downsampling", "stage outputs", "odd image dimensions"]
+    source_terms: ["StemLayer", "DownsampleLayer", "four-stage MambaOut"]
+    operation: "Use two padded stride-two stem convolutions to reach stride four. Run gated blocks in four stages with stride-two convolution and channel normalization between stages. Return maps at strides 4,8,16,32."
+    condition: "Odd sides round up. Preserve per-stage widths when replacing downstream heads; a pooled classifier feature has already lost positions."
+    evidence: "features and model table; checked examples at 224-square and 225 by 223."
+    section: "implement-a-block-and-its-caller"
+  - id: pooled-classifier
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the last grid of a hierarchical backbone give one label per image?"
+    purpose: "Average locations before applying a normalized multilayer class head."
+    keywords: ["global average pooling", "pool before normalization", "one label per image", "classification head"]
+    source_terms: ["MlpHead", "class_logits", "MambaOut"]
+    operation: "Mean-pool last-stage features over the spatial grid, normalize the resulting vector, expand to four times stage width, apply GELU then normalization, optional dropout, and the final class projection."
+    condition: "Use image-level supervision and the checkpoint's width and preprocessing. Normalizing each position before averaging would change this model."
+    evidence: "class_logits and the 8 by 7 final grid example; the release model's classifier head."
+    section: "implement-a-block-and-its-caller"
+  - id: scale-stages
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I trade classifier accuracy against cost by choosing stage widths and depths?"
+    purpose: "Choose an evaluated four-stage size for a specific compute budget."
+    keywords: ["scale width", "scale depth", "classification compute", "backbone size", "cost accuracy"]
+    source_terms: ["Femto", "Tiny", "Small", "Base", "Kobe"]
+    operation: "At fixed block design use Femto (3,3,9,3 blocks; widths 48,96,192,288); Tiny doubles those widths; Small uses 3,4,27,3 blocks at Tiny widths; Base widens Small to 128,256,512,768. The release also adds six third-stage blocks to Femto for Kobe."
+    condition: "224-square ImageNet rows are 78.9/82.7/84.1/84.2% and 1.2/4.5/9.0/15.8 billion MACs respectively, with variant-specific schedules for residual drop. Kobe has no corresponding result in the four rows."
+    evidence: "Variant table, following Kobe paragraph and Supplement Tables 1–2."
+    section: "implement-a-block-and-its-caller"
+  - id: mixup
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I train a classifier on blended examples with coherent soft labels?"
+    purpose: "Mix two full inputs and their labels with the same coefficient."
+    keywords: ["soft labels", "interpolate examples", "mixed supervision", "whole-image blend"]
+    source_terms: ["Mixup", "Beta(0.8,0.8)", "reverse local batch"]
+    operation: "In the Mixup arm pair original samples in reverse local-batch order. Linearly mix image and one-hot labels with the same beta draw; include uniform label smoothing once, then train all classifier weights by soft-target cross-entropy."
+    condition: "The release selects Mixup or CutMix equiprobably per local batch; its default fast collator rounds byte pixels. Donor pools change with microbatching. Prediction uses a single image."
+    evidence: "Released batch-mode paragraph, classification_update non-cut branch, and cited timm 0.6.11."
+    section: "fit-and-evaluate-the-classifier"
+  - id: cutmix
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a classifier learn from a patch pasted from another class while keeping target weights accurate at borders?"
+    purpose: "Use the fraction of area actually replaced to weight the donor label."
+    keywords: ["patch mixing", "area weighted labels", "clipped rectangle", "mixed supervision", "regional replacement"]
+    source_terms: ["CutMix", "Beta(1,1)", "clipped area"]
+    operation: "Choose one shared rectangle in a local batch and copy it from the reverse-order donor for each image. Compute donor weight from clipped pixel area, mix the two labels with that weight, smooth once and train the classifier."
+    condition: "Requires labels for both paired images; inference uses an unmixed image. A clipped rectangle can contribute less than its intended sampled area."
+    evidence: "classification_update cut branch and the 4-by-4 example; release timm 0.6.11 batch mixer."
+    section: "fit-and-evaluate-the-classifier"
+  - id: label-smoothing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can mixed-label classification reserve part of each target for all classes?"
+    purpose: "Add one uniform component after weighting the two participating labels."
+    keywords: ["soft targets", "uniform label smoothing", "overconfidence", "mixed labels", "cross entropy"]
+    source_terms: ["label smoothing 0.1", "Mixup", "CutMix"]
+    operation: "Use (1−s) times the weighted two one-hot labels plus s/K for each of K classes. Fit all model weights by soft-target cross-entropy; inference uses the hard class with maximum logit."
+    condition: "Applied once with s=0.1 in the reported recipe, including image mixing. The result belongs to the entire recipe; no isolated efficacy claim."
+    evidence: "classification_update target line, reported training recipe and the two-class worked example."
+    section: "fit-and-evaluate-the-classifier"
+  - id: label-supervision
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a scan-free classifier train without a teacher or distillation targets?"
+    purpose: "Train the full backbone and head using labels and image augmentations."
+    keywords: ["no teacher loss", "without distillation", "label supervision", "mixed labels only"]
+    source_terms: ["ImageNet-1K", "AdamW", "no distillation"]
+    operation: "Train the classifier from scratch on augmented ImageNet examples with mixed and smoothed labels. Update trainable network and class head with AdamW. Use only the selected image network at inference."
+    condition: "The published 300-epoch TPU recipe differs from the example GPU scheduler with ten cooldown epochs; no exponential weight averaging or clipping was reported. Match schedule and augmentation when comparing complete systems."
+    evidence: "Opening and second paragraphs, classification_update/classify, author script and timm scheduler."
+    section: "fit-and-evaluate-the-classifier"
+  - id: instance-transfer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a classifier retain spatial correspondence for detecting objects and predicting their masks?"
+    purpose: "Connect its pretrained multiscale maps to a Mask R-CNN host."
+    keywords: ["object detection", "instance segmentation", "boxes and masks", "feature pyramid", "dense transfer"]
+    source_terms: ["Mask R-CNN", "COCO 2017", "MambaOut-Small"]
+    operation: "Take the four stage outputs before pooling from the ImageNet backbone. Feed them to a compatible pyramid detector; train with its proposal, classification, box and instance mask objectives on labeled images."
+    condition: "Requires matching map widths and instance annotations. The COCO 12-epoch Small model reported 47.4 box/42.7 mask AP; the classifier release does not supply a complete detector config."
+    evidence: "First paragraph, conference §§4.3–4.4 and Table 2; opening of the report gives the Small row."
+    section: "transfer-to-dense-tasks"
+  - id: semantic-transfer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a scan-free image backbone supply a semantic class for every pixel?"
+    purpose: "Transfer spatial features to a multiscale segmentation decoder."
+    keywords: ["semantic segmentation", "pixel labels", "dense prediction", "unpooled maps", "full fine-tuning"]
+    source_terms: ["UperNet", "ADE20K", "150 classes"]
+    operation: "Take pre-pooling multiscale features from the ImageNet-pretrained backbone, fit the backbone and UperNet semantic segmentation host on pixel labels and return per-pixel classes."
+    condition: "The published ADE20K recipe uses 160,000 updates. Single-scale Tiny/Small mIoU was 47.4/49.5; resolution and comparison backbone affect the result."
+    evidence: "Transfer opening and last paragraph, conference §4.4/Table 3; decoder implementations are outside the pinned classifier release."
+    section: "transfer-to-dense-tasks"
+  - id: frozen-dense
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I check whether pretrained spatial features are already usable without changing the backbone?"
+    purpose: "Fit only a segmentation decoder to fixed multiscale maps."
+    keywords: ["frozen backbone", "fixed features", "train decoder only", "semantic segmentation", "linear evaluation"]
+    source_terms: ["Yu and Park", "frozen UperNet", "ADE20K"]
+    operation: "Hold the pretrained MambaOut-Tiny or VMamba-Tiny feature extractor fixed and train the UperNet decoder on ADE20K. Compare with the same authors' full tuning on the same task."
+    condition: "Yu and Park reported 40.7 vs 40.2 mIoU when frozen. The report's own bilinear affine-map probe is a different decoder with no measured result."
+    evidence: "Final paragraph, Yu and Park §5.2, Table 2 and Appendix A; the comparison uses UperNet."
+    section: "transfer-to-dense-tasks"
+  - id: tuned-dense
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How does training the feature extractor with its decoder change segmentation transfer?"
+    purpose: "Update both parts under the later study's matched transfer comparison."
+    keywords: ["unfreeze backbone", "full fine-tuning", "dense transfer", "adapt features", "pixel labels"]
+    source_terms: ["Yu and Park", "full tuning", "UperNet"]
+    operation: "Initialize the pretrained MambaOut-Tiny or VMamba-Tiny backbone, fit its parameters and UperNet on the target pixel labels, then score the full segmentation system."
+    condition: "In this later study full tuning yielded 47.1 vs 47.9 mIoU. The ranking differs from its frozen-feature row, and the paper's own original ADE20K table uses a different comparison."
+    evidence: "Final paragraph, later Yu and Park §5.2/Table 2 vs the frozen arm."
+    section: "transfer-to-dense-tasks"
+  - id: kernel-width
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much spatial context should each local filter cover for a classifier or segmenter?"
+    purpose: "Choose the centered kernel width against each target task."
+    keywords: ["receptive field", "kernel size sweep", "spatial support", "local versus global", "depthwise filter width", "larger context for each local prediction", "looking farther with a wider local filter"]
+    source_terms: ["Tiny/k3", "k5", "k7", "k9", "k11", "Supplement Table 3"]
+    operation: "Set the centered square depthwise filter to 3,5,7,9 or 11 across the Tiny backbone. Keep the partial-channel pattern, train each classifier, and transfer pretrained features to ADE20K segmentation."
+    condition: "Whole-backbone sweep; 9 peaked on ImageNet (82.9%), 7 on single-scale ADE20K (47.4 mIoU). It did not test transplanting one stage of a trained model."
+    evidence: "First paragraph, conference supplement Table 3 and the per-width ImageNet and ADE20K rows."
+    section: "isolate-receptive-field-before-adding-another-mixer"
+  - id: isotropic-backbone
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can I use gated spatial convolutions without a four-resolution pyramid?"
+    purpose: "Use a constant-resolution and constant-width residual stack."
+    keywords: ["isotropic backbone", "single resolution", "fixed width", "no pyramid", "gated convolution"]
+    source_terms: ["MambaOut-S (iso.)", "Table 5", "Vim-S"]
+    operation: "Stack 18 isotropic gated MambaOut blocks at embedding width 384 and expansion 8/3 for ImageNet classification instead of the four-stage pyramid."
+    condition: "The 80.5% row ties Vim-S with 24 blocks; parameter and operation counts differ. Four distinct downstream scales are unavailable from this topology alone."
+    evidence: "Depth and topology paragraph and supplement Table 5, including its caption."
+    section: "evidence-that-changes-deployment-decisions"
+  - id: depth-matched-backbone
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a convolutional vision backbone match a scan model's depth at every resolution?"
+    purpose: "Adjust block counts and expansion while retaining local token mixing."
+    keywords: ["match stage depths", "depth matched", "expansion ratio", "architecture control"]
+    source_terms: ["MambaOut-T15", "VMamba-T", "Table 6"]
+    operation: "Set stage depths to 2,2,9,2 and expansion to four for a 15-block gated convolutional ImageNet classifier."
+    condition: "MambaOut-T15 achieved 82.9% with 32 million parameters and 5.5 billion MACs, compared with VMamba-T's 82.2%, 22 million and 5.6 billion. This matches depths, not all costs."
+    evidence: "Depth and topology paragraph, conference supplement Table 6 and adjacent text."
+    section: "evidence-that-changes-deployment-decisions"
+  - id: late-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can distant sites interact only after local layers have reduced an image grid?"
+    purpose: "Use convolution in early stages and convolution plus attention in the late stages."
+    keywords: ["global communication", "late global mixing", "early local late global", "hybrid attention", "high resolution"]
+    source_terms: ["MambaOut-Attn-T", "conv + attention", "Table 7"]
+    operation: "Run convolutional mixers in stages 1 and 2; in stages 3 and 4 combine local convolution with attention. Train as a four-stage ImageNet classifier."
+    condition: "Compared to the same 3,3,9,3 stage counts with late state-space mixing. This arm achieved 83.3% with 26 million parameters; stage widths and full hybrid constructors are unavailable here."
+    evidence: "Depth and topology paragraph, supplement Table 7, MambaOut-Attn-T."
+    section: "evidence-that-changes-deployment-decisions"
+  - id: late-state-space
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can early local image stages be followed by long-range recurrent mixing on coarser grids?"
+    purpose: "Use convolution in early stages and convolution plus a state-space mixer late."
+    keywords: ["late global mixing", "early local late global", "selective scan", "hybrid state space", "long-range interaction"]
+    source_terms: ["VMamba-Mixed-Stage-T", "conv + SSM", "Table 7"]
+    operation: "Keep convolution in stages 1 and 2; use blocks combining convolution with state-space token mixing in stages 3 and 4. Train the four-stage classifier on ImageNet."
+    condition: "Compared to late attention at identical stage counts. The late state-space arm reached 82.1% with 28 million parameters; exact stage widths were not documented in that table."
+    evidence: "Depth and topology paragraph and supplement Table 7, VMamba-Mixed-Stage-T."
+    section: "evidence-that-changes-deployment-decisions"
+  - id: pure-ssm
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a state-space operator alone mix image patches without the Mamba block's local filter or gate?"
+    purpose: "Use the pure state-space small-image comparison."
+    keywords: ["pure mixer", "remove gate", "no local convolution", "state space baseline"]
+    source_terms: ["pure SSM", "CIFAR-10/100", "Table 8"]
+    operation: "Remove the convolution and gate from a Mamba block, retain its state-space token mixer, and train an isotropic 12-layer model using small image patches."
+    condition: "The linked experiment uses 32-pixel images, 4-pixel patches, and widths 64 or 192. It is a separate architecture from the ImageNet gated backbone."
+    evidence: "Depth and topology paragraph and supplement Table 8 with the adjoining Pure SSM description."
+    section: "evidence-that-changes-deployment-decisions"
+  - id: pure-convolution
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I compare local convolution alone against attention or state dynamics on small patch grids?"
+    purpose: "Use the convolution-only token-mixing control."
+    keywords: ["pure mixer", "convolution only", "local convolution baseline", "no gate"]
+    source_terms: ["pure Conv", "CIFAR-10/100", "Table 8"]
+    operation: "Train the isotropic small-image comparison with convolution as the sole token mixer, at the same tested widths as the attention-only and pure-state-space alternatives."
+    condition: "This comparison concerns 32-square CIFAR images and the pure mixer, outside the full gated MambaOut block. The narrow report does not supply a full constructor."
+    evidence: "Depth and topology paragraph, supplement Table 8's Conv rows and neighboring experimental description."
+    section: "evidence-that-changes-deployment-decisions"
+  - id: pure-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I compare attention alone against a local filter or state mixer on small patch grids?"
+    purpose: "Use the attention-only token-mixing control."
+    keywords: ["pure mixer", "attention only", "global mixing baseline", "no gate"]
+    source_terms: ["pure Attention", "CIFAR-10/100", "Table 8"]
+    operation: "Train the small-image isotropic classifier with attention as its sole token mixer; compare to pure convolution and pure state-space alternatives at width 64 or 192."
+    condition: "The comparison uses small CIFAR patch grids without the gated convolution of MambaOut. A full implementation of this control is outside the classifier release."
+    evidence: "Depth and topology paragraph and supplement Table 8's Attention rows."
+    section: "evidence-that-changes-deployment-decisions"
+  - id: fine-grained-transfer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a general image classifier be reused for fine-grained category recognition?"
+    purpose: "Fine-tune an ImageNet checkpoint on the target categories."
+    keywords: ["fine-grained classification", "transfer labels", "pretrained image classifier", "specialized categories"]
+    source_terms: ["MambaOut-Tiny", "CUB", "Stanford Cars", "FGVC Aircraft", "Table 9"]
+    operation: "Initialize MambaOut-Tiny from ImageNet and train and evaluate with the downstream labels at 224-square on five fine-grained datasets."
+    condition: "The average is 92.8% versus 91.9% for similarly initialized VMamba-T; it is a five-dataset transfer, not a result for every target."
+    evidence: "Alternative tasks paragraph and supplement Table 9 caption."
+    section: "evidence-that-changes-deployment-decisions"
+  - id: unit-token-decoder
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I test whether a segmentation decoder uses feature magnitude as well as direction?"
+    purpose: "Remove token-specific magnitudes without changing each token’s direction or the stage feature scale."
+    keywords: ["remove feature magnitude", "unit vectors", "token direction", "segmentation decoder", "representation ablation"]
+    source_terms: ["Yu and Park", "unit-token decoder test", "UperNet", "ADE20K"]
+    operation: "At the decoder interface replace each spatial stage feature by its unit direction at a preserved feature scale. Compare pixel predictions with the original features from the same fine-tuned segmentation system."
+    condition: "This is a later study’s decoder intervention. On ADE20K its MambaOut-Tiny score changed from 47.1 to 41.5 mIoU and VMamba-Tiny from 47.9 to 47.5. The comparison does not isolate the cause in a particular backbone operation."
+    evidence: "Closing dense-transfer paragraph cites Yu and Park §5.2, Table 2 and Appendix A; the unit-token decoder test defines the intervention."
+    section: "transfer-to-dense-tasks"
+  - id: noncausal-global-state
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can every image position read a global state without waiting for an ordered scan?"
+    purpose: "Aggregate token-specific contributions to a shared state and use it at all sites."
+    keywords: ["global communication", "global state", "all sites", "both sides", "no sequential scan", "noncausal spatial context"]
+    source_terms: ["VSSD", "non-causal state space duality", "NC-SSD"]
+    operation: "Shi et al. change the scalar transition from controlling retention across earlier tokens to weighting each token’s contribution to one shared hidden state. Remove the causal mask and read the global state at each site."
+    condition: "Requires a fully visible input; it cannot directly serve a past-only predictor. On COCO 1× the complete Tiny model had 47.0 box and 42.8 mask AP at its own parameter and compute budget. This is a separate trained system."
+    evidence: "Alternative tasks bullet cites Shi et al. (ICCV 2025), Table 3. Their §3.2 defines the global state and mask change."
+    section: "evidence-that-changes-deployment-decisions"
+report_notes:
+  - id: affine-map-probe
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Can a cheap decoder recover dense labels from fixed stage maps?"
+    purpose: "Probe each grid with a pointwise class map and combine the scores at input resolution."
+    keywords: ["frozen pixel probe", "linear decoder", "bilinear resize", "fixed backbone", "valid pixel loss"]
+    source_terms: ["dense_scores", "dense_update", "four affine maps"]
+    operation: "Take all four spatial stages, apply a trainable affine class head to each, bilinearly resize logits to exact input size and sum. Fit on valid labeled pixels; compare frozen evaluation-mode backbone against full tuning with the same decoder."
+    condition: "Requires aligned semantic labels, a consistent void policy, and the same resolution and crop across arms. It differs from UperNet and has no published score."
+    evidence: "Proposed diagnostic before dense_scores, dense_update and the one-valid-pixel trace."
+    section: "transfer-to-dense-tasks"
+  - id: widen-preserving
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I enlarge a trained spatial filter without changing its current output?"
+    purpose: "Add a zero outer ring around the existing taps in one stage."
+    keywords: ["checkpoint preserving", "expand kernel", "increase receptive field", "initial function unchanged", "zero ring"]
+    source_terms: ["widen_stage", "7-to-9 conversion", "center copy"]
+    operation: "Copy the model, center each selected stage's 7×7 depthwise filter in a zero 9×9 filter, retain bias and set padding four. Compare maps and logits at borders, then train the new ring under matched optimizer resets."
+    condition: "Initial equality assumes identical weights, evaluation mode and spatial alignment. Added offsets need supported nonzero inputs and upstream gradients. The published whole-network sweep did not test this transfer."
+    evidence: "widen_stage, corner and first-gradient traces and the matched fine-tuning paragraph."
+    section: "isolate-receptive-field-before-adding-another-mixer"
+  - id: length-and-cost
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Does token count alone show that a local mixer needs a long-range replacement?"
+    purpose: "Separate an attention cost crossover from evidence that distant sites affect the task."
+    keywords: ["sequence length", "effective receptive field", "distant interaction", "compute crossover", "local versus global"]
+    source_terms: ["L/(6D)", "MACs", "late mixer", "occlusion"]
+    operation: "For the intended task vary image resolution and required interaction distance separately. Hold decoder/pretraining fixed and compare the local kernel control with late global mixing while measuring cost and stratified errors."
+    condition: "The L/(6D) ratio concerns a particular Transformer's projection and attention terms. Timing results depend on hardware, precision, shapes and batch; they do not establish a universal accuracy threshold."
+    evidence: "Invalid transfers and Compute bullets plus What changed, length-argument paragraph."
+    section: "evidence-that-changes-deployment-decisions"

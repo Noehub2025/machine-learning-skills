@@ -1,0 +1,794 @@
+report: ../sam-2021-sharpness-aware-minimization.md
+choices:
+- id: two-gradient-base-update
+  pass: full-report
+  problem: How do I make an optimizer respond to a nearby high loss while keeping ordinary single-model inference?
+  purpose: Train toward neighborhoods whose perturbed weights also perform well.
+  keywords:
+  - sharpness-aware training
+  - two forward backward passes
+  - weight perturbation
+  - original optimizer weights
+  - single predictor
+  source_terms:
+  - Sharpness-aware minimization
+  - SAM
+  - Eq. 1–3
+  operation: Measure the current batch gradient, compute a short linearized uphill displacement, detach it, and evaluate
+    a second gradient at the temporary parameters. Apply that gradient with the host optimizer at the original parameters
+    and deploy the resulting unperturbed model.
+  condition: Use the same data and stochastic key in both passes with the documented state policy. This uses a first-order
+    approximation and omits the derivative through the ascent direction. Positive radius costs two gradient evaluations.
+  origin: paper-or-release
+  evidence: The step algorithm and scalar training trace yield 0.88 when updating the original point and 1.08 if the optimizer
+    incorrectly starts from the temporary point.
+  section: 2-compute-two-gradients-and-commit-one-optimizer-update
+- id: norm-geometry
+  pass: full-report
+  problem: How can I solve a linearized weight perturbation problem under a finite power-norm constraint?
+  purpose: Use the dual norm to choose the ascent direction for an intermediate exponent.
+  keywords:
+  - parameter perturbation norm
+  - L1 L2 Linfinity
+  - one coordinate ascent
+  - sign direction
+  - dual norm
+  source_terms:
+  - SAM Eq. 2
+  - Appendix C.5
+  - rho
+  operation: For 1<p<∞ solve the gradient's linear maximization over the Lp ball by raising the absolute coordinate gradients
+    to the dual exponent minus one, restoring signs, then scaling the direction to the chosen Lp radius.
+  condition: Flatten compatible trainable coordinates in a common order and choose a radius in the norm's units. The endpoint
+    norms have their own supported update rules. The report's stable numerical implementation is a portable choice.
+  origin: paper-or-release
+  evidence: Equation 2 and Appendix C.5 give the norm family. The worked gradient (3,4) distinguishes the three endpoint
+    cases.
+  section: 1-solve-the-linearized-ascent-problem
+- id: local-shard-ascent
+  pass: full-report
+  problem: How can I use independent sharpness directions on each accelerator without an extra first-pass gradient reduction?
+  purpose: Use smaller groups for ascent while still updating one shared model.
+  keywords:
+  - local shard perturbation
+  - microbatch sharpness
+  - no first gradient collective
+  - m-sharpness
+  - distributed SAM
+  source_terms:
+  - SAM §4.1
+  - singleton ascent group
+  - local_batch
+  operation: Each worker forms a displacement from its own first gradient, takes the second gradient on the same shard,
+    then all workers average second gradients to update the shared base model.
+  condition: The release averages equal-size shards. Smaller groups target a different neighborhood objective from the globally
+    shared direction. Changing group size can also change normalization and preferred radius.
+  origin: paper-or-release
+  evidence: Section 4.1 and the release describe local ascent. The two-shard trace moves to 0.05 while the shared case stays
+    at zero.
+  section: 2-compute-two-gradients-and-commit-one-optimizer-update
+- id: shared-gradient-ascent
+  pass: full-report
+  problem: How do I perturb one common model using the first gradient of the full distributed batch?
+  purpose: Choose one shared uphill direction from averaged raw first gradients.
+  keywords:
+  - global shared perturbation
+  - synchronize first gradient
+  - full-batch sharpness
+  - group size
+  source_terms:
+  - SAM §4.1
+  - shared ascent
+  - raw mean gradient
+  operation: Average raw first gradients across the ascent group before normalizing. Use the resulting common temporary
+    weights for all members of the group, then average the final gradients across the full worker pool.
+  condition: Extra reduction is required. Averaging already normalized perturbations does not reproduce this objective.
+    One group fixes a single displacement; intermediate groups apply the procedure to subsets.
+  origin: paper-or-release
+  evidence: The report compares synchronization variants and gives a two-shard case with first gradients 1 and −1 that cancel
+    with shared ascent.
+  section: 2-compute-two-gradients-and-commit-one-optimizer-update
+- id: first-pass-running-state
+  pass: full-report
+  problem: Which normalization updates and random draws should I keep when training uses two forwards at different weights?
+  purpose: Prevent temporary parameters from determining persisted running statistics.
+  keywords:
+  - batch normalization in SAM
+  - keep first pass buffers
+  - replay dropout
+  - reuse augmentations
+  - second-pass metrics
+  source_terms:
+  - Google SAM release
+  - running state
+  - stochastic key
+  operation: Start both passes from the same incoming buffers and use the same random key and augmented examples. Persist
+    the first pass's unperturbed running state and compute logged cross-entropy from the second pass logits. Evaluate using
+    averaged worker state and inference mode.
+  condition: Applies to the pinned image release. Reusing state from the first pass as the second pass's input changes the
+    behavior. Configurations that freeze normalization have no running-stat updates.
+  origin: paper-or-release
+  evidence: The mean trace shows 9.1 for released retention, 9.3 for keeping the independent second state, and 8.49 for
+    feeding first-updated state into the second pass.
+  section: 2-compute-two-gradients-and-commit-one-optimizer-update
+- id: paper-outer-regularization
+  pass: full-report
+  problem: Can I keep weight decay outside the inner problem so the perturbation responds to data loss only?
+  purpose: Match the printed regularized objective while using a first-order outer step.
+  keywords:
+  - weight decay outside perturbation
+  - clean inner ascent
+  - base-coordinate penalty
+  - SAM paper
+  source_terms:
+  - paper-mode decay
+  - Eq. 1
+  - lambda norm squared
+  operation: Use data-loss gradients in both passes. Add the quadratic-penalty gradient at the original parameters after
+    the second pass, then send the combined direction to the optimizer.
+  condition: Do not apply separate optimizer weight decay for the same penalty. The coefficient for the gradient is twice
+    the displayed quadratic weight. The release's default places decay inside both passes.
+  origin: paper-or-release
+  evidence: The report's flat-loss example produces a zero uphill displacement and base decay gradient 2 in paper mode.
+  section: 2-compute-two-gradients-and-commit-one-optimizer-update
+- id: release-inner-regularization
+  pass: full-report
+  problem: How do I reproduce a released sharpness-aware optimizer where regularization also determines the perturbed point?
+  purpose: Apply decay to both gradient evaluations with the documented parameter mask.
+  keywords:
+  - weight decay inside perturbation
+  - release exact replay
+  - normalization decay
+  - bias decay
+  source_terms:
+  - Google SAM
+  - decay_mode
+  - D mask
+  operation: Include coupled quadratic weight decay in both pass losses, using original eligible weights first and temporary
+    eligible weights second. The release includes biases and normalization parameters by default and has an option excluding
+    one-dimensional and scalar leaves.
+  condition: Separate optimizer decay would double count the term. The final gradient is aggregated and optionally clipped
+    before the base update.
+  origin: paper-or-release
+  evidence: The release options and caller support the decay placement. The flat-loss trace perturbs weight 1 to 1.1 and
+    produces gradient 2.2 before clipping.
+  section: 2-compute-two-gradients-and-commit-one-optimizer-update
+- id: forward-rule-ascent
+  pass: full-report
+  problem: Which derivative should drive uphill ascent when a stochastic layer uses different forward and backward mixtures?
+  purpose: Match the first gradient to the loss actually evaluated by the forward model.
+  keywords:
+  - stochastic gradient rule
+  - forward mixture derivative
+  - Shake-Shake
+  - ShakeDrop
+  source_terms:
+  - Google SAM release
+  - ascent_rule
+  - ordinary_rule
+  operation: In the first pass differentiate the realized random forward mixture. In the outer pass use the network's usual
+    stochastic backward rule while reusing the same mixed-forward random key.
+  condition: Relevant when the architecture deliberately uses different forward and backward stochastic mixtures. Standard
+    networks need no difference between these rules.
+  origin: paper-or-release
+  evidence: The STEP primitives describe the Shake-Shake/ShakeDrop treatment and distinguish it from standard-layer behavior.
+  section: 2-compute-two-gradients-and-commit-one-optimizer-update
+- id: radius-zero-baseline
+  pass: full-report
+  problem: How can I compare sharpness-aware training directly against the same optimizer without a perturbation?
+  purpose: Keep the baseline at one gradient evaluation with matching state and schedule.
+  keywords:
+  - rho zero
+  - one-pass control
+  - matched optimizer
+  - sharpness ablation
+  source_terms:
+  - SAM radius 0
+  - release default
+  - baseline
+  operation: Disable the inner pass at zero radius and use the one ordinary forward/backward for the outer update and retained
+    running state.
+  condition: Fix the weight-decay convention, preprocessing, optimizer and normalization state policy. Equal optimizer steps
+    and equal gradient work are different comparisons.
+  origin: paper-or-release
+  evidence: The release defaults to zero radius. The STEP algorithm and the usage section define a matching single-pass
+    baseline.
+  section: use-cost-and-a-candidate-modification
+- id: more-inner-ascent-steps
+  pass: full-report
+  problem: Should I spend extra training compute searching for a higher-loss neighbor before updating the base model?
+  purpose: Compare one-step and projected multi-step inner searches.
+  keywords:
+  - projected ascent
+  - stronger inner maximum
+  - multiple perturbation steps
+  - cost and generalization
+  source_terms:
+  - SAM Table 11
+  - Appendix C.6
+  - one versus five inner steps
+  operation: Repeat ascent and project back into the chosen neighborhood before computing the final outer gradient at the
+    selected perturbed point.
+  condition: Additional evaluations change training cost and can improve the measured inner rise without improving classification.
+    Distinguish the reported classification-error rise from mean-loss diagnostics.
+  origin: paper-or-release
+  evidence: Table 11 gives CIFAR-10 error 2.77% for one and five steps and CIFAR-100 error 16.72% versus 16.60% over twenty
+    runs.
+  section: construction-and-evidence
+- id: finetune-frozen-normalization
+  pass: full-report
+  problem: How can I fine-tune a pretrained model with SAM, frozen running statistics, and a task-selected radius?
+  purpose: Reuse the pretrained model while selecting a radius for the new label space.
+  keywords:
+  - SAM fine-tuning
+  - pretrained checkpoint
+  - frozen batch normalization
+  - replace head
+  - class vocabulary
+  source_terms:
+  - SAM Table 3
+  - EfficientNet
+  - Appendix C.2
+  operation: Load compatible pretrained weights and buffers. Initialize a classifier when labels differ. Hold normalization
+    running statistics fixed in both passes, and choose a SAM radius for the target task using the paper's validation protocol.
+    Train with the two-gradient update, then export the trained base parameters and buffers.
+  condition: Check label semantics, since equal class count alone cannot establish head compatibility. Match checkpoint
+    and training budget for a comparison. Published rate, radius and steps depend on model and task.
+  origin: paper-or-release
+  evidence: Tables 3 and 10 give EfficientNet-B7 test error of 6.80% on FGVC Aircraft and 0.63% on Flowers with the task-tuned
+    radius.
+  section: 3-train-export-fine-tune-and-optionally-bootstrap-labels
+- id: bootstrap-replacement-labels
+  pass: full-report
+  problem: How can I use a first noise-tolerant model to relabel a training set for a second model?
+  purpose: Test a two-fit label-noise recipe separately from optimizer choice alone.
+  keywords:
+  - noisy labels
+  - bootstrap pseudo-labels
+  - reinitialize second model
+  - train on predicted labels
+  source_terms:
+  - Bootstrapped SAM
+  - CIFAR-10 Table 4
+  - Appendix C.1
+  operation: Train the first sharpness-aware model, predict a replacement label for each original training example, then
+    train a newly initialized second model on those relabeled inputs.
+  condition: Requires a full second fit. The source does not establish its exact historical hard-versus-soft label encoding.
+    The report proposes a hard argmax and stable ID join. The published radius sweep used clean validation labels.
+  origin: paper-or-release
+  evidence: In the 80% random-flip comparison Table 4 reports 77.9% for ordinary SAM and 79.9% for bootstrapped SAM on clean
+    test data.
+  section: 3-train-export-fine-tune-and-optionally-bootstrap-labels
+- id: mixup-noisy-label-control
+  pass: full-report
+  problem: Can I test interpolation-based regularization against a sharpness-aware optimizer under random label corruption?
+  purpose: Compare a data-and-label mixing alternative with optimization in a weight neighborhood.
+  keywords:
+  - Mixup
+  - random label flips
+  - soft mixed labels
+  - clean held-out test
+  source_terms:
+  - Mixup
+  - SAM Table 4
+  - CIFAR-10
+  operation: Train on interpolated inputs and targets using the Mixup baseline, then evaluate on clean held-out examples.
+  condition: Use the matched noisy-label setting to compare methods. The report gives the comparator result and does not
+    define its mixing distribution or tuning details.
+  origin: other-publication
+  evidence: Table 4 gives 70.2% for Mixup and 77.9% for SAM at 80% random label noise in the cited ResNet-32 protocol.
+  section: construction-and-evidence
+- id: adaptive-perturbation-geometry
+  pass: full-report
+  problem: How can I define a parameter neighborhood less sensitive to compensating layer rescalings?
+  purpose: Choose adaptive perturbation geometry when raw-coordinate distances are misleading.
+  keywords:
+  - scale-adaptive sharpness
+  - parameter reparameterization
+  - equivalent predictors
+  - ASAM
+  source_terms:
+  - Adaptive SAM
+  - Kwon et al.
+  - Dinh et al.
+  operation: Use adaptive parameter scaling in the perturbation neighborhood to address changes under function-preserving
+    rescaling.
+  condition: The report attributes the goal and alternative to Kwon et al. and does not reconstruct its exact scaling transform.
+    Raw Euclidean results use a different geometry.
+  origin: other-publication
+  evidence: The theory discussion cites Adaptive SAM and relates rescaling of homogeneous layers to the change in perturbation
+    effects.
+  section: construction-and-evidence
+- id: normalization-only-ascent
+  pass: full-report
+  problem: Can I perturb only normalization scale and offset but still update all trainable network parameters?
+  purpose: Test a smaller inner perturbation set without freezing the rest of the network.
+  keywords:
+  - selective perturbation
+  - normalization-only SAM
+  - update entire network
+  - inner mask
+  - affine normalization
+  source_terms:
+  - Müller et al.
+  - SAM-ON
+  - Table 1
+  operation: Compute the uphill perturbation only on trainable normalization affine parameters. Compute the outer gradient
+    at the perturbed model over every trainable parameter and step from the base model.
+  condition: Requires trainable normalization scales or offsets. Running means and variances are buffers. Select radii for
+    each perturbation set under matched data and budget; fewer perturbed elements need not reduce total runtime.
+  origin: other-publication
+  evidence: Müller et al. distinguish the normalization-only ascent mechanism from the augmentation policy. The indexed
+    ResNet-56 arms give their exact outcomes for each combination.
+  section: 5-restrict-the-perturbation-while-training-the-full-network
+- id: average-trajectory-instead
+  pass: full-report
+  problem: How can I target a central solution from one training trajectory without a second gradient at every update?
+  purpose: Compare a deployment weight average against a training objective that evaluates perturbed gradients.
+  keywords:
+  - one training gradient
+  - average checkpoints
+  - single inference pass
+  - flat region
+  source_terms:
+  - stochastic weight averaging
+  - Izmailov et al.
+  - SWA
+  operation: Continue the host optimizer and collect aligned checkpoints from one trajectory. Average their parameters to
+    deploy one model without feeding the average back into training.
+  condition: The live trajectory still needs enough exploration and compatible model coordinates. The discussion cites the
+    predecessor without a matched SAM-versus-SWA experiment.
+  origin: other-publication
+  evidence: The construction section cites the stochastic weight averaging study and distinguishes averaging weights from
+    computing an extra worst-direction gradient.
+  section: construction-and-evidence
+- id: l1-largest-coordinate-ascent
+  pass: full-report
+  problem: How can I spend an absolute-sum perturbation budget on the coordinate with the largest training gradient?
+  purpose: Maximize the first-order rise with a one-coordinate perturbation.
+  keywords:
+  - L1 perturbation
+  - largest gradient coordinate
+  - sparse perturbation
+  - absolute sum budget
+  source_terms:
+  - SAM Eq. 2
+  - Appendix C.5
+  - dual infinity norm
+  operation: Choose a coordinate of largest gradient magnitude, set its perturbation to the radius with the same sign, and
+    leave other coordinates unchanged.
+  condition: Exact ties admit more than one maximizing choice. The report resolves ties by coordinate order. Compare radius
+    within the selected geometry.
+  origin: paper-or-release
+  evidence: Equation 2 supplies the dual-norm result. The report's (3,4) trace at radius 0.5 gives (0,0.5).
+  section: 1-solve-the-linearized-ascent-problem
+- id: l2-normalized-gradient-ascent
+  pass: full-report
+  problem: How can I perturb model weights by a fixed Euclidean distance in the direction of steepest first-order loss increase?
+  purpose: Allocate one shared squared-length budget across all participating parameters.
+  keywords:
+  - L2 perturbation
+  - Euclidean SAM
+  - normalized full gradient
+  - one global norm
+  source_terms:
+  - SAM Euclidean norm
+  - Eq. 2
+  - Google release
+  operation: Normalize the full eligible gradient by its Euclidean norm, then multiply by the selected radius. Use the resulting
+    temporary weight vector in the second pass.
+  condition: Use the norm over all participating coordinates, rather than normalizing each tensor separately. Zero gradient
+    has a nonunique linear solution; the report's zero policy is portable.
+  origin: paper-or-release
+  evidence: The equation and release helper document normalization. The (3,4) trace at radius 0.5 gives (0.3,0.4).
+  section: 1-solve-the-linearized-ascent-problem
+- id: infinity-sign-ascent
+  pass: full-report
+  problem: How can I bound the largest individual weight perturbation while allowing many coordinates to move?
+  purpose: Use the sign-gradient perturbation under a maximum-coordinate budget.
+  keywords:
+  - L-infinity perturbation
+  - sign gradient
+  - maximum coordinate movement
+  - elementwise radius
+  source_terms:
+  - SAM Eq. 2
+  - Appendix C.5
+  - dual L1 norm
+  operation: For each eligible coordinate multiply the sign of its gradient by the radius. Treat zero coordinates according
+    to the implementation's explicit convention.
+  condition: The radius limits each coordinate separately. The same numerical radius cannot be assumed comparable to a Euclidean
+    perturbation.
+  origin: paper-or-release
+  evidence: Equation 2 and Appendix C.5 supply the geometry. The (3,4) trace at radius 0.5 gives (0.5,0.5).
+  section: 1-solve-the-linearized-ascent-problem
+- id: differentiate-through-ascent-control
+  pass: full-report
+  problem: What changes if I differentiate through the first-order perturbation when calculating the training update?
+  purpose: Compare the efficient displaced gradient against one including the perturbation's Jacobian.
+  keywords:
+  - first-order SAM
+  - differentiate through ascent
+  - second-order direction
+  - Jacobian correction
+  source_terms:
+  - SAM Eq. 3
+  - Appendix C.4
+  - Figures 4–5
+  operation: Compute the gradient of the composite loss at the perturbed point including the derivative through the estimated
+    displacement, and compare its direction with the stopped first-order update.
+  condition: This does not make the estimated perturbation an exact maximizer. Additional derivatives increase computation.
+    The pictured comparison is on selected CIFAR-10 trajectories.
+  origin: paper-or-release
+  evidence: Figures 4–5 show first- and second-order directions agreeing early and diverging later. The construction explains
+    the term omitted by Eq. 3.
+  section: construction-and-evidence
+- id: measured-training-error-rise
+  pass: full-report
+  problem: How can I judge whether extra inner ascent steps uncover more classification errors on the current batch?
+  purpose: Measure training error increase separately from downstream error and differentiable loss.
+  keywords:
+  - inner search diagnostic
+  - current-batch classification errors
+  - projected ascent steps
+  - stronger weight perturbation
+  source_terms:
+  - SAM Appendix C.6
+  - Figure 7
+  - Table 11
+  operation: Search within the same neighborhood with different ascent budgets and report the change in classification error
+    on the current training batch from base to perturbed weights. Read test error separately.
+  condition: The published observed rise is classification-error difference. The report's portable fixed-model diagnostic
+    instead measures mean differentiable loss rise; those scales differ.
+  origin: paper-or-release
+  evidence: Appendix C.6 and Figure 7 identify the current-batch error observable. Table 11 illustrates stronger ascent
+    with little change in reported test error.
+  section: construction-and-evidence
+- id: clean-radius-selection-with-noisy-labels
+  pass: full-report
+  problem: Can I select the weight perturbation radius when labels in the training examples have been randomly flipped?
+  purpose: Choose the radius with independent clean supervision so test accuracy measures transfer from noisy training.
+  keywords:
+  - label noise radius selection
+  - clean validation subset
+  - random flips
+  - noisy labels
+  - clean test
+  source_terms:
+  - SAM §3.3
+  - Appendix C.1
+  - Table 4
+  operation: Train candidate radii on the corrupted training labels. Select the radius using clean validation labels and
+    evaluate the chosen configuration on a separate clean test set.
+  condition: The result uses synthetic random class flips on CIFAR-10 and requires availability of clean validation labels.
+    Systematic label errors and unlabeled validation are different conditions.
+  origin: paper-or-release
+  evidence: Table 4 and the train/bootstrap discussion document the clean held-out radius sweep and report 77.9% for SAM
+    at 80% random flips.
+  section: construction-and-evidence
+- id: exclude-vector-and-scalar-decay
+  pass: full-report
+  problem: Can I keep decay out of bias and normalization tensors in released sharpness-aware training?
+  purpose: Use the release option to restrict decay eligibility without freezing parameters.
+  keywords:
+  - decay mask
+  - exclude bias and normalization
+  - one-dimensional parameter
+  - weight regularization control
+  source_terms:
+  - Google SAM release
+  - D mask
+  - at most one dimension
+  operation: Enable the release option excluding leaves with at most one dimension from the coupled quadratic penalty inside
+    both passes. Keep otherwise trainable leaves in the outer optimizer.
+  condition: The default includes these leaves. The criterion is tensor dimensionality, so actual parameter membership depends
+    on storage. Removing decay does not remove the parameter's task gradient.
+  origin: paper-or-release
+  evidence: The release options and decay discussion document the configurable exclusion separately from paper outer-only
+    regularization.
+  section: 2-compute-two-gradients-and-commit-one-optimizer-update
+- id: finetune-fixed-radius
+  pass: full-report
+  problem: Can I fine-tune EfficientNet-B7 with one radius across new image tasks?
+  purpose: Compare a shared radius against per-task tuning and ordinary fine-tuning.
+  keywords:
+  - fixed SAM radius
+  - EfficientNet-B7
+  - transfer
+  - '0.05'
+  source_terms:
+  - SAM Appendix C.3
+  - Table 10
+  - fixed radius
+  operation: Use the reported ImageNet checkpoint and fine-tuning recipe. Set the SAM perturbation radius to 0.05 on each
+    dataset.
+  condition: Keep the architecture, checkpoint and task fixed when comparing radii. Apply the reported normalization behavior
+    in both passes.
+  origin: paper-or-release
+  evidence: Table 10 gives 7.06% FGVC Aircraft error and 0.81% Flowers error for the fixed-radius arm.
+  section: 3-train-export-fine-tune-and-optionally-bootstrap-labels
+- id: finetune-no-perturbation-control
+  pass: full-report
+  problem: What is the ordinary fine-tuning comparator for EfficientNet-B7 radius selection?
+  purpose: Anchor the fixed and tuned SAM arms to the same ordinary transfer model.
+  keywords:
+  - ordinary fine-tuning
+  - EfficientNet-B7
+  - no SAM
+  - no perturbation
+  source_terms:
+  - SAM Tables 3 and 10
+  - EfficientNet-B7
+  - ordinary fine-tuning
+  operation: Retain the reported pretrained EfficientNet-B7 checkpoint and fine-tuning recipe. Compute the ordinary gradient
+    at the current weights and update once without perturbation.
+  condition: Use the ordinary B7 column, with matching data and task. The larger L2 column has different pretraining.
+  origin: paper-or-release
+  evidence: Table 10 gives 8.15% FGVC Aircraft error and 1.16% Flowers error for ordinary EfficientNet-B7.
+  section: 3-train-export-fine-tune-and-optionally-bootstrap-labels
+- id: random-euclidean-offset-control
+  pass: full-report
+  problem: Does a direction sampled without the loss gradient achieve the same outcome as Euclidean SAM?
+  purpose: Control for applying a fixed-size offset while removing the gradient-based direction choice.
+  keywords:
+  - random perturbation
+  - Gaussian direction
+  - fixed Euclidean norm
+  - WideResNet
+  source_terms:
+  - SAM Appendix C.5
+  - Figure 6
+  - random perturbations
+  operation: Each ascent step samples an isotropic Gaussian vector over the parameter coordinates, rescales it to Euclidean
+    norm equal to the chosen radius, takes the displaced gradient, then updates from the original weights.
+  condition: Keep this distinct from gradient-normalized Euclidean and sign ascents. The plot uses different radius ranges
+    for some choices.
+  origin: paper-or-release
+  evidence: Appendix C.5 and Figure 6 report weaker WideResNet CIFAR-10 test performance for random offsets than for gradient-aligned
+    Euclidean perturbations.
+  section: construction-and-evidence
+- id: cifar200-basic-sam-fixed
+  pass: full-report
+  problem: What is the fixed-radius WideResNet recipe with the basic CIFAR augmentation?
+  purpose: Anchor matched-horizon changes to Cutout and AutoAugment.
+  keywords:
+  - fixed SAM radius
+  - basic augmentation
+  - CIFAR
+  - 200 epochs
+  source_terms:
+  - SAM Table 9
+  - WideResNet-28-10
+  - Basic
+  operation: Run WideResNet-28-10 for the 200-epoch SAM horizon with the basic augmentation and radius 0.05.
+  condition: Use the Table 9 baseline convention for stochastic gradient descent. Do not carry this score to a stronger
+    augmentation or longer horizon.
+  origin: paper-or-release
+  evidence: Table 9 reports 2.7% CIFAR-10 and 16.5% CIFAR-100 test error for this SAM arm.
+  section: construction-and-evidence
+- id: cifar200-cutout-sam-fixed
+  pass: full-report
+  problem: What does adding Cutout change in the fixed-radius 200-epoch CIFAR setup?
+  purpose: Make Cutout retrievable as its own augmentation choice.
+  keywords:
+  - fixed SAM radius
+  - Cutout
+  - CIFAR
+  - 200 epochs
+  source_terms:
+  - SAM Table 9
+  - WideResNet-28-10
+  - Cutout
+  operation: Use the paper's Cutout augmentation policy and the fixed radius 0.05 with the 200-epoch WideResNet-28-10 recipe.
+  condition: Use the same CIFAR split and horizon as the other Table 9 augmentation arms.
+  origin: paper-or-release
+  evidence: Table 9 reports 2.3% CIFAR-10 and 14.9% CIFAR-100 test error for fixed-radius SAM with Cutout.
+  section: construction-and-evidence
+- id: cifar200-autoaugment-sam-fixed
+  pass: full-report
+  problem: What happens with AutoAugment at the short horizon and fixed radius?
+  purpose: Keep the augmentation change separate from the 1,800-epoch horizon.
+  keywords:
+  - fixed SAM radius
+  - AutoAugment
+  - CIFAR
+  - 200 epochs
+  source_terms:
+  - SAM Table 9
+  - WideResNet-28-10
+  - AA
+  operation: Use the reported AutoAugment policy with radius 0.05 and the 200-epoch WideResNet-28-10 recipe.
+  condition: This score applies to the paper's exact augmentation and horizon. The 1,800-epoch result belongs to a different
+    arm.
+  origin: paper-or-release
+  evidence: Table 9 reports 2.1% CIFAR-10 and 13.6% CIFAR-100 test error for the 200-epoch SAM arm.
+  section: construction-and-evidence
+- id: basic-all-resnet56-control
+  pass: full-report
+  problem: Which all-weight SAM arm did the paper run with basic augmentation?
+  purpose: Measure this exact augmentation and perturbation configuration.
+  keywords:
+  - ResNet-56
+  - CIFAR-100
+  - all-weight SAM
+  - basic augmentation
+  source_terms:
+  - Müller et al. Table 1
+  - ResNet56
+  - basic augmentation
+  operation: Use basic augmentation. Perturb all eligible trainable weights in the ascent pass. Train the same full outer
+    model.
+  condition: Use the paper’s CIFAR-100 split, model and schedule. Radius selection applies to the SAM variants separately.
+    Retain the original full outer trainable set.
+  origin: other-publication
+  evidence: Müller et al. Table 1 reports 75.07% mean test accuracy for all-weight SAM with basic augmentation.
+  section: 5-restrict-the-perturbation-while-training-the-full-network
+- id: basic-affine-resnet56-control
+  pass: full-report
+  problem: Which normalization-only SAM arm did the paper run with basic augmentation?
+  purpose: Measure this exact augmentation and perturbation configuration.
+  keywords:
+  - ResNet-56
+  - CIFAR-100
+  - normalization-only SAM
+  - basic augmentation
+  source_terms:
+  - Müller et al. Table 1
+  - ResNet56
+  - basic augmentation
+  operation: Use basic augmentation. Perturb normalization scales and offsets in the ascent pass. Train the same full outer
+    model.
+  condition: Use the paper’s CIFAR-100 split, model and schedule. Radius selection applies to the SAM variants separately.
+    Retain the original full outer trainable set.
+  origin: other-publication
+  evidence: Müller et al. Table 1 reports 75.58% mean test accuracy for normalization-only SAM with basic augmentation.
+  section: 5-restrict-the-perturbation-while-training-the-full-network
+- id: basic-sgd-resnet56-control
+  pass: full-report
+  problem: Which ordinary SGD arm did the paper run with basic augmentation?
+  purpose: Measure this exact augmentation and perturbation configuration.
+  keywords:
+  - ResNet-56
+  - CIFAR-100
+  - ordinary SGD
+  - basic augmentation
+  source_terms:
+  - Müller et al. Table 1
+  - ResNet56
+  - basic augmentation
+  operation: Use basic augmentation. Apply the ordinary stochastic gradient descent update without evaluating a perturbed
+    model.
+  condition: Use the paper’s CIFAR-100 split, model and schedule. Radius selection applies to the SAM variants separately.
+    Retain the original full outer trainable set.
+  origin: other-publication
+  evidence: Müller et al. Table 1 reports 72.82% mean test accuracy for ordinary SGD with basic augmentation.
+  section: 5-restrict-the-perturbation-while-training-the-full-network
+- id: autoaugment-all-resnet56-control
+  pass: full-report
+  problem: Which all-weight SAM arm did the paper run with basic augmentation plus AutoAugment?
+  purpose: Measure this exact augmentation and perturbation configuration.
+  keywords:
+  - ResNet-56
+  - CIFAR-100
+  - all-weight SAM
+  - basic augmentation plus AutoAugment
+  source_terms:
+  - Müller et al. Table 1
+  - ResNet56
+  - basic augmentation plus AutoAugment
+  operation: Use basic augmentation plus AutoAugment. Perturb all eligible trainable weights in the ascent pass. Train the
+    same full outer model.
+  condition: Use the paper’s CIFAR-100 split, model and schedule. Radius selection applies to the SAM variants separately.
+    Retain the original full outer trainable set.
+  origin: other-publication
+  evidence: Müller et al. Table 1 reports 76.33% mean test accuracy for all-weight SAM with basic augmentation plus AutoAugment.
+  section: 5-restrict-the-perturbation-while-training-the-full-network
+- id: autoaugment-affine-resnet56-control
+  pass: full-report
+  problem: Which normalization-only SAM arm did the paper run with basic augmentation plus AutoAugment?
+  purpose: Measure this exact augmentation and perturbation configuration.
+  keywords:
+  - ResNet-56
+  - CIFAR-100
+  - normalization-only SAM
+  - basic augmentation plus AutoAugment
+  source_terms:
+  - Müller et al. Table 1
+  - ResNet56
+  - basic augmentation plus AutoAugment
+  operation: Use basic augmentation plus AutoAugment. Perturb normalization scales and offsets in the ascent pass. Train
+    the same full outer model.
+  condition: Use the paper’s CIFAR-100 split, model and schedule. Radius selection applies to the SAM variants separately.
+    Retain the original full outer trainable set.
+  origin: other-publication
+  evidence: Müller et al. Table 1 reports 76.02% mean test accuracy for normalization-only SAM with basic augmentation plus
+    AutoAugment.
+  section: 5-restrict-the-perturbation-while-training-the-full-network
+- id: autoaugment-sgd-resnet56-control
+  pass: full-report
+  problem: Which ordinary SGD arm did the paper run with basic augmentation plus AutoAugment?
+  purpose: Measure this exact augmentation and perturbation configuration.
+  keywords:
+  - ResNet-56
+  - CIFAR-100
+  - ordinary SGD
+  - basic augmentation plus AutoAugment
+  source_terms:
+  - Müller et al. Table 1
+  - ResNet56
+  - basic augmentation plus AutoAugment
+  operation: Use basic augmentation plus AutoAugment. Apply the ordinary stochastic gradient descent update without evaluating
+    a perturbed model.
+  condition: Use the paper’s CIFAR-100 split, model and schedule. Radius selection applies to the SAM variants separately.
+    Retain the original full outer trainable set.
+  origin: other-publication
+  evidence: Müller et al. Table 1 reports 75.26% mean test accuracy for ordinary SGD with basic augmentation plus AutoAugment.
+  section: 5-restrict-the-perturbation-while-training-the-full-network
+report_notes:
+- id: fixed-model-loss-rise
+  pass: full-report
+  problem: How can I estimate the change in differentiable loss around a frozen model without changing its checkpoint?
+  purpose: Measure the maximum attained rise under a projected Euclidean search.
+  keywords:
+  - fixed checkpoint sharpness
+  - projected loss ascent
+  - lower estimate
+  - no parameter update
+  source_terms:
+  - MEASURE_RISE
+  - SAM Appendix C.6
+  - mean differentiable loss
+  operation: Freeze stochastic state, run projected ascent separately on prescribed evaluation groups, record each group's
+    best attained loss minus base loss and average the rises by sample count.
+  condition: Hold radius, groups, parameterization, starting point and search budget fixed. Starting from a zero gradient
+    can miss positive curvature. The paper's plotted error-rise observation has different units.
+  origin: report-proposal
+  evidence: Block 4 proposes the diagnostic and gives an attained loss rise of 0.22 on one quadratic. Appendix C.6 concerns
+    the motivating measurement.
+  section: 4-measure-neighborhood-sensitivity-on-a-fixed-model
+- id: finite-ascent-controls
+  pass: full-report
+  problem: How can I evaluate a dual-norm perturbation when gradient coordinates have radically different scales?
+  purpose: Prevent premature overflow or underflow and define the zero-gradient result.
+  keywords:
+  - numerically stable dual norm
+  - log-space ascent
+  - zero gradient
+  - finite checks
+  - mask
+  source_terms:
+  - ASCENT
+  - scaled norm
+  - log1p
+  - logsumexp
+  operation: Use scaled or log-space magnitudes, preserve gradient signs in the limiting norms and include the radius before
+    exponentiation when an intermediate unit coordinate would underflow. Return a zero displacement for zero gradients.
+  condition: Portable detail, distinct from the release's unguarded Euclidean division. A zero direction solves the linearized
+    zero-gradient problem and does not certify a flat true neighborhood.
+  origin: report-proposal
+  evidence: Block 1 traces gradients spanning 400 orders of magnitude and shows recoverable perturbations missed by direct
+    division.
+  section: 1-solve-the-linearized-ascent-problem
+- id: paired-mask-comparison
+  pass: full-report
+  problem: How can I compare full and normalization-only perturbation masks fairly on a new task?
+  purpose: Choose each mask's radius on validation before evaluating held-out accuracy and step cost.
+  keywords:
+  - paired seeds
+  - validation-selected radius
+  - normalization perturbation
+  - accuracy margin
+  - step timing
+  source_terms:
+  - COMPARE_MASKS
+  - SAM-ON
+  - Müller et al.
+  operation: Pair initializations, batches and optimizer settings across no-perturbation, full and normalization-only arms.
+    Select a radius per arm using matched validation budgets, evaluate held-out IDs once, and time full steps on disposable
+    copies.
+  condition: Use comparable radius grids under the same ascent grouping and keep the outer parameter set unchanged. Hardware
+    and precision must match across timing arms. This proposed comparison has no measured result.
+  origin: report-proposal
+  evidence: Block 5's comparison caller fixes coverage and failure behavior, and the worked two-parameter trace shows both
+    parameters still update with a one-coordinate mask.
+  section: 5-restrict-the-perturbation-while-training-the-full-network

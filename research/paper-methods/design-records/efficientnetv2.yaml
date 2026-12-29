@@ -1,0 +1,509 @@
+report: ../efficientnetv2-2021-smaller-models-faster-training.md
+choices:
+  - id: unfused-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does the original network perform if every stage keeps its depthwise bottlenecks?"
+    purpose: "Establish the reference for changing the local filters."
+    keywords: ["choose stage operators", "unfused baseline", "device throughput"]
+    source_terms: ["No fused", "B4 Table 3"]
+    operation: "Keep all the B4 bottleneck stages unfused, train with the comparison recipe and time throughput on each device."
+    condition: "The B4 ablation and the searched V2 family are different models. Compare only within the same experiment."
+    evidence: "Table 3 gives 82.8 top-1, 262 images/s per TPUv3 core and 155 per V100 for this baseline."
+    section: "what-changed-and-what-the-experiments-distinguish"
+  - id: early-fusion
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a denser local operator speed up the stages that process the most positions?"
+    purpose: "Test whether denser early filters improve measured throughput while retaining depthwise blocks in later stages."
+    keywords: ["choose stage operators", "fuse early stages", "training speed", "hardware throughput", "reduce training time", "largest feature maps", "speed up training"]
+    source_terms: ["Fused stage1-3", "Table 3"]
+    operation: "Replace expansion plus separate depthwise filtering by a fused spatial expansion in only the first three body stages of the B4 comparator. Keep the rest unfused and measure full-model performance."
+    condition: "Compare on the intended device. Neither operation count nor parameter count identifies the fastest layout."
+    evidence: "Table 3 reports 83.1 top-1 and 362/216 images/s on TPUv3/V100, up from 262/155 without fusion."
+    section: "what-changed-and-what-the-experiments-distinguish"
+  - id: five-stage-fusion
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Would extending dense computation beyond the earliest stages help on my hardware?"
+    purpose: "Compare intermediate and aggressive fusion policies at the same evaluation protocol."
+    keywords: ["choose stage operators", "fuse middle stages", "throughput differs by device"]
+    source_terms: ["Fused stage1-5", "Table 3"]
+    operation: "Replace bottlenecks in the first five compared B4 stages with fused blocks; leave the remaining stages unfused."
+    condition: "Five-stage and three-stage fusion had the same reported top-1 but reversed their throughput ordering across the two devices."
+    evidence: "P1 Table 3 row stage1-5, 327/223 images/s per TPUv3 core/V100 versus 362/216 for stage1-3."
+    section: "what-changed-and-what-the-experiments-distinguish"
+  - id: full-fusion
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What happens if the model uses dense spatial expansion at every stage?"
+    purpose: "Test whether gains from early operator replacement extend throughout the network."
+    keywords: ["choose stage operators", "all stages fused", "training time"]
+    source_terms: ["Fused stage1-7", "Table 3"]
+    operation: "Replace all seven compared B4 stages with fused mobile blocks and train and evaluate that classifier."
+    condition: "At 81.7 top-1 this was less accurate than either partial-fusion variant. Its speed against the unfused baseline depends on device."
+    evidence: "P1 Table 3 reports 132M parameters and 254/206 images per second per TPUv3 core/V100. Full fusion is slower/faster than the unfused control on those devices respectively. Accelerator utilization is the authors’ interpretation."
+    section: "what-changed-and-what-the-experiments-distinguish"
+  - id: resolution-batch
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a smaller training grid free enough memory to improve the batch size and step throughput?"
+    purpose: "Disentangle throughput at fixed batch size from throughput at the largest feasible batch."
+    keywords: ["out of memory", "crop size", "larger batch", "training throughput", "smaller images", "training time per step"]
+    source_terms: ["B6", "Table 2"]
+    operation: "Compare training at 512 and 380 pixels first with a common batch, then try the larger batch at each size. Track classification quality as well as examples per second."
+    condition: "The throughput change when also raising batch size has two contributing changes. Training size can differ from inference size."
+    evidence: "P1 Table 2. On TPUv3, 512 vs 380 gives 42 vs 76 images/s/core at batch 32 and out of memory vs 93 at batch 128. V100 gives 29 vs 37 at batch 12 and out of memory vs 52 at batch 24. Top-1 is 84.3 vs 84.6 by size."
+    section: "what-changed-and-what-the-experiments-distinguish"
+  - id: compound-scaling
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How could a family grow all of its width, depth and input resolution together?"
+    purpose: "Provide a reference for more selective scaling across stages."
+    keywords: ["scale a model family", "uniform scaling", "compound growth"]
+    source_terms: ["EfficientNet V1", "compound scaling"]
+    operation: "Use EfficientNet's compound scaling coefficients to grow width, depth and resolution together across a family."
+    condition: "Inherited V1 design; V2 assigns more of its added depth to later stages and caps resolution. A comparison between whole families cannot isolate the scaling rule."
+    evidence: "EfficientNet paper and EfficientNetV2 Section 3 cited under architecture and cost."
+    section: "what-changed-and-what-the-experiments-distinguish"
+  - id: mbconv
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a local block transform many channels without using a dense spatial kernel over all of them?"
+    purpose: "Filter expanded channels separately before returning to a narrow representation."
+    keywords: ["depthwise bottleneck", "per-channel filter", "local feature extraction"]
+    source_terms: ["MBConv", "EfficientNetV2-S stages 4–6"]
+    operation: "Expand with a pointwise map when needed, filter each channel spatially, optionally gate channels, then linearly project to the stage output. Use an identity skip only with equal widths and stride one."
+    condition: "Small-model stages 4–6 use these blocks with squeeze-and-excitation. At a transition requiring downsampling, the pointwise expansion stays at full spatial resolution and the depthwise filter takes the stride."
+    evidence: "Figure 2, Table 4 and released MBConv class, inheriting MobileNetV2/EfficientNet."
+    section: "build-a-classifier-from-the-searched-stages"
+  - id: fused-expansion
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can filtering and channel expansion be combined in one spatial operation?"
+    purpose: "Choose a more hardware-friendly early block before the projection."
+    keywords: ["dense spatial filter", "fuse expansion", "accelerator utilization"]
+    source_terms: ["Fused-MBConv", "expansion greater than one"]
+    operation: "Replace pointwise expansion and depthwise filtering with one dense spatial convolution that both expands channels and applies the requested stride. Project back to the output width."
+    condition: "A different nonlinear computation from an already trained MBConv. Figure 2 shows optional gating, but Table 4 specifies none in the small model's early fused stages."
+    evidence: "P1 Figure 2, Table 4 and released fused block. Gupta and Tan are cited for the earlier fused operator."
+    section: "build-a-classifier-from-the-searched-stages"
+  - id: no-expansion-fused
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What computation remains when an early fused block has no expansion?"
+    purpose: "Remove an unnecessary projection in the expansion-one case."
+    keywords: ["no expansion", "single convolution", "first stage"]
+    source_terms: ["Fused-MBConv1", "expansion ratio one"]
+    operation: "Use one dense spatial convolution to the block output, followed by normalization and activation; use the residual only when the interfaces match."
+    condition: "In this branch the released operator differs from executing a spatial expansion and a separate linear projection. Table 4 uses it in stage one."
+    evidence: "P1 Table 4 and pinned fused block class described in the model section."
+    section: "build-a-classifier-from-the-searched-stages"
+  - id: channel-gate
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When can global sample information modulate local channels in a mobile block?"
+    purpose: "Let each example decide which expanded channels to emphasize."
+    keywords: ["channel attention", "global pooling", "input-dependent gain"]
+    source_terms: ["squeeze-and-excitation", "SE ratio"]
+    operation: "Pool over the spatial grid, reduce the pooled vector using a hidden width derived from input channels, expand with sigmoid and multiply each expanded channel before projection."
+    condition: "Later small-model stages have SE ratio 0.25; the early fused stages do not. The example and code specify different roles for input and expanded widths."
+    evidence: "P1 Table 4 and pinned SE implementation."
+    section: "build-a-classifier-from-the-searched-stages"
+  - id: residual-survival
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the probability of skipping a residual branch change with depth?"
+    purpose: "Regularize deeper blocks while retaining a valid identity route."
+    keywords: ["drop residual branch", "stochastic depth", "match shortcut dimensions"]
+    source_terms: ["survival probability", "drop connect"]
+    operation: "For a block with matching input/output shape, add the branch with a depth-dependent per-example keep probability, scaling survivors during training. Retain all branches for inference."
+    condition: "No identity skip across a stride or width change. Batch-normalization moments are still computed from the forward input in the released implementation."
+    evidence: "Release block/model call and stochastic-depth utility cited in the classifier section."
+    section: "build-a-classifier-from-the-searched-stages"
+  - id: pooled-head
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can different input resolutions produce logits of one fixed width?"
+    purpose: "Use a shared classifier at every training size and at the larger evaluation size."
+    keywords: ["fixed readout width", "global mean", "different input sizes"]
+    source_terms: ["1280-channel head", "global average pooling"]
+    operation: "Apply the final channel projection, take a spatial mean, apply head dropout in training, then classify each sample with a dense map."
+    condition: "The head returns one vector per sample. It discards spatial indexing needed for dense targets."
+    evidence: "Released model configuration, pooling and classifier calls in the model section."
+    section: "build-a-classifier-from-the-searched-stages"
+  - id: stage-search-menu
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which architecture settings should be searched jointly when selecting local operators for a training device?"
+    purpose: "Keep the candidate space tractable while allowing early and late stages to differ."
+    keywords: ["define candidate space", "choose stage operators", "stagewise search"]
+    source_terms: ["training-aware NAS", "MBConv", "Fused-MBConv"]
+    operation: "Choose operator, expansion, kernel width and repeat count per stage at fixed search widths. Compare sampled B4-scale plans using shorter runs."
+    condition: "Ordinary residual shortcuts are permitted inside blocks. Pooling and skip are not stand-alone search operators. The candidate generator and exact repeat range were not recovered."
+    evidence: "P1 Section 3.3 and the report's search inputs."
+    section: "rank-architecture-candidates-with-training-time"
+  - id: independent-probes
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can candidates be ranked by training each briefly on its own?"
+    purpose: "Avoid dependence on weights shared with competing networks."
+    keywords: ["rank candidate networks", "independent candidate training", "short training runs", "proxy ranking", "rank designs"]
+    source_terms: ["up to 1000 candidates", "ten epochs", "minival"]
+    operation: "Train sampled candidates separately for about ten epochs on smaller inputs and estimate accuracy on a 25,000-example holdout. Use a selected architecture for full training."
+    condition: "The paper used minival for early stopping without specifying the per-candidate stopping rule. Short-run ranking does not establish the final ranking."
+    evidence: "P1 Sections 3.3 and 5.1. Separate the documented candidate probes from the report's fixed-budget pseudocode."
+    section: "rank-architecture-candidates-with-training-time"
+  - id: timed-reward
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can candidate selection account for the time to train a model on the intended accelerator?"
+    purpose: "Trade predictive accuracy against measured training time and model size."
+    keywords: ["rank candidate networks", "full training step", "hardware budget", "measured training time"]
+    source_terms: ["training-aware reward", "A S^-0.07 P^-0.05"]
+    operation: "Score a candidate by its proxy accuracy multiplied by powers of step time and parameter count. Select the plan for full training; the proxy step does not update the selected model."
+    condition: "The time metric is training, not inference. Exponents are empirical; device, timing protocol and batch shape affect the comparison. The historical timing window is unknown."
+    evidence: "P1 Section 3.3 specifies reward and probe. The report illustrates a common positive reference and a deterministic tie policy."
+    section: "rank-architecture-candidates-with-training-time"
+  - id: late-depth-growth
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should a successful small network grow when high-resolution early layers dominate training time?"
+    purpose: "Put more additional blocks in later stages and limit the largest input size."
+    keywords: ["scale a model family", "allocate depth", "later stages", "cap input resolution"]
+    source_terms: ["V2-S/M/L", "training-aware scaling"]
+    operation: "Scale the searched small plan by adding proportionally more depth at coarse later stages and cap evaluation size at 480 pixels for the reported S/M/L configurations."
+    condition: "Released medium and large plans also contain an additional stride-one late stage. They are not obtained by uniformly multiplying all repeat counts."
+    evidence: "P1 Section 3.3 and pinned stage lists. Under Table 10’s common progressive recipe, V1-B7 and V2-M reach 85.0/85.1 top-1 in 54/13 training hours. These results belong to the complete architectures."
+    section: "rank-architecture-candidates-with-training-time"
+  - id: progressive-joint
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one training run spend less time processing early examples while preserving final detail?"
+    purpose: "Raise input resolution and training regularization together."
+    keywords: ["same network across stages", "progressive training", "smaller early inputs", "reuse optimizer state", "reduce training time", "smaller images early in training", "speed up training"]
+    source_terms: ["progressive learning", "Algorithm 1", "Table 6"]
+    operation: "Train the same backbone and classifier on labeled examples across four stages. Linearly interpolate image size, RandAugment magnitude, mixup strength and head dropout between their model-specific endpoints. Carry weights forward and predict at the evaluation size without these training transforms."
+    condition: "Strengths differ by model; small has zero mixup throughout. Select timing and accuracy under a common evaluation contract. No sample difficulty labels are needed."
+    evidence: "P1 Algorithm 1, Tables 6 and 12–13. On an existing B4, Table 12 reports 20.8 to 9.4 hours and 82.9 to 83.1 top-1. The experiment does not separate the gains from individual regularizers."
+    section: "train-one-model-through-all-image-sizes"
+  - id: fixed-reg-resizing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can I change resolution over training while keeping regularization constant?"
+    purpose: "Measure the effect of a growing input alone."
+    keywords: ["progressive resize only", "constant regularization", "resize control", "smaller images early in training"]
+    source_terms: ["vanilla progressive resize", "Table 13"]
+    operation: "Use a small-to-large sequence of input sizes with unchanged regularization. Compare against the same resizing policy with regularization adjusted for each size."
+    condition: "The matched contrast concerns all changed regularizers jointly. Reported three-run mean top-1 is 84.3 versus 85.1."
+    evidence: "P1 Table 13; the paper credits the earlier progressive resizing approach."
+    section: "what-changed-and-what-the-experiments-distinguish"
+  - id: random-resizing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can input resolution vary without always increasing as training advances?"
+    purpose: "Compare an unordered size schedule with monotonic growth."
+    keywords: ["random resolution", "variable size training", "nonmonotonic size schedule"]
+    source_terms: ["random resize", "Table 13"]
+    operation: "Draw a new training resolution every eight epochs in the TPU comparison, retain the classifier and keep regularization fixed across sizes. The less frequent draw limits recompilation."
+    condition: "Earlier work sampled per batch. Random resizing reported 83.5 with fixed and 84.2 with adaptive regularization on this setup."
+    evidence: "P1 Section 6.3 and Table 13: Hoffer et al. supplied the per-batch precedent; the eight-epoch vanilla comparator is the EfficientNetV2 experiment."
+    section: "what-changed-and-what-the-experiments-distinguish"
+  - id: augmentation-by-size
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should augmentation strength change when less detail is present at smaller training sizes?"
+    purpose: "Test a size-specific augmentation policy without first changing the network."
+    keywords: ["augmentation strength", "small crop", "regularization interaction"]
+    source_terms: ["RandAugment", "Table 5"]
+    operation: "Compare different magnitudes of random augmentation at fixed sizes before deciding which strengths to pair with small and large inputs."
+    condition: "Table 5 uses one sampled architecture with three runs per cell. It does not isolate dropout or mixing, and input transforms must still preserve labels."
+    evidence: "P1 Table 5 compares magnitudes 5, 10 and 15 at each of 128, 192 and 300 pixels. Mean top-1 is highest at magnitude 5 for 128, 10 for 192 and 15 for 300."
+    section: "what-changed-and-what-the-experiments-distinguish"
+  - id: release-size-stages
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I reproduce the sequence of input sizes an existing training recipe actually emitted?"
+    purpose: "Reconcile the paper's stage endpoints with the trainer's schedules."
+    keywords: ["stage boundary", "first training size", "paper vs release"]
+    source_terms: ["Estimator", "main_tf2", "interpolated image size"]
+    operation: "For stage i among M zero-indexed stages, interpolate the image size at (i+1)/M and truncate. Interpolate data-regularization endpoints separately, keeping the configured head dropout fixed in the released stage loops."
+    condition: "The small-model code emits 171, 214, 257 and 300 from a base of 128. The pinned training-and-evaluation mode in the TensorFlow 2 trainer uses a fixed size."
+    evidence: "Pinned trainer and configs cited under paper and released trainer differences. This is not evidence of the historical run overrides."
+    section: "train-one-model-through-all-image-sizes"
+  - id: paired-mix
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can mixed examples and their targets keep the same mixture proportions?"
+    purpose: "Prevent training against labels that describe another sample mixture."
+    keywords: ["mix samples and labels", "same mixing coefficient", "reverse pair"]
+    source_terms: ["mixup", "Beta distribution", "datasets.py"]
+    operation: "Pair each row with its reverse-index partner. Draw a symmetric beta weight per row and give the original row the larger of the two weights in both image and target. Smooth the resulting target in the release training path and use its cross-entropy to update the backbone and head. Use individual images for prediction."
+    condition: "With alpha zero, skip the mix. The middle row of an odd batch pairs with itself. Configured paper and later release strengths differ."
+    evidence: "Pinned data pipeline as inspected in the report; P1 Table 6 gives model-specific endpoints."
+    section: "train-one-model-through-all-image-sizes"
+  - id: release-mix-cutmix
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can two different label-preserving mixing methods share one training batch?"
+    purpose: "Apply complementary image mixing rules to disjoint minibatch parts."
+    keywords: ["combine mixing methods", "partial batch", "mixup and cutout patches"]
+    source_terms: ["CutMix", "Mixup", "release pipeline"]
+    operation: "When both are enabled, split the batch, apply mixup to the first half and CutMix to the second, using the respective input and target mixtures."
+    condition: "This is a public trainer option. The paper's reconstructed mixup-only route does not establish use of both in historical experiments."
+    evidence: "Pinned datasets.py and both stage loops as recorded in the report."
+    section: "train-one-model-through-all-image-sizes"
+  - id: train-ema-buffers
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which inference state should be evaluated when training averages weights across updates?"
+    purpose: "Pair averaged trainable variables with their matching normalization buffers."
+    keywords: ["averaged weights", "batch normalization buffers", "choose checkpoint"]
+    source_terms: ["Estimator EMA", "ExponentialMovingAverage"]
+    operation: "In the Estimator trainer, update shadows for both trainable variables and BN moving statistics; restore both into the evaluation model. The effective early decay is bounded by the update count."
+    condition: "Use the Estimator code path when this specific policy is required. P1 gives nominal decay 0.9999 and does not specify all early overrides."
+    evidence: "P1 Section 5.1 and pinned Estimator code. The report distinguishes fixed nominal EMA from update-count-adjusted shadow decay."
+    section: "train-one-model-through-all-image-sizes"
+  - id: global-rate
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should the optimizer restart each time the example resolution changes?"
+    purpose: "Keep training continuous across size stages."
+    keywords: ["reuse optimizer state", "global step", "continuous learning rate"]
+    source_terms: ["RMSProp", "staircase decay", "warmup"]
+    operation: "Continue weights, optimizer slots and update clock through size changes. The released rate uses a batch-scaled base, five-epoch warmup and a global exponential staircase."
+    condition: "Paper and release differ on some BatchNorm defaults. Increasing batch size changes updates per epoch unless the budget is adjusted."
+    evidence: "P1 Section 5.1 provides the 350-epoch recipe. The global-step formulas and optimizer behavior are from the pinned trainer and utils."
+    section: "train-one-model-through-all-image-sizes"
+  - id: larger-eval-grid
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can an evaluation example be sampled more finely than the final training example without learning new layers?"
+    purpose: "Exploit a pooled classifier's flexible spatial extent."
+    keywords: ["different evaluation resolution", "larger test image", "fixed head", "without extra fitting"]
+    source_terms: ["300 train 384 evaluation", "FixRes comparison"]
+    operation: "Use the trained convolutional weights and global pooling at the released evaluation size. Disable training noise and use the correct checkpoint's preprocessing and running statistics."
+    condition: "For V2-S final training size is 300, ordinary evaluation is 384. This protocol makes no further layer update solely for the larger test image."
+    evidence: "P1 Section 5.1, Table 7 and author configurations; Table 2 separates training throughput comparisons."
+    section: "predict-fine-tune-and-decide-whether-to-keep-the-change"
+  - id: eval-preprocessing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which inference transform must accompany the checkpoint when the test size changes?"
+    purpose: "Preserve the actual crop and input-value conventions used by a classifier."
+    keywords: ["training to evaluation", "large evaluation image", "center crop threshold"]
+    source_terms: ["ordinary preprocessing", "fine-tuning preset"]
+    operation: "Under the pinned ordinary path apply a center crop below side 320, otherwise resize directly, then normalize by (pixel-128)/128. Fine-tuning evaluation uses a distinct normalization and resize."
+    condition: "The S/M/L ordinary evaluation sides are all above 320. Correct tensor size alone cannot identify the preprocessing mode."
+    evidence: "Pinned preprocessing.py and infer.py as inspected under inference."
+    section: "predict-fine-tune-and-decide-whether-to-keep-the-change"
+  - id: target-finetune
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training on a new label set reuse a pretrained architecture under a short update budget?"
+    purpose: "Adapt to a different classifier task and evaluate held-out target examples."
+    keywords: ["replace classifier", "target labels", "short fine-tuning", "pretrained backbone"]
+    source_terms: ["Section 5.3", "simple cutout", "10,000 updates"]
+    operation: "Transfer an ImageNet-1K pretrained backbone to a classifier for the labeled target classes. Fine-tune with batch 512, simple cutout and cosine decay from 0.001 for 10,000 steps without weight decay, and predict in the target class order."
+    condition: "The exact target head averaging and all target regularizers are not specified. The report's raw-weight evaluation and head initializer complete one possible variant."
+    evidence: "P1 Section 5.3 and Tables 8–9. ImageNet-1K-pretrained V2-L reaches 92.3% ± 0.13 on CIFAR-100 across five runs. The report’s portable target-state conversion is documented separately."
+    section: "predict-fine-tune-and-decide-whether-to-keep-the-change"
+  - id: release-target-preset
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What happens if I use the public fine-tuning preset to repeat a reported transfer?"
+    purpose: "Make the actual training schedule of the chosen implementation explicit."
+    keywords: ["fine-tuning configuration", "released checkpoint", "recipe mismatch"]
+    source_terms: ["release fine-tuning preset", "EMA 0.9996"]
+    operation: "Use the pinned preset with one warmup epoch then constant rate, weight decay, label smoothing and EMA as configured, together with its target input preprocessing."
+    condition: "The paper's short downstream protocol uses cosine decay and disables weight decay. The public settings cannot establish unreported historical overrides."
+    evidence: "Released datasets.py and utils.py as cited in transfer."
+    section: "predict-fine-tune-and-decide-whether-to-keep-the-change"
+  - id: normalized-multilabel
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What training target can share one unit of probability across all positive labels on an example?"
+    purpose: "Pretrain using several supplied labels with a softmax head."
+    keywords: ["multiple positive labels", "normalize multi-label target", "soft target"]
+    source_terms: ["ImageNet21k", "normalized multi-hot"]
+    operation: "Give each of m distinct positives target mass 1/m, compute softmax cross-entropy and update the source backbone and classifier. Transfer the backbone to a new 1k classifier and fine-tune on single-label ImageNet for 15 epochs with cosine decay."
+    condition: "Requires a nonempty positive set and the vocabulary for the actual corpus. Scores model competition for probability mass. The later release has other checkpoints."
+    evidence: "P1 Section 5.2 and Table 7: 30 or 60 source epochs, then 15 target epochs. The L and XL 21k routes achieve 86.8 and 87.3 on ImageNet-1K. The report’s target-state handoff describes a fresh optimizer."
+    section: "predict-fine-tune-and-decide-whether-to-keep-the-change"
+  - id: sigmoid-checkpoints
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which target interpretation should be attached to a source checkpoint with multiple labels?"
+    purpose: "Distinguish independent positive labels from normalized target mass when transferring weights."
+    keywords: ["multiple positive labels", "independent labels", "checkpoint loss"]
+    source_terms: ["sigmoid ImageNet21k checkpoints", "release history"]
+    operation: "For later author-released sigmoid checkpoints retain the independent-label interpretation of the source head and verify its class map before use."
+    condition: "The published paper's softmax targets and 21,841 labels do not define these artifacts. The released dataset schema has 21,843 slots."
+    evidence: "The pinned README’s July 19, 2021 history identifies updated sigmoid-loss artifacts for pseudo-labeling. Its declaration and datasets.py’s schema do not document a controlled comparison or all checkpoint-specific target construction and reduction details."
+    section: "predict-fine-tune-and-decide-whether-to-keep-the-change"
+  - id: use-searched-small-plan
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which complete stage design can I train without paying to search for my own architecture?"
+    purpose: "Reuse the selected six-stage backbone with its specified widths, expansions and repeat counts."
+    keywords: ["reuse a searched architecture", "skip architecture search", "choose stage operators", "published stage plan"]
+    source_terms: ["EfficientNetV2-S", "Table 4", "Fused-MBConv", "MBConv"]
+    operation: "Use six stages with repeat counts 2/4/4/6/9/15, widths 24/48/64/128/160/256 and expansion factors 1/4/4/4/6/6. Fuse the first three stages without gates; use depthwise bottlenecks with gates thereafter. Train the pooled classifier for the chosen labels."
+    condition: "The reported small plan uses 3-by-3 kernels and first-block strides 1/2/2/2/1/2 after the stem. The B4 stage-replacement ablation has a different base architecture."
+    evidence: "P1 Table 4 and the pinned small-model stage list reproduced in the classifier section. Table 7 reports 83.9 top-1 for the entire S training configuration on ImageNet-1K."
+    section: "build-a-classifier-from-the-searched-stages"
+  - id: arithmetic-search-reward
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can candidate networks be ranked under a compute budget when no target-device timing is available?"
+    purpose: "Select a baseline architecture by predicted quality and arithmetic cost."
+    keywords: ["rank candidate networks", "arithmetic budget", "no device timing", "operation count"]
+    source_terms: ["EfficientNet-B0", "FLOPS target", "accuracy reward"]
+    operation: "In the earlier EfficientNet search, multiply candidate accuracy by the ratio of its operation count to the target raised to −0.07. Select the small baseline before scaling it into a family."
+    condition: "EfficientNet uses a common arithmetic target of 400 million operations. This objective does not measure a training update, hardware throughput or peak memory."
+    evidence: "Tan and Le, EfficientNet (2019), Section 4, linked in the report’s opening comparison with the later training-aware reward."
+    section: "what-changed-and-what-the-experiments-distinguish"
+  - id: scale-down-backbone
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a searched backbone be reduced when the inference budget is smaller?"
+    purpose: "Use an established scaling rule to build smaller variants of the selected model."
+    keywords: ["scale down a model", "smaller inference model", "compound scaling", "inference throughput"]
+    source_terms: ["V2-B0", "V2-B1", "V2-B3", "Table 11"]
+    operation: "Apply EfficientNet compound scaling to reduce V2-S. Train the smaller networks without progressive learning and compare them to V1 models at similar sizes."
+    condition: "This small-family experiment differs from V2’s later-stage-biased growth to M and L. Table 11 measures inference at batch 128 in half precision on V100."
+    evidence: "P1 Section 6.1, Scaling Down, and Table 11, linked in the comparison section. At 79.8% top-1 V2-B1 and V1-B2 report 3983 and 2003 images/s, respectively."
+    section: "what-changed-and-what-the-experiments-distinguish"
+  - id: random-size-adaptive-reg
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can regularization follow the current input size when the sequence of training sizes is random?"
+    purpose: "Adapt regularization to resolution without a monotonic training curriculum."
+    keywords: ["random resolution", "variable size training", "size-dependent regularization", "nonmonotonic size schedule"]
+    source_terms: ["random resize + adaptive regularization", "Table 13"]
+    operation: "Draw a training size every eight epochs in the reported TPU setup and choose regularization according to the sampled size, weaker at smaller sizes. Keep fitting the same model and compare with random size draws at fixed regularization."
+    condition: "The eight-epoch interval accounts for device recompilation. The source does not give the complete distribution and per-size settings for replaying the random trial."
+    evidence: "P1 Section 6.3 and Table 13: 84.2 mean ImageNet top-1 vs 83.5 for random size with fixed regularization, each over three runs."
+    section: "what-changed-and-what-the-experiments-distinguish"
+  - id: fixed-size-fit
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I test a training schedule that changes input resolution against training at one resolution throughout?"
+    purpose: "Keep one training resolution throughout the fit and measure the incremental effect of progressive training."
+    keywords: ["fixed resolution", "no progressive resizing", "constant training size", "baseline training"]
+    source_terms: ["Table 12 baseline", "TensorFlow 2 training-and-evaluation mode"]
+    operation: "Train the classifier at a single input size and evaluate on the declared evaluation grid. Compare against the same backbone trained with progressive size and regularization. In the pinned TensorFlow 2 implementation, training-and-evaluation mode runs a fixed-size fit."
+    condition: "Table 12 compares whole training recipes. Its baseline training size must not be inferred from the evaluation-side label or from the later TensorFlow mode."
+    evidence: "P1 Section 6.2/Table 12 gives B4 baseline 82.9% in 20.8 h vs 83.1% in 9.4 h with the progressive recipe. The report also identifies the separate fixed-size main_tf2.py code path."
+    section: "train-one-model-through-all-image-sizes"
+  - id: feature-dropout
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training regularize the final per-sample features while leaving spatial blocks in place?"
+    purpose: "Drop individual pooled feature coordinates before the classifier during training."
+    keywords: ["head dropout", "pooled features", "drop feature coordinates", "size-dependent regularization"]
+    source_terms: ["Table 6", "dropout", "classifier head"]
+    operation: "Mask pooled feature coordinates independently per example and scale those kept by inverse keep probability before class projection. Train with these masks and remove them for prediction."
+    condition: "Paper Table 6 raises the drop rate with training stage; the pinned stage loops keep head dropout fixed. Masking individual features differs from dropping an entire compatible residual branch."
+    evidence: "P1 Table 6 specifies stage rates; the pinned model and the classifier section specify the mask location and prediction behavior."
+    section: "build-a-classifier-from-the-searched-stages"
+  - id: refit-at-evaluation-size
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a classifier adapt to a larger prediction grid when extra labeled fitting is allowed?"
+    purpose: "Refit the readout to the feature statistics produced at the new input resolution."
+    keywords: ["different evaluation resolution", "larger test image", "refit final layers", "resolution adaptation"]
+    source_terms: ["FixRes", "Touvron et al.", "last batch norm and classifier"]
+    operation: "In FixRes’s ResNet-50 example, first fit on smaller crops. Using labeled training images at the desired larger resolution and evaluation-style preprocessing, fine-tune the final batch-normalization layer and classifier. Use that adapted model for prediction."
+    condition: "Needs a second fitting phase and labels, with held-out evaluation images kept separate. EfficientNetV2 explicitly omits this extra phase when using its larger evaluation grid."
+    evidence: "The maintained inference passage states that V2 does no post-training layer tuning. P1 Section 3.2 identifies the difference from Touvron et al. (2019); that paper’s Sections 4–5 specify the ResNet-50 layers."
+    section: "predict-fine-tune-and-decide-whether-to-keep-the-change"
+  - id: periodic-random-batches
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can training vary the resolution from minibatch to minibatch instead of following an epoch schedule?"
+    purpose: "Expose the same model to interleaved input sizes at a finer time scale."
+    keywords: ["random resolution", "variable size training", "new size each batch", "nonmonotonic size schedule"]
+    source_terms: ["Hoffer et al.", "Mix & Match", "random resize"]
+    operation: "Choose a training size randomly for each minibatch and train one shared classifier on those batches. This is the prior random-size procedure discussed in the EfficientNetV2 comparison."
+    condition: "Frequent size changes can trigger costly compilation. EfficientNetV2 changes the draw interval to eight epochs on TPU; its Table 13 scores apply to that altered interval."
+    evidence: "P1 Section 6.3 explicitly identifies Hoffer et al. as the per-batch precedent, linked from the maintained comparison passage about Table 13."
+    section: "what-changed-and-what-the-experiments-distinguish"
+  - id: release-smoothed-labels
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training soften a categorical target with or without mixed examples?"
+    purpose: "Reduce the target mass on the labeled class while retaining a probability distribution for the class loss."
+    keywords: ["label smoothing", "single-label target", "soft targets", "softmax cross-entropy"]
+    source_terms: ["Estimator label smoothing", "ImageNet-1K"]
+    operation: "Start from the single-image one-hot target or the release’s mixed distribution, keep 90% of it and add 0.1/K to all K classes. Train the classifier and backbone against these targets; predict an individual example without smoothing."
+    condition: "The pinned ImageNet-1K release supplies this smoothing. The separate 21k paper procedure shares target mass among annotated positives and has different supervision."
+    evidence: "The report’s progressive trainer and its linked main.py and datasets.py distinguish the source of smoothing from the paper’s stage policy."
+    section: "train-one-model-through-all-image-sizes"
+  - id: release-randaugment
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one strength setting control randomly chosen transforms on individual training inputs?"
+    purpose: "Randomize image transformations independently of either batch mixing or classifier dropout."
+    keywords: ["augmentation strength", "random input transforms", "two operations", "label-preserving augmentation"]
+    source_terms: ["RandAugment", "autoaugment.py", "magnitude"]
+    operation: "After cropping/resizing and flipping, sample two operations with replacement from the pinned release’s 16-operation menu; apply their magnitude-specific rules on clipped 8-bit pixels before normalization and optional mixing. The original class target stays attached."
+    condition: "For fixed-budget comparisons use the same transform menu. The same magnitude maps differently by operation; some operations ignore magnitude. Disable this random path during evaluation."
+    evidence: "Pinned autoaugment.py and the ordinary V2 input pipeline in the batch-input paragraph. P1 Table 5 compares training magnitude at different fixed sizes."
+    section: "train-one-model-through-all-image-sizes"
+report_notes:
+  - id: timing-probe-protocol
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could a team rank independent candidate runs when the original timing protocol is unavailable?"
+    purpose: "Make timings and validation scores comparable on the intended hardware."
+    keywords: ["equal training budget", "measure end-to-end update", "tie-breaking", "rank candidate networks"]
+    source_terms: ["synchronized probe", "fixed budget", "common reference"]
+    operation: "Use a fixed split and independent training state for each plan. Measure synchronized complete optimizer steps at matched batch and resolution, score the same validation set and retain the earliest tied finite reward. Start the winner from fresh weights."
+    condition: "Its fixed budget, synchronization window and tie rule are proposed completions; P1 reports early stopping but not the detailed rule."
+    evidence: "Report's search pseudocode and its distinction from the published reward."
+    section: "rank-architecture-candidates-with-training-time"
+  - id: integer-stage-resume
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can training resume halfway through a size schedule without replaying an earlier stage?"
+    purpose: "Map successful updates to stages with an unambiguous rule for indivisible budgets."
+    keywords: ["resume training", "stage at checkpoint", "small training budget"]
+    source_terms: ["floor stage boundaries", "round half up"]
+    operation: "Set boundaries by floor((i+1)N/M), obtain the next stage from completed updates, round side lengths and preserve learned state, optimizer slots and update count."
+    condition: "Requires the same schedule, architecture and ordering for exact continuation. The rounding and single-stage conventions are tutorial choices."
+    evidence: "Worked ten-update example and progressive routine."
+    section: "train-one-model-through-all-image-sizes"
+  - id: schedule-only-trial
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I tell if a training schedule helps my current model without paying to search for another?"
+    purpose: "Evaluate the schedule independently of changing the architecture."
+    keywords: ["reuse existing network", "small early inputs", "compare schedules", "tiny structures", "small defects", "lost detail", "small objects", "reduce training time"]
+    source_terms: ["fixed vs progressive controls"]
+    operation: "Train the current backbone at fixed size, growing size with fixed regularization, and growing size with matched regularization at equal updates. Score at one evaluation size and measure elapsed time and per-class misses."
+    condition: "When reducing the input erases target evidence, raise the minimum size or keep that size fixed. The transfer test requires task data."
+    evidence: "Report's proposed decision experiment, informed by P1 Table 12."
+    section: "predict-fine-tune-and-decide-whether-to-keep-the-change"
+  - id: matched-operator-timing
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a replacement block be tested without confusing throughput with changing a trained function?"
+    purpose: "Separate conversion error, training quality and measured hardware time."
+    keywords: ["swap a trained block", "hardware throughput", "retrain changed operator", "no exact fusion", "training speed in early stages", "time per step", "operator timing"]
+    source_terms: ["nonlinear MBConv", "synchronized timing"]
+    operation: "Time warmed forward and complete updates on the same pipeline, batch and hardware. Initialize changed blocks afresh and compare equally trained or equally pretrained alternatives with matched tuning opportunities."
+    condition: "A nonlinear expansion, normalization or input-dependent gate prevents generally collapsing old weights into a single dense kernel. Identical output shape does not imply compatibility."
+    evidence: "Report transfer and trial section. P1 Table 3 tests newly trained variants, not that conversion."
+    section: "predict-fine-tune-and-decide-whether-to-keep-the-change"
+  - id: target-state-handoff
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a pretrained classifier be converted to a new class vocabulary with a checkable initial prediction path?"
+    purpose: "Reuse the source representation and verify exactly which components can learn from the first target batch."
+    keywords: ["replace classifier", "target labels", "pretrained backbone", "new head", "fresh optimizer"]
+    source_terms: ["adapt", "BN moving moments", "1280 × K", "raw target weights"]
+    operation: "Copy the backbone weights and matching normalization moments from one inference state. Replace a head whose class meanings or order differ, initialize it with independent nonzero weights and zero bias, and start fresh optimizer slots. Update all trainable layers on target cross-entropy; predict with the final raw target weights and their own running moments."
+    condition: "Check pooled features with identical input preprocessing and inference mode before fitting. The exact head initialization, unsmoothed target loss and raw-weight evaluation describe the report’s portable procedure; the paper gives the short downstream schedule."
+    evidence: "Transfer inputs, adapt pseudocode and the discussion of the first gradient under a nonzero or all-zero head."
+    section: "predict-fine-tune-and-decide-whether-to-keep-the-change"

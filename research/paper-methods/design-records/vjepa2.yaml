@@ -1,0 +1,608 @@
+report: ../vjepa2-2025-video-prediction-planning.md
+choices:
+  - id: tubelet-input
+    pass: full-report
+    problem: "How can the same encoder accept videos of different lengths and spatial resolutions?"
+    purpose: "Represent patches of space and time as a grid with identifiable coordinates."
+    keywords: ["video tokenization","video patches","frame pairs","different clip lengths","spatiotemporal grid"]
+    source_terms: ["tubelets","strided projection","three-dimensional grid"]
+    operation: "Apply a learned projection with matching kernel and stride to each nonoverlapping 2-frame by 16-by-16-pixel block. Preserve the time, row and column of every tubelet. The target branch uses all rows and the student gathers retained visible rows."
+    condition: "The supplied recipe assumes divisible dimensions. Changing resolution or duration changes the grid and attention cost. At 16 frames and 256 pixels there are 2,048 positions."
+    origin: paper-or-release
+    evidence: "The input convention and the costs section give the inherited tubelet construction and the actual giant-model pretraining shapes."
+    section: 1-predict-features-of-hidden-tubelets
+  - id: rotary-video-positions
+    pass: full-report
+    problem: "How can a masked transformer retain time and spatial positions across different video grids?"
+    purpose: "Tell each attention head how far patches are separated along three axes even after masked rows are removed."
+    keywords: ["spatiotemporal position","rotary embedding","variable resolution","relative patch position","original coordinates"]
+    source_terms: ["3D-RoPE","rotary position embedding","position_chunk"]
+    operation: "Split query and key channels into three even chunks, rotate one using time, one using row and one using column, and leave residual channels untouched. Use original IDs for the retained student and predictor rows, even when the latter are sorted."
+    condition: "The released helper pairs neighboring channels but repeats the frequency vector as a whole. Matching that ordering matters for pretrained weights. In the later action predictor, pose and action rows receive only temporal rotation."
+    origin: paper-or-release
+    evidence: "The position_chunk routine and pinned rotary helper document the release. Figure 3 evaluates a sequence of pretraining changes and does not isolate this implementation detail."
+    section: 1-predict-features-of-hidden-tubelets
+  - id: whole-clip-feature-prediction
+    pass: full-report
+    problem: "How can I learn useful features from unlabeled video with no synchronized actions or task labels?"
+    purpose: "Use a whole-clip teacher to supervise a visible-only encoder at missing positions."
+    keywords: ["masked feature prediction", "contextual targets", "unlabeled video", "no action labels", "no pixel reconstruction", "video alone", "recordings without actions", "passive video", "predict features at hidden positions", "encode only visible tokens"]
+    source_terms: ["V-JEPA","masked positions","absolute error"]
+    operation: "Compute channel-normalized teacher rows using all video tubelets. Predict the retained hidden rows from visible student features and queries at their positions. Minimize coordinatewise absolute error, averaging within each mask family then across families. Update the student and mask predictor."
+    condition: "Only missing positions enter this pretraining loss. It uses no robot actions. Recognition can drop the predictor, anticipation can keep it, and robot dynamics requires a newly trained predictor."
+    origin: paper-or-release
+    evidence: "The report attributes this objective to V-JEPA and reconstructs the revised version in pretrain_batch. The six-task averages in Figure 3 belong to entire scaled recipes."
+    section: 1-predict-features-of-hidden-tubelets
+  - id: moving-target-encoder
+    pass: full-report
+    problem: "How can I produce stable training targets and retain a reusable visual encoder?"
+    purpose: "Maintain a separate encoder that sees the full video while the student optimizes against its hidden features."
+    keywords: ["moving average teacher","momentum encoder","stop gradient","slow target network","frozen encoder handoff","average weights for training targets"]
+    source_terms: ["exponential moving average","teacher momentum","target encoder"]
+    operation: "Copy the initialized student to the teacher, stop gradients through the teacher's full-clip targets, optimize only the visible student and predictor, then move the teacher toward the updated student. Retain this target encoder for downstream use."
+    condition: "The reported V-JEPA 2 coefficient is fixed at 0.99925. It differs from the earlier ramped recipe. Action-conditioned training freezes this encoder completely and starts a fresh predictor."
+    origin: paper-or-release
+    evidence: "The pretraining procedure and Table 9 provide the EMA construction and coefficient. The next section identifies E as the frozen pretrained target encoder."
+    section: 1-predict-features-of-hidden-tubelets
+  - id: two-full-duration-masks
+    pass: full-report
+    problem: "How can I demand both short- and long-range inferences from the same clip and avoid copying adjacent frames?"
+    purpose: "Train under two different contiguous spatial masks, each covering the entire duration."
+    keywords: ["structured masks","avoid adjacent-frame shortcuts","multiple masks per clip","predict holes","equal family weights"]
+    source_terms: ["multi-block masking","short-range and long-range masks"]
+    operation: "For each clip use eight overlapping rectangles at 15% area per block and separately two at 70%. Extend each through all times. Run a visible-only student and predictor per family with a shared dense teacher target. Average the two family losses equally."
+    condition: "Areas describe proposed blocks before union. Reject empty visible sets. Each family contributes equally even when its retained target count differs. This is an inherited instance with V-JEPA 2's own rotary predictor."
+    origin: paper-or-release
+    evidence: "The masks and pretrain_batch procedures and linked sampler trace both calls. The report attributes large contiguous masks to the 2024 V-JEPA model."
+    section: 1-predict-features-of-hidden-tubelets
+  - id: mask-batch-alignment
+    pass: full-report
+    problem: "How can variable-length mask lists be batched without matching a predicted feature to the wrong target?"
+    purpose: "Keep original coordinates through independent mask trimming, sorting and readout."
+    keywords: ["unequal mask lengths","masked batch alignment","sorted tokens","restore token order","patch identifiers","align mask indices within a batch"]
+    source_terms: ["multiseq_multiblock3d","argsort","inverse permutation"]
+    operation: "Within a family trim visible and hidden lists independently to their respective batch minima. Project visible rows, append one family-specific learned mask row per hidden ID, sort all rows by original ID for the narrow transformer, undo that permutation and project the target rows back to encoder width."
+    condition: "Both ID lists and the inverse permutation are needed. Trimming can omit positions from both lists. Selecting a suffix of the sorted output can return context rows as predictions."
+    origin: paper-or-release
+    evidence: "The release predictor, sampler and worked example with visible IDs 1 and 4 show this behavior. In the earlier release the combined rows stayed in context-then-target order."
+    section: 1-predict-features-of-hidden-tubelets
+  - id: scale-encoder-alone
+    pass: full-report
+    problem: "Where should extra capacity go when downstream tasks reuse the encoder but discard the masked predictor?"
+    purpose: "Scale the encoder while keeping the pretraining predictor small and fixed."
+    keywords: ["encoder capacity","model scale","fixed predictor budget","narrow predictor","larger backbone"]
+    source_terms: ["ViT-L","ViT-H","ViT-g","22M predictor"]
+    operation: "Across Large, Huge and giant vision transformers grow the representation network from about 300 million to one billion parameters. Keep the mask predictor architecture at about 22 million parameters, using projections across widths."
+    condition: "Compare frozen visual understanding at matched pretraining and evaluation conditions. This parameter study does not measure improvement in robot control."
+    origin: paper-or-release
+    evidence: "The scale-and-position row cites Section 2.4, Figure 5 and Table 12. Figure 3 gives a 1.5-point average gain at the encoder-size step of its sequence."
+    section: what-changed-and-what-the-comparisons-establish
+  - id: reference-video-curation
+    pass: full-report
+    problem: "How can a reference collection guide sampling from a much larger unlabeled archive?"
+    purpose: "Bias sampling toward scenes similar to a chosen mix of reference activities."
+    keywords: ["curate video","filter noisy videos","reference set","data distribution","sample related scenes","use reference examples to select training data"]
+    source_terms: ["retrieval-based curation","YT-Temporal-1B","scene clustering"]
+    operation: "Split videos into scenes at least four seconds long, cluster their middle-frame image embeddings, map four reference training sets to those clusters, and sample supported clusters according to the weighted within-reference frequencies."
+    condition: "Requires reference activities and their representations. The middle frame omits motion and reference-based curation may downweight rare events. Single-source and mixed-source controls need separate interpretation."
+    origin: paper-or-release
+    evidence: "The final paragraph of this section explains the operation. Figure 4 and Appendix A.4 Table 13 compare curated and uncurated video alone and within a mixture. [Data curation](https://arxiv.org/html/2506.09985v1#S2.SS3)"
+    section: 1-predict-features-of-hidden-tubelets
+  - id: uncurated-video-control
+    pass: full-report
+    problem: "Do I need reference sets and retrieval to expand pretraining with web video?"
+    purpose: "Use the available archive without the reference-based curation step as a training control."
+    keywords: ["unfiltered video","uncurated data","no reference clusters","data curation baseline"]
+    source_terms: ["Uncurated YT1B","Mixed+Uncurated YT1B","Table 13"]
+    operation: "Train on the uncurated YouTube archive alone, or substitute the uncurated source for its curated counterpart within the mix. Fit the same frozen-encoder probes under the corresponding schedule and model size."
+    condition: "For the abbreviated Large run, benefits of curation on YouTube alone did not carry uniformly into the mix. Model size and duration affect the comparison."
+    origin: paper-or-release
+    evidence: "The scaling row cites Figure 4 and Table 13. In the YouTube-only Large comparison, curated versus uncurated SSv2 was 73.1 versus 70.9. [Appendix A.4](https://arxiv.org/html/2506.09985v1#A1.SS4)"
+    section: what-changed-and-what-the-comparisons-establish
+  - id: weighted-image-video-mixture
+    pass: full-report
+    problem: "How can I combine still images, instructional footage and action videos without letting the largest source dominate?"
+    purpose: "Choose a sampling frequency per data source and use one video interface for all samples."
+    keywords: ["mixture weights","still images and video","source-balanced sampling","video data mixture","appearance coverage"]
+    source_terms: ["VideoMix22M","VM22M","source-specific sampling probabilities"]
+    operation: "Sample SSv2, Kinetics, HowTo100M, curated YouTube and ImageNet at probabilities 0.056, 0.188, 0.318, 0.188 and 0.250. Repeat a sampled still image across time and run the same masked prediction training."
+    condition: "The repeated image teaches appearance without supplying motion. The release configuration lists only three video sources. VM22M versus VM2M changes source composition and size together."
+    origin: paper-or-release
+    evidence: "The curation paragraph, Table 1 and Figure 4 supply the mixture and comparison. Large/16 after 90,000 updates averaged one point higher across the six frozen tasks on VM22M."
+    section: 1-predict-features-of-hidden-tubelets
+  - id: plateau-and-cooldown
+    pass: full-report
+    problem: "How can I decide when to end a long pretraining run and reuse intermediate checkpoints?"
+    purpose: "Hold the learning rate steady until task probes plateau, then branch into a short decay phase."
+    keywords: ["training schedule","warmup constant decay","when to stop training","reuse checkpoint","frozen-probe plateau"]
+    source_terms: ["warmup-constant-cooldown","constant teacher momentum","weight decay"]
+    operation: "Warm up the learning rate over 12,000 updates, hold it at its peak, and monitor frozen task probes. Start a 12,000-update linear decay to 0.000001 from a chosen checkpoint. Keep teacher momentum and weight decay fixed."
+    condition: "Probe fitting requires task labels and adds cost. The peak 0.000525 and global batch of 3,072 belong to the reported run. Its cooldown also changes the input grid."
+    origin: paper-or-release
+    evidence: "The pretraining-schedule paragraph and Table 9 provide the construction. Figure 3 tests extending the giant-model schedule from 90,000 to 252,000 updates. Section 2.4 describes the alternative half-cosine schedule. [Training schedule](https://arxiv.org/html/2506.09985v1#S2.SS4)"
+    section: 1-predict-features-of-hidden-tubelets
+  - id: cosine-short-schedule
+    pass: full-report
+    problem: "How can I compare pretraining data mixtures under a shorter fixed training budget?"
+    purpose: "Use the abbreviated cosine schedule before investing in a long plateau and cooldown."
+    keywords: ["short training schedule","fixed compute","cosine learning-rate schedule","data ablation"]
+    source_terms: ["90K iterations","abbreviated V-JEPA schedule","cosine schedule"]
+    operation: "Pretrain each Large/16 comparison model for 90,000 updates with the earlier cosine learning-rate schedule. Evaluate the same frozen understanding tasks after training."
+    condition: "This was used for Figure 4's data comparisons. Table 13 uses the abbreviated schedule for Large and giant models. A short-schedule result can differ from the ranking late in a long run."
+    origin: paper-or-release
+    evidence: "The scale-and-position row cites Figures 3–5 and Tables 12–14. Figure 4's caption and Section 2.4 identify the fixed-schedule control. [Figure 4](https://arxiv.org/html/2506.09985v1#S2.F4)"
+    section: what-changed-and-what-the-comparisons-establish
+  - id: progressive-resolution
+    pass: full-report
+    problem: "How can I train for long or high-resolution clips without paying their attention cost on every update?"
+    purpose: "Reserve long clips and finer spatial grids for the end of pretraining."
+    keywords: ["progressive resolution","long video clips","compute budget","longer context","high-resolution cooldown"]
+    source_terms: ["64-frame cooldown","progressive-resolution training","Figure 5"]
+    operation: "Train first on 16 frames at 4 frames per second and 256 pixels. During linear cooldown switch to 64 frames at the same frame rate, optionally raising spatial size to 384. Train both the student and mask predictor with the moving teacher as before."
+    condition: "Separate the training-duration change from longer evaluation clips. The large compute saving compares with a projected full-resolution baseline. Further increases to 128 or 256 frames showed no additional gain on the tested understanding tasks."
+    origin: paper-or-release
+    evidence: "Figure 5 reports a 0.7-point six-task average gain from longer cooldown clips with 16-frame evaluation fixed. Table 14 compares cooldown at 256 and 384 pixels. [Section 2.4](https://arxiv.org/html/2506.09985v1#S2.SS4)"
+    section: 1-predict-features-of-hidden-tubelets
+  - id: frozen-single-frame-state
+    pass: full-report
+    problem: "How can a video encoder supply the current robot state without seeing the next observation?"
+    purpose: "Produce one spatial feature map per instant and reuse it for transition targets and visual goals."
+    keywords: ["single-frame encoding","no future leakage","duplicate frame","spatial patch state","freeze visual encoder"]
+    source_terms: ["V-JEPA 2-AC","encode_frame","frozen target encoder"]
+    operation: "Drop the video mask predictor, freeze the pretrained target encoder, and duplicate each individual cropped image twice to fill one temporal tubelet. Normalize features across channels per patch. Encode each current, next and goal image independently with this encoder."
+    condition: "Training must share the crop across a trajectory segment. Distinct time steps entering the same encoding could reveal a future observation. Notebook and training crop defaults differ, and exact deployment preprocessing is unverified."
+    origin: paper-or-release
+    evidence: "The input convention, encode_frame and DROID transform links specify this action-stage instance. The resulting 256 rows at 256 pixels stay spatially distinct."
+    section: 2-learn-the-effect-of-a-robot-action
+  - id: measured-motion-as-action
+    pass: full-report
+    problem: "How can I learn the effects of movement from recordings without rewards, task names or success labels?"
+    purpose: "Construct transition supervision from synchronized visual frames and robot state measurements."
+    keywords: ["unlabeled robot trajectories", "no rewards", "action labels from poses", "transition data", "measured relative motion", "synchronized pose", "measured motion", "pose trajectories"]
+    source_terms: ["DROID","end-effector state","pose_change"]
+    operation: "Pair consecutive sampled images with their measured base-frame poses. Subtract translations and gripper closedness, and compose the later orientation with the inverse earlier orientation to obtain the relative rotation. Use this seven-coordinate change as the action leading to the next image."
+    condition: "Require matched time, coordinate conventions and units. The paper uses 16 images over four seconds and the public configuration uses eight sampled frames. Video without measured pose cannot supply this signal."
+    origin: paper-or-release
+    evidence: "The pose_change procedure, DROID loader and Section 3.1 distinguish action measurements from task-level labels. The paper filters for four-second clips and trains on under 62 hours of left-camera footage."
+    section: 2-learn-the-effect-of-a-robot-action
+  - id: fresh-action-predictor
+    pass: full-report
+    problem: "How can I turn an action-free visual encoder into a model of what a specific movement will do?"
+    purpose: "Learn a separate transition model while retaining general visual features trained on unlabeled video."
+    keywords: ["predict effect of action", "action-conditioned world model", "frozen encoder", "counterfactual movement", "no task rewards", "control-dependent outcomes", "learn from demonstrations with measured motion"]
+    source_terms: ["V-JEPA 2-AC","post-training","action-conditioned predictor"]
+    operation: "Replace the pretraining mask predictor with a new 24-layer transformer. Map patch features, current end-effector state and candidate action separately into its width. Train only this predictor and its projections against next-frame features from the frozen encoder. Use it for action-conditioned rollouts."
+    condition: "Needs synchronized poses and controls or measured changes between observations. This second stage starts with fresh optimizer state. The masked pretraining predictor by itself cannot distinguish candidate actions."
+    origin: paper-or-release
+    evidence: "The section's input convention, predict and posttrain_batch specify the handoff, updates and outputs. Section 3.1 gives the 1,024-wide dynamics predictor."
+    section: 2-learn-the-effect-of-a-robot-action
+  - id: frame-causal-attention
+    pass: full-report
+    problem: "When several observations belong to the same time step, how can they attend to each other without seeing future steps?"
+    purpose: "Make the entire frame, its pose and its action one causal attention group."
+    keywords: ["causal attention","avoid future leakage","all patches within frame","grouped tokens","block causal mask","same time step","simultaneous observations"]
+    source_terms: ["block-causal attention","frame-level autoregression","action and pose tokens"]
+    operation: "For each time step concatenate a projected action token, pose token and patch rows. Every row can attend to all rows in its group and earlier groups. Apply temporal rotary coordinates to all rows and spatial coordinates only to patches. Use only the patch outputs to predict the next feature map."
+    condition: "Token-by-token causal masking would hide part of the current image. Fully bidirectional training would leak later observations. The hub and training constructors also have different maximum prefix capacities."
+    origin: paper-or-release
+    evidence: "The predict procedure, worked trajectory and Section 3.1 describe the grouped visibility pattern and its output. At 256 pixels each frame group has 256 patches plus two control rows."
+    section: 2-learn-the-effect-of-a-robot-action
+  - id: teacher-forced-transitions
+    pass: full-report
+    problem: "How can one training pass supervise all observed transitions in a robot trajectory?"
+    purpose: "Use real frame features and measured state-action histories to predict every next frame in parallel."
+    keywords: ["teacher forcing","one-step prediction","observed prefixes","all transitions","parallel supervision"]
+    source_terms: ["teacher_loss","one-step loss","Equation 2"]
+    operation: "Feed observed frame maps and corresponding measured poses and actions through the frame-causal predictor. Compare every predicted next map to its frozen observed target with mean absolute error. Update the action predictor, with the separate rollout loss in the published training recipe."
+    condition: "Causal attention is necessary when processing the full sequence at once. This term alone does not exercise feeding visual predictions back into the model. Neither the paper nor the report's robot trials isolate this loss alone."
+    origin: paper-or-release
+    evidence: "The posttrain_batch teacher_loss line and Equations 2–4 establish the one-step supervision and the shared predictor."
+    section: 2-learn-the-effect-of-a-robot-action
+  - id: two-step-rollout
+    pass: full-report
+    problem: "How can a predictor learn to recover when its next input is its own imperfect prediction?"
+    purpose: "Backpropagate through a short imagined sequence in addition to all observed one-step transitions."
+    keywords: ["autoregressive rollout","exposure bias","recursive prediction","multi-step loss","self-fed features"]
+    source_terms: ["rollout loss","Equation 3","corrected public code"]
+    operation: "Predict the first successor from the start. Feed that prediction, still linked to its gradients, into a second predictor call with measured poses and actions. The paper adds the terminal second-step error to the all-transitions loss. The corrected public code instead adds the mean of errors on both rollout frames."
+    condition: "At least three synchronized frames are needed. Training still uses measured poses during the visual rollout. The original public code selected a later teacher-forced prediction with access to frame 1, fixed June 20. The reported robot results do not prove which objective produced the weights."
+    origin: paper-or-release
+    evidence: "The posttrain_batch branches, initial-release link, patch and reproduction distinguish the paper from the corrected and original implementation."
+    section: 2-learn-the-effect-of-a-robot-action
+  - id: predicted-pose-propagation
+    pass: full-report
+    problem: "How can I simulate multiple candidate moves when future measured poses will be unavailable at decision time?"
+    purpose: "Advance the state token consistently with each hypothetical action through its rollout."
+    keywords: ["propagate pose","candidate sequence","missing future pose","state rollout","compose rotations"]
+    source_terms: ["advance_pose","end-effector state","world-model wrapper"]
+    operation: "Initialize from the current measured pose. Add the candidate's translation to the current position, compose its rotation with the current orientation, and clamp the updated gripper closedness to its allowed interval. Use this new pose together with the predicted patch map at the next hypothetical step."
+    condition: "Training uses measured pose prefixes even for self-fed visual predictions. Planning must keep each candidate's states and actions together and match the training frame, rotation and timing conventions."
+    origin: paper-or-release
+    evidence: "The advance_pose procedure and the paragraph following posttrain_batch identify the deployment substitution."
+    section: 2-learn-the-effect-of-a-robot-action
+  - id: terminal-goal-distance
+    pass: full-report
+    problem: "How can I rank candidate actions when I have an image of the desired result but no task reward?"
+    purpose: "Score the last predicted feature map against the goal observation in a shared spatial representation."
+    keywords: ["goal image", "goal-conditioned cost", "rank candidate actions", "no reward", "terminal distance", "no inverse policy", "goal photograph", "goal distance", "action ranking"]
+    source_terms: ["Equation 5","goal-conditioned energy","L1 distance"]
+    operation: "Encode the current and goal images separately with the frozen target encoder. Roll the action predictor forward under each proposed sequence from the current pose and visual state. Compute mean absolute error across all matching spatial patches and channels of the final predicted map and goal."
+    condition: "The target must be representable in the same camera view and feature geometry. A text instruction alone supplies no such map. Errors in predicted action ranking can defeat control even if training error is small."
+    origin: paper-or-release
+    evidence: "The cost line in choose_plan and Section 3.2 Equation 5 specify terminal latent matching. Figure 9's energy minimum illustrates that direction ranking and movement magnitude can differ."
+    section: 3-score-whole-candidate-sequences-then-execute-one-action
+  - id: elite-sequence-search
+    pass: full-report
+    problem: "How can I search continuous candidate actions without differentiating through a world model?"
+    purpose: "Refine a distribution over complete sequences using outcomes nearest to an image goal."
+    keywords: ["derivative-free planning","continuous actions","sample candidate plans","elite trajectories","cross entropy method","action search"]
+    source_terms: ["cross-entropy method","CEM","elite mean","elite standard deviation"]
+    operation: "Draw a Gaussian sequence of actions per candidate, roll each out and rank its terminal goal distance. Keep the best complete sequences and update per-step coordinate means and dispersions. Repeat and return the final mean sequence. The paper uses unit initial variance and elite population moments, while the public helper smooths moments and uses sample deviations."
+    condition: "Use enough candidates and elites to estimate dispersion. Select complete trajectories before taking per-step moments. The final mean can differ from every sampled sequence. Published trials used 800 samples, ten elites, ten refinements and horizon one."
+    origin: paper-or-release
+    evidence: "Figure 7 and the linked public CEM helper establish the published search and implementation differences. The report's invalid-candidate and tie rules are tutorial choices."
+    section: 3-score-whole-candidate-sequences-then-execute-one-action
+  - id: bounded-control-search
+    pass: full-report
+    problem: "How can I keep sampled robot moves within the kinds of displacement and gripper changes seen during training?"
+    purpose: "Restrict the coordinates used in the random search before rolling candidate actions through the predictor."
+    keywords: ["bounded action","componentwise clipping","action range","restrict movement","gripper threshold"]
+    source_terms: ["L1-ball","translation limit","componentwise clipping","gripper deadband"]
+    operation: "The public helper can sample three translations and a gripper change, insert zero angular changes, clip each translation to its coordinate interval and the gripper change to ±0.75, and suppress final mean gripper changes with magnitude below 0.25. Initial translation standard deviations equal the coordinate limit."
+    condition: "The paper calls its constraint an L1 ball of radius 0.075 m. That gives at most 7.5 cm Euclidean displacement, whereas independent 0.075 m bounds allow about 13 cm. The exact trial sampler and hardware conversion remain unresolved."
+    origin: paper-or-release
+    evidence: "The published-settings paragraph and the notebook helper distinguish the feasible sets, smoothing and thresholds. The tutorial disables optional axis overrides and forced closure."
+    section: 3-score-whole-candidate-sequences-then-execute-one-action
+  - id: receding-horizon-control
+    pass: full-report
+    problem: "How can a robot recover when its imagined movement and actual movement disagree?"
+    purpose: "Execute a single action, wait for the observation, and replan from what the robot actually did."
+    keywords: ["closed loop","replanning","feedback control","observe after each move","model predictive control"]
+    source_terms: ["receding horizon","blocking control","single-goal reaching"]
+    operation: "Search sequences against the current goal, send only the first action from the final plan to the controller, wait for completion and replace the imagined state with the freshly observed image and pose before searching again."
+    condition: "Use compatible controls, units, robot, camera and synchronized pose. The physical trials used horizon one and manually chosen camera placements. A two-step notebook demonstration is a different setting."
+    origin: paper-or-release
+    evidence: "The run_tabletop procedure and Figure 8 illustrate the receding-horizon rule. Table 2 reports 100% reaching in the two test labs, ten trials per condition, for the entire model-and-controller system."
+    section: 3-score-whole-candidate-sequences-then-execute-one-action
+  - id: timed-visual-subgoals
+    pass: full-report
+    problem: "How can a short-horizon controller perform a task whose grasp, transport and placement phases require different goals?"
+    purpose: "Supply intermediate images and switch targets at hand-specified times."
+    keywords: ["intermediate goals","multiple goal images","pick and place","decompose long task","subgoals"]
+    source_terms: ["grasp","transport","placement","Appendix B.2"]
+    operation: "Present a grasp image for four observations, a transport image for ten, then the final placement image for four. Within each phase search one step ahead, execute and reobserve. Single-goal reaching uses only one goal image."
+    condition: "The experimenter supplies the sequence and switch schedule. Its success does not establish automatic subgoal discovery from a final image."
+    origin: paper-or-release
+    evidence: "The deployment-settings paragraph and Appendix B.2 define the task. Table 2 reports average cup and box pick-and-place success of 80% and 65% across two labs, with ten trials per condition."
+    section: 3-score-whole-candidate-sequences-then-execute-one-action
+  - id: single-view-training
+    pass: full-report
+    problem: "How should I train a visual action predictor when the camera pose is unknown and control axes are fixed to the robot base?"
+    purpose: "Use a consistent external view to reduce ambiguity in mapping visual motion to physical directions."
+    keywords: ["unknown camera pose","single camera","left and right cameras","viewpoint ambiguity","robot action coordinates"]
+    source_terms: ["left exocentric view","DROID","camera position"]
+    operation: "Filter to sufficiently long clips from the left external camera and train the action predictor on its image, pose and measured-motion sequences. The authors also tried mixing left and right images with no camera input."
+    condition: "New viewing angles can still alter inferred directions. The authors tried camera placements before fixing one per test setup. Dropping a view changes data coverage and leaves occluded contacts ambiguous."
+    origin: paper-or-release
+    evidence: "The post-training data paragraph and Appendix B.1 describe the single-view choice and report degraded performance for unconditioned left-plus-right training. Appendix B.4 tests angles."
+    section: 2-learn-the-effect-of-a-robot-action
+  - id: extrinsics-token
+    pass: full-report
+    problem: "How can I tell an action predictor which camera produced a view when calibration is available?"
+    purpose: "Condition the dynamics transformer on camera metadata in addition to the action, pose and image."
+    keywords: ["camera calibration","camera extrinsics","camera conditioning","unknown coordinate axes","multiple views"]
+    source_terms: ["optional extrinsics branch","camera token","ac_predictor.py"]
+    operation: "Use the release's optional affine projection for camera extrinsics and add the resulting row to the input group for the corresponding frame. Fit the action predictor with that camera input and supply consistent metadata at prediction time."
+    condition: "Adding a row changes the attention normalization even if its value starts at zero. The branch's isolated effect on unseen views and deployment success was not demonstrated."
+    origin: paper-or-release
+    evidence: "The structural-change paragraph links the optional branch at ac_predictor.py lines 136–159 and distinguishes the released token from the report's within-state projection."
+    section: where-the-method-transfers
+  - id: planar-action-calibration
+    pass: full-report
+    problem: "Can I correct camera-dependent command directions without changing the trained predictor?"
+    purpose: "Estimate how to rotate inferred planar movements into the robot's actual action coordinates."
+    keywords: ["calibrate action axes","camera angle","planar rotation","correct robot directions","no model retraining"]
+    source_terms: ["Appendix B.4","linear least squares","action coordinate axis"]
+    operation: "Using paired observed and inferred planar movements, fit an unrestricted two-by-two least-squares map, then extract its nearest rotation by singular value decomposition. The authors suggest applying that rotation to movements under a changed camera angle."
+    condition: "Needs paired observed and inferred movements for the setup and a predominantly rotational planar mismatch. The authors did not use this calibration in their physical trials."
+    origin: paper-or-release
+    evidence: "The final paragraph of the camera proposal attributes this distinct untested operation to the paper. [Appendix B.4](https://arxiv.org/html/2506.09985v1#A2.SS4)"
+    section: where-the-method-transfers
+  - id: image-world-model-predecessor
+    pass: full-report
+    problem: "Can I plan toward an image using a pretrained still-image encoder and offline actions instead of video pretraining?"
+    purpose: "Use a prior method that learns dynamics on fixed image patches and optimizes actions in their feature space."
+    keywords: ["image-only pretrained encoder","offline world model","goal image","plan without rewards","frozen patch features"]
+    source_terms: ["DINO-WM","DINOv2","cross-entropy method"]
+    operation: "DINO-WM freezes a pretrained image encoder to produce per-frame DINOv2 patch features, learns a frame-causal action-conditioned transition model from offline trajectories, and searches candidate actions by terminal squared feature distance to a goal. Its decoder is optional for inspection."
+    condition: "This predecessor tested its own simulated navigation and manipulation tasks. The robot-specific supervision, absolute-error goal metric and real-arm outcomes in V-JEPA 2 belong to the later instance."
+    origin: other-publication
+    evidence: "The learned-dynamics comparison cites Zhou et al., Sections 3 and A.4. [DINO-WM](https://arxiv.org/html/2411.04983v1#S3)"
+    section: what-changed-and-what-the-comparisons-establish
+  - id: goal-conditioned-imitation
+    pass: full-report
+    problem: "Can a robot select actions for a goal image directly, without searching a dynamics model at each step?"
+    purpose: "Learn a goal-conditioned behavior-cloning policy from demonstrated actions."
+    keywords: ["behavior cloning","goal-conditioned policy","hindsight goals","direct action prediction","no planning search"]
+    source_terms: ["Octo","hindsight relabeling","DROID fine-tuning"]
+    operation: "Fine-tune the pretrained Octo policy on DROID segments with observed end-effector state. Sample a later image up to 20 steps ahead as the goal, condition on the two-frame context, and predict demonstrated actions over a four-action horizon."
+    condition: "Needs action demonstrations and compatible goal-image conditioning. Octo used a different pretraining mixture. The authors tested blocking and nonblocking execution and reported the better result."
+    origin: paper-or-release
+    evidence: "This is the subject paper's implemented baseline using Octo. Section 4.1 defines hindsight goal sampling, and Table 2 gives 100% reaching and 15% average cup pick-and-place across labs. [Section 4.1](https://arxiv.org/html/2506.09985v1#S4.SS1)"
+    section: costs-alternative-explanations-and-remaining-gaps
+  - id: diffusion-planning-control
+    pass: full-report
+    problem: "Can I plan by conditioning a generative video model on candidate robot actions?"
+    purpose: "Use a diffusion-based dynamics model with the same image-goal planning principle as the feature predictor."
+    keywords: ["action-conditioned video generation","diffusion world model","generative planning","image goal","planning latency"]
+    source_terms: ["Cosmos","latent diffusion-7B","cross-entropy search"]
+    operation: "Start from an action-free Cosmos video diffusion model and fine-tune on DROID with action conditioning. Encode the goal in the model's latent space and score candidate one-step outcomes in an elite-sampling planner. Replan after execution."
+    condition: "The comparison used 80 candidates for Cosmos and 800 for V-JEPA 2-AC, ten refinements each, on one RTX 4090. It neither equalizes search breadth nor isolates how the output representation affects success."
+    origin: paper-or-release
+    evidence: "The cost comparison and Table 3 give four minutes per decision and 80% reaching for Cosmos versus 16 seconds and 100% for the feature model in Lab 2. Section 4.1 gives the baseline's training recipe."
+    section: costs-alternative-explanations-and-remaining-gaps
+  - id: later-encoder-retraining
+    pass: full-report
+    problem: "What should I retrain when replacing a visual encoder whose patch features define a learned robot dynamics model?"
+    purpose: "Fit a transition model against the replacement representation and compare controllers under a matched planning budget."
+    keywords: ["replace encoder","retrain dynamics","dense features","longer planning horizon","matched planner"]
+    source_terms: ["V-JEPA 2.1","24-layer AC predictor","Table 6"]
+    operation: "The V-JEPA 2.1 follow-up retrains the 24-layer action predictor on DROID using the replacement pretrained encoder with one-step teacher forcing and two-step rollout. Compare to V-JEPA 2 at the same one-step planning settings before changing horizon."
+    condition: "Ten cup trials per condition. Going to horizon eight also changes samples, refinements and time. Evidence cannot isolate a longer horizon or improved dense features as the sole cause."
+    origin: other-publication
+    evidence: "The follow-up paragraph and V-JEPA 2.1 Table 6 give 60% versus 70% grasp at horizon one, 80% pick-and-place for both, and 80% grasp for the newer eight-step setup. [V-JEPA 2.1, Section 3.3](https://arxiv.org/html/2603.14482v1#S3.SS3)"
+    section: costs-alternative-explanations-and-remaining-gaps
+  - id: frozen-video-classification
+    pass: full-report
+    problem: "How can I classify a completed action from multiple clips without changing the video encoder?"
+    purpose: "Train a task-specific attention head on frozen patch maps and combine its class predictions across clips."
+    keywords: ["video classification", "action recognition", "frozen encoder", "attentive probe", "average logits", "multiple clips", "instructional video task classification", "procedure recognition", "COIN", "pool local features"]
+    source_terms: ["four-layer attentive probe","learnable query","Something-Something v2"]
+    operation: "Use all observed encoder patches from each sampled clip. Train a supervised four-block head, with three self-attention blocks followed by cross-attention from one learned query and a linear classifier. At inference average clip logits to produce the video prediction."
+    condition: "The backbone stays frozen and the mask predictor is discarded. Resolution, number of frames and number of views vary by task. The reported 77.3% SSv2 used the giant 384-pixel model and longer SSv2 input."
+    origin: paper-or-release
+    evidence: "The recognition paragraph cites Sections 5–7. Section 5 and Appendix C give the per-clip head, logits, task-specific coverage and published result. [Classification protocol](https://arxiv.org/html/2506.09985v1#S5)"
+    section: where-the-method-transfers
+  - id: single-layer-classification
+    pass: full-report
+    problem: "How can a small supervised attention head classify features from a frozen encoder?"
+    purpose: "Use a shallow attention readout to measure what the frozen representation already exposes."
+    keywords: ["shallow probe","small readout","one-layer attention","frozen classification","reduce head capacity","pool local features"]
+    source_terms: ["single cross-attention block","probe size ablation","Table 18"]
+    operation: "Read the frozen features with one 16-head cross-attention block and a class output. Train the task-specific readout on labels. Compare with the four-block head under the same 16-frame protocol."
+    condition: "The Table 18 ablation fixes 16 frames, including for Diving-48 and Jester. A benefit of head depth does not establish a change in the pretrained encoder."
+    origin: paper-or-release
+    evidence: "The report's recognition branch points to Section 5, which links Appendix C.2. Giant-model averages were 86.0 for one block, 87.0 for four, while Jester was 97.8 versus 97.6. [Table 18](https://arxiv.org/html/2506.09985v1#A3.T18)"
+    section: where-the-method-transfers
+  - id: multilayer-motion-readout
+    pass: full-report
+    problem: "Can intermediate features help a frozen video classifier recognize fine-grained movement?"
+    purpose: "Give an attention probe patch tokens from several encoder depths rather than only the final output."
+    keywords: ["intermediate layers", "multi-layer feature extraction", "fine-grained motion", "frozen video features", "hand gesture recognition", "recognize a dive", "Diving-48", "Jester", "combine frozen layers"]
+    source_terms: ["Jester","Diving-48","Table 16","Table 17"]
+    operation: "For Diving-48 and Jester, extract the last and three intermediate layers and train the supervised head to attend to all their tokens. The giant-model indices are 24, 29, 34 and 39 starting from zero."
+    condition: "The single-layer comparison uses only final-layer features. Encoder depth chosen as input is independent of the number of trainable layers in the probe."
+    origin: paper-or-release
+    evidence: "The recognition branch links Section 5 and its Appendix C. Tables 16–17 give layer selection and the 16-frame giant comparison: 82.9 to 86.7 on Diving-48 and 96.1 to 97.6 on Jester. [Appendix C.2](https://arxiv.org/html/2506.09985v1#A3.SS2)"
+    section: where-the-method-transfers
+  - id: longer-evaluation-clip
+    pass: full-report
+    problem: "Would feeding more of the observed video to a fixed encoder change a classifier's coverage?"
+    purpose: "Vary frames at evaluation separately from the number used during pretraining cooldown."
+    keywords: ["longer inference context","temporal coverage","more frames at test time","one clip","evaluation duration"]
+    source_terms: ["Figure 13","64-frame annealing","single-clip protocol"]
+    operation: "Hold the 64-frame-cooled giant encoder fixed and compare classification when a single evaluation clip supplies 16 versus 64 frames. Retain the same task output and evaluate the change in available footage."
+    condition: "This single-clip evaluation was chosen for memory limits. Its measured difference does not transfer directly to multi-clip or robot planning protocols."
+    origin: paper-or-release
+    evidence: "The scaling row distinguishes evaluation duration from training duration. Appendix A.4.3 reports up to a 9.7-point average improvement in this single-clip comparison. [Figure 13](https://arxiv.org/html/2506.09985v1#A1.SS4.SSS3)"
+    section: what-changed-and-what-the-comparisons-establish
+  - id: still-image-classification
+    pass: full-report
+    problem: "Can the frozen video encoder classify a single photograph when no motion is available?"
+    purpose: "Adapt the temporal input format to an image-labeled classification task."
+    keywords: ["still image","repeat frames","photo classification","video model on images","ImageNet"]
+    source_terms: ["ImageNet evaluation","repeated still clip","attentive probe"]
+    operation: "Duplicate a labeled image into a 16-frame still clip, obtain frozen video encoder features and fit the supervised image-classification probe. Use one view and clip per sample for ImageNet."
+    condition: "This is an image readout with no motion information. In the comparison protocol ImageNet uses a different batch size and spatial preprocessing from several video tasks."
+    origin: paper-or-release
+    evidence: "The report identifies six frozen tasks in the scaling row and points to Section 5 in the transfer section. Appendix C.1 specifies the repeated input, single view and image-specific probe protocol. [ImageNet evaluation](https://arxiv.org/html/2506.09985v1#A3.SS1)"
+    section: where-the-method-transfers
+  - id: independent-image-frame-baseline
+    pass: full-report
+    problem: "Could a pretrained image encoder provide the features for a video action classifier?"
+    purpose: "Test frame-based representations using the same task-specific video readout."
+    keywords: ["image encoder on video","independent frame features","frozen image baseline","motion versus appearance"]
+    source_terms: ["DINOv2","SigLIP2","Perception Encoder","Table 4"]
+    operation: "Apply a frozen image encoder separately to the frames of the input clips, concatenate the per-frame features, train the attentive video classification head, and combine clip predictions for the video."
+    condition: "The encoder does not jointly encode neighboring frames. Training data and architecture vary across pretrained backbones, and the high-resolution V-JEPA 2 result also changes the input coverage."
+    origin: paper-or-release
+    evidence: "The recognition paragraph links Section 5. Its protocol and Table 4 compare these image encoders and video encoders on motion and appearance tasks. [Section 5](https://arxiv.org/html/2506.09985v1#S5)"
+    section: where-the-method-transfers
+  - id: observed-and-future-anticipation
+    pass: full-report
+    problem: "How can I predict which action a person will take before it starts, using an observed prefix but no robot controls?"
+    purpose: "Combine what is already visible with a forecast of the future frame in a supervised anticipation head."
+    keywords: ["anticipate action","future action label","prefix only","no future frames","observed and predicted tokens","noun and verb"]
+    source_terms: ["EPIC-KITCHENS-100","anticipation probe","focal loss","three queries"]
+    operation: "Freeze the video encoder and mask predictor. In training vary the lead from 0.25 to 1.75 seconds and sample the anticipation point in the initial quarter of the action segment. For standard validation use a one-second lead to the segment start. Concatenate observed and predicted tokens and train three query readouts for noun, verb and joint action with focal losses."
+    condition: "Task labels and annotated start times supervise the head. No future image or action-conditioned robot predictor is an input. Each classifier makes its own prediction. The high-resolution protocol uses 32 context frames at 8 frames per second."
+    origin: paper-or-release
+    evidence: "The transfer paragraph and Sections 6/D.1 describe the lead time and readout. The combined giant-model action recall at five is 39.7, versus 39.1 with the encoder alone and 20.2 with only forecast tokens. [Table 20](https://arxiv.org/html/2506.09985v1#A4.T20)"
+    section: where-the-method-transfers
+  - id: encoder-only-anticipation
+    pass: full-report
+    problem: "Can I anticipate the next event using only evidence already visible in the clip?"
+    purpose: "Predict action labels from observed encoder features without running a future-feature predictor at inference."
+    keywords: ["anticipation from observed frames","no predictor","encoder only","action anticipation","prefix only"]
+    source_terms: ["encoder-only probe","Table 20","mean-class recall at five"]
+    operation: "Encode only the observed context ending before the event, feed its frozen tokens into the supervised anticipation probe and fit its verb, noun and joint-action classifiers. Drop the mask predictor in this branch."
+    condition: "Compare on the same EPIC-KITCHENS-100 prefix, labels, lead time and frozen model. A successful label prediction need not reconstruct the next image."
+    origin: paper-or-release
+    evidence: "The report's anticipation branch cites Section 6, whose Appendix D.2 resolves this comparison. Table 20 lists verb/noun/action recall at five of 61.3/57.0/39.1 for encoder-only. [Anticipation inputs](https://arxiv.org/html/2506.09985v1#A4.SS2) In Appendix D.1 the training lead and target point vary. The standard validation uses a one-second lead before the segment start."
+    section: where-the-method-transfers
+  - id: predicted-only-anticipation
+    pass: full-report
+    problem: "How much can future-feature predictions alone tell a classifier about the next human action?"
+    purpose: "Test whether the predicted future map carries label information beyond the direct readout of observed tokens."
+    keywords: ["forecast features only","prediction-only probe","no observed tokens at readout","anticipate next action"]
+    source_terms: ["predictor-only probe","Table 20","future mask token"]
+    operation: "Encode the observed prefix and run the frozen mask predictor for future positions. Supply only those predicted feature rows to the supervised three-output anticipation head. The encoder is still needed upstream to generate the predictions."
+    condition: "Hold the observed prefix, lead time and labels fixed. It is the head's direct access to observed rows that is removed. No future frame, robot command or retrained dynamics model is used."
+    origin: paper-or-release
+    evidence: "The report distinguishes observed and forecast inputs. Table 20 of the linked paper gives 48.7/34.7/20.2 verb/noun/action recall at five for prediction-only. [Appendix D.2](https://arxiv.org/html/2506.09985v1#A4.SS2) In Appendix D.1 the training lead and target point vary. The standard validation uses a one-second lead before the segment start."
+    section: where-the-method-transfers
+  - id: anticipation-context-and-lead
+    pass: full-report
+    problem: "How much past footage should I sample when a future label must be predicted at a specified lead time?"
+    purpose: "Vary observation length and sampling rate separately from the gap before the target event."
+    keywords: ["anticipation horizon","lead time","context frames","frame rate","sampling rate","forecasting gap"]
+    source_terms: ["EK100","anticipation time","Figures 17 and 18"]
+    operation: "Sample a prefix ending at a chosen delay before the annotated action. Vary its number of frames, sampling rate or spatial resolution for the anticipation probe. Separately vary the event lead time from 1 to 2, 4 or 10 seconds and report class recall at specified ranks."
+    condition: "Holding the frame count while raising the rate shortens elapsed context. Changing lead time changes the prediction problem. The selected high-resolution recipe uses 32 frames at 8 frames per second and 384 pixels."
+    origin: paper-or-release
+    evidence: "The transfer paragraph cites Section 6. Appendix D.2 reports saturation across input settings and a decline with longer lead times. [Figures 17–18](https://arxiv.org/html/2506.09985v1#A4.SS2)"
+    section: where-the-method-transfers
+  - id: align-frozen-video-to-language
+    pass: full-report
+    problem: "How can I answer natural-language questions about video with an encoder pretrained without captions?"
+    purpose: "Train an interface from frozen visual tokens into a language model's input space using paired examples."
+    keywords: ["video question answering","visual instruction tuning","language alignment","frozen visual encoder","projector","video-text pairs"]
+    source_terms: ["VidQA","LLaVA","Qwen2-7B-Instruct","Table 6"]
+    operation: "Map visual tokens to the language model width with a learned projector. Align on image captions, then use image question answering and video caption/question data to train the language model and interface. Keep the vision encoder frozen for the controlled comparison and generate a text answer conditioned on video and question. In the controlled protocol the extra image-caption tuning stage follows initial alignment and precedes image question answering."
+    condition: "Requires paired image/video and text supervision. Standalone video pretraining does not supply language outputs or a goal image from an instruction. The controlled pipeline also uses an attentive pooler to limit the visual-token count."
+    origin: paper-or-release
+    evidence: "The transfer paragraph identifies the additional trained projector and alignment data. Sections 7.1–7.2 and Appendix E.2 define the controlled 18-million-pair setup. Table 6 reports 52.3 average across its seven metrics with the 512-pixel giant encoder. [Section 7](https://arxiv.org/html/2506.09985v1#S7) Appendix E.2 includes a higher-quality image-caption stage (1.5) before image question answering, followed by video captioning and question answering. The controlled comparison uses 18M aligned examples."
+    section: where-the-method-transfers
+  - id: finetune-visual-language-model
+    pass: full-report
+    problem: "Should video question-answering labels update the visual representation as well as its language readout?"
+    purpose: "Allow the vision encoder to specialize during later multimodal training."
+    keywords: ["end-to-end video question answering","unfreeze vision encoder","multimodal fine-tuning","alignment scale"]
+    source_terms: ["Table 7","Table 8","visual instruction tuning","Llama 3.1"]
+    operation: "After initial projector alignment, train the visual encoder, projector and language model jointly on staged paired data. The controlled Qwen setup changes encoder size and resolution. The larger alignment recipe uses 88.5 million pairs, Llama 3.1 8B, a 384-pixel giant encoder and a projector without pooling."
+    condition: "Isolate frozen-versus-trainable weights under a matched regime when attributing gains. The large-data result also changes the language backbone and visual-token processing relative to the 18-million-pair studies."
+    origin: paper-or-release
+    evidence: "The transfer paragraph points to Sections 7 and Tables 6–8. Table 7 evaluates end-to-end vision scaling. Table 8 reports 59.5 average for the full larger system. [Sections 7.3–7.4](https://arxiv.org/html/2506.09985v1#S7.SS3)"
+    section: where-the-method-transfers
+  - id: "decode-imagined-frames"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can predicted video features be visualized without changing the model used to score candidate moves?"
+    purpose: "Inspect predicted robot states as reconstructed frames."
+    keywords: ["visualize predicted frames", "decode imagined trajectory", "inspect rollout", "pixel decoder"]
+    source_terms: ["feedforward frame decoder", "DROID", "ViT-L"]
+    operation: "Train a deterministic ViT-L decoder on frozen features from four-frame DROID clips. Reconstruct each frame separately with pixel mean squared error. Apply the decoder directly to imagined action-conditioned feature maps."
+    condition: "Requires paired images for decoder training. Decoded pixels are for inspection. The controller compares latent features to the goal."
+    evidence: "Appendix B.3 Figure 15, supplementary experiment behind the rollout illustrations. https://arxiv.org/html/2506.09985v1#A2.SS3"
+    section: "what-changed-and-what-the-comparisons-establish"
+  - id: "single-image-goal"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a trained robot controller reach or grasp a target specified by a single goal photograph at deployment?"
+    purpose: "Plan for reaching or grasping without a timed list of intermediate goal images."
+    keywords: ["single goal photograph", "grasp target", "one goal image", "reach with object"]
+    source_terms: ["grasp", "reach with object"]
+    operation: "For grasping, compare proposals with the feature map of the grasped goal image. For reaching while holding an object, use an image of that object at the destination. Each task keeps one goal image during repeated one-action decisions with new observations."
+    condition: "Requires a trained action-conditioned predictor and compatible robot, pose and camera. The pick-and-place experiment used two intermediate subgoals followed by the final goal. The one-action planning horizon is separate from the number of goal images."
+    evidence: "Appendix B.2, Section 4.2 and Table 2 define the trained controller and task protocols. https://arxiv.org/html/2506.09985v1#A2.SS2"
+    section: "where-the-method-transfers"
+  - id: "framewise-encoder-to-language"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a still-image model supply a language model with evidence for answering questions about video?"
+    purpose: "Compare per-frame visual features and joint video features under controlled language training."
+    keywords: ["video question answering", "per-frame visual encoder", "frozen image encoder to language", "captioning"]
+    source_terms: ["DINOv2", "SigLIP2", "PE", "Qwen2-7B-Instruct"]
+    operation: "Use native-resolution independent frame features from a frozen image encoder, reduce its visual token count with the reported factor-16 attentive pooling and fit the projector and language model on the controlled multimodal corpus. Generate a text answer."
+    condition: "The models share the language backbone and training data in the controlled comparison. All require multimodal alignment before visual question answering."
+    evidence: "Section 7.2 Table 6 and Appendix E.2 specify the controlled 18M setup and token pooling. https://arxiv.org/html/2506.09985v1#A5.SS2"
+    section: "where-the-method-transfers"
+  - id: "duration-instruction-tuning"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does increasing the number of frames used in training and testing benefit a video question-answering system?"
+    purpose: "Compare readout performance when the image or video encoder stays frozen."
+    keywords: ["more frames during training", "long video questions", "multimodal context length"]
+    source_terms: ["visual instruction tuning", "video duration", "Figure 19"]
+    operation: "Train and evaluate the language system at different frame counts for frozen image and video encoders. Compare answers under the controlled language-training recipe."
+    condition: "This changes evidence at training and testing together. It does not isolate inference-only clip length or support the same trend for every encoder."
+    evidence: "Appendix E.2 Figure 19, controlled frozen-encoder experiment. https://arxiv.org/html/2506.09985v1#A5.SS2"
+    section: "where-the-method-transfers"
+  - id: "multimodal-image-tiles"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a video encoder preserve fine detail when it receives still images for image–text alignment?"
+    purpose: "Present native-resolution image tiles to the language training pipeline."
+    keywords: ["high resolution image-text pairs", "aspect ratio", "tile still images", "fine-grained image questions"]
+    source_terms: ["modified Dynamic S2"]
+    operation: "Slice an image at its native aspect ratio into a sequence of tiles no larger than the video encoder accepts. Use these visual tokens when aligning with the language model."
+    condition: "This use involves image-text training. In preliminary experiments repeating a still image across time did not convey the needed fine detail."
+    evidence: "Appendix E.1 describes the adopted tiling procedure and repeated-frame control. https://arxiv.org/pdf/2506.09985v1#page=46"
+    section: "where-the-method-transfers"
+  - id: "repeat-image-alignment"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What simple baseline can adapt a still image to a video encoder during multimodal training?"
+    purpose: "Compare repeated-frame input to native-resolution tiles."
+    keywords: ["repeat image for captions", "still image into video encoder", "image-text baseline"]
+    source_terms: ["repeat the given image", "image-text pairs"]
+    operation: "Repeat the same image for the supported frame count and pass its visual tokens into the language pipeline during paired training."
+    condition: "This is a tested image–text alignment control, distinct from a repeated-image classifier. The paper describes the outcome qualitatively."
+    evidence: "Appendix E.1 preceding Dynamic S2 paragraph. https://arxiv.org/pdf/2506.09985v1#page=46"
+    section: "where-the-method-transfers"
+  - id: "final-layer-motion-control"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Do earlier visual features help a frozen classifier recognize hand gestures and dives?"
+    purpose: "Compare a terminal-layer input with the multilayer presentation."
+    keywords: ["last layer only", "hand gesture recognition", "classify dive", "motion readout"]
+    source_terms: ["Diving-48", "Jester", "Table 17"]
+    operation: "Train the task reader on the frozen last-layer features alone for the same fine-grained tasks that also use four encoder layers."
+    condition: "Choosing the encoder outputs is separate from choosing how many layers the supervised reader has. The latter is a different ablation in Table 18."
+    evidence: "Appendix C, Tables 17–18. Table 17 contrasts last-layer vs four-layer input under the stated setup. https://arxiv.org/pdf/2506.09985v1"
+    section: "where-the-method-transfers"
+report_notes:
+  - id: within-state-camera-adapter
+    pass: full-report
+    problem: "How could I adapt a trained action predictor to measured camera rotation without disturbing its initial predictions or adding an input token?"
+    purpose: "Test a small calibration adapter inside the existing state token."
+    keywords: ["camera orientation","reference view preservation","zero initialization","compatible retrofit","state-token adapter"]
+    source_terms: ["Wcam","rotation columns","reference camera"]
+    operation: "Center six rotation features on a fixed reference camera and add their zero-initialized linear projection to the existing pose row. Freeze the encoder and all old predictor weights and train only the new projection with the corrected visual-rollout objective. Use the same conditioning for every candidate at planning time."
+    condition: "Requires calibrated rotations, consistent coordinates and matched goal views. Varied camera positions must supply nonzero signal. Verify the unchanged reference view, hold out trajectories and camera angles, and compare shuffled calibration and an extra-token variant."
+    origin: report-proposal
+    evidence: "The report proposes and derives this adapter, including conversion equality and the reference-view guarantee. No camera-adaptation gain was measured."
+    section: where-the-method-transfers
+  - id: action-use-diagnostic
+    pass: full-report
+    problem: "How could I check that a learned transition uses the selected action rather than just the image?"
+    purpose: "Measure whether the recorded action predicts the observed motion better than controls from the same starting state."
+    keywords: ["shuffled actions","zero actions","action sensitivity","held-out trajectory","action ranking"]
+    source_terms: ["matched starting images","one- and two-step errors"]
+    operation: "Compare the correct, shuffled and zero actions on held-out starting images. Separate one- and two-step errors and rank the true movement among alternatives of similar magnitude. Hold out trajectories and appropriate camera or lab groups."
+    condition: "Requires synchronized state-action examples and informative alternative actions. A low feature loss by itself does not test action dependence."
+    origin: report-proposal
+    evidence: "The report recommends these controls after the post-training optimizer discussion. No result is reported for this diagnostic in the study."
+    section: 2-learn-the-effect-of-a-robot-action
+  - id: consistent-overflow-retry
+    pass: full-report
+    problem: "How could I retry a training step without silently advancing the teacher or changing the sampled video problem?"
+    purpose: "Make parameter, optimizer, random and schedule state portable across an overflow retry."
+    keywords: ["overflow recovery","replay mask","checkpoint teacher","resume same batch"]
+    source_terms: ["portable recovery policy","loss scaler"]
+    operation: "Retain the completed update and input random state, including the teacher during pretraining. Discard nonfinite candidates and retry the same masks, batch and schedule position. Commit parameters, moments and teacher together after validation."
+    condition: "This is a proposed recovery rule. The public pretraining loop advances schedules and applies its teacher update even if scaled gradient updates are skipped."
+    origin: report-proposal
+    evidence: "The final paragraph before the planning section distinguishes the proposed policy from the linked public training loop."
+    section: 2-learn-the-effect-of-a-robot-action
+  - id: horizon-cost-control
+    pass: full-report
+    problem: "How could I tell whether a longer plan helps the actual task within a fixed decision budget?"
+    purpose: "Separate the effect of rollout length from the number of candidates, elapsed time and choice of encoder."
+    keywords: ["equal latency","planning budget","longer horizon","error accumulation","matched controller"]
+    source_terms: ["equal decision latency","candidate-step evaluations"]
+    operation: "Compare horizons at equal decision latency and separately at matched sample counts. Carry candidate IDs through batching, rank elites globally, and report physical success by object alongside held-out action ranking. Cross encoder and planner variants if estimating their separate contributions."
+    condition: "The helper reruns successively longer prefixes and recursively propagates feature errors. The original one-step trials and the later eight-step result change several factors."
+    origin: report-proposal
+    evidence: "The report's cost analysis and discussion of V-JEPA 2.1 motivate this proposed comparison. Neither study supplies the full crossed comparison described here."
+    section: costs-alternative-explanations-and-remaining-gaps

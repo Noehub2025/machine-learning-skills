@@ -1,0 +1,678 @@
+report: ../tensor-programs-vi-2024-infinite-depth-feature-learning.md
+choices:
+- id: center-postactivation-residual
+  pass: full-report
+  problem: How can I stop a nonzero activation mean from accumulating across many residual blocks?
+  purpose: Remove the per-example shared feature direction before adding each residual.
+  keywords:
+  - residual centering
+  - postactivation mean subtraction
+  - deep residual drift
+  - per-sample feature mean
+  source_terms:
+  - Tensor Programs VI §4.2
+  - centered branch
+  - one-layer residual
+  operation: Apply the hidden matrix then the nonlinearity and subtract the resulting row's feature mean before multiplying
+    by the depth factor and adding the skip input.
+  condition: Requires width at least two for a nontrivial branch. Uses no variance normalization, affine parameters or cross-example
+    state. The centered contribution is computed again at inference.
+  origin: paper-or-release
+  evidence: Section 4.2 and the worked row (0,2) show the residual becomes (−1,1) while the residual-stream row mean is
+    conserved.
+  section: construction-and-development
+- id: direct-coordinate-width-scaling
+  pass: full-report
+  problem: How should I initialize input, hidden and readout matrices when widening a one-layer residual family?
+  purpose: Keep distinct width conventions for parameter groups before applying depth scaling.
+  keywords:
+  - residual width scaling
+  - matrix initialization
+  - input versus hidden versus readout
+  - direct coordinates
+  source_terms:
+  - Tensor Programs VI §§4.1–4.2
+  - widthwise maximal update parametrization
+  - U W V
+  operation: Draw unit-standard-deviation input entries, hidden entries with standard deviation one over square root of
+    width, and readout entries with standard deviation one over width. Use a linear readout of the residual stream.
+  condition: Input and output widths are fixed in the model family. The paper's CIFAR comparisons hold the random boundary
+    matrices fixed. Library forward multipliers can implement equivalent effective coordinates with different raw tensors.
+  origin: paper-or-release
+  evidence: The matrix table and BUILD operation specify each parameter group's shape and standard deviation.
+  section: construction-and-development
+- id: sqrt-depth-forward-and-update
+  pass: full-report
+  problem: How can I scale a residual family to greater depth while preserving both initialization noise and order-one learned
+    movement?
+  purpose: Coordinate branch forward and effective optimizer powers for a single-layer residual stack.
+  keywords:
+  - depth transfer
+  - inverse square root depth
+  - residual branch scaling
+  - effective update scaling
+  - feature diversity
+  source_terms:
+  - Depth-μP
+  - alpha and gamma
+  - feature diversity exponent
+  - Claims 5.1–5.5
+  operation: Multiply every centered residual branch by inverse square root of relative depth. Normalize hidden gradients
+    to their natural scale, then apply an effective processed-gradient rate proportional to inverse square root of depth
+    as well as inverse width.
+  condition: The criterion concerns nearby layer variation in independent centered one-layer branches and a width-then-depth
+    limit at a fixed horizon. Native SGD and Adam rates differ. Exact theory and finite validation evidence have different
+    scopes.
+  origin: paper-or-release
+  evidence: Sections 4–6 derive the order arguments. Figures 2 and 11 report nearby preferred training-loss settings across
+    greater depths for the specified CIFAR-10 family.
+  section: construction-and-development
+- id: native-sgd-depth-rate
+  pass: full-report
+  problem: Should I explicitly shrink hidden SGD's raw learning rate when my residual forward multiplier already shrinks
+    with depth?
+  purpose: Preserve the effective processed-gradient power without double scaling native SGD.
+  keywords:
+  - SGD depth learning rate
+  - raw gradient
+  - residual forward factor
+  - hidden rate constant
+  source_terms:
+  - Depth-μP
+  - alpha minus gamma
+  - effective rate k times s
+  operation: Apply each raw hidden gradient with rate proportional to relative depth raised to alpha minus gamma. Under
+    the square-root forward and effective update rules, the hidden native rate stays at the base rate.
+  condition: For plain SGD in the direct coordinates, the gradient already includes the residual forward multiplier. Adam
+    approximately divides out this gradient scale and uses another native rule.
+  origin: paper-or-release
+  evidence: The matrix update table and worked relative-depth-four example show why native SGD stays constant while the
+    explicit Adam rate halves.
+  section: 1-build-the-finite-model-and-apply-one-consistent-update
+- id: native-adam-depth-rate
+  pass: full-report
+  problem: How should I scale Adam's hidden rate as a one-layer residual model gets wider or deeper?
+  purpose: Preserve the selected effective update when switching between normalized and raw gradients.
+  keywords:
+  - Adam depth learning rate
+  - width matrix group
+  - inverse square root depth
+  - epsilon scaling
+  - normalized gradients
+  source_terms:
+  - Depth-μP
+  - Definition 4.1
+  - normalized-gradient scale s
+  operation: Feed an entrywise Adam rule with gradients multiplied by width times relative depth to the forward exponent.
+    Use a base rate divided by width and relative depth to the update exponent.
+  condition: This is the paper's normalized-gradient convention with the stabilizer inside the square root. Raw gradient
+    and outside-root implementations have separately derived scaling rules. A base-width library can already apply the width
+    factor.
+  origin: paper-or-release
+  evidence: Definition 4.1 gives normalized-gradient Adam. The worked relative-depth-four example halves the effective hidden
+    rate at fixed width.
+  section: 1-build-the-finite-model-and-apply-one-consistent-update
+- id: fixed-boundary-isolation
+  pass: full-report
+  problem: How can I check whether the hidden residual stack learns without a changing input map or readout masking it?
+  purpose: Freeze initialized boundary matrices across depth sweeps.
+  keywords:
+  - frozen input and readout
+  - isolate hidden feature learning
+  - fixed random readout
+  - depth sweep
+  source_terms:
+  - Tensor Programs VI Figure 11
+  - frozen random U and V
+  - CIFAR-10
+  operation: Initialize the input and readout matrices under their width rules, hold them fixed, and train only the hidden
+    residual matrices. Compare training loss across relative depths and rate settings.
+  condition: Use a nonzero readout so hidden gradients are present. The reported width is 256 with 50 epochs and five seeds.
+    This protocol does not test allowing the boundary matrices to train.
+  origin: paper-or-release
+  evidence: Section 6 and Appendix L.2 state frozen boundaries. Figure 11 compares depths 8 through 1,024 in the one-layer
+    classifier.
+  section: evidence-and-possible-causes
+- id: forward-only-sqrt-control
+  pass: full-report
+  problem: Is reducing the residual branch by inverse square root of depth sufficient when using Adam?
+  purpose: Isolate the residual forward multiplier while holding the hidden learning rate constant in depth.
+  keywords:
+  - forward-only depth scaling
+  - keep Adam learning rate
+  - learning-rate drift
+  - ablation
+  source_terms:
+  - Tensor Programs VI Figure 11
+  - alpha one-half gamma zero
+  operation: Use the same square-root branch multiplier as the coordinated recipe but remove the inverse-square-root depth
+    factor from the hidden Adam rate. Compare minima across depths under matched base settings.
+  condition: The ablation concerns the one-layer CIFAR-10 regime and constant width. The forward multiplier alone does not
+    imply the intended effective update.
+  origin: paper-or-release
+  evidence: Figure 11 holds base settings fixed across the arms and shows greater movement of the preferred rate for the
+    forward-only control.
+  section: what-the-diagrams-establish
+- id: inverse-depth-forward-control
+  pass: full-report
+  problem: Can inverse-depth residual scaling preserve overall feature learning while giving less variation between adjacent
+    layers?
+  purpose: Select smooth residual-stream evolution or preserve within-block interactions in specific deeper branches.
+  keywords:
+  - inverse depth residual scaling
+  - smooth feature path
+  - multi-layer residual interactions
+  - feature learning
+  source_terms:
+  - Tensor Programs VI alpha one gamma zero
+  - Figure 12
+  - Appendix K
+  operation: Set the forward residual multiplier proportional to inverse relative depth and the hidden processed-gradient
+    rate constant in depth. Continue independent hidden training.
+  condition: The one-layer limit can still learn but loses surviving initialization noise between nearby layers. Two-matrix
+    branches can preserve a mixed interaction under this scaling. This control is distinct from a full transformer recipe.
+  origin: paper-or-release
+  evidence: Figure 12 shows training-loss optimum movement in the one-layer CIFAR sweep. Appendix K compares the two-matrix
+    interaction with the square-root rule.
+  section: evidence-and-possible-causes
+- id: standard-depth-baselines
+  pass: full-report
+  problem: How can I compare depth scaling against a conventional residual baseline with no explicit depth rescaling?
+  purpose: Measure how depth alone moves a learning-rate optimum.
+  keywords:
+  - constant residual multiplier
+  - unchanged depth learning rate
+  - standard parameterization
+  - depth control
+  source_terms:
+  - Tensor Programs VI Figure 2
+  - standard baselines
+  - alpha zero gamma zero
+  operation: Keep the residual coefficient and the depth-dependent part of the hidden optimizer rate constant while increasing
+    the number of residual blocks. Use the reported small fixed residual constants for the tested standard baselines.
+  condition: Separate these baseline constants from the equal-base-constants control in Figure 11. The outcome is training
+    loss at specified epochs and widths.
+  origin: paper-or-release
+  evidence: Figure 2 compares the ordinary rows at branch constants 2⁻³ and 2⁻⁴ with the depth-scaled family and reports
+    larger shifts of the minima.
+  section: evidence-and-possible-causes
+- id: activation-before-versus-after-matrix
+  pass: full-report
+  problem: Can a branch apply its activation before the hidden matrix while retaining depth rate transfer?
+  purpose: Use a preactivation residual branch and check its training gains from extra depth.
+  keywords:
+  - preactivation
+  - post-matrix nonlinearity
+  - hidden gradient decorrelation
+  - residual gate
+  source_terms:
+  - Tensor Programs VI Figure 3
+  - Appendix J
+  - activation ordering
+  operation: Apply the nonlinearity to incoming features before multiplying by the block's hidden matrix. Retain the same
+    depth scaling and compare learning-rate alignment and training loss as depth grows.
+  condition: This removes the fresh output-side gradient gate of the post-matrix alternative. This can preserve similar
+    tuned settings without substantial additional training benefit from deeper stacks.
+  origin: paper-or-release
+  evidence: Figure 3 reports rate transfer but little training improvement beyond depth eight in the preactivation row.
+    Appendix J explains the altered gradient correlations.
+  section: evidence-and-possible-causes
+- id: absolute-value-activation
+  pass: full-report
+  problem: Can a centered-sign gradient gate improve deep residual optimization compared with a rectifier?
+  purpose: Compare absolute value and rectified linear activation under the same post-matrix placement.
+  keywords:
+  - absolute-value residual activation
+  - sign gate
+  - ReLU comparison
+  - deep optimization
+  source_terms:
+  - Tensor Programs VI Figure 4
+  - Appendix J
+  - post-matrix absolute value
+  operation: Apply absolute value after each hidden matrix instead of the rectified linear function, keeping output centering
+    and the specified depth convention. Compare training loss and feature-distance diagnostics.
+  condition: The sign gate's centering argument assumes symmetric preactivations. The measured differences also change the
+    model function. Pre-layer normalization is a separate tested companion.
+  origin: paper-or-release
+  evidence: Figure 4 reports lower optimized training loss for post-matrix absolute value at large depths. Figures 13 and
+    20 show additional variants and feature statistics.
+  section: evidence-and-possible-causes
+- id: pre-layer-normalization-variant
+  pass: full-report
+  problem: Can layer normalization before a residual branch coexist with the depth and width scaling rules?
+  purpose: Record the placement of normalization in the residual branch and its interactions with branch architecture.
+  keywords:
+  - pre-layer normalization
+  - residual branch normalization
+  - depth scaling
+  - absolute value
+  source_terms:
+  - Tensor Programs VI Figure 13
+  - Figures 5–8
+  - pre-layer normalization
+  operation: Place layer normalization ahead of the residual branch and compare depth behavior under the specified activation
+    and number of matrices per block.
+  condition: The ablations vary group settings, activation and architecture in specified combinations. The persistent two-layer
+    absolute-value gap is conditional on that pre-normalized setup.
+  origin: paper-or-release
+  evidence: Figure 13 specifies the placement for the one-matrix absolute-value branch. The exact supported hidden-rate
+    comparisons have separate entries. Figures 5–8 report a combined two-matrix control.
+  section: evidence-and-possible-causes
+- id: linear-width-limit-solver
+  pass: full-report
+  problem: How can I check finite-depth wide-network predictions deterministically when the same weights recur across forward
+    and backward passes?
+  purpose: Use the published Gaussian weight-reuse recurrence as a deterministic finite-horizon reference.
+  keywords:
+  - infinite-width linear residual solver
+  - Gaussian coefficients
+  - same-weight reuse
+  - covariance
+  - frozen boundaries
+  source_terms:
+  - Tensor Programs VI Program 1
+  - Proposition C.4
+  - tensor programs
+  operation: Represent features and adjoints as Gaussian coefficient vectors. Reuse within-orientation covariances, add
+    corrections from opposite-orientation uses and sum preceding training updates. Compute logits and layer root-mean-square
+    values, then increase numerical depth.
+  condition: The benchmark is linear with scalar inputs and outputs, frozen boundary matrices and a fixed short training
+    horizon. The report reconstructs the finite coefficient-array solver using the published recurrence. Its increasing-depth
+    grid probes a limit and does not directly solve the continuum or nonlinear problem.
+  origin: paper-or-release
+  evidence: The paper's Program 1 and Appendix C give the construction. The two-step linear trace reaches output one after
+    a hidden update with frozen boundaries.
+  section: 2-reconstruct-the-linear-infinite-width-calculation
+- id: relative-layer-distance
+  pass: full-report
+  problem: How can I tell whether nearby layers in a deep network differ by roughly the square root of their separation
+    or by the separation itself?
+  purpose: Compare matched fractional-depth feature distances across settings.
+  keywords:
+  - feature diversity across layers
+  - fractional layer positions
+  - normalized distance
+  - square-root versus linear growth
+  source_terms:
+  - Tensor Programs VI Definition 5.6
+  - Figure 18
+  - LAYER_DISTANCE
+  operation: At each depth measure distances between hidden vectors at equal fractional layer positions and divide by the
+    chosen short-offset reference for each curve. Plot relative variation across offsets with a square-root and linear reference.
+  condition: Use matched examples and checkpoint times. Reference normalization discards absolute magnitude. The report
+    separately specifies root-mean-square aggregation across examples and features, retaining raw values when normalization
+    fails.
+  origin: paper-or-release
+  evidence: Definition 5.6 and Appendix L.4 explain the distance test. Figure 18 fixes the 1/256 offset to one across curves.
+  section: 3-measure-how-features-vary-across-depth
+- id: transformer-rate-horizon
+  pass: full-report
+  problem: How can I check whether a shallow transformer's tuned learning rate still transfers at the intended end of training?
+  purpose: Compare depth effects at separate training horizons and preserve the full rate sweep.
+  keywords:
+  - transformer depth scaling
+  - mid versus late training
+  - Adam rate transfer
+  - same tokens
+  - tuning horizon
+  source_terms:
+  - Tensor Programs VI Appendix L.3
+  - Megatron
+  - Common Crawl
+  operation: Sweep native rates across transformer depths under matched update and token budgets. Compare the preferred
+    learning rate both midway and late in the same training schedule.
+  condition: Branches have several learned matrices and do not have the one-layer transfer guarantee. A viable range and
+    a loss-minimizing rate are distinct.
+  origin: paper-or-release
+  evidence: Appendix L.3 reports rates appearing roughly constant with depth mid-training and closer to inverse square root
+    late in the approximately four-billion-token comparison.
+  section: evidence-and-possible-causes
+- id: completep-transformer
+  pass: full-report
+  problem: How can I keep interactions among parameters within a transformer residual branch as width and depth increase?
+  purpose: Use the later complete feature-learning recipe with its group-specific rate and stabilizer factors.
+  keywords:
+  - complete feature learning
+  - transformer residual scaling
+  - within-branch interaction
+  - complete update schedule
+  source_terms:
+  - CompleteP
+  - Dey et al. Table 1
+  - AdamW
+  - alpha one
+  operation: At exponent one scale both residual outputs by inverse relative depth. Apply width-inverse hidden AdamW rates,
+    base residual normalization and bias rates, width-scaled hidden decay and epsilon inverse in width and depth. Reapply
+    group factors throughout scheduling.
+  condition: This is the later pre-layer-normalized transformer convention. Reproduce its declared base width and depth
+    ratios and epsilon placement. Changing only the residual multiplier changes the tested design.
+  origin: other-publication
+  evidence: Dey et al.'s Table 1 and pinned scheduler supply the factors. Their experiments compare validation losses and
+    compute efficiency for that full recipe.
+  section: evidence-and-possible-causes
+- id: normalization-bias-rate-correction
+  pass: full-report
+  problem: Should a transformer's residual normalization and bias rates have the same width factor as hidden matrices?
+  purpose: Tune these parameter groups under their own depth and width rules.
+  keywords:
+  - normalization learning rate
+  - hidden bias rate
+  - parameter groups
+  - distinct width scaling
+  source_terms:
+  - Dey et al. Figure 7
+  - CompleteP
+  - residual layer normalization
+  operation: For residual normalization and hidden bias groups apply relative depth raised to alpha minus one without the
+    matrix group's inverse width factor. Reapply multipliers at every schedule step.
+  condition: Use the pre-layer-normalized recipe's parameter groups and common depth definition. Figure 7 changes normalization
+    and bias rates together. It does not establish either individual effect.
+  origin: other-publication
+  evidence: Dey et al. Figure 7 compares the joint normalization-and-bias group correction. Table 1 gives the parameter-group
+    factors, and the pinned training caller reapplies the rates each step.
+  section: evidence-and-possible-causes
+- id: post-matrix-activation
+  pass: full-report
+  problem: How can I give each hidden residual matrix a fresh output-side gradient gate?
+  purpose: Use an activation on each matrix's output instead of its incoming features.
+  keywords:
+  - post-matrix activation
+  - fresh gradient gate
+  - centered outputs
+  - rectified residual branch
+  source_terms:
+  - Tensor Programs VI Appendix J
+  - Figure 3
+  - centered ReLU
+  operation: Multiply incoming features by the hidden matrix, apply the activation and center its output before adding the
+    scaled residual to the skip. Train the matrix through the activation's local derivative.
+  condition: This is the published one-layer centered recipe. Different activation and placement choices change both the
+    model function and correlation patterns. The preactivation competitor has no fresh gate on the output side of that matrix
+    gradient.
+  origin: paper-or-release
+  evidence: Appendix J discusses the mechanism, and Figure 3 compares the preactivation behavior with the post-matrix family.
+  section: evidence-and-possible-causes
+- id: multi-matrix-mixed-term-scaling
+  pass: full-report
+  problem: Can increasing network depth remove the interaction between two updates inside a residual branch while preserving
+    overall learning?
+  purpose: Compare square-root and inverse-depth scaling by survival of the branch's mixed weight term.
+  keywords:
+  - multiple matrices per branch
+  - loss of within-block interaction
+  - nonlinear learning
+  - linearization
+  - inverse depth versus square root
+  source_terms:
+  - Tensor Programs VI Appendix K
+  - mixed term
+  - two-layer branch
+  operation: Expand the updated two-matrix residual product into two separate first-order terms and the product of both
+    weight changes. Under square-root depth scaling the mixed term gets an extra inverse-square-root factor relative to
+    linear terms. Under inverse-depth forward scaling with a depth-constant effective update it can survive.
+  condition: This is Appendix K's fixed-step width-first analysis in its specified branch model. A surviving first-order
+    overall update is compatible with losing this interaction under the square-root rule. This does not establish the same
+    outcome in any transformer.
+  origin: paper-or-release
+  evidence: Appendix K supplies the comparison, and the evidence section explains the distinction between single-layer optimal
+    diversity and models with more matrices per residual branch.
+  section: evidence-and-possible-causes
+- id: two-layer-relu-horizon-control
+  pass: full-report
+  problem: Can a two-matrix rectified residual block recover an early training gap if I train longer at a matched total
+    layer count?
+  purpose: Compare shallow branches and deeper branches at more than one training horizon.
+  keywords:
+  - two-layer ReLU branches
+  - matched total layer count
+  - training horizon
+  - residual block depth
+  source_terms:
+  - Tensor Programs VI Figures 5–8
+  - two-layer architecture
+  - CIFAR-10
+  operation: Compare one-layer and two-layer rectified residual branches at equal numbers of total layers while measuring
+    training loss over the stated horizons.
+  condition: Matching total layers does not guarantee exactly equal compute. This reported convergence concerns the tested
+    rectifier comparison, separate from the absolute-value and normalization alternative.
+  origin: paper-or-release
+  evidence: Figures 5–8 and their report summary show two-layer rectified branches catching up when given longer training
+    in one comparison.
+  section: what-the-diagrams-establish
+- id: two-layer-absolute-normalized-control
+  pass: full-report
+  problem: Does longer training also close the gap when two-matrix branches use absolute-value activation with normalization?
+  purpose: Test a different branch design where the reported performance gap persists.
+  keywords:
+  - two-layer absolute-value branches
+  - layer normalization
+  - persistent training gap
+  - branch architecture
+  source_terms:
+  - Tensor Programs VI Figures 5–8
+  - absolute activation
+  - pre-layer normalization
+  operation: Use two-matrix residual branches with absolute-value activation and layer normalization and compare their trained
+    losses against the one-layer alternatives at the evaluated horizons.
+  condition: Activation and normalization interact with branch depth in this comparison. It does not isolate any one factor
+    or supply a general validation result.
+  origin: paper-or-release
+  evidence: The report's Figures 5–8 discussion records a persistent gap in this variant despite the rectifier case catching
+    up.
+  section: what-the-diagrams-establish
+- id: joint-branch-factor-rate-landscape
+  pass: full-report
+  problem: Can one global shift of the learning rate correct the tuning landscape after increasing depth?
+  purpose: Measure how a low-loss region moves in two dimensions when changing depth.
+  keywords:
+  - joint rate and residual-scale sweep
+  - landscape rotation
+  - depth scaling
+  - tune branch coefficient
+  source_terms:
+  - Tensor Programs VI Figures 5–8
+  - eta and a heatmaps
+  operation: Sweep the base learning rate and residual coefficient jointly, plot training loss over the two-coordinate grid
+    at each depth, and compare shape and orientation of low-loss regions.
+  condition: If the low-loss region rotates, translating either log-coordinate cannot align it. This diagnosis is distinct
+    from testing which branch architecture catches up across training horizons.
+  origin: paper-or-release
+  evidence: The figures' heatmaps show rotation as a model deepens. The report scopes the result to the plotted configurations.
+  section: what-the-diagrams-establish
+- id: figure13-coordinated-hidden-adam-control
+  pass: full-report
+  problem: Does the hidden Adam rate transfer with absolute-value branches and pre-layer normalization when both depth factors
+    are applied?
+  purpose: Test the coordinated depth recipe in the exact normalized branch variant.
+  keywords:
+  - fixed block multiplier
+  - scaled hidden Adam rate
+  - pre-layer normalization
+  - absolute-value activation
+  source_terms:
+  - Tensor Programs VI Figure 13 left
+  - Appendix L.2
+  - late training loss
+  operation: Apply pre-layer normalization, the single branch matrix, an absolute-value activation and mean subtraction
+    in that order. Fix the base branch coefficient at one eighth and freeze input and readout matrices. Sweep base hidden
+    Adam rates, multiplying the forward branch and the native hidden Adam rate by the inverse square root of relative depth
+    (depth divided by eight).
+  condition: Use the Figure 13 late window at steps 37,000 through 37,999 and compare depths from 2 to 1,024. Match width,
+    recipe, and branch coefficient to the forward-only arm.
+  origin: paper-or-release
+  evidence: Figure 13 left shows a stable preferred base rate and improved training loss with depth in the tested configuration.
+  section: evidence-and-possible-causes
+- id: figure13-forward-only-hidden-adam-control
+  pass: full-report
+  problem: What happens if I keep the normalized absolute-value branch but remove the depth factor from its hidden Adam
+    rate?
+  purpose: Isolate the hidden-rate depth factor while retaining the branch's forward scaling.
+  keywords:
+  - fixed block multiplier
+  - flat-in-depth Adam rate
+  - forward-only
+  - pre-layer normalization
+  source_terms:
+  - Tensor Programs VI Figure 13 right
+  - Appendix L.2
+  - frozen input and output layers
+  operation: Apply pre-layer normalization, the single branch matrix, an absolute-value activation and mean subtraction
+    in that order. Fix the base coefficient at one eighth and freeze the boundary matrices. Multiply the forward branch
+    by the inverse square root of relative depth (depth divided by eight) and sweep the native hidden Adam rate without
+    depth scaling.
+  condition: Match Figure 13 left except for the hidden Adam rate depth exponent. Read late training loss at the reported
+    37,000–37,999 steps across the same depth family.
+  origin: paper-or-release
+  evidence: Figure 13 right shows the preferred base rate shifting significantly across depths in this arm.
+  section: evidence-and-possible-causes
+- id: figure14-fixed-rate-block-multiplier-sweep
+  pass: full-report
+  problem: Can one residual branch coefficient work at different depths when the original native Adam base rate is fixed?
+  purpose: Measure branch-scale transfer independently of a rate search.
+  keywords:
+  - fixed base learning rate
+  - residual coefficient sweep
+  - block multiplier
+  - CIFAR-10
+  source_terms:
+  - Tensor Programs VI Figure 14
+  - Appendix L.2
+  - Figure 11 setup
+  operation: Keep base hidden learning rate at 0.001 before its depth multiplier, use the one-matrix rectified-linear Figure
+    11 depth recipe and frozen boundaries, and sweep the branch coefficient at each depth.
+  condition: The figure uses depths 8 to 1,024 and reports early and late training windows. This fixes the base rate, so
+    the native step-size still has its prescribed depth multiplier.
+  origin: paper-or-release
+  evidence: Figure 14 suggests the preferred branch coefficient stabilizes with depth in the tested training harness.
+  section: evidence-and-possible-causes
+- id: completep-width-only-adamw-epsilon-control
+  pass: full-report
+  problem: How does a depth sweep behave if residual-block AdamW epsilon is corrected for width only?
+  purpose: Make the reference for the later depth-stabilizer ablation retrievable.
+  keywords:
+  - AdamW epsilon
+  - width-only correction
+  - residual optimizer state
+  source_terms:
+  - Dey et al. Appendix E
+  - Figure 8 left
+  - CompleteP
+  operation: Use the later exponent-one transformer recipe. Set the residual AdamW epsilon to the base epsilon divided by
+    relative width and omit any relative-depth factor. Sweep the base epsilon.
+  condition: Hold the other CompleteP groups and recipe fixed. Compare to the width-and-depth arm at the same width and
+    depth. Figure 8 varies depth from 2 to 128.
+  origin: other-publication
+  evidence: Dey et al. Figure 8 left supplies the uncorrected loss-versus-epsilon curves.
+  section: evidence-and-possible-causes
+- id: completep-depth-corrected-adamw-epsilon-control
+  pass: full-report
+  problem: Can I preserve a wider usable range of base AdamW epsilon when scaling CompleteP depth?
+  purpose: Test the specific additional depth correction under the later exponent-one transformer recipe.
+  keywords:
+  - AdamW epsilon
+  - width and depth correction
+  - residual optimizer state
+  source_terms:
+  - Dey et al. Table 1
+  - Appendix E
+  - Figure 8 right
+  operation: Set residual AdamW epsilon to the base epsilon divided by both relative width and relative depth. Keep the
+    rest of the exponent-one recipe fixed and sweep the base epsilon.
+  condition: Use the paper's AdamW convention, including denominator placement, and the stated base width and depth. The
+    width-only arm is separate.
+  origin: other-publication
+  evidence: Dey et al. Figure 8 and Appendix E show competitive loss and stable training across a wider range of base epsilon
+    with this correction.
+  section: evidence-and-possible-causes
+report_notes:
+- id: heldout-depth-transfer-test
+  pass: full-report
+  problem: How can I measure the penalty for reusing settings tuned on a shallow model instead of retuning the target depth?
+  purpose: Compare transferred and target-retuned settings on disjoint evaluation data.
+  keywords:
+  - shallow tune
+  - depth transfer
+  - fixed horizon
+  - matched seeds
+  - transfer regret
+  source_terms:
+  - CHECK_TRANSFER
+  - paired a eta grid
+  - target validation retune
+  operation: Tune branch multiplier and base rate at shallow and deep depths on validation. At the target compare the two
+    selected settings on independent examples under paired seeds and record the feature-distance diagnostic.
+  condition: Control width, model family, data and stopping horizon. Keep failed runs visible. Equal-step and equal-compute
+    comparisons answer distinct questions. The published CIFAR sweep reports training loss.
+  origin: report-proposal
+  evidence: The report's proposed caller defines candidate eligibility, depth-specific ranking and disjoint held-out evaluation;
+    no new trial is reported.
+  section: 4-test-a-shallow-setting-on-a-deeper-model
+- id: four-corner-branch-interaction
+  pass: full-report
+  problem: How can I measure whether two weight matrices in a residual block act jointly after training?
+  purpose: Isolate the nonadditive response of their observed updates.
+  keywords:
+  - mixed finite difference
+  - four weight combinations
+  - nonlinear parameter interaction
+  - fixed branch input
+  source_terms:
+  - MIXED_RESPONSE
+  - Appendix K
+  - mixed term
+  operation: Freeze branch input and all other state. Evaluate every old/new combination for two parameter subsets, subtract
+    the individual-response terms from their joint response, and compare its root-mean-square magnitude with the individual
+    magnitudes.
+  condition: Use aligned checkpoints from one branch and deterministic forwards. Report a ratio only with a positive finite
+    denominator. This measures one pair and does not establish complete feature learning.
+  origin: report-proposal
+  evidence: The scalar example gives mixed magnitude equal to the product of both changes and a ratio of one over twice
+    the square root of depth for equal square-root-scaled changes.
+  section: specific-limits-and-candidate-improvements
+- id: adam-stabilizer-coordinate-conversion
+  pass: full-report
+  problem: How can I reproduce normalized-gradient Adam with raw gradients while preserving a materially active denominator
+    stabilizer?
+  purpose: Convert the stabilizer in the same denominator convention as the reference.
+  keywords:
+  - raw-gradient Adam
+  - normalized-gradient Adam
+  - epsilon under square root
+  - epsilon outside root
+  - width and depth scaling
+  source_terms:
+  - Tensor Programs VI Definition 4.1
+  - normalized gradient s
+  - stabilizer units
+  operation: For a constant positive multiplier from raw to normalized gradients, divide an under-root epsilon by its square
+    and keep the effective rate unchanged. For the distinct outside-root convention divide its epsilon by that multiplier.
+  condition: Equivalence is within each convention. No constant conversion makes the two denominator functions identical
+    for every gradient. Preserve moment initialization and rate factors, and check whether a library already applies width
+    scaling.
+  origin: report-analysis
+  evidence: The report derives both conversions from the normalized moment definition and distinguishes the different denominator
+    forms.
+  section: construction-and-development
+- id: raw-layer-distance-and-zero-reference
+  pass: full-report
+  problem: How do I compare residual feature distances when nearby fractional positions map to the same finite layer?
+  purpose: Keep absolute movement and handle zero or nonfinite normalization separately.
+  keywords:
+  - raw layer distance
+  - floor layer index
+  - zero reference
+  - root mean square across examples
+  - scaled curve unavailable
+  source_terms:
+  - LAYER_DISTANCE
+  - realized separation
+  - square-root reference
+  operation: On a fixed probe measure the root-mean-square distance across all aligned examples and features at the floor-index
+    layers. Record each actual separation and raw distance. Normalize only if its reference and ratios are valid.
+  condition: This is the report's portable aggregation, separate from the paper's normalized plots. Repeated or zero separations
+    cannot support a fitted slope. A finite raw distance can still yield a nonfinite ratio.
+  origin: report-proposal
+  evidence: The report's shallow-depth and finite-precision examples show why raw results remain available when relative
+    curves fail.
+  section: 3-measure-how-features-vary-across-depth

@@ -1,0 +1,1199 @@
+report: ../adalora-2023-adaptive-budget-allocation.md
+choices:
+- id: signed-triplet-coordinates
+  pass: full-report
+  problem: Can an additive update expose individually maskable rank-one directions?
+  purpose: Allocate rank by changing coefficients without reshaping trainable tensors.
+  keywords:
+  - signed rank one slots
+  - independent coefficient
+  - orthogonal factors
+  source_terms:
+  - SVDLinear
+  - E
+  - Eq. 3
+  operation: Freeze base and bias; apply the input factor, multiply by learned signed coefficients, project through the
+    output factor and add to the base response.
+  condition: Coordinates are trainable and only approximately orthogonal. They are not an ordered exact singular value decomposition.
+  origin: paper-or-release
+  evidence: Projection pseudocode and factorization introduction.
+  section: build-the-trainable-layer
+- id: zero-coefficient-initialization
+  pass: full-report
+  problem: Can all candidate slots initially preserve the frozen projection while remaining trainable?
+  purpose: Open the scalar-gradient path at attachment.
+  keywords:
+  - zero coefficients
+  - rank initialization
+  - first step gradient
+  source_terms:
+  - SVDLinear initialization
+  - normal 0.02
+  operation: Draw both width factors from a normal distribution and set every coefficient to zero. Keep the attachment scale
+    in the layer.
+  condition: The task can change the coefficients immediately, and the orthogonality loss can change the factors; recalculating
+    scale with surviving rank changes outputs.
+  origin: paper-or-release
+  evidence: Attach pseudocode and first-step explanation.
+  section: build-the-trainable-layer
+- id: fixed-initial-rank-scale
+  pass: full-report
+  problem: Can coefficients be pruned without amplifying every surviving component?
+  purpose: Keep the scale stable as the active slot count falls.
+  keywords:
+  - fixed scale
+  - initial rank denominator
+  - no rescale on prune
+  source_terms:
+  - SVDLinear
+  - alpha
+  - ranknum
+  operation: Set the multiplier using initial rank at attachment and keep it when coefficients are masked and when an adapter
+    is compacted.
+  condition: Retain exact scale in the artifact; dropout is disabled in the equivalence check.
+  origin: paper-or-release
+  evidence: Attachment and export sections.
+  section: build-the-trainable-layer
+- id: paper-squared-orthogonality
+  pass: full-report
+  problem: How can the written objective discourage nearly collinear trainable directions?
+  purpose: Penalize squared Gram matrix error.
+  keywords:
+  - squared orthogonality
+  - Gram penalty
+  - regularizer
+  source_terms:
+  - Eq. 4
+  - Frobenius squared
+  operation: Compute each factor Gram matrix along the rank axis and sum squared Frobenius differences from the identity.
+  condition: Approximate orthogonality depends on weighting and optimizer. This penalty can update both factors before task
+    gradients reach them.
+  origin: paper-or-release
+  evidence: Orthogonal penalty block and Eq. 4 discussion.
+  section: build-the-trainable-layer
+- id: release-unsquared-orthogonality
+  pass: full-report
+  problem: How does the released objective weight Gram matrix errors across factors?
+  purpose: Match the trainer's regularization scale and gradient.
+  keywords:
+  - unsquared orthogonality
+  - average norm
+  - regularizer version
+  source_terms:
+  - author SVDLinear and regularizer
+  - released average
+  operation: Average unsquared Frobenius norm differences from identity across factor tensors and add the weighted result
+    to the task loss.
+  condition: The same numeric penalty coefficient multiplies a different objective than Eq. 4. Its gradients enter the released
+    importance score.
+  origin: paper-or-release
+  evidence: Regularizer block and trainer citation.
+  section: build-the-trainable-layer
+- id: no-orthogonality-control
+  pass: full-report
+  problem: Can adaptive rank learning run without a Gram regularizer?
+  purpose: Provide the control for the regularizer's contribution.
+  keywords:
+  - remove regularizer
+  - no orthogonality ablation
+  - unregularized factors
+  source_terms:
+  - Tables 4–5
+  - removal of regularizer
+  operation: Keep the adaptive factorization and allocation while leaving the orthogonality penalty out of the objective.
+  condition: Evidence is for the reported tasks and recipes. Figure 4's Gram deviation does not establish that each retained
+    direction is necessary.
+  origin: paper-or-release
+  evidence: Comparison paragraph and Build section objective.
+  section: evidence-and-diagrams
+- id: sensitivity-uncertainty-score
+  pass: full-report
+  problem: How can a rank allocator use both coefficient and vector gradient history?
+  purpose: Rank complete rank-one updates on the global budget.
+  keywords:
+  - importance score
+  - moving sensitivity
+  - uncertainty smoothing
+  source_terms:
+  - Eqs. 5–11
+  - Algorithm 1
+  - refresh_scores
+  operation: Take absolute parameter times gradient per entry, smooth it, smooth the absolute deviation from the new mean
+    and multiply the two estimates. Sum the scalar score and each vector's mean score.
+  condition: Use post-clipping gradients of the regularized objective in the released caller. Different time pairings alter
+    scores.
+  origin: paper-or-release
+  evidence: Refresh block and sensitivity example.
+  section: score-allocate-and-update
+- id: sensitivity-only-control
+  pass: full-report
+  problem: Can a pruning score omit the uncertainty contribution?
+  purpose: Isolate the experimental role of sensitivity uncertainty.
+  keywords:
+  - sensitivity only
+  - no uncertainty
+  - importance ablation
+  source_terms:
+  - Tables 4–5
+  - sensitivity alone
+  operation: Replace the entry score by exponentially smoothed absolute parameter times gradient before aggregating the
+    triplet as in Eq. 7. Keep the first moving statistic and omit the uncertainty multiplier.
+  condition: This comparison changes the score and shares the relevant factorization and budget of its experimental row.
+    The report identifies the control at this level.
+  origin: paper-or-release
+  evidence: AdaLoRA Table 4 and Eqs. 8–9. The bar above I in the PDF identifies the smoothed statistic; https://arxiv.org/pdf/2303.10512v2#page=9.
+  section: evidence-and-diagrams
+- id: coefficient-magnitude-control
+  pass: full-report
+  problem: Can rank directions be pruned using only their scalar coefficients?
+  purpose: Use a comparator that avoids vector sensitivity estimates.
+  keywords:
+  - coefficient magnitude
+  - magnitude pruning
+  - score ablation
+  source_terms:
+  - Tables 4–5
+  - coefficient magnitude
+  operation: Rank directions on scalar coefficient magnitude rather than the triplet sensitivity aggregate.
+  condition: This scores trained signed coefficients by magnitude, without implying true singular values.
+  origin: paper-or-release
+  evidence: Table 4 comparison and factorization explanation.
+  section: evidence-and-diagrams
+- id: ordinary-lora-pruning-control
+  pass: full-report
+  problem: Can adaptive pruning operate with an ordinary two-factor low-rank representation?
+  purpose: Compare coordinates and pruning separately from a signed coefficient bank.
+  keywords:
+  - prune ordinary LoRA
+  - two factor pruning
+  - factorization ablation
+  source_terms:
+  - Tables 4–5
+  - pruning ordinary LoRA
+  operation: Apply the same importance score, budget scheduler and training setup to ordinary LoRA doublets and zero both
+    paired vectors of a pruned doublet.
+  condition: Table 4 compares this with a separate middle-coefficient mask. Zeroing both vectors changes whether a task-product
+    gradient can revive the direction.
+  origin: paper-or-release
+  evidence: Tables 4–5 comparison paragraph.
+  section: evidence-and-diagrams
+- id: pre-update-score-pairing
+  pass: full-report
+  problem: Which parameters should supply sensitivity if a gradient must refer to its own evaluation point?
+  purpose: Reproduce the paper algorithm's pairing.
+  keywords:
+  - pre update scores
+  - parameter gradient timing
+  - original coordinates
+  source_terms:
+  - Algorithm 1
+  - pre-update
+  operation: Pair the current factors with gradients before the optimizer updates the coordinates and derive slot scores
+    from those values.
+  condition: A zero coefficient with gradient two has instantaneous sensitivity zero at this point.
+  origin: paper-or-release
+  evidence: Algorithm 1 timing paragraph and numerical example.
+  section: score-allocate-and-update
+- id: post-update-score-pairing
+  pass: full-report
+  problem: Can an allocator score updated factors using the just-computed gradients?
+  purpose: Match the released language-understanding trainer.
+  keywords:
+  - post update scores
+  - score before gradient clear
+  - trainer timing
+  source_terms:
+  - trainer.py
+  - old zero-based clock
+  operation: Clip gradients if configured, update parameters and score the new coordinates with the still-present gradients
+    and the old zero-based step.
+  condition: The report's finite-step transaction changes when the schedule becomes visible. The pre-update paper variant
+    can produce different pruning decisions.
+  origin: paper-or-release
+  evidence: Released trainer call order and example coefficient.
+  section: score-allocate-and-update
+- id: cubic-and-periodic-budget
+  pass: full-report
+  problem: How can training explore an initially wide set and then reduce it toward a target count?
+  purpose: Choose a budget path and allocation cadence.
+  keywords:
+  - cubic pruning schedule
+  - temporary extra rank
+  - mask interval
+  source_terms:
+  - released_allocation
+  - warm
+  - final
+  - every
+  operation: Keep all slots through warmup, ramp down the nominal count by a cubic schedule and mask only on qualifying
+    local steps before the final phase.
+  condition: Initial width determines training allocations. The periodic test can skip the exact boundary; pruning events
+    and count schedule are distinct.
+  origin: paper-or-release
+  evidence: Release allocation block and boundary explanation.
+  section: score-allocate-and-update
+- id: global-strict-threshold
+  pass: full-report
+  problem: How does the released selector handle ties across different projections?
+  purpose: Reproduce global threshold masking, including tied scores.
+  keywords:
+  - shared budget across layers
+  - global rank selection
+  - strict threshold ties
+  - kthvalue
+  source_terms:
+  - author allocator
+  - cutoff
+  - $K$
+  operation: Compute one threshold across all selected slots and keep scores strictly greater. Zero rejected coefficients
+    in the update.
+  condition: Ties can leave fewer slots than requested. The report guards the degenerate all-kept case separately from the
+    original implementation.
+  origin: paper-or-release
+  evidence: Allocation pseudocode and scores of one, one and two example.
+  section: score-allocate-and-update
+- id: soft-zero-and-regrowth
+  pass: full-report
+  problem: Can temporarily pruned directions reappear while the model is still searching its rank distribution?
+  purpose: Preserve gradient and optimizer state between masks.
+  keywords:
+  - regrow rank
+  - soft zero coefficient
+  - preserve moments
+  source_terms:
+  - author allocator
+  - reduction interval
+  operation: Zero selected coefficients during an allocation event and keep factors and optimizer slots. Run normal gradients
+    on the next batch.
+  condition: A zero scalar can regain a nonzero value before another mask. Permanent deletion or gradient masking during
+    this interval changes the search.
+  origin: paper-or-release
+  evidence: Final paragraph and scalar regrowth trace.
+  section: score-allocate-and-update
+- id: release-final-phase-frozen-score
+  pass: full-report
+  problem: How can search stop changing scores while training continues on an allocated model?
+  purpose: Reuse frozen allocation statistics late in training.
+  keywords:
+  - fixed finishing rank
+  - freeze scores
+  - final phase boundary
+  source_terms:
+  - author allocator
+  - T minus final
+  operation: Stop refreshing scores at the boundary and reapply the threshold every step strictly after it. At the boundary
+    keep the ordinary periodic masking test.
+  condition: Short schedules can skip both the periodic boundary and any later step. Threshold ties remain possible.
+  origin: paper-or-release
+  evidence: Final paragraph and shortened example in Deliver section.
+  section: score-allocate-and-update
+- id: forced-boundary-mask
+  pass: full-report
+  problem: Can the final allocation be installed even when the boundary misses the normal mask interval?
+  purpose: Use the later implementation's explicit finalization rule.
+  keywords:
+  - force final rank mask
+  - boundary allocation
+  - stored rank pattern
+  source_terms:
+  - later PEFT
+  - finalization
+  operation: Force a mask at the search boundary, store the chosen rank pattern and reapply it in the final training phase.
+  condition: Use the corresponding release clock and checkpoint convention when resuming.
+  origin: other-publication
+  evidence: Later PEFT code and last paragraph.
+  section: score-allocate-and-update
+- id: fixed-budget-projection-type-control
+  pass: full-report
+  problem: Which one projection type should be adapted across all layers with a fixed budget?
+  purpose: Compare module types at fixed trainable parameter count.
+  keywords:
+  - projection type sweep
+  - all layers
+  - fixed parameter budget
+  source_terms:
+  - Figure 1a
+  - fixed budget
+  - matched MNLI
+  operation: Compare six separate fixed-rank LoRA runs, one projection type per run across all layers of DeBERTaV3-base.
+    Hold the adaptation budget at 0.28 million trainable parameters and compare matched MNLI accuracy.
+  condition: This is the matched-control protocol. Each individual placement entry carries its own Figure 1a bar. The depth
+    comparison fixes a different axis.
+  origin: paper-or-release
+  evidence: Evidence and diagrams, AdaLoRA Figure 1a; https://arxiv.org/pdf/2303.10512v2.
+  section: evidence-and-diagrams
+- id: mask-interval-comparison
+  pass: full-report
+  problem: How often should adaptive rank selection be refreshed within a task recipe?
+  purpose: Track the reported cadence separately from total training length.
+  keywords:
+  - pruning interval
+  - mask frequency
+  - refresh cadence
+  source_terms:
+  - Table 8
+  - RTE
+  - MNLI
+  operation: Use the configured cadence for each recipe, from every step for RTE to every hundred for MNLI in the discussed
+    examples.
+  condition: Cross-task settings also differ. The table does not isolate the effect of cadence across those tasks.
+  origin: paper-or-release
+  evidence: Final recipe paragraph of Export, Transfer and Limits.
+  section: export-transfer-and-limits
+- id: initial-overcapacity-ratio
+  pass: full-report
+  problem: How much excess rank should be allocated before selecting a compact model?
+  purpose: Track initial-to-final budget as a separate experimental choice.
+  keywords:
+  - overallocate rank
+  - initial and final rank
+  - warmup capacity
+  source_terms:
+  - Section 4
+  - Appendix C.1
+  - GLUE
+  operation: Allocate a wider starting bank than the final target. Report the selected initial and target averages, including
+    the documented pairs four to two, six to four and twelve to eight.
+  condition: The ratio is neither universally constant nor a release memory guarantee.
+  origin: paper-or-release
+  evidence: Section 4 versus Appendix C discussion.
+  section: export-transfer-and-limits
+- id: fixed-configured-rank
+  pass: full-report
+  problem: Can every adapted projection use a predetermined rank throughout training?
+  purpose: Compare learned redistribution with a stable parameter allocation.
+  keywords:
+  - fixed rank baseline
+  - uniform rank
+  - no allocation
+  source_terms:
+  - LoRA
+  - fixed configured rank
+  operation: Attach additive trained factor pairs with configured widths and leave those widths fixed throughout training.
+  condition: A fixed nonuniform budget is separately proposed as a matched control. Equal nominal rank need not mean equal
+    bytes.
+  origin: other-publication
+  evidence: Predecessor paragraph and Evidence section.
+  section: what-decision-this-changes
+- id: weight-level-sensitivity
+  pass: full-report
+  problem: Could sensitivity and uncertainty prune individual weight entries instead of rank directions?
+  purpose: Retain the predecessor's granularity as a separate choice.
+  keywords:
+  - individual weight pruning
+  - scalar sensitivity
+  - uncertainty
+  source_terms:
+  - PLATON
+  - individual weights
+  operation: Estimate sensitivity and uncertainty per individual weight and use them to select pruning candidates at that
+    granularity.
+  condition: AdaLoRA inherits the score idea and changes selection to aggregate complete rank-one slots.
+  origin: other-publication
+  evidence: Predecessor paragraph and PLATON citation.
+  section: what-decision-this-changes
+- id: pretrained-singular-basis
+  pass: full-report
+  problem: Can adapter directions come from the pretrained matrix before downstream training?
+  purpose: Select initialization from pretrained structure.
+  keywords:
+  - pretrained singular vectors
+  - principal basis
+  - spectral initialization
+  source_terms:
+  - PiSSA
+  - pretrained weight basis
+  operation: Take principal singular components from the pretrained weight at conversion to initialize adaptable directions.
+  condition: Mechanism differs from learning SVD-like triplets or factorizing a previously trained update. See linked PiSSA
+    report for the base residual.
+  origin: other-publication
+  evidence: Predecessor paragraph and linked report.
+  section: what-decision-this-changes
+- id: fixed-budget-depth-range-control
+  pass: full-report
+  problem: Which depth range should be adapted when every projection type within it is available?
+  purpose: Test depth coverage while holding the nominal parameter budget.
+  keywords:
+  - selected depth range
+  - all projection types
+  - fixed parameter budget
+  source_terms:
+  - Figure 1b
+  - DeBERTaV3-base
+  - MNLI-m
+  operation: Compare four separate fixed-rank LoRA runs, each with all weight matrices adapted within one three-layer interval
+    of DeBERTaV3-base. Match the total trainable count at 0.28 million and evaluate matched MNLI accuracy.
+  condition: This is the four-run comparison protocol. The individual range entries carry their own bars. The projection-type
+    comparison uses all layers and one projection type instead.
+  origin: paper-or-release
+  evidence: Evidence and diagrams and AdaLoRA Figure 1b.
+  section: evidence-and-diagrams
+- id: fixed-svd-triplets-control
+  pass: full-report
+  problem: Can the signed triplet representation be tested without adapting its rank layout?
+  purpose: Isolate the fixed factorization recipe in the ablation.
+  keywords:
+  - fixed rank triplets
+  - no rank allocator
+  - Gram penalty
+  source_terms:
+  - SVD-LoRA
+  - Table 5
+  operation: Train the SVD-like factors and coefficients with the paper's orthogonality penalty and a fixed budget assignment.
+  condition: Table 5 compares SST-2 and MNLI. This arm keeps the regularizer and removes dynamic allocation.
+  origin: paper-or-release
+  evidence: Comparison paragraph and AdaLoRA Section 4.4 Table 5.
+  section: evidence-and-diagrams
+- id: regularized-ordinary-lora-control
+  pass: full-report
+  problem: Can two-factor adaptation be regularized without introducing trainable middle coefficients?
+  purpose: Compare regularization on the ordinary low-rank representation.
+  keywords:
+  - Gram regularized LoRA
+  - two factor penalty
+  - fixed rank
+  source_terms:
+  - LoRAregu
+  - Table 5
+  operation: Add the paper's orthogonality penalty directly to the ordinary input and output factors and keep rank fixed.
+  condition: Table 5 compares SST-2 and MNLI. This does not introduce the scalar coefficients or allocation from the main
+    recipe.
+  origin: paper-or-release
+  evidence: Comparison paragraph and AdaLoRA Section 4.4 Table 5.
+  section: evidence-and-diagrams
+- id: released-layer-mode-merge
+  pass: full-report
+  problem: Can the released signed-triplet projection merge and unmerge by its own mode methods?
+  purpose: Deploy a dense projection while preserving the wrapper's separate training mode.
+  keywords:
+  - merge eval
+  - unmerge train
+  - SVDLinear inference
+  source_terms:
+  - author SVDLinear
+  - merge_weights
+  operation: When enabled, the layer method adds the effective triplet update on eval and subtracts it on re-entering training,
+    using the original multiplier and storage orientation.
+  condition: This mutates mode-local state. An immutable serving copy and explicit sparse adapter packaging are separate
+    proposals.
+  origin: paper-or-release
+  evidence: Author SVDLinear pointer under Build and pinned loralib/loralib/adalora.py lines 64–86.
+  section: build-the-trainable-layer
+- id: task-head-and-readout-inheritance
+  pass: full-report
+  problem: How can an adapted encoder predict a task label for one input sequence or sequence pair?
+  purpose: Keep sequence classification separate from extractive spans and text generation.
+  keywords:
+  - sequence classification
+  - pooled encoder features
+  - trainable classifier head
+  source_terms:
+  - GLUE
+  - AdaLoRA Table 1
+  - MNLI
+  operation: Run the input sequence or pair through the adapted encoder, feed its pooled output to a trainable task head
+    and return the label from the class logits. Save the head along with the compacted adapter.
+  condition: Use task-specific labeled examples and output schemas. Accuracy and other published GLUE metrics apply to their
+    own tasks. The semantic-similarity regression task has a different readout.
+  origin: paper-or-release
+  evidence: Report classification caller and paper Section 4.1 and Table 1.
+  section: score-allocate-and-update
+- id: fixed-budget-query-placement
+  pass: full-report
+  problem: How does adapting only attention query projection across all layers perform at a fixed trainable budget?
+  purpose: Spend all adaptation capacity on query projections.
+  keywords:
+  - query only
+  - fixed parameter budget
+  - across all layers
+  source_terms:
+  - Wq
+  - Figure 1a
+  - MNLI-m
+  operation: Apply ordinary fixed-rank LoRA only at each query projection across the DeBERTaV3-base transformer layers.
+    Leave the other projection weights without adapters and match the total trainable count to 0.28 million.
+  condition: Keep the DeBERTaV3-base and matched MNLI evaluation fixed. This is a selected-module LoRA diagnostic before
+    any dynamic allocation.
+  origin: paper-or-release
+  evidence: Visually checked Figure 1a, Wq bar. This arm reaches 88.58% matched MNLI accuracy.
+  section: evidence-and-diagrams
+- id: fixed-budget-key-placement
+  pass: full-report
+  problem: How does adapting only attention key projection across all layers perform at a fixed trainable budget?
+  purpose: Spend all adaptation capacity on key projections.
+  keywords:
+  - key only
+  - fixed parameter budget
+  - across all layers
+  source_terms:
+  - Wk
+  - Figure 1a
+  - MNLI-m
+  operation: Apply ordinary fixed-rank LoRA only at each key projection across the DeBERTaV3-base transformer layers. Leave
+    the other projection weights without adapters and match the total trainable count to 0.28 million.
+  condition: Keep the DeBERTaV3-base and matched MNLI evaluation fixed. This is a selected-module LoRA diagnostic before
+    any dynamic allocation.
+  origin: paper-or-release
+  evidence: Visually checked Figure 1a, Wk bar. This arm reaches 88.98% matched MNLI accuracy.
+  section: evidence-and-diagrams
+- id: fixed-budget-value-placement
+  pass: full-report
+  problem: How does adapting only attention value projection across all layers perform at a fixed trainable budget?
+  purpose: Spend all adaptation capacity on value projections.
+  keywords:
+  - value only
+  - fixed parameter budget
+  - across all layers
+  source_terms:
+  - Wv
+  - Figure 1a
+  - MNLI-m
+  operation: Apply ordinary fixed-rank LoRA only at each value projection across the DeBERTaV3-base transformer layers.
+    Leave the other projection weights without adapters and match the total trainable count to 0.28 million.
+  condition: Keep the DeBERTaV3-base and matched MNLI evaluation fixed. This is a selected-module LoRA diagnostic before
+    any dynamic allocation.
+  origin: paper-or-release
+  evidence: Visually checked Figure 1a, Wv bar. This arm reaches 89.36% matched MNLI accuracy.
+  section: evidence-and-diagrams
+- id: fixed-budget-output-placement
+  pass: full-report
+  problem: How does adapting only attention output projection across all layers perform at a fixed trainable budget?
+  purpose: Spend all adaptation capacity on output projections.
+  keywords:
+  - output only
+  - fixed parameter budget
+  - across all layers
+  source_terms:
+  - Wo
+  - Figure 1a
+  - MNLI-m
+  operation: Apply ordinary fixed-rank LoRA only at each output projection across the DeBERTaV3-base transformer layers.
+    Leave the other projection weights without adapters and match the total trainable count to 0.28 million.
+  condition: Keep the DeBERTaV3-base and matched MNLI evaluation fixed. This is a selected-module LoRA diagnostic before
+    any dynamic allocation.
+  origin: paper-or-release
+  evidence: Visually checked Figure 1a, Wo bar. This arm reaches 89.28% matched MNLI accuracy.
+  section: evidence-and-diagrams
+- id: fixed-budget-ffn-input-placement
+  pass: full-report
+  problem: How does adapting only the first feed-forward projection across all layers perform at a fixed trainable budget?
+  purpose: Spend all adaptation capacity on feed-forward input projections.
+  keywords:
+  - feed-forward input only
+  - fixed parameter budget
+  - across all layers
+  source_terms:
+  - Wf1
+  - Figure 1a
+  - MNLI-m
+  operation: Apply ordinary fixed-rank LoRA only at each feed-forward input projection across the DeBERTaV3-base transformer
+    layers. Leave the other projection weights without adapters and match the total trainable count to 0.28 million.
+  condition: Keep the DeBERTaV3-base and matched MNLI evaluation fixed. This is a selected-module LoRA diagnostic before
+    any dynamic allocation.
+  origin: paper-or-release
+  evidence: Visually checked Figure 1a, Wf1 bar. This arm reaches 89.91% matched MNLI accuracy.
+  section: evidence-and-diagrams
+- id: fixed-budget-ffn-output-placement
+  pass: full-report
+  problem: How does adapting only the second feed-forward projection across all layers perform at a fixed trainable budget?
+  purpose: Spend all adaptation capacity on feed-forward output projections.
+  keywords:
+  - feed-forward output only
+  - fixed parameter budget
+  - across all layers
+  source_terms:
+  - Wf2
+  - Figure 1a
+  - MNLI-m
+  operation: Apply ordinary fixed-rank LoRA only at each feed-forward output projection across the DeBERTaV3-base transformer
+    layers. Leave the other projection weights without adapters and match the total trainable count to 0.28 million.
+  condition: Keep the DeBERTaV3-base and matched MNLI evaluation fixed. This is a selected-module LoRA diagnostic before
+    any dynamic allocation.
+  origin: paper-or-release
+  evidence: Visually checked Figure 1a, Wf2 bar. This arm reaches 89.99% matched MNLI accuracy.
+  section: evidence-and-diagrams
+- id: fixed-budget-layers-1-3
+  pass: full-report
+  problem: Can the same adapter budget be concentrated in transformer layers 1 through 3?
+  purpose: Test a specific three-layer range across all projection roles.
+  keywords:
+  - layers 1-3 only
+  - depth range
+  - fixed parameter budget
+  source_terms:
+  - Figure 1b
+  - DeBERTaV3-base
+  - MNLI-m
+  operation: Attach ordinary fixed-rank LoRA to every projection matrix in layers 1 through 3 of DeBERTaV3-base and omit
+    adapters in all other layers. Match the total trainable count to 0.28 million.
+  condition: This setting fixes the depth interval before training and uses all projection types within it. Its readout
+    is matched MNLI accuracy.
+  origin: paper-or-release
+  evidence: Visually checked Figure 1b, layers 1 through 3 bar. This arm reaches 77.87% matched MNLI accuracy.
+  section: evidence-and-diagrams
+- id: fixed-budget-layers-4-6
+  pass: full-report
+  problem: Can the same adapter budget be concentrated in transformer layers 4 through 6?
+  purpose: Test a specific three-layer range across all projection roles.
+  keywords:
+  - layers 4-6 only
+  - depth range
+  - fixed parameter budget
+  source_terms:
+  - Figure 1b
+  - DeBERTaV3-base
+  - MNLI-m
+  operation: Attach ordinary fixed-rank LoRA to every projection matrix in layers 4 through 6 of DeBERTaV3-base and omit
+    adapters in all other layers. Match the total trainable count to 0.28 million.
+  condition: This setting fixes the depth interval before training and uses all projection types within it. Its readout
+    is matched MNLI accuracy.
+  origin: paper-or-release
+  evidence: Visually checked Figure 1b, layers 4 through 6 bar. This arm reaches 85.82% matched MNLI accuracy.
+  section: evidence-and-diagrams
+- id: fixed-budget-layers-7-9
+  pass: full-report
+  problem: Can the same adapter budget be concentrated in transformer layers 7 through 9?
+  purpose: Test a specific three-layer range across all projection roles.
+  keywords:
+  - layers 7-9 only
+  - depth range
+  - fixed parameter budget
+  source_terms:
+  - Figure 1b
+  - DeBERTaV3-base
+  - MNLI-m
+  operation: Attach ordinary fixed-rank LoRA to every projection matrix in layers 7 through 9 of DeBERTaV3-base and omit
+    adapters in all other layers. Match the total trainable count to 0.28 million.
+  condition: This setting fixes the depth interval before training and uses all projection types within it. Its readout
+    is matched MNLI accuracy.
+  origin: paper-or-release
+  evidence: Visually checked Figure 1b, layers 7 through 9 bar. This arm reaches 88.15% matched MNLI accuracy.
+  section: evidence-and-diagrams
+- id: fixed-budget-layers-10-12
+  pass: full-report
+  problem: Can the same adapter budget be concentrated in transformer layers 10 through 12?
+  purpose: Test a specific three-layer range across all projection roles.
+  keywords:
+  - layers 10-12 only
+  - depth range
+  - fixed parameter budget
+  source_terms:
+  - Figure 1b
+  - DeBERTaV3-base
+  - MNLI-m
+  operation: Attach ordinary fixed-rank LoRA to every projection matrix in layers 10 through 12 of DeBERTaV3-base and omit
+    adapters in all other layers. Match the total trainable count to 0.28 million.
+  condition: This setting fixes the depth interval before training and uses all projection types within it. Its readout
+    is matched MNLI accuracy.
+  origin: paper-or-release
+  evidence: Visually checked Figure 1b, layers 10 through 12 bar. This arm reaches 88.6% matched MNLI accuracy.
+  section: evidence-and-diagrams
+- id: mnli-final-budget-sweep
+  pass: full-report
+  problem: How sensitive is natural language inference to the final retained budget across training runs?
+  purpose: Select a final capacity with the same inference task and two allocation algorithms.
+  keywords:
+  - final budget sweep
+  - natural language inference
+  - across training runs
+  source_terms:
+  - Figure 2a
+  - MNLI-m
+  - generalized LoRA
+  operation: Train separate DeBERTaV3-base runs at final parameter shares 0.08%, 0.16%, 0.32%, 0.65%, 0.96%, 1.30%, 1.95%
+    and 2.88%. Compare adaptive triplet allocation with generalized fixed-rank LoRA applied to every weight matrix.
+  condition: Target budget varies across runs. The within-run warmup and reduction schedules serve a different purpose.
+    Use matched MNLI accuracy as the readout.
+  origin: paper-or-release
+  evidence: Section 4.4 Figure 2a. The curve gives the final-budget versus matched-accuracy relation for this task.
+  section: evidence-and-diagrams
+- id: squad-final-budget-sweep
+  pass: full-report
+  problem: Can a compact extraction model retain reading-comprehension performance at a much lower final rank budget?
+  purpose: Choose an endpoint for span extraction using task F1.
+  keywords:
+  - span extraction capacity
+  - final parameter percentage
+  - budget sensitivity
+  source_terms:
+  - Figure 2b
+  - SQuADv2.0
+  - F1
+  operation: Train separate DeBERTaV3-base allocation runs targeting 0.08%, 0.16%, 0.32%, 0.65%, 1.30%, 2.70% and 4.65%
+    trainable parameter shares. Compare with generalized fixed-rank LoRA at corresponding budgets.
+  condition: Coverage is the published SQuADv2.0 extractor. Train with annotated span endpoints and compare F1, independently
+    of exact-match scoring or an inference-task accuracy.
+  origin: paper-or-release
+  evidence: Section 4.4 Figure 2b and the accompanying text give AdaLoRA at 88.78% F1 with 0.16% trainable parameters and
+    88.89% with 4.65%.
+  section: evidence-and-diagrams
+- id: xsum-final-budget-sweep
+  pass: full-report
+  problem: Does increasing the retained adaptation budget help an encoder-decoder summarizer?
+  purpose: Use the reported summarization budget sweep to select a candidate size.
+  keywords:
+  - summarization capacity
+  - final rank budget
+  - ROUGE-2 tradeoff
+  source_terms:
+  - Figure 2c
+  - XSum
+  - generalized LoRA
+  operation: Train separate adaptation runs for XSum with final parameter shares 0.13%, 0.26%, 1.1%, 2.2%, 4.5%, 7.9% and
+    12.5%. Compare generalized fixed-rank LoRA with dynamic allocation.
+  condition: Read results using summary ROUGE-2. Section 4.3 identifies the XSum summarization backbone as BART-large, whereas
+    Section 4.4 introduces Figure 2 with the encoder name used for its first two tasks. Keep this result scoped to its XSum
+    curve.
+  origin: paper-or-release
+  evidence: Section 4.4 Figure 2c identifies the budgets and shows the reported relation. Section 4.3 and Table 3 supply
+    the summarization recipe.
+  section: evidence-and-diagrams
+- id: extractive-span-endpoint-readout
+  pass: full-report
+  problem: How can adaptive projection updates preserve extractive answer selection?
+  purpose: Use a token-level start and end readout for the adapted encoder.
+  keywords:
+  - extractive question answering
+  - start end logits
+  - text span
+  source_terms:
+  - SQuAD v1.1
+  - SQuADv2.0
+  - Table 2
+  operation: Encode the question and context with the adapted DeBERTaV3-base, predict each token's start and end probabilities,
+    and decode an answer span under the chosen task policy. Train against the labeled span endpoints.
+  condition: Retain the task's answerability policy for SQuADv2.0 and its trained span head. Evaluate exact match and token
+    F1 under the task's rules.
+  origin: paper-or-release
+  evidence: Report task caller introduction and paper Section 4.2 Table 2.
+  section: score-allocate-and-update
+- id: autoregressive-summary-readout
+  pass: full-report
+  problem: How can a budget-adapted encoder-decoder produce a variable-length summary?
+  purpose: Use generated text as the prediction contract for adapted sequence generation.
+  keywords:
+  - autoregressive summarization
+  - encoder decoder readout
+  - beam search
+  source_terms:
+  - BART-large
+  - XSum
+  - CNN DailyMail
+  - Table 3
+  operation: Adapt the encoder and decoder projection matrices and train on document-summary pairs. Decode predicted summaries
+    autoregressively with beam size eight on XSum and four on CNN/DailyMail in the published runs.
+  condition: Keep the tokenizer, decoding policy and generation model with the adapter. Score ROUGE-1, ROUGE-2 and ROUGE-L
+    under the matching dataset's conditions.
+  origin: paper-or-release
+  evidence: Report task caller introduction and paper Section 4.3 Table 3 and Appendix E.
+  section: score-allocate-and-update
+- id: similarity-regression-readout
+  pass: full-report
+  problem: Can an adapted encoder predict a scalar similarity for a sentence pair?
+  purpose: Use the downstream similarity head rather than categorical label prediction.
+  keywords:
+  - sentence pair regression
+  - scalar similarity
+  - encoder task head
+  source_terms:
+  - STS-B
+  - GLUE
+  - Table 1
+  operation: Encode both input sentences under the task's paired-input format and train a scalar readout for the similarity
+    score. Assess the prediction by correlation on the development set.
+  condition: Preserve the task's scalar labels and metric definition. The table reports average correlation, not the accuracy
+    columns from the classification tasks.
+  origin: paper-or-release
+  evidence: Paper Sections 4.1 and Appendix B describe STS-B. Table 1 names its metric and DeBERTaV3-base adaptation setting.
+  section: score-allocate-and-update
+- id: full-finetuning-budget-control
+  pass: full-report
+  problem: What task score can a fully updated pretrained network attain before imposing an adapter budget?
+  purpose: Measure the dense fine-tuning reference for each of the relevant downstream tasks.
+  keywords:
+  - full fine-tuning baseline
+  - update all weights
+  - dense parameter control
+  source_terms:
+  - Full FT
+  - AdaLoRA Tables 1–3
+  operation: Initialize from the task's pretrained checkpoint and update all model parameters with the downstream training
+    signal. Deliver a dense task checkpoint and its applicable prediction head or decoder.
+  condition: The named baselines are DeBERTaV3-base for GLUE and SQuAD and BART-large for summarization. For SQuAD, compare
+    exact match and F1. For summaries, compare the dataset's ROUGE values.
+  origin: paper-or-release
+  evidence: Paper Section 4 and Tables 1–3. For example Table 2 reports 85.4 exact match and 88.4 F1 on SQuADv2.0 for full
+    tuning of DeBERTaV3-base.
+  section: evidence-and-diagrams
+- id: bitfit-glue-baseline
+  pass: full-report
+  problem: Can a small task-specific adaptation update only biases in the pretrained backbone?
+  purpose: Compare the bias-only baseline independently of bottlenecks and low-rank matrices.
+  keywords:
+  - bias-only fine-tuning
+  - tune bias vectors
+  - fixed frozen weights
+  source_terms:
+  - BitFit
+  - Zaken et al. 2021
+  - AdaLoRA Table 1
+  operation: Freeze pretrained backbone weights other than bias vectors, train the biases for the downstream task and use
+    the architecture's task readout at prediction.
+  condition: This is the DeBERTaV3-base GLUE baseline reported in Table 1. The study gives 0.1 million trainable parameters
+    for that baseline. Tables 2 and 3 have different comparator sets.
+  origin: other-publication
+  evidence: Paper Section 4.1 baseline definitions and Table 1 report 89.37% matched MNLI and 78.70% RTE accuracy for this
+    named row.
+  section: evidence-and-diagrams
+- id: houlsby-residual-bottleneck-baseline
+  pass: full-report
+  problem: Can a narrow residual sublayer adapt transformer features with a fixed extra parameter budget?
+  purpose: Record the Houlsby-style serial residual bottleneck used in the baseline experiments.
+  keywords:
+  - Houlsby adapter
+  - residual bottleneck
+  - serial layer adaptation
+  source_terms:
+  - HAdapter
+  - Houlsby et al. 2019
+  - AdaLoRA Tables 1–2
+  operation: Insert trainable two-layer residual adapters in the transformer blocks, including the location between self-attention
+    and the feed-forward module specified by the baseline description. Keep the host parameters frozen and retain the adapters
+    in the task model.
+  condition: The experiments compare this named method on DeBERTaV3-base for GLUE and SQuAD. The paper matches budgets by
+    selecting bottleneck width. Table 3 does not report it.
+  origin: other-publication
+  evidence: Section 4.1 describes HAdapter. Table 1 reports a 1.22-million-parameter GLUE row, and Table 2 reports SQuADv2.0
+    83.4 exact match and 86.6 F1 at 0.08%.
+  section: evidence-and-diagrams
+- id: pfeiffer-post-feedforward-bottleneck-baseline
+  pass: full-report
+  problem: Can a fixed-capacity bottleneck be attached only after the feed-forward and normalization modules?
+  purpose: Record the leaner placement of the Pfeiffer-style comparator.
+  keywords:
+  - Pfeiffer adapter
+  - post feed-forward adapter
+  - normalization placement
+  source_terms:
+  - PAdapter
+  - Pfeiffer et al. 2020
+  - AdaLoRA Tables 1–2
+  operation: Use a trainable two-layer residual adapter after the feed-forward and layer-normalization location specified
+    for the Pfeiffer baseline. Keep the host frozen and retain the task adapter at prediction.
+  condition: Compare the DeBERTaV3-base settings on GLUE and SQuAD at their own trainable budgets. The paper adjusts bottleneck
+    width for each budget. Table 3 does not report this comparator.
+  origin: other-publication
+  evidence: Section 4.1 describes PAdapter. Table 1 reports a 1.18-million-parameter GLUE row, and Table 2 reports SQuADv2.0
+    84.2 exact match and 87.2 F1 at 0.08%.
+  section: evidence-and-diagrams
+- id: all-projection-fixed-rank-baseline
+  pass: full-report
+  problem: How can fixed-rank additive adapters cover the same module families as the dynamic allocator?
+  purpose: Compare the parameterization and allocation under broad fixed coverage.
+  keywords:
+  - all projection LoRA
+  - generalized fixed rank
+  - matching target scope
+  source_terms:
+  - generalized LoRA
+  - AdaLoRA Figure 2
+  - Tables 1–3
+  operation: Add ordinary two-factor LoRA to every weight matrix in the selected transformer blocks and keep the configured
+    factor width fixed throughout the run. Change that width across runs to match the desired trainable percentage.
+  condition: Keep task, backbone, target families and readout aligned with the experimental arm. The fixed rank assignment
+    and absence of pruning differ from AdaLoRA's learned allocation.
+  origin: paper-or-release
+  evidence: Paper Sections 4.1–4.4, Figure 2 and Tables 1–3. Appendix C.1 maps GLUE budget to fixed rank. At a separate
+    0.3M budget, Appendix F Table 14 reports 90.30 matched MNLI accuracy for the all-matrix row. The narrow comparator's
+    projection labels conflict with the prose.
+  section: evidence-and-diagrams
+- id: query-value-fixed-rank-baseline
+  pass: full-report
+  problem: Can an additive adapter be restricted to only the query and value projections?
+  purpose: Retrieve the original LoRA placement and the released AdaLoRA runner's narrow-target default.
+  keywords:
+  - query value only
+  - two projection roles
+  - narrow fixed-rank LoRA
+  - original LoRA placement
+  source_terms:
+  - AdaLoRA Appendix F
+  - Table 14
+  - run_glue.py
+  - query,value
+  operation: In every selected block attach fixed-rank two-factor updates to the query and value projections. Keep key,
+    output and feed-forward matrices without adapters. Adjust the rank when targeting a fixed total parameter budget.
+  condition: This describes a selectable public runner configuration. Appendix F prose and the Table 14 caption describe
+    query plus value, but its displayed narrow row lists query plus key. The exact measured narrow layout is unverified.
+  origin: paper-or-release
+  evidence: Paper Appendix F at https://arxiv.org/pdf/2303.10512v2#page=16 and pinned author run_glue.py lines 191–193.
+    No Table 14 narrow-target scores are assigned to this exact operation.
+  section: evidence-and-diagrams
+- id: rte-deberta-adaptive-budget-recipe
+  pass: full-report
+  problem: What does the full adaptive-rank recipe achieve near a third of a million tuned parameters on RTE?
+  purpose: Attach the headline validation score to its complete tested system.
+  keywords:
+  - RTE adaptive fine tuning
+  - DeBERTa evaluation
+  - joined budget recipe
+  source_terms:
+  - AdaLoRA Table 1
+  - rank allocator
+  - RTE
+  operation: Adapt the DeBERTaV3-base transformer using the paper's SVD-like triplets, orthogonality penalty and global
+    importance-driven budget; fit its RTE classifier and evaluate validation accuracy.
+  condition: This is the complete RTE recipe at reported 0.32M trainable parameters. A score for this run does not isolate
+    the decomposition or scheduler by itself.
+  origin: paper-or-release
+  evidence: Paper Table 1 reports 87.36% as a five-seed mean for this arm.
+  section: evidence-and-diagrams
+- id: single-v100-adaptive-versus-fixed-rank-cost
+  pass: full-report
+  problem: How much training time and device memory did adaptive allocation add over fixed low-rank tuning at the same nominal
+    budget?
+  purpose: Compare training costs for the two complete recipes.
+  keywords:
+  - adaptive rank training overhead
+  - MNLI V100
+  - time per training epoch
+  source_terms:
+  - AdaLoRA Appendix H
+  - Table 15
+  - DeBERTaV3-base
+  operation: Under the paper's MNLI setup on a single V100, train fixed-rank LoRA and adaptive AdaLoRA with the nominal
+    0.08% budget and measure memory and minutes per epoch.
+  condition: Only training time and memory are reported here. Appendix H prose and Table 15 disagree about the name of the
+    second dataset, so its values remain unassigned.
+  origin: paper-or-release
+  evidence: Table 15 reports fixed/adaptive 105/116 minutes per epoch and 11.094/11.104 GB for MNLI.
+  section: evidence-and-diagrams
+report_notes:
+- id: matched-uniform-fixed-control
+  pass: full-report
+  problem: How can a uniform baseline test adaptive rank under a fair comparison budget?
+  purpose: Hold data, tuning and target coverage fixed.
+  keywords:
+  - uniform rank control
+  - equal target modules
+  - equal optimizer search
+  source_terms:
+  - Tables 4–5
+  - proposed matched controls
+  operation: Run fixed uniform rank with the same targets, optimizer search and token budget as adaptive selection.
+  condition: This is a proposed controlled study, distinct from already reported comparisons.
+  origin: report-proposal
+  evidence: Second Evidence paragraph.
+  section: evidence-and-diagrams
+- id: matched-static-nonuniform-control
+  pass: full-report
+  problem: How can an unequal budget be tested without online importance scoring?
+  purpose: Separate the effect of uneven allocation from dynamic search.
+  keywords:
+  - fixed nonuniform baseline
+  - static per-layer rank
+  - matched allocation
+  source_terms:
+  - Tables 4–5
+  - proposed fixed nonuniform
+  operation: Train predetermined unequal widths on the same sites with matching resource and tuning budgets.
+  condition: Use a static pattern known before this run; learning the pattern adds discovery cost.
+  origin: report-proposal
+  evidence: Second Evidence paragraph.
+  section: evidence-and-diagrams
+- id: restart-on-discovered-pattern
+  pass: full-report
+  problem: Can the discovered rank pattern work without the early wide bank?
+  purpose: Separate selection from training-time overcapacity and optimizer history.
+  keywords:
+  - train selected pattern from scratch
+  - allocation discovery cost
+  - early overcapacity
+  source_terms:
+  - proposed scratch comparison
+  - Appendix H
+  operation: Learn a pattern in a separate run, then train fresh using that pattern with matched tuning and record both
+    discovery and training cost.
+  condition: Do not apply the ambiguous second Appendix H task label as reliable timing attribution.
+  origin: report-proposal
+  evidence: Second Evidence paragraph.
+  section: evidence-and-diagrams
+- id: exact-count-stable-top-k
+  pass: full-report
+  problem: How can a selector keep exactly the requested number of ranked slots despite ties?
+  purpose: Replace threshold underfilling with a deterministic tie rule.
+  keywords:
+  - exact count
+  - stable top k
+  - deterministic score tie
+  source_terms:
+  - exact-budget port
+  - layer then slot
+  operation: Rank descending by score then stable layer and slot identity. Keep exactly the first requested count.
+  condition: A stable count does not guarantee byte compliance if slots have different widths. A selected coefficient can
+    already be zero.
+  origin: report-proposal
+  evidence: Threshold example and compact export.
+  section: score-allocate-and-update
+- id: rollback-before-mask
+  pass: full-report
+  problem: How can a rejected update keep factor, mask and training-clock state consistent?
+  purpose: Commit a proposal only after validating parameters and scores.
+  keywords:
+  - atomic optimization
+  - optimizer rollback
+  - invalid allocation scores
+  source_terms:
+  - finite-step port
+  - candidate
+  - stats
+  operation: Stage candidate parameters, optimizer state and estimator arrays, check finite values before sorting or masking,
+    then commit together and advance the clock.
+  condition: A rejected batch is consumed and gradients cleared; stop diagnostically if data or retry budget runs out.
+  origin: report-proposal
+  evidence: Training caller and rejection paragraph.
+  section: score-allocate-and-update
+- id: merge-current-trained-update
+  pass: full-report
+  problem: Can a serving model preserve the trained function if training stops between mask events?
+  purpose: Fold the actual surviving update into the frozen weights.
+  keywords:
+  - dense merge
+  - interrupted training
+  - final regrowth
+  source_terms:
+  - export pseudocode
+  - nonzero coefficients
+  operation: Use all actually nonzero coefficients and the stored scale to form an effective dense weight. Keep base bias
+    and trained task head.
+  condition: Do not assume a logged mask describes current nonzero coefficients. Test dropout-off outputs in deployed precision.
+  origin: report-proposal
+  evidence: Export block and scalar trace.
+  section: export-transfer-and-limits
+- id: lossless-adapter-packing
+  pass: full-report
+  problem: Can an additive adapter be compacted without changing its current evaluation function?
+  purpose: Ship current nonzero coefficient slots with matching metadata.
+  keywords:
+  - lossless sparse factor export
+  - compact slots
+  - preserve scale
+  source_terms:
+  - package lossless
+  - restore
+  operation: Pack the matching output columns, input rows and coefficients for every nonzero slot with original scale, base
+    identity and head.
+  condition: Aligned indices and serving precision are required. Uncompacted state and moments are needed to resume allocation.
+  origin: report-proposal
+  evidence: Package and restore pseudocode.
+  section: deliver-a-compact-adapter
+- id: count-budget-adapter-packing
+  pass: full-report
+  problem: How can an interrupted run be exported under a strict retained-slot count?
+  purpose: Enforce the count even if no training step applied the final mask.
+  keywords:
+  - final rank prune
+  - rank ceiling
+  - compact budget enforcement
+  source_terms:
+  - package rank
+  - requested_K
+  operation: Select a fixed number of slots from saved finite scores with a deterministic tie rule, then pack those aligned
+    factor entries.
+  condition: This can change the learned function. Measure score and logit effects independently of packaging cost.
+  origin: report-proposal
+  evidence: Deliver section shortened example and rank mode.
+  section: deliver-a-compact-adapter
+- id: byte-budget-adapter-packing
+  pass: full-report
+  problem: How can an adapter fit a byte limit with unequal input and output widths?
+  purpose: Choose slots using exact serialized costs.
+  keywords:
+  - serialized size ceiling
+  - score per byte
+  - unequal widths
+  source_terms:
+  - cost_select
+  - byte budget
+  - metadata
+  operation: Subtract fixed headers from the budget, sort by score per byte, and keep each candidate only if it fits. Verify
+    the resulting blob size.
+  condition: Greedy choice is feasible and may waste capacity. Small exact knapsack comparisons can expose quality loss.
+    Include head, IDs, padding and dtype as applicable.
+  origin: report-proposal
+  evidence: Different widths paragraph, selector and counterexample.
+  section: start-from-an-existing-lora-adapter
+- id: convert-additive-update-to-triplets
+  pass: full-report
+  problem: Can a trained adapter become an adaptive rank bank while retaining its initial outputs?
+  purpose: Start rank search from an existing task solution.
+  keywords:
+  - increase rank after training
+  - preserve trained adapter
+  - expand from LoRA
+  - scaled update SVD
+  source_terms:
+  - compact_svd
+  - basis completion
+  operation: Decompose the scaled learned update, install its components with coefficient rescaling, complete the basis
+    and initialize new coefficients to zero. Retain the task head and reset moments and estimators.
+  condition: Exact preservation requires retaining all nonzero directions and equivalent precision. Identical branch dropout
+    preserves the same stochastic function under those conditions.
+  origin: report-proposal
+  evidence: Conversion pseudocode and traces.
+  section: start-from-an-existing-lora-adapter
+- id: stabilize-allocation-before-pruning
+  pass: full-report
+  problem: How can a rank search recover if all importance scores collapse to ties?
+  purpose: Mature gradient history early enough to support selection.
+  keywords:
+  - allocation turnover
+  - delay pruning
+  - longer moving history
+  source_terms:
+  - Appendix C
+  - score ties
+  - warmup
+  operation: Compare delayed initial pruning or longer smoothing history under the same total budget. Align learning-rate
+    warmup with the period when importance matures and monitor held-out results.
+  condition: Leave enough updates after finalization. A model that cannot access task gradients cannot learn a request-driven
+    allocation.
+  origin: report-proposal
+  evidence: Final recipe paragraph.
+  section: export-transfer-and-limits
+- id: training-mask-by-slot-byte-cost
+  pass: full-report
+  problem: Can rank search use a storage-cost limit at intermediate allocation events?
+  purpose: Learn a width-aware pattern before final export.
+  keywords:
+  - train on byte budget
+  - score per byte mask
+  - mixed projection widths
+  source_terms:
+  - cost_select
+  - training mask
+  operation: Sort candidates by score per serialized byte, keep those that fit the current capacity and zero only rejected
+    middle coefficients.
+  condition: Search still retains full bank tensors and optimizer moments; this need not reduce training peak. Greedy selection
+    may underuse capacity.
+  origin: report-proposal
+  evidence: Different widths paragraph and selector.
+  section: start-from-an-existing-lora-adapter
+- id: transfer-to-labeled-vision-encoder
+  pass: full-report
+  problem: Can adaptive allocation tune a small labeled vision dataset through a fixed encoder?
+  purpose: Transfer the allocator to comparable-width projections and an explicit task head.
+  keywords:
+  - vision fine tuning
+  - low data classifier
+  - adaptive projection rank
+  source_terms:
+  - transfer recommendation
+  - held-out fixed rank control
+  operation: Use labels to train a task head and adaptive factors on named encoder projections. Compare held-out score to
+    a uniform-rank run.
+  condition: Comparable widths support rank count as a budget proxy. A frozen inference-only service cannot learn from task
+    gradients.
+  origin: report-proposal
+  evidence: Last paragraph of Export, Transfer and Limits.
+  section: export-transfer-and-limits

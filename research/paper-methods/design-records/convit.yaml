@@ -1,0 +1,509 @@
+report: ../convit-2021-soft-convolutional-biases.md
+choices:
+  - id: gated-mixture
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can attention start with spatial neighborhoods but learn to select distant items by content when labels favor them?"
+    purpose: "Let each head learn the relative influence of content and geometry without forcing their logits to compete in one softmax."
+    keywords: ["local bias", "learn to escape locality", "content and position", "soft spatial prior", "limited training data", "two attention distributions", "local attention with learned distant links", "global attention for distant evidence"]
+    source_terms: ["gated positional self-attention","GPSA","lambda","sigmoid gate"]
+    operation: "For each head, normalize scaled query–key scores over patch keys and separately normalize relative-coordinate scores over the same keys. Blend the two probability rows with a learned sigmoid gate, aggregate the shared values once, and project. Train the gate, both branches, encoder and classifier from image labels."
+    condition: "One scalar gate per head is shared across queries and images. A finite initial gate and nonzero query/key projections allow content to learn. The positional branch still forms dense pairwise arrays. The release scales content by inverse square root of head width."
+    evidence: "ConViT Figure 4, GPSA equation and released GPSA.get_attention. Table 3 compares gate learning and initialization jointly; S+ with local initialization and learned gating scored 82.2% on full ImageNet and 59.7% on ten-percent data. https://arxiv.org/pdf/2103.10697v2#page=8"
+    section: 3-compute-the-mixture-including-gradients
+  - id: relative-coordinate-basis
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can an attention head express a preferred relative location without learning a separate weight for every possible offset?"
+    purpose: "Use a small fixed coordinate basis and learn the direction and spread of a head's positional distribution."
+    keywords: ["relative position", "translation of neighbors", "displacement", "squared distance", "no lookup table", "use relative displacement in the attention score"]
+    source_terms: ["relative positional encoding","positional attention","pos_proj"]
+    operation: "For each key relative to a query, form horizontal displacement, vertical displacement and squared distance. Project these three numbers with trainable coefficients for each head and normalize over available keys to obtain the position-only distribution."
+    condition: "Use actual spatial coordinates and consistent key-minus-query signs. The release places squared distance last; the paper places it first. At borders probabilities renormalize over the available grid; a head bias constant across keys cancels."
+    evidence: "ConViT construction and release get_rel_indices and GPSA.get_attention. These features adapt a positional construction from Cordonnier et al.; the finite learned mixture is ConViT's change. https://arxiv.org/pdf/2103.10697v2#page=4"
+    section: 2-build-the-relative-distribution-and-initialize-it-correctly
+  - id: local-initialization
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can differently placed attention heads start by reading nearby offsets while remaining free to learn new locations?"
+    purpose: "Give the early patch layers a convolution-like starting pattern without hard-wiring neighborhoods throughout training."
+    keywords: ["local initialization", "soft convolution prior", "displaced neighbors", "head centers", "few examples", "learn spatial relationships with few labels", "local attention prior"]
+    source_terms: ["convolutional initialization","locality_strength","local_init"]
+    operation: "Place preferred offsets on a square head lattice. Initialize horizontal and vertical coefficients to twice the locality strength times the head offset and the radial coefficient to minus that strength. Initialize one full-width value matrix to identity before splitting its channels. Keep nonzero independent query/key weights and initialize the gate logit to one."
+    condition: "The release's even-sided lattice uses half-integer centers. A finite gate retains content attention; the split value channels, finite concentration and borders prevent general equality to arbitrary convolutions. The usual strength is one."
+    evidence: "ConViT Figure 3, Figure 4 and the released GPSA.local_init. Table 3 compares local and random starts under learned and fixed gates. https://arxiv.org/pdf/2103.10697v2#page=8"
+    section: 2-build-the-relative-distribution-and-initialize-it-correctly
+  - id: locality-strength
+    pass: full-report
+    origin: paper-or-release
+    problem: "How sharply should each spatial attention head favor its initial displacement?"
+    purpose: "Control the spread around each head's preferred neighbor without changing the number of attention layers."
+    keywords: ["spatial concentration","locality strength","soft neighborhood size","initial attention spread","temperature"]
+    source_terms: ["alpha","locality strength","Figure 8"]
+    operation: "Scale both displacement coefficients and the negative squared-distance coefficient by positive alpha. Higher alpha concentrates the initial positional softmax around its assigned offset; normal learning can subsequently move or broaden it."
+    condition: "Figure 8 varies strength and the number of locally initialized layers on the first hundred ImageNet classes. Sharp initialization can split mass over tied neighbors and saturate positional gradients."
+    evidence: "ConViT Figure 8a and its discussion, with representative initial maps in Figure 3. Its trend applies to the tested range and restricted class set. https://arxiv.org/pdf/2103.10697v2#page=9"
+    section: what-the-diagrams-establish
+  - id: random-start
+    pass: full-report
+    origin: paper-or-release
+    problem: "Does a learned spatial/content mixture help even if it starts without assigned local centers?"
+    purpose: "Remove convolution-like initialization while keeping both probability branches and trainable gates."
+    keywords: ["random initialization","no local prior","initialization ablation","trainable gate","content and position"]
+    source_terms: ["no convolutional initialization","Table 3 row c"]
+    operation: "Use random initial attention parameters instead of the local initialization, and fit the head gates, attention branches, and the rest of the classifier on labels. The two attention distributions are still normalized separately."
+    condition: "Keeping a learned gate versus fixing it is a second intervention. Compare the learned-gate rows under the same full-data or ten-percent setting; Figure 12 carries a different dataset description."
+    evidence: "ConViT Table 3, rows a/c. Learned gate with random start scored 81.4%/56.9% on full/ten-percent data versus 82.2%/59.7% with local initialization. https://arxiv.org/pdf/2103.10697v2#page=8"
+    section: evidence-and-possible-causes
+  - id: equal-mixture
+    pass: full-report
+    origin: paper-or-release
+    problem: "Can geometry and content both contribute without learning their mixing proportion?"
+    purpose: "Fix the two separately normalized attention distributions to equal weights and learn their internal projections."
+    keywords: ["fixed gate","equal mixture","no learned blending","local prior control","half content half position"]
+    source_terms: ["gating parameter frozen to zero","Table 3 rows b and d"]
+    operation: "Keep the head gate logit fixed at zero, so its sigmoid is one half. Average the two distributions before aggregating values. The content and positional attention parameters and the remaining model still train."
+    condition: "The gate is fixed during training and evaluation. This retains both branches and permits either a local or random initialization. It differs from adding scores before one softmax or masking a branch at test time."
+    evidence: "ConViT Table 3 and footnote 4. With local start the fixed gate scored 82.0%/57.4% (full/ten-percent data); with random start, 81.6%/54.6%. https://arxiv.org/pdf/2103.10697v2#page=8"
+    section: evidence-and-possible-causes
+  - id: pre-softmax-position
+    pass: full-report
+    origin: paper-or-release
+    problem: "Can one attention distribution combine similarity and relative displacement directly in score space?"
+    purpose: "Test a local start with a single softmax over the sum of content and positional logits."
+    keywords: ["add logits", "single softmax", "positional bias", "early learning versus final accuracy", "local initialization", "use relative displacement in the attention score"]
+    source_terms: ["positional self-attention","PSA","vanilla PSA","Figure 9"]
+    operation: "Sum each head's content score and relative-position score before the key softmax, then aggregate values with this single distribution. The Appendix A comparison replaces gated layers by this positional self-attention and uses convolutional initialization."
+    condition: "Separate normalization and a post-softmax equal mixture would give a different operator. The comparison trained a base model for 300 ImageNet epochs."
+    evidence: "ConViT Appendix A, Figure 9 versus DeiT-B. Initial learning was faster, but the DeiT comparator caught up and surpassed this variant. This is distinct from the Table 3 fixed-gate controls. https://arxiv.org/pdf/2103.10697v2#page=12"
+    section: construction-and-development
+  - id: positional-convolution-predecessor
+    pass: full-report
+    origin: other-publication
+    problem: "Under what conditions can spatial attention represent a convolution over a fixed collection of offsets?"
+    purpose: "Assign an attention head to each filter displacement and use value/output maps to represent the channel mixing for that displacement."
+    keywords: ["convolution equivalence","centered displacement","represent a kernel","channel rank","boundary conditions"]
+    source_terms: ["Cordonnier et al.","convolutional multi-head self-attention","Theorem 1"]
+    operation: "In the predecessor construction, choose relative positional scores that concentrate each head on its assigned offset. Use the value and output projections to implement the corresponding channel transformation and combine the heads."
+    condition: "The expressivity result has head-dimension, offset concentration and boundary conditions. ConViT's ordinary split heads have limited per-head rank and finite gates; its release supplies no arbitrary pretrained-kernel conversion."
+    evidence: "Cordonnier, Loukas and Jaggi, Theorem 1 and head-dimension remark, cited in the report's construction section. https://arxiv.org/pdf/1911.03584#page=4"
+    section: construction-and-development
+  - id: frozen-local-attention
+    pass: full-report
+    origin: paper-or-release
+    problem: "When examples are scarce, can fixed spatial mixing suffice while the surrounding feature transforms learn?"
+    purpose: "Train early feedforward layers with a frozen convolution-like attention operator as a low-data control."
+    keywords: ["freeze attention","train only early feedforward layers","fixed local mixing","low-data regime","frozen spatial prior"]
+    source_terms: ["Table 3 row f","frozen GPSA","convolutional initialization"]
+    operation: "Keep the first ten gated attention modules fixed after local initialization with the gate fixed as in the ablation. Train the feedforward transformations in those blocks and the remaining classifier using labels. Preserve the fixed attention during prediction."
+    condition: "Freezing the module also freezes its attention projections; fixing only the gate leaves those learnable. Table 3's column flags identify rows f/g despite inconsistent nearby prose row references. Frozen query and key projections still compute content scores from the current input; the mixing matrix itself is not fixed across samples. Table 3 row f uses the equal mixture of positional and content probabilities."
+    evidence: "ConViT Table 3, row f: S+ reached 78.6% full and 54.3% ten-percent ImageNet versus 79.1%/47.8% for the table's DeiT baseline. https://arxiv.org/pdf/2103.10697v2#page=8"
+    section: evidence-and-possible-causes
+  - id: frozen-random-attention
+    pass: full-report
+    origin: paper-or-release
+    problem: "How much does a fixed spatial preference contribute beyond keeping arbitrary early attention weights frozen?"
+    purpose: "Use frozen random attention as a control for frozen locally initialized attention."
+    keywords: ["frozen random features","fixed random attention","freeze attention projections","local initialization control"]
+    source_terms: ["Table 3 row g","frozen GPSA","no convolutional initialization"]
+    operation: "Freeze the first ten gated attention modules at random initialization with fixed equal gates. Train the early feedforward layers and the rest of the image classifier. Use the same fixed attention at evaluation."
+    condition: "The trainable-gate, fixed-gate-only and ordinary-attention controls have different trainable components. Use the table flags; nearby text mismatches the row letters. Frozen query and key projections still compute content scores from the current input; the mixing matrix itself is not fixed across samples."
+    evidence: "ConViT Table 3, row g: 73.7% full and 44.8% ten-percent ImageNet, versus 78.6%/54.3% for the frozen local-initialization row. https://arxiv.org/pdf/2103.10697v2#page=8"
+    section: evidence-and-possible-causes
+  - id: ordinary-content-baseline
+    pass: full-report
+    origin: paper-or-release
+    problem: "What is the all-content attention baseline when testing an encoder's geometric prior?"
+    purpose: "Train a conventional image Transformer with no separate relative-position branch or learned branch gate."
+    keywords: ["global attention","plain encoder","no spatial branch","no relative attention","DeiT baseline"]
+    source_terms: ["DeiT","ordinary self-attention","Table 3 row e"]
+    operation: "Use the DeiT baseline with positioned patch embeddings, an early class token and ordinary scaled content dot-product attention in every layer. Fit the classifier end to end with image labels. The class row supplies the prediction."
+    condition: "Absolute positions still enter the content representation. This is a separately trained architecture, unlike test-time removal from trained ConViT. Distinguish dimension-matched S+ from the standard small models."
+    evidence: "ConViT construction and Tables 1 and 3 row e. In Table 3 the ordinary model scored 79.1% on full ImageNet and 47.8% on ten-percent data. https://arxiv.org/pdf/2103.10697v2#page=8"
+    section: evidence-and-possible-causes
+  - id: late-class-boundary
+    pass: full-report
+    origin: paper-or-release
+    problem: "When should an unlocated summary token begin interacting with features on a spatial grid?"
+    purpose: "Keep the geometry-defined layers patch-only and allow the summary and all patches to update jointly in later content-attention blocks."
+    keywords: ["late class token","summary has no coordinates","delayed readout","all rows update","patch-only early layers"]
+    source_terms: ["local_up_to_layer","GPSA depth","class token"]
+    operation: "Run G patch-only gated positional blocks. Insert the learned class token immediately before the first of the remaining ordinary self-attention blocks. These blocks update every row; normalize and classify the final class row."
+    condition: "Use at least one ordinary block so the token can read patches. At G equal to depth the historical release never inserts it and reads the first patch. The default model has ten gated and two ordinary blocks."
+    evidence: "ConViT Figure 4 and release forward_features. Figure 8 varies the number of gated layers, thereby also changing how long the class token can interact. https://arxiv.org/pdf/2103.10697v2#page=4"
+    section: 1-inputs-geometry-and-inherited-blocks
+  - id: local-depth
+    pass: full-report
+    origin: paper-or-release
+    problem: "How much of an encoder should receive a local starting bias before ordinary global mixing takes over?"
+    purpose: "Allocate a chosen number of early layers to geometry-aware mixing and keep the rest for ordinary class-and-patch communication."
+    keywords: ["number of local layers","depth allocation","early learning speed","adjust local bias","position versus content"]
+    source_terms: ["number of GPSA layers","local_up_to_layer","Figure 8"]
+    operation: "At fixed total depth, replace a chosen prefix of ordinary attention blocks by patch-only gated positional blocks. Move the class insertion point to the boundary, train end to end and read the final class state."
+    condition: "This controls both the number of locally initialized layers and the time available for the class token to interact. Figure 8 varies this and initial concentration on a restricted class set."
+    evidence: "ConViT Figures 4 and 8. The early-epoch advantage and the final scores refer to the tested configurations, not a claim that all layers should use GPSA. https://arxiv.org/pdf/2103.10697v2#page=9"
+    section: what-the-diagrams-establish
+  - id: patch-absolute-position
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can spatially shared image patch features also retain their absolute location?"
+    purpose: "Add a trainable, site-specific vector before patch interactions while keeping the summary's identity separate."
+    keywords: ["absolute positions","learn location","fixed patch grid","patch embedding","shared input projection"]
+    source_terms: ["ViT patch projection","patch position embeddings","pos_embed"]
+    operation: "Project nonoverlapping 16-by-16 patches with a shared stride-16 convolution, flatten the resulting grid in row order and add a learned vector at each patch index. The class token has a separate learned parameter and enters later."
+    condition: "The released 224 image gives a 14-by-14 grid. Absolute positions accompany relative attention; removing the absolute table at test time is an independent intervention."
+    evidence: "Inherited ViT/DeiT input design in ConViT, release PatchEmbed and position table; Table 5 measures test-time masking. https://arxiv.org/pdf/2103.10697v2#page=20"
+    section: 1-inputs-geometry-and-inherited-blocks
+  - id: mask-absolute-positions
+    pass: full-report
+    origin: paper-or-release
+    problem: "Does a trained spatial classifier still rely on its absolute patch coordinates?"
+    purpose: "Test the same checkpoint with its input position vectors masked at prediction."
+    keywords: ["test-time ablation","remove absolute positions","dependence on location","mask positional embedding"]
+    source_terms: ["mask pos embed","Table 5"]
+    operation: "Suppress the additive absolute position embeddings at evaluation while leaving patch projections, learned content weights and all ConViT relative-position branches intact. Evaluate the already-trained classifier."
+    condition: "This intervention does not retrain the network without positions. The DeiT comparator has no relative-position attention branch to retain."
+    evidence: "ConViT Appendix F Table 5: tiny ConViT 73.1% to 67.1% and tiny DeiT 72.2% to 38.3% ImageNet top-1. https://arxiv.org/pdf/2103.10697v2#page=20"
+    section: evidence-and-possible-causes
+  - id: content-only-at-test
+    pass: full-report
+    origin: paper-or-release
+    problem: "Does a trained classifier still work if its early attention uses content probabilities alone?"
+    purpose: "Remove the learned relative-coordinate probability contribution during prediction."
+    keywords: ["disable position branch","test-time ablation","force content only","dependence on spatial prior"]
+    source_terms: ["mask position","sigmoid gate zero","Table 6"]
+    operation: "Override the mixing weight to exactly zero in the tested gated layers at evaluation. Aggregate values using the content probabilities; retain the rest of the trained model, including absolute patch positions."
+    condition: "The checkpoint is unchanged. This test differs from training an ungated architecture or setting the gate logit to zero, which would give an equal mixture."
+    evidence: "ConViT Appendix F Table 6 tests masking three, five and ten layers. Applying content-only attention in all ten gave 46.8% versus 73.1% unmasked. https://arxiv.org/pdf/2103.10697v2#page=20"
+    section: evidence-and-possible-causes
+  - id: position-only-at-test
+    pass: full-report
+    origin: paper-or-release
+    problem: "How much information does the trained classifier lose if content no longer selects its attention weights?"
+    purpose: "Keep the learned positional distribution as the only source of key weights at inference."
+    keywords: ["disable content branch","position-only attention","mask content","test-time ablation"]
+    source_terms: ["mask content","sigmoid gate one","Table 6"]
+    operation: "Override the mixing weight to exactly one in the selected early layers at evaluation. Use positional probabilities to aggregate the checkpoint's input-dependent values; leave other layers unchanged."
+    condition: "This masks content-based weighting, not the values or the entire residual. It does not estimate performance after retraining with the positional operator alone."
+    evidence: "ConViT Appendix F Table 6. Masking content in all ten gated layers gave 1.3% versus 73.1% unmasked; the result depends on the number masked. https://arxiv.org/pdf/2103.10697v2#page=20"
+    section: evidence-and-possible-causes
+  - id: small-data-exposure
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can a training comparison reduce the number of distinct labeled images without also reducing their total exposure?"
+    purpose: "Increase training duration on a retained subset to keep approximate image presentations comparable."
+    keywords: ["few training examples","data efficiency","comparable image exposure","repeated samples","subsampling"]
+    source_terms: ["fraction of data","epochs multiplied by data fraction","Table 2"]
+    operation: "Train each model using only the chosen fraction f of labeled images and multiply epochs by 1/f to preserve approximate exposure. Evaluate the resulting classifier on the same held-out task."
+    condition: "The release's data-fraction flag selects filename prefixes within each class and does not extend training automatically. Repeating examples cannot replace unique data or establish equal device time."
+    evidence: "ConViT Table 2, 47.8% versus 34.8% ConViT-S/DeiT-S at five-percent data; small models have different capacity. The ten-percent prose and table disagree. https://arxiv.org/pdf/2103.10697v2#page=6"
+    section: evidence-and-possible-causes
+  - id: hard-teacher
+    pass: full-report
+    origin: paper-or-release
+    problem: "Can a convolutional teacher shape a student's image predictions in addition to an explicit spatial prior?"
+    purpose: "Supervise a spatially biased student with its labels and a trained teacher's hard class predictions."
+    keywords: ["teacher supervision","hard targets","convolutional prior","image labels","no teacher at inference"]
+    source_terms: ["hard distillation","RegNet-16GF","Table 4"]
+    operation: "Use a pretrained convolutional classifier to supply its top class during ImageNet student training, alongside human labels under the cited DeiT hard-distillation procedure. Optimize the student; use the trained student for prediction."
+    condition: "Requires an aligned class vocabulary and teacher predictions on the training inputs. ConViT's published comparison does not resolve the precise historical student-head wiring and runner."
+    evidence: "ConViT Appendix B Table 4: ConViT-S+ gave 82.2% without and 82.9% with hard distillation after 300 epochs. Figure 10 tracks the DeiT student's locality, not ConViT's. https://arxiv.org/pdf/2103.10697v2#page=12"
+    section: what-the-diagrams-establish
+  - id: head-width
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can a model comparison hold capacity close while preserving a square set of spatial head offsets?"
+    purpose: "Choose total width, head count and per-head width together before comparing attention variants."
+    keywords: ["match capacity","fixed head lattice","per-head width","total feature width","square head count"]
+    source_terms: ["ConViT-S+","embedding dimension","head dimension"]
+    operation: "Use the released head count and per-head width to set total width once. The S+ model has nine heads of width 64, hence width 576; its comparator uses the same width and head count. Smaller regular families use head width 48."
+    condition: "Changing head count also changes offset coverage, value rank and possibly total width. Plus models also change the training batch and rate convention; the comparison does not match every cost."
+    evidence: "ConViT Table 1 matched S+ comparison in the report and pinned model wrappers. S+ models have about 48 million parameters, with 82.2% versus 79.0% top-1 in this table. https://arxiv.org/pdf/2103.10697v2#page=6"
+    section: 1-inputs-geometry-and-inherited-blocks
+  - id: expected-attention-distance
+    pass: full-report
+    origin: paper-or-release
+    problem: "How far do patch attention heads actually read as training proceeds?"
+    purpose: "Use the probability-weighted distance from each patch query to its keys to compare the spatial span of heads."
+    keywords: ["measure locality","attention distance","spatial reach","training trajectory","expected distance"]
+    source_terms: ["nonlocality","average attention distance","Figures 5 and 10"]
+    operation: "For each patch query, weight the Euclidean distances to keys by the corresponding attention probabilities. Average over queries and images and track by head, layer and epoch; inspect the learned gates separately."
+    condition: "A gate value alone is insufficient, and distance to an averaged coordinate differs from average distance. The release's logger uses raw embeddings for every block; its output is not a verified trace of how the published figures were produced."
+    evidence: "ConViT nonlocality equation and Figures 5–6. The report gives a separate forward-path diagnostic with explicit handling of class-key mass. https://arxiv.org/pdf/2103.10697v2#page=7"
+    section: 5-measure-locality-through-the-actual-forward-path
+  - id: patch-drop-path
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can a residual encoder regularize deeper layers more strongly while keeping each example's branch decision consistent across positions?"
+    purpose: "Increase per-example residual branch dropping with depth and run all paths at prediction."
+    keywords: ["regularize layers","depth-dependent drop rate","stochastic depth","drop path","per-image mask","skip residual branches during training"]
+    source_terms: ["DropPath","stochastic depth decay rule"]
+    operation: "Assign linearly increasing drop probabilities across the ConViT blocks. At each residual addition drop or retain the branch independently for each image, sharing its multiplier across positions and channels; divide surviving contributions by survival probability."
+    condition: "The rate starts at zero and reaches the chosen endpoint; the tutorial uses 0.1. This acts on residual outputs and is separate from dropout on attention weights. At evaluation, neither residual branch is randomly dropped."
+    evidence: "Inherited stochastic-depth mechanism in the pinned ConViT Block and model constructor, used around both attention and feedforward transformations. The report has no isolated effect estimate. https://github.com/facebookresearch/convit/blob/0a9340aaf50dd101c2d3766e575f24085afc92ed/convit.py"
+    section: 1-inputs-geometry-and-inherited-blocks
+  - id: random-equal-control
+    pass: full-report
+    origin: paper-or-release
+    problem: "What can two trainable attention branches learn without either assigned spatial targets or a learned preference between branches?"
+    purpose: "Use equal-weight content and position attention from a random start as the joint control."
+    keywords: ["neither learned mixing nor local initialization","random equal mixture","ablate two priors","neutral gate"]
+    source_terms: ["Table 3 row d","no gating and no convolutional initialization"]
+    operation: "Train separate content and positional attention projections with random initialization. Fix the mixing logit at zero throughout, so the probabilities from both branches enter equally. Train the remainder of the classifier on the same labels."
+    condition: "This changes the initial attention parameters and gate trainability together relative to the full variant. Rows b and c are needed to interpret the two interventions separately."
+    evidence: "ConViT Table 3 row d gives 81.6% full and 54.6% ten-percent ImageNet, compared with 82.2% and 59.7% for row a. https://arxiv.org/pdf/2103.10697v2#page=8"
+    section: evidence-and-possible-causes
+  - id: overlapping-stem
+    pass: full-report
+    origin: other-publication
+    problem: "Can an image encoder gain a stronger local prior before attention while leaving its attention rule intact?"
+    purpose: "Build local features with successive overlapping convolutions as an alternative to changing the patch interactions."
+    keywords: ["local image prior","overlapping neighborhoods","patch boundary","alternative input stem","easier optimization"]
+    source_terms: ["Early Convolutions","overlapping convolutional stem","patchify stem"]
+    operation: "In Early Convolutions replace the single disjoint patch projection by small overlapping convolutions, normalization, nonlinearities and a final projection to the encoder grid. Use the resulting tokens in the Transformer."
+    condition: "Requires meaningful spatial neighborhoods and compatible output width and grid. The cost-matched published stem comparison also alters encoder depth. It does not establish the cause of ConViT's limited-data gains."
+    evidence: "External comparison in ConViT's evidence section, linked Early Convolutions construction and Table 2; supervised ImageNet stem experiments have their own training and cost conditions."
+    section: evidence-and-possible-causes
+  - id: conv-early-attend-late
+    pass: full-report
+    origin: other-publication
+    problem: "Can a hierarchy use a hard local operator early and reserve more flexible global attention for smaller feature maps?"
+    purpose: "Choose the attention/convolution boundary by stage instead of learning a mixture in each head."
+    keywords: ["local before global","fewer global tokens","convolution first","alternative to head gates"]
+    source_terms: ["CoAtNet","MBConv","relative attention"]
+    operation: "CoAtNet uses early mobile inverted bottleneck convolutions, reduces spatial resolution and applies global attention with relative-position terms in later stages. The classifier learns these components together."
+    condition: "This uses a fixed stage allocation. Capacity, training recipe, stage resolution and computation differ from ConViT's gated, constant-grid encoder."
+    evidence: "External comparison in ConViT's evidence section, linked CoAtNet construction and layout evidence. It supplies an alternative design, not a controlled ConViT replacement."
+    section: evidence-and-possible-causes
+  - id: training-recipe-baseline
+    pass: full-report
+    origin: other-publication
+    problem: "Could improving the training recipe of a patch-based image Transformer make a new spatial attention operator unnecessary?"
+    purpose: "Provide a stronger patch-encoder comparison before attributing a performance gap to geometric mixing."
+    keywords: ["stronger baseline","retune patch transformer","training recipe","augmentation","regularization"]
+    source_terms: ["DeiT III","LayerScale","stochastic depth"]
+    operation: "DeiT III trains patch-based Vision Transformers with a revised training package including augmentation, residual scaling and stochastic depth. Use the fitted patch classifier as the comparison."
+    condition: "The package changes several factors and does not reproduce the ConViT Table 3 ablations. The relevant question is the gain attainable under comparable tuning budgets."
+    evidence: "Comparison reused through the Early Convolutions report cited by ConViT's evidence section; DeiT III §§3–4. https://www.ecva.net/papers/eccv_2022/papers_ECCV/papers_ECCV/papers/136840509.pdf"
+    section: evidence-and-possible-causes
+  - id: modern-convolution-control
+    pass: full-report
+    origin: other-publication
+    problem: "Does a convolutional baseline still trail after improving how it is trained?"
+    purpose: "Separate a training-package effect from changing the model to use attention."
+    keywords: ["strong convolution baseline","improve recipe first","challenge performance ceiling","modernize ResNet"]
+    source_terms: ["ConvNeXt","ResNet-50","modern training techniques"]
+    operation: "The ConvNeXt study first trained its ResNet-50 baseline with a revised package, including AdamW, longer training and stronger augmentation, before changing the architecture. Evaluate the resulting convolutional classifier."
+    condition: "This is external baseline evidence. It does not measure a gate effect, isolate one ingredient of the changed package, or establish equal training cost to ConViT."
+    evidence: "ConViT's evidence section refers to the linked CoAtNet study and its ConvNeXt §2.1 comparison, 76.1% to 78.8% before architecture modernization. https://arxiv.org/html/2201.03545v2"
+    section: evidence-and-possible-causes
+  - id: random-feature-content
+    pass: full-report
+    origin: other-publication
+    problem: "How can a model reduce the cost of dense content attention when changing its similarity calculation is acceptable?"
+    purpose: "Approximate softmax interactions with random features and shared key/value sums."
+    keywords: ["quadratic content attention", "many spatial tokens", "approximate content mixing", "reduce pairwise memory", "approximate softmax"]
+    source_terms: ["Performer","positive random features","FAVOR+"]
+    operation: "In Performer's softmax approximation, map queries and keys to positive random features. Sum key features and key-feature/value products once, then form and normalize each query's output from those shared sums."
+    condition: "This changes the content operator; preserving ConViT's positional aggregation alone does not make dense content attention cheap. Approximation error and end-to-end behavior need testing on the target model."
+    evidence: "External alternative explicitly named in the separable-kernel section, via the linked Performer report's construction. It was not evaluated inside ConViT."
+    section: the-positional-branch-spends-quadratic-work-on-a-separable-kernel
+  - id: post-softmax-dropout
+    pass: full-report
+    origin: paper-or-release
+    problem: "Where can attention dropout act when two neighboring distributions are mixed?"
+    purpose: "Apply training noise to the weights actually used for value aggregation."
+    keywords: ["attention dropout","dropout after mixture","normalized attention","random removal of pair weights"]
+    source_terms: ["GPSA.get_attention","attn_drop","row normalization"]
+    operation: "In the released gated operator, normalize each probability mixture row over keys, apply the configured attention dropout to the mixed weights, then use them to aggregate values. Disable dropout during prediction."
+    condition: "No new softmax or row normalization follows dropout. A pairwise random mask does not factor into independent axis masks for the separable report proposal."
+    evidence: "Pinned ConViT GPSA.get_attention and forward, as reconciled in the report. The tutorial uses zero attention dropout; no isolated quality gain is claimed. https://github.com/facebookresearch/convit/blob/0a9340aaf50dd101c2d3766e575f24085afc92ed/convit.py"
+    section: 3-compute-the-mixture-including-gradients
+  - id: batch-scaled-rate
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can a training recipe transfer its nominal learning rate to a run with a different global batch?"
+    purpose: "Translate the command-line setting into the actual peak rate before comparing runs."
+    keywords: ["global batch size","actual learning rate","scale learning rate","reproduce training settings"]
+    source_terms: ["linear learning-rate scaling","main.py","AdamW"]
+    operation: "Multiply the nominal learning rate by the total batch across workers divided by 512, then use the release's warmup and cosine schedule with AdamW. Record the resulting peak and batch size."
+    condition: "The standard README batch is 1024; the plus-model discussion gives nominal 0.0004 and batch 512. A shared nominal value can imply different applied rates. Dependency-specific optimizer defaults remain unresolved."
+    evidence: "ConViT release main.py and report training section. This is a recipe convention, with no independent causal estimate of a preferred scaling law. https://github.com/facebookresearch/convit/blob/0a9340aaf50dd101c2d3766e575f24085afc92ed/main.py"
+    section: 4-finish-initialization-learning-selection-and-inference
+  - id: repeat-augmentation
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can a training sampler show multiple views of each labeled example while keeping the epoch close to its original size?"
+    purpose: "Repeat the sampled index and apply a new augmentation to each occurrence before training the student."
+    keywords: ["repeated augmentation","several views per image","same label","distributed sampling","unique data","repeat examples with different views"]
+    source_terms: ["RASampler","repeated augmentation"]
+    operation: "The release repeats each shuffled training index three times, distributes indices over workers and truncates each epoch to roughly its ordinary size. Each occurrence passes through the image augmentation pipeline; the student is trained on its associated target."
+    condition: "Repeating views does not create new independent images. The paper's reduced-data comparison separately extends training epochs with the inverse retained fraction."
+    evidence: "Historical release samplers.py and the source inspection linked from the report. This is a training companion, without an isolated ConViT effect estimate. https://github.com/facebookresearch/convit/blob/0a9340aaf50dd101c2d3766e575f24085afc92ed/samplers.py"
+    section: 4-finish-initialization-learning-selection-and-inference
+  - id: "teacher-free-control"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a spatially biased encoder learn from the task labels alone when no teacher is available?"
+    purpose: "Separate the spatial prior from the extra supervision and expense of a pretrained teacher."
+    keywords: ["limited supervision", "no teacher", "label only training", "teacher-free"]
+    source_terms: ["no distillation", "S+", "Table 4"]
+    operation: "Train the image student with augmented task labels and its ordinary classification objective; omit the teacher forward pass and distillation target. Use the student alone for prediction."
+    condition: "Same-label supervision can include mixed and smoothed labels. The control is not transfer from a pretrained teacher or evidence that local attention works for every low-data task."
+    evidence: "The report figure summary covers the distillation/locality experiments. The source of the paired scores is ConViT Appendix B, Table 4: 82.2% for the label-only S+ and 82.9% with hard distillation. https://arxiv.org/pdf/2103.10697v2#page=12 ."
+    section: "what-the-diagrams-establish"
+  - id: "mix-images"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I train on a blend of two aligned examples when both class labels should contribute?"
+    purpose: "Use the same fraction for the inputs and their class targets. The fitted classifier still takes an ordinary example."
+    keywords: ["mixed examples", "paired images", "interpolated labels", "blend labeled examples", "interpolate training examples", "labels for mixed inputs"]
+    source_terms: ["Mixup", "soft targets"]
+    operation: "Mix two training images with one coefficient and train the softmax classifier against the same mixture of their class targets. Use ordinary images during inference."
+    condition: "The ConViT release can switch between this operation and CutMix in the training batch. It passes smoothing into the target constructor; no separate effect on the locality result was shown."
+    evidence: "ConViT official main.py lines 98–137, 225–231 and 273–278: https://github.com/facebookresearch/convit/blob/0a9340aaf50dd101c2d3766e575f24085afc92ed/main.py"
+    section: "4-finish-initialization-learning-selection-and-inference"
+  - id: "smooth-labels"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can supervised targets assign some mass beyond the observed class?"
+    purpose: "Change the classification error signal without changing the prediction head."
+    keywords: ["smoothed labels", "soft supervision", "target confidence", "soften hard labels", "labels for mixed inputs"]
+    source_terms: ["label smoothing", "soft target cross-entropy"]
+    operation: "Mix each class target with the uniform distribution. Use the mixed-target loss when image mixing is active; do not smooth a second time."
+    condition: "The ConViT release default is 0.1. This is supervised classification; the trained student still returns class scores."
+    evidence: "ConViT official main.py lines 98–137, 225–231 and 273–278: https://github.com/facebookresearch/convit/blob/0a9340aaf50dd101c2d3766e575f24085afc92ed/main.py"
+    section: "4-finish-initialization-learning-selection-and-inference"
+  - id: "random-training-transforms"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a classifier train with a wider range of label-preserving image transformations?"
+    purpose: "Vary training views without altering the prediction interface."
+    keywords: ["augmentation policy", "vary training images", "label preserving transforms"]
+    source_terms: ["RandAugment"]
+    operation: "Sample transformations from a configured augmentation policy during training; at evaluation use the specified deterministic transform."
+    condition: "ConViT passes its default rand-m9-mstd0.5-inc1 policy through the training transform builder. The exact historical dependency version was not recovered."
+    evidence: "ConViT official main.py lines 98–137, 225–231 and 273–278: https://github.com/facebookresearch/convit/blob/0a9340aaf50dd101c2d3766e575f24085afc92ed/main.py; ConViT datasets.py train transform."
+    section: "4-finish-initialization-learning-selection-and-inference"
+  - id: "cut-and-paste-targets"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should two whole-example labels be combined when a rectangle from one image replaces the same region in the other?"
+    purpose: "Couple a substituted region to a corresponding mixed class target."
+    keywords: ["replace image region", "regional augmentation", "area-weighted target", "mix labels by region size", "labels for mixed inputs", "every pixel comes from one source"]
+    source_terms: ["CutMix", "mixup switch probability"]
+    operation: "Replace a rectangular region with pixels from a donor image and weight the two source class targets by the area contribution. Train the same classifier used for ordinary inputs."
+    condition: "The public ConViT trainer can switch between Mixup and CutMix. Its delegated transform accepts target smoothing; this does not establish a benefit of this operation independently of the recipe."
+    evidence: "ConViT official main.py lines 123–137, 225–231: https://github.com/facebookresearch/convit/blob/0a9340aaf50dd101c2d3766e575f24085afc92ed/main.py ."
+    section: "4-finish-initialization-learning-selection-and-inference"
+  - id: "random-erasure"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a classifier train on images with some local evidence hidden, without a second label?"
+    purpose: "Encourage robustness to missing input patches."
+    keywords: ["hide a region", "occlusion during training", "keep original label"]
+    source_terms: ["Random Erasing", "reprob"]
+    operation: "Use the released training transform to randomly erase a region, retaining the source class target; the default requests pixel-mode erasing with probability 0.25."
+    condition: "Distinct from pasting in a second labeled image. The release enables the transform; the report does not isolate a gain or establish the exact historical dependency internals."
+    evidence: "ConViT release main.py augmentation arguments and datasets.py build_transform: https://github.com/facebookresearch/convit/blob/0a9340aaf50dd101c2d3766e575f24085afc92ed/datasets.py ."
+    section: "4-finish-initialization-learning-selection-and-inference"
+report_notes:
+  - id: read-forward-distances
+    pass: full-report
+    origin: report-analysis
+    problem: "How can an attention-distance diagnostic follow the actual classifier rather than feeding every layer the same raw embeddings?"
+    purpose: "Use the normalized hidden states seen by each layer and account for the class key at later layers."
+    keywords: ["instrument real forward pass","locality logging","class-key mass","compare attention spans"]
+    source_terms: ["conditional patch distance","get_attention_map","nonlocality"]
+    operation: "Capture each layer's probability rows before dropout during normal evaluation. For later ordinary blocks, report class-key mass and compute expected patch distance conditional on nonzero patch-key mass. Aggregate over the same recorded images and valid queries."
+    condition: "Requires the same coordinate units and the real preceding layers, positions, normalization and class insertion. Raw release logging reads the same patch embeddings for every module; the source of the paper's plots is uncertain."
+    evidence: "Report's diagnostic and inspection of the pinned logging implementation. The conditional statistic and logger correction are distinct from the paper's nonlocality figures."
+    section: 5-measure-locality-through-the-actual-forward-path
+  - id: coordinate-units
+    pass: full-report
+    origin: report-analysis
+    problem: "Can a change in spatial units preserve a learned relative-position preference?"
+    purpose: "Reparameterize displacement coefficients for the new units and keep logits comparable on corresponding coordinates."
+    keywords: ["coordinate rescaling","physical units","anisotropic grid spacing","preserve position logits"]
+    source_terms: ["isotropic reparameterization","axis-specific quadratic coefficients"]
+    operation: "If both axes scale by s, divide linear coefficients by s and the radial coefficient by s squared. For unequal axis scaling, split the radial term into separate squared-axis coefficients initialized from the original and rescale each by its own squared scale."
+    condition: "Preserves corresponding positional logits, not patch content or changed-resolution predictions. A coordinate cache must distinguish height, width, convention and units."
+    evidence: "Report derivation in adaptation A; the anisotropic extension and changed grids were not evaluated."
+    section: a-change-grid-shape-or-coordinate-units
+  - id: resize-grid
+    pass: full-report
+    origin: report-proposal
+    problem: "How can a square-grid checkpoint be adapted to rectangular patches while retaining its learned attention projections?"
+    purpose: "Transfer position embeddings and recompute geometry from the actual two-dimensional dimensions."
+    keywords: ["rectangular grid","same number different shape","position interpolation","geometry cache"]
+    source_terms: ["patch-only bicubic resize","new patch grid","adaptation A"]
+    operation: "Interpolate patch positions on their true old and new grids, keep the class token separate, and build relative coordinates using the new height and width. Copy compatible parameters and restart optimization for fine-tuning."
+    condition: "Requires complete patches and valid coordinates, with no implicit padding. Equal token counts do not establish equal geometry. Changes in image sampling and token competition can change predictions immediately."
+    evidence: "Report proposal in adaptation A. The released square-grid cache uses token count and does not implement this rectangular transfer."
+    section: a-change-grid-shape-or-coordinate-units
+  - id: convert-gated-blocks
+    pass: full-report
+    origin: report-proposal
+    problem: "How can a pretrained encoder remove a positional attention route while preserving the original class-token insertion point?"
+    purpose: "Gradually reduce the relative branch to zero and remove it only at an eligible endpoint."
+    keywords: ["remove positional branch","keep class boundary","checkpoint conversion","patch-only ordinary attention"]
+    source_terms: ["per-block operator list","scalar blend","endpoint removal"]
+    operation: "Keep the original class-insertion index independent of the operator list. Multiply the selected learned gate by a scheduled blend from one to zero, train compatible weights with old gates fixed, then remove the inactive positional branch and use ordinary patch-only attention there."
+    condition: "At zero blend, retaining matching projections and biases preserves endpoint evaluation outputs. Intermediate checkpoints and simultaneous changes to class timing do not satisfy that guarantee."
+    evidence: "Report proposal in adaptation B. No converted checkpoint, accuracy or savings were measured."
+    section: b-change-the-number-of-gpsa-layers-or-reuse-a-checkpoint
+  - id: reuse-early-class-checkpoint
+    pass: full-report
+    origin: report-proposal
+    problem: "Can an ordinary pretrained Vision Transformer initialize a model that introduces a spatial bias and moves the class token later?"
+    purpose: "Reuse compatible weights even when exact prediction preservation is impossible."
+    keywords: ["transfer pretrained ViT","move class token","initialize gated attention","reuse value projection"]
+    source_terms: ["non-preserving initialization","adaptation B"]
+    operation: "Copy compatible projections, feedforward layers, normalizations, class token and patch-only position entries. Introduce GPSA coefficients and gates and move class insertion explicitly. Choose whether to retain the old values or use the local identity initialization, then fine-tune with fresh moments."
+    condition: "The old class token affected patch updates from the first block. Compare the adapted initialization with a fresh model and unchanged ViT fine-tuning."
+    evidence: "Report proposal in adaptation B, distinct from endpoint-equivalent removal of already inactive positional attention."
+    section: b-change-the-number-of-gpsa-layers-or-reuse-a-checkpoint
+  - id: query-gate
+    pass: full-report
+    origin: report-proposal
+    problem: "How can the same attention head use geometry in one region but rely on content in another?"
+    purpose: "Make the mixture weight a function of each normalized query while initially preserving the pretrained classifier."
+    keywords: ["input-dependent gate","per-query attention","region-specific spatial prior","preserve initial function"]
+    source_terms: ["query-gated GPSA","zero-initialized gate weights"]
+    operation: "Add a learned linear function of the query token to the old per-head gate logit. Initialize its weights to zero so the original gate is recovered at insertion, then train them with the existing branches and fresh optimizer state."
+    condition: "Initial equality is for unchanged inputs, parameters and evaluation behavior. First-step learning needs unequal branch distributions, an unsaturated gate and a useful loss gradient."
+    evidence: "Report's adaptation C. No evidence of measured benefit from query-conditioned mixing is claimed."
+    section: c-let-the-gate-depend-on-the-query
+  - id: sensor-regression
+    pass: full-report
+    origin: report-proposal
+    problem: "Can a spatial attention encoder predict one continuous value from a sensor array?"
+    purpose: "Preserve physical geometry while replacing the image input and category output."
+    keywords: ["sensor grid","physical coordinates","spatial regression","scalar target","continuous output"]
+    source_terms: ["sensor input projection","late class token","mean squared error"]
+    operation: "Standardize sensor channels on training data, project each cell to a token, use physical coordinates and the late summary, and train a scalar head and encoder on standardized array-level targets by squared error. Return the prediction in original units."
+    condition: "Requires simultaneous observations with meaningful geometry and disjoint validation groups. Arbitrary tabular column order or unavailable future inputs violate the proposed mapping."
+    evidence: "Report-proposed cross-domain task in adaptation D. It has no published sensor benchmark or pretrained-transfer result."
+    section: d-map-to-a-spatial-sensor-regression-task
+  - id: separable-position
+    pass: full-report
+    origin: report-analysis
+    problem: "Can exact relative-position aggregation avoid materializing its dense probability matrix on a complete rectangular grid?"
+    purpose: "Factor the geometry-only distribution into two axis-wise value aggregations."
+    keywords: ["quadratic positional memory","exact separable kernel","avoid pair matrix","rectangular grid","preserve gradients"]
+    source_terms: ["separable positional values","horizontal and vertical softmax"]
+    operation: "Factor the positional softmax into independent row and column kernels, aggregate values in two passes, and mix the result with the dense content-value output under the original gate. Reuse all learned parameters."
+    condition: "Needs a Cartesian valid-key set, additive separable coordinate logits and disabled pairwise attention dropout for exact-arithmetic equivalence. Content attention remains quadratic and extra value work can offset storage savings."
+    evidence: "Report derivation and proposed implementation in the separable-kernel section. No speed or memory measurement was run."
+    section: the-positional-branch-spends-quadratic-work-on-a-separable-kernel
+  - id: finer-patches
+    pass: full-report
+    origin: report-proposal
+    problem: "How can an image Transformer preserve finer spatial detail when a coarse disjoint patch erases it?"
+    purpose: "Replace the patch projection with a finer one and refit compatible downstream layers."
+    keywords: ["fine detail","smaller patches","more tokens","new input projection","higher memory"]
+    source_terms: ["patch size eight","28 by 28","coarse patching"]
+    operation: "For 224-pixel images use a fresh stride-eight, 8-by-8 patch projection and a 28-by-28 position grid. Copy compatible encoder and head weights, reset moments and fine-tune under a new compute budget."
+    condition: "Token count becomes four times larger and pairwise terms roughly sixteen times larger. Compare against higher image resolution or an overlapping stem at matched device cost."
+    evidence: "Report proposal in Other restrictions with concrete remedies. The changed projection and token competition do not preserve the original model's function."
+    section: other-restrictions-with-concrete-remedies

@@ -1,0 +1,218 @@
+report: ../unet-2015-biomedical-segmentation.md
+choices:
+  - id: skip
+    origin: paper-or-release
+    problem: Later predictions need fine detail that may be lost when several input positions are combined into one.
+    purpose: Let a predictor read earlier features aligned with its outputs as well as features computed over a wider context.
+    keywords: [coarse features, local detail, alignment, localization, fine-scale features]
+    case_problem: A coarse segmentation representation can leave a decoder short of fine detail for pixel localization.
+    case_purpose: Give the decoder both local image evidence and wider context for the same output location.
+    case_keywords: [fine-scale features, spatial detail, pixel localization, high-resolution features]
+    transfer_condition: Use when an earlier feature retains the needed detail, its coordinates can be aligned with the prediction, and that extra tensor is available.
+    source_terms: [contracting path, expansive path, concatenation]
+    operation: Save encoder features before pooling. Crop and concatenate the corresponding features with decoder features at each resolution.
+    condition: The decoder reads a separate saved tensor. The coarse output alone supplies no inverse of pooling.
+    evidence: Published feature path. Results for the full system do not isolate a gain from this path alone.
+    section: what-changed-in-the-network
+  - id: tiles
+    origin: paper-or-release
+    problem: When a long or large input must be processed in parts, how can predictions near a cut still use neighboring observations from outside the part?
+    purpose: Give each independently processed output region all the input context its predictions require.
+    keywords: ["split input", "chunk boundaries", "border context", "independent piecewise inference", "read in tiles", "tiled scores", "output pixel context", "sampling phase at tile boundaries"]
+    case_problem: Predictions at an internal tile edge still need image values from beyond that edge.
+    case_purpose: Predict a large image piece by piece while supplying the neighborhood required for every committed output.
+    case_keywords: [tile edges, neighboring tiles, independent tile inference, border context, output coverage]
+    transfer_condition: Each part must be able to read the necessary margin from the original input. In a sequence, size the left and right margins for the permitted dependencies and align any internal sampling grid.
+    source_terms: [overlap-tile strategy, valid convolutions]
+    operation: Read a larger input tile and keep its central output region. Adjacent input tiles overlap and the retained output regions can meet without overlap.
+    condition: Internal tiles use actual neighboring pixels. Padding at the outer image boundary follows a separate rule. Matching a whole-image pass also requires compatible sampling-grid alignment.
+    evidence: Published tiling construction with worked geometry in the report.
+    section: place-each-output-at-the-correct-image-coordinate
+  - id: dense-evaluation
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can neighboring predictions share work when each needs a large local context?"
+    purpose: "Compute a dense grid of predictions in one pass."
+    keywords: ["overlapping input patches","repeated work","dense predictions"]
+    source_terms: ["sliding window","fully convolutional network"]
+    operation: "Apply the shared convolutions over an input tile and predict all supported output pixels together."
+    condition: "Each output needs a known correspondence to its source position. The valid output covers less area than the input."
+    evidence: "Predecessor comparison and adopted U-Net construction in Sections 1–2. The benchmark changes more than computation sharing."
+    section: what-changed-in-the-network
+  - id: learned-upsampling
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a decoder place different learned features at finer positions?"
+    purpose: "Expand each coarse feature into several position-specific vectors before refinement."
+    keywords: ["finer grid","learned upsampling","restore localization"]
+    source_terms: ["up-convolution","transposed convolution"]
+    operation: "Use a learned stride-two up-convolution with a separate channel mapping for each of four output offsets."
+    condition: "Output geometry must match the cropped skip map. Upsampling alone supplies no observed fine detail."
+    evidence: "Published decoder and Freiburg release. The report works through the geometry; the paper did not isolate this operator's gain."
+    section: what-changed-in-the-network
+  - id: separation-target
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a dense classifier learn to keep touching instances separate?"
+    purpose: "Supply a supervised boundary where adjoining instances would otherwise share a foreground label."
+    keywords: ["touching objects","merged instances","separator labels"]
+    source_terms: ["morphological separation","background separator"]
+    operation: "Use instance annotations to create background separators at contacts before training the semantic classifier."
+    condition: "The connectivity used to read out objects and the width of the separator affect small or diagonal contacts."
+    evidence: "Paper Figure 3. Exact morphology is unspecified; the report's four-neighbor construction illustrates one implementation."
+    section: teach-a-separator-between-touching-objects
+  - id: border-weight
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can errors between two nearby instances contribute more to training?"
+    purpose: "Concentrate feedback at ambiguous gaps between distinct instances."
+    keywords: ["touching boundaries","missed gaps","emphasize boundary errors"]
+    source_terms: ["distance to nearest two borders","spatial weight map"]
+    operation: "Combine class weighting with a distance term based on the nearest borders of two distinct instances and weight the pixel loss."
+    condition: "A high weight reinforces the assigned class. It cannot create a missing separator target. The released PhC training graph uses a separate two-input loss."
+    evidence: "Paper equations 1–2 and release comparison. No isolated performance gain for weighting was reported."
+    section: teach-a-separator-between-touching-objects
+  - id: aligned-deformation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a model learn plausible shape variation with limited dense annotations?"
+    purpose: "Generate new training shapes while keeping every label and its loss weight attached to the correct location."
+    keywords: ["few labeled examples","shape deformation","aligned augmentation"]
+    source_terms: ["elastic deformation","displacement field"]
+    operation: "Warp the image and supervision with one smooth displacement field. Apply intensity changes only to the image."
+    condition: "The deformation must preserve the task's labels. Transporting an existing distance map and recomputing distances after deformation give different weights."
+    evidence: "Paper Section 3.1 uses elastic augmentation. The report specifies interpolation for its reconstruction; benchmark results cover the whole system."
+    section: train-with-aligned-images-targets-and-weights
+  - id: view-ensemble
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can multiple transformed views vote on the same dense output?"
+    purpose: "Combine predictions after putting them back in a common coordinate system."
+    keywords: ["flipped views","align predictions","test time averaging"]
+    source_terms: ["flip ensemble","logit averaging"]
+    operation: "Undo each flip on the score grid and average aligned logits before class selection."
+    condition: "Requires label-preserving transforms. The released four-flip procedure and the paper's seven-rotation microscopy submission differ."
+    evidence: "Release inference code establishes the four-flip rule. The seven-rotation averaging domain is unspecified."
+    section: place-each-output-at-the-correct-image-coordinate
+  - id: volume-labels
+    origin: other-publication
+    pass: full-report
+    problem: "How can a model use context between slices when only a subset has labels?"
+    purpose: "Use context across slices to predict voxel labels and mask the loss at voxels with no annotation."
+    keywords: ["between slice context","sparse slice labels","volume segmentation","incomplete annotations","partially labeled positions","mask unknown targets"]
+    source_terms: ["3D U-Net","masked voxel loss"]
+    operation: "Use volumetric operations and mask unlabeled voxels in the loss."
+    condition: "Slices must have meaningful through-plane correspondence; an image-level label alone provides no observed voxel target."
+    evidence: "Later 3D U-Net construction cited in the report, distinct from the original two-dimensional experiments."
+    section: adapt-a-fitted-model-when-an-aligned-image-channel-is-available
+  - id: border-extension
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a predictor handle the true outer boundary when an input tile needs surrounding context?"
+    purpose: "Provide the missing margin under an explicit boundary convention."
+    keywords: ["outer edge context","small image","tile border padding"]
+    source_terms: ["mirror extrapolation","reflected border"]
+    operation: "Reflect observations at the source image boundary, while using real neighboring observations on interior tile boundaries."
+    condition: "Reflection imposes a boundary assumption. The Freiburg strip tiler and the report's repeated mirror extension differ on small inputs and tail filling."
+    evidence: "Paper/release overlap-tile construction and recorded implementation differences."
+    section: place-each-output-at-the-correct-image-coordinate
+  - id: ignore-unknown-label
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I train on labels at individual positions when some positions have no known class?"
+    purpose: "Give unknown positions an ignore label so they contribute no classification error."
+    keywords: ["incomplete annotations","unlabeled pixels","ignore label","missing target","partially labeled positions","mask unknown targets"]
+    source_terms: ["Freiburg PhC release","ignore_label","two-input loss"]
+    operation: "In the two-class Freiburg phase-contrast training graph, pass scores and labels to the loss and set label 2 to be ignored."
+    condition: "The ignored label is outside the two class indices. This graph supplies no spatial weight map. The fork's separate three-input loss and the report's cross-tile weighting answer other questions."
+    evidence: "The released PhC graph establishes the ignore-label setting and which loss inputs were used. Its adoption alone does not establish a gain."
+    section: train-with-aligned-images-targets-and-weights
+  - id: fuse-class-scores
+    origin: other-publication
+    pass: full-report
+    problem: "How can finer and coarser features contribute to the same dense class prediction?"
+    purpose: "Refine a coarse score map with scores at a finer resolution."
+    keywords: ["multiscale predictions","combine class scores","fine detail in dense predictions"]
+    source_terms: ["fully convolutional networks","skip score fusion","score addition"]
+    operation: "Project the finer features to class scores, upsample the coarse scores, align corresponding locations, and add the scores class by class."
+    condition: "The two maps need a common class ordering and aligned coordinates. U-Net's skip path instead presents feature channels to learned refinement layers."
+    evidence: "Long et al. §4.2 and Figure 3 give the predecessor's construction. The U-Net report compares where the two designs fuse information."
+    section: what-changed-in-the-network
+  - id: early-late-fusion
+    origin: other-publication
+    pass: full-report
+    problem: "How can a model use a second aligned measurement when each input source may need different features?"
+    purpose: "Choose where to combine the two sources in a segmentation network."
+    keywords: ["additional aligned input","early fusion","separate modality features"]
+    source_terms: ["RGB-D","late fusion","two streams"]
+    operation: "Compare feeding aligned color and depth inputs into one network with processing the two sources separately before combining predictions."
+    condition: "The comparison concerns aligned color and depth with both available at prediction. A second stream changes computation as well as the point of fusion."
+    evidence: "Long et al. §5 and Table 4 compare early and late fusion. The U-Net report's proposal to preserve fitted predictions with a zero-initialized input slice is separate."
+    section: adapt-a-fitted-model-when-an-aligned-image-channel-is-available
+  - id: instance-score
+    origin: other-publication
+    pass: full-report
+    problem: "How can evaluation detect merged instances even when foreground pixels are labeled correctly?"
+    purpose: "Score each reference object so that a prediction spanning more than one object can lose credit."
+    keywords: ["merged instances","pixel score hides errors","instance overlap"]
+    source_terms: ["Cell Tracking Challenge","SEG","Jaccard overlap"]
+    operation: "For each annotated object, find a prediction covering strictly more than half its area. Score the match by intersection over union, assign zero for a miss, then average over reference objects."
+    condition: "The score needs instance annotations. It cannot diagnose a merger from a binary foreground reference alone."
+    evidence: "The benchmark organizers define this score. The U-Net report works through the example of two merged objects. The published comparison evaluates complete segmentation systems."
+    section: read-the-historical-comparisons
+report_notes:
+  - id: tile-origin
+    origin: report-analysis
+    pass: full-report
+    problem: "Why can stitched predictions differ from a single full-input pass even with sufficient context?"
+    purpose: "Keep sampling phases consistent when whole-input agreement matters."
+    keywords: ["tile alignment", "stitched output differs", "pooling origin", "pooling alignment", "sampling phase", "tile origin", "match tiled scores"]
+    source_terms: ["pooling phase","valid convolution"]
+    operation: "Locate each central output on the original grid and align tile origins to the cumulative pooling stride when comparing with a larger pass."
+    condition: "Coverage and border margin alone do not ensure agreement. Use the same boundary extension, weights and evaluation mode."
+    evidence: "Report derivation. The paper's adjacent-output tiling does not by itself impose a common pooling phase."
+    section: place-each-output-at-the-correct-image-coordinate
+  - id: partial-loss
+    origin: report-analysis
+    pass: full-report
+    problem: "How can tiles with different amounts of supervision give each labeled site equal weight?"
+    purpose: "Prevent unmarked sites from acting as negatives and choose how much each labeled site counts."
+    keywords: ["incomplete annotations","unlabeled regions","unequal supervised area"]
+    source_terms: ["known-pixel mask","weighted cross entropy"]
+    operation: "Sum supervised loss numerators and weights across tiles before dividing by the total supervised weight."
+    condition: "A raw sum or equal average of tile means gives different gradients. Instance-distance weights also require reliable neighboring IDs."
+    evidence: "The report derives this cross-tile reduction. The paper prints a weighted sum. The PhC release's ignore-label decision is indexed separately."
+    section: train-with-aligned-images-targets-and-weights
+  - id: aligned-channel
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a fitted predictor accept an additional aligned measurement without changing its initial predictions?"
+    purpose: "Let a new input source start learning while preserving the old predictor at conversion."
+    keywords: ["new modality","add an input channel","keep existing predictions"]
+    source_terms: ["early fusion","zero-initialized input slice"]
+    operation: "Extend the first kernel with zero weights for the new channel and retain the existing parameters and output mapping."
+    condition: "Both modalities must be registered and available at prediction. A trainable upstream encoder initially receives no gradient through the zero slice."
+    evidence: "Report proposal with an initial-equivalence argument. Earlier RGB-depth experiments offer context, not measured benefit for this conversion."
+    section: adapt-a-fitted-model-when-an-aligned-image-channel-is-available
+  - id: distance-map
+    origin: report-analysis
+    pass: full-report
+    problem: "How can a spatial loss use the nearest two distinct objects when storing every object's distance map is too expensive?"
+    purpose: "Compute the same border weights using limited working storage."
+    keywords: ["nearest two objects","distance map memory","instance border weights"]
+    source_terms: ["Euclidean distance transform","two running minima"]
+    operation: "Process one instance-border distance transform at a time and update the two best distances at each position."
+    condition: "Keep equal distances to different instances as distinct candidates. Two locations on the same border do not represent two objects."
+    evidence: "Report implementation of the paper's distance rule, with an exact calculation. No runtime measurement."
+    section: teach-a-separator-between-touching-objects
+  - id: separation-evaluation
+    origin: report-analysis
+    pass: full-report
+    problem: "How can evaluation detect a model that labels all foreground correctly but merges adjacent instances?"
+    purpose: "Measure whether predicted objects remain separate as well as whether pixels have the right class."
+    keywords: ["merged instances","pixel score hides errors","split and merge evaluation"]
+    source_terms: ["object-wise intersection over union","SEG"]
+    operation: "Keep separator labels, architecture and training conditions fixed while changing the separator weight. Compare object merges as well as pixel scores."
+    condition: "Requires instance-level references and a specified connectivity rule. The original comparisons change several parts of the system."
+    evidence: "The report proposes this component comparison. Its use of the organizers' instance score is documented separately."
+    section: read-the-historical-comparisons

@@ -1,0 +1,487 @@
+report: ../transformer-2017-attention.md
+choices:
+  - id: scaled-dot-product
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a query combine content from allowed objects with comparable learned scores?"
+    purpose: "Return a weighted mixture of the values attached to permitted keys."
+    keywords: ["content based routing", "attention score scale", "weighted value aggregation", "padding mask"]
+    source_terms: ["scaled dot-product attention", "softmax", "values"]
+    operation: "Project each query and each memory object into query/key coordinates, divide pair dot products by the square root of key width, mask before softmax over keys, and combine the matching value vectors. Translation loss updates projections without target attention labels."
+    condition: "Keys and values must identify the same objects and each valid query needs a permitted key. Scaling controls dot products rather than value amplitude. A mask after softmax would change the result without renormalization."
+    evidence: "Vaswani et al. §3.2.1, Figure 2, and the report's two-key masked read."
+    section: "2-compute-one-attention-head-without-hiding-the-mask"
+  - id: multiple-heads
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a single position retrieve different mixtures from the same memory?"
+    purpose: "Allow several distinct distributions over keys before merging their outputs."
+    keywords: ["multiple retrieval patterns", "independent attention heads", "parallel content mixtures", "head count"]
+    source_terms: ["multi-head attention", "concatenation", "Table 3(A)"]
+    operation: "Learn independent query, key and value projections, attend separately, concatenate all value mixtures, then learn an output projection. Each encoder, decoder and cross-attention layer owns the projections for its use."
+    condition: "When varying count in Table 3(A), query/key and value widths changed inversely at fixed model width. Eight and sixteen heads both reached 25.8 development BLEU under that comparison; more heads need not improve results."
+    evidence: "Figure 2 and §3.2.2 give the computation. Table 3(A), English–German newstest2013, no checkpoint averaging, compares 1/4/8/16/32 heads."
+    section: "3-introduce-multiple-learned-heads"
+  - id: single-head
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can one content-based retrieval distribution replace several narrower ones at fixed model width?"
+    purpose: "Use one full-width attention head as a translation baseline."
+    keywords: ["single attention head", "one retrieval pattern", "single distribution", "head count"]
+    source_terms: ["one head", "Table 3(A)", "multi-head attention"]
+    operation: "Project to one 512-dimensional query, key and value at width 512, normalize one score row and pass its mixture through the learned output projection throughout the model."
+    condition: "This control trains one wider head from scratch. It does not establish what happens when trained heads are deleted. Same development evaluation as the multi-head comparison."
+    evidence: "Table 3(A), source p. 9, reports 24.9 BLEU versus base 25.8 at eight 64-wide heads."
+    section: "what-the-diagrams-and-results-establish"
+  - id: key-width
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much query and key capacity can be removed without narrowing the value payload?"
+    purpose: "Change compatibility width independently of memory value width."
+    keywords: ["key dimension", "query width", "attention score bottleneck", "fixed value width"]
+    source_terms: ["Table 3(B)", "key size d_k"]
+    operation: "With head count and value width fixed, project queries and keys to a smaller common width and use its square-root score divisor. Keep the values and output projection for the original value widths."
+    condition: "The base 8-head translation comparator uses 64-dimensional keys and values. This edit affects scoring and parameter count even when the output shape stays fixed."
+    evidence: "Source Table 3(B) rows on newstest2013 compare key widths 16 and 32 at 25.1 and 25.4 BLEU with 64 at 25.8. Table heading and §6.2 identify the control."
+    section: "what-the-diagrams-and-results-establish"
+  - id: bidirectional-source
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can each input position read evidence on both sides before a prediction?"
+    purpose: "Make contextual source representations for offline conditional generation."
+    keywords: ["context on both sides", "bidirectional token features", "full input attention", "complete source", "complete source sequence"]
+    source_terms: ["encoder self-attention", "encoder stack"]
+    operation: "At each source layer let valid source states query all valid source keys and their projected values, combine heads, and apply the residual and feed-forward stages. Deliver the final sequence as decoder memory."
+    condition: "The complete source sentence must be observed. Padding remains excluded and separate examples must remain isolated. Earlier states can change if a streaming service later supplies more source."
+    evidence: "Figure 1 and §3.2.3; report's three-relationship table and offline translation row."
+    section: "4-build-the-three-information-relationships-and-the-stacks"
+  - id: causal-target
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can known output prefixes be processed in parallel without revealing the next answer?"
+    purpose: "Learn to predict the next token from only legitimate target history."
+    keywords: ["causal attention", "future information", "masked prefix", "teacher forcing", "next token"]
+    source_terms: ["masked decoder self-attention", "shifted right", "auto-regressive"]
+    operation: "Shift the known target inputs right, restrict each valid target query to keys at or before its position, and train the next-token distribution using source memory. Generate unknown output by appending one predicted token to the prefix per step."
+    condition: "Both the shift and the causal restriction are required; the same-position residual leaks an unshifted label. Padding must still be masked. Parallel teacher forcing needs the target sequence during training only."
+    evidence: "§§3.1, 3.2.3; Figure 1 and the worked prediction of b in the loss section."
+    section: "4-build-the-three-information-relationships-and-the-stacks"
+  - id: source-memory
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an output prefix retrieve information from a separately encoded input?"
+    purpose: "Condition every output step on the observed source through a distinct memory read."
+    keywords: ["cross attention", "separate source memory", "conditional generation", "different input and output lengths", "dense cross-attention", "sequence to sequence", "full source for a short output"]
+    source_terms: ["encoder-decoder attention", "decoder queries", "encoder output"]
+    operation: "After masked decoder self-attention, let each target query attend to keys and values projected from final encoder states. Normalize over all valid source positions and feed the value mixture to the decoder residual. Train both stacks from translation loss."
+    condition: "The source is observed in full and its padding excluded. Target positions and source positions are different coordinate systems; a target causal triangle cannot be applied across them. Inference uses the source and the generated prefix."
+    evidence: "Figure 1, §3.2.3, and the source/target permission table with the decode procedure."
+    section: "4-build-the-three-information-relationships-and-the-stacks"
+  - id: fixed-position-input
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a sequence model represent token order without training a position table?"
+    purpose: "Give source and target tokens a fixed position-dependent input before any attention projection."
+    keywords: ["position information", "absolute position", "fixed position encoding", "token order", "no learned positions"]
+    source_terms: ["sinusoidal positional encoding", "sine and cosine", "position-wise embedding"]
+    operation: "Add paired sine/cosine features at geometric frequencies to the scaled learned token vector, then apply embedding dropout in training. Start coordinates separately in source and target. All projections see the sum."
+    condition: "Index order must carry meaning; analytic availability beyond training lengths is not evidence of useful extrapolation. The scale multiplies token embeddings alone."
+    evidence: "§§3.4–3.5, equations and width-four example; Table 3(E) compares fixed and learned positions."
+    section: "1-define-tokens-positions-and-prediction-targets"
+  - id: learned-position-input
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an encoder or decoder learn absolute token positions instead of using fixed waves?"
+    purpose: "Make a position-vector table trainable by the same token-prediction loss."
+    keywords: ["position information", "learned absolute position", "token order", "input position embeddings"]
+    source_terms: ["learned positional embeddings", "Table 3(E)"]
+    operation: "Replace the additive sinusoidal position features with learned rows indexed by token position at the embedding stage, preserving the rest of the translation model."
+    condition: "Valid position indices must be supported by the table. The evaluated source and target token roles remain those of offline translation; the test did not compare length extrapolation."
+    evidence: "§3.5 and Table 3(E), 25.7 versus 25.8 development BLEU, no averaging."
+    section: "what-the-diagrams-and-results-establish"
+  - id: vocabulary-tying
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When can input token lookup and output token classification use one set of weights?"
+    purpose: "Reuse lexical coordinates between two input embeddings and a vocabulary readout."
+    keywords: ["shared embedding weights", "tied output weights", "vocabulary projection", "weight tying"]
+    source_terms: ["three-way weight sharing", "embedding layers", "pre-softmax linear transformation"]
+    operation: "Look up both source and target subwords in a common trainable table; score output words by the decoder state times the same table transposed. Apply square-root width scaling on lookup. Training contributions from all uses update one parameter."
+    condition: "Source, target and output vocabulary IDs need compatible meanings. English–German shares a roughly 37,000-token vocabulary. The tutorial's restricted special-token output class policy is separate."
+    evidence: "§§3.4, 5.1 and report's input/output contract."
+    section: "1-define-tokens-positions-and-prediction-targets"
+  - id: post-residual-normalization
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Where can normalization act when stacking residual attention and token-wise transformations?"
+    purpose: "Normalize each token after combining its original state and a learned branch."
+    keywords: ["normalization placement", "post normalization", "post norm", "residual stack", "normalize after the attention residual addition"]
+    source_terms: ["Add & Norm", "post-LN", "layer normalization"]
+    operation: "Apply the sublayer, branch dropout, residual addition and then learned feature-wise layer normalization. The encoder does this for attention and its token-wise network; the decoder also does it for the source-memory read."
+    condition: "Normalize separately for each token and sublayer. Preserve the order, initializer and warmup of a reused translation checkpoint. Post-normalizing a zero-output branch need not preserve its input."
+    evidence: "Figure 1, §3.1 and the report's post_norm_residual procedure. Pinned Tensor2Tensor presets differ."
+    section: "4-build-the-three-information-relationships-and-the-stacks"
+  - id: token-feedforward
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can each token gain nonlinear capacity without another exchange between positions?"
+    purpose: "Apply the same nonlinear network independently to every position of a layer."
+    keywords: ["token-wise transformation", "feed-forward width", "per-position nonlinear features", "hidden dimension", "feedforward expansion"]
+    source_terms: ["position-wise feed-forward network", "ReLU", "Table 3(C)"]
+    operation: "Expand each token state with an affine map, rectify, then project back to the residual width before the residual dropout/add/normalization. Share the two maps across positions within a layer and learn separate maps in different layers. Vary the inner dimension without changing residual shape."
+    condition: "Table 3(C) compares 1024 and 4096 inner units with 2048 at base depth and width. The change affects per-token parameters and work; it does not add attention edges."
+    evidence: "§3.3, Figure 1 and source Table 3(C) give 25.4, 26.2 and base 25.8 development BLEU respectively."
+    section: "4-build-the-three-information-relationships-and-the-stacks"
+  - id: stack-depth
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does changing the number of repeated mixing stages affect a conditional sequence model?"
+    purpose: "Trade sequential refinement and cost against translation development quality."
+    keywords: ["number of layers", "stack depth", "sequential refinement", "depth ablation"]
+    source_terms: ["Table 3(C)", "number of layers N"]
+    operation: "Change the depth of the encoder and decoder stacks while keeping the base within-layer widths and other unlisted settings. Each retained layer has its own learned projections and feed-forward weights."
+    condition: "These are independently trained English–German configurations, not removal of layers from a pretrained checkpoint or equal-parameter comparisons."
+    evidence: "Source Table 3(C), p. 9, compares 2/4/8 layers (23.7/25.3/25.5 development BLEU) with the 6-layer base (25.8)."
+    section: "what-the-diagrams-and-results-establish"
+  - id: residual-width
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What changes when a whole sequence model's representation width is scaled?"
+    purpose: "Vary the state dimension and compatible per-head dimensions in both stacks."
+    keywords: ["residual width", "embedding dimension", "model width", "fixed head count"]
+    source_terms: ["Table 3(C)", "d_model", "key and value dimension"]
+    operation: "Change the embedding and residual dimensions and connected projections and normalizations. In the reported width rows, keep eight heads and jointly set key and value widths to 32 or 128 for residual widths 256 or 1024."
+    condition: "This changes several connected widths and parameter counts. It is distinct from the inner feed-forward and key-only comparisons. The results are for translation at the base update budget."
+    evidence: "Source Table 3(C), p. 9, 24.5 and 26.0 development BLEU versus 25.8 at width 512."
+    section: "what-the-diagrams-and-results-establish"
+  - id: residual-dropout
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much training noise should be applied to residual-branch and positional-input outputs?"
+    purpose: "Test regularization strength in an otherwise comparable translation model."
+    keywords: ["residual dropout", "embedding dropout", "regularization strength", "dropout rate"]
+    source_terms: ["residual dropout", "Table 3(D)", "P_drop"]
+    operation: "Randomly drop and rescale entries of the embedding-plus-position input and sublayer outputs before residual addition during training. Turn dropout off when generating translations. Compare probabilities under common remaining settings."
+    condition: "The base uses 0.1. Paper §5.4 covers these locations; internal attention and hidden dropout in other presets are separate decisions. The large-system results also change model size and schedule."
+    evidence: "§5.4, §§4–5 of the report and source Table 3(D), 0.2 yielded 25.5 versus base 25.8 development BLEU."
+    section: "5-connect-the-objective-updates-and-termination"
+  - id: no-dropout
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can the model be trained with deterministic residual branches and embedding inputs?"
+    purpose: "Use the published zero dropout control."
+    keywords: ["no dropout", "omit dropout", "regularization control", "deterministic training branches"]
+    source_terms: ["P_drop = 0", "Table 3(D)"]
+    operation: "Keep the translation architecture, label smoothing and schedule and pass sublayer outputs and embedding inputs through without dropout during training as well as decoding."
+    condition: "The control varies dropout in the base model; it does not test every kind of stochastic training or regularization."
+    evidence: "Source Table 3(D), p. 9, 24.6 development BLEU versus 25.8 at 0.1."
+    section: "what-the-diagrams-and-results-establish"
+  - id: smoothed-labels
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training reduce confidence in a single next-token label?"
+    purpose: "Soften observed next-token class targets during conditional generation training."
+    keywords: ["label smoothing", "soft targets", "prediction confidence", "next token loss"]
+    source_terms: ["label smoothing", "epsilon LS", "perplexity"]
+    operation: "Mix each observed token's hard target with vocabulary mass, minimize cross-entropy over valid labels and backpropagate through the whole translation system. Inference uses standard token logits and the generated prefix."
+    condition: "Table 3(D) varies smoothing alone: 0.2 gives 25.7 development BLEU versus 25.8 at 0.1. Exact special-token classes and uniform-mass convention are unspecified; the report supplies a labeled reconstruction. Better BLEU may coincide with worse perplexity."
+    evidence: "§5.4 and source Table 3(D), plus the report's translation_loss example."
+    section: "5-connect-the-objective-updates-and-termination"
+  - id: hard-labels
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can next-token classification train directly on the observed label without distributing target mass?"
+    purpose: "Keep a hard-target translation control for evaluating smoothing."
+    keywords: ["hard targets", "one-hot next token", "no smoothing", "unsmoothed cross-entropy"]
+    source_terms: ["epsilon LS = 0", "Table 3(D)"]
+    operation: "Use the observed nonpadding target token as the only positive class at each step, train with ordinary cross-entropy and retain the same decoder and search at prediction."
+    condition: "Table 3(D) holds base dropout fixed. Its per-subword perplexity and development BLEU use different evaluation criteria."
+    evidence: "Source Table 3(D), p. 9, hard labels 4.67 perplexity and 25.3 BLEU versus base 4.92 and 25.8."
+    section: "what-the-diagrams-and-results-establish"
+  - id: adam-warmup-decay
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the update size start small before decaying through a long sequence-training run?"
+    purpose: "Tie the optimizer rate to model width and completed update count."
+    keywords: ["learning rate warmup", "inverse square root schedule", "update count", "adaptive moments"]
+    source_terms: ["Adam", "warmup_steps", "inverse square root"]
+    operation: "Use Adam on learned translation parameters, increase the learning rate linearly for the first 4000 updates, then decrease it as the inverse square root of step, with width to the power minus one half as the scale."
+    condition: "The original base and big systems trained for 100,000 and 300,000 updates. Batch token counts, normalization, initialization and moments affect transfer of the rate; inference uses weights rather than optimizer state."
+    evidence: "§§5.1–5.3 and the report's update equations."
+    section: "5-connect-the-objective-updates-and-termination"
+  - id: beam-length-score
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an autoregressive model rank several completed sequences while accounting for different lengths?"
+    purpose: "Compare complete hypotheses after preserving their cumulative token probabilities."
+    keywords: ["length normalized beam search", "sequence generation", "candidate decoding", "variable output length"]
+    source_terms: ["beam search", "length penalty", "beam size 4"]
+    operation: "Encode the full source, extend causal target prefixes from next-token log probabilities, maintain a beam, and rank completed sequences with a length penalty. The published evaluation uses beam width four, exponent 0.6 and a length cap of input length plus 50."
+    condition: "Requires a trained source-conditioned causal decoder, tokenizer, end symbol and input. Translation test results use averaged parameters. The report's pool management and termination complete an unspecified part of the evaluation."
+    evidence: "§6.1, including the cited Wu et al. §7 length normalization; report §6 explicitly distinguishes the tutorial's search policy."
+    section: "6-generate-unknown-outputs-and-interpret-reported-decoding"
+  - id: checkpoint-mean
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can several late training states deliver a single predictor with no extra inference passes?"
+    purpose: "Average corresponding model parameters before generation."
+    keywords: ["checkpoint averaging", "average weights", "single inference model", "late checkpoints"]
+    source_terms: ["checkpoint averaging", "last five checkpoints", "last 20 checkpoints"]
+    operation: "Arithmetic-average the last five base or twenty big translation checkpoints parameter by parameter and decode with this single model. Do not average generated probabilities or combine beam outputs."
+    condition: "All states must have corresponding weight coordinates. The paper's held-out translation results use this evaluation policy; its Table 3 architecture variations use single models."
+    evidence: "§6.1 and report's contrast between Table 2 and unaveraged Table 3."
+    section: "6-generate-unknown-outputs-and-interpret-reported-decoding"
+  - id: unaveraged-predictor
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a single learned state be used to evaluate a structural change without checkpoint averaging?"
+    purpose: "Use the evaluated model weights directly at decoding."
+    keywords: ["live weights", "unaveraged weights", "single checkpoint", "model selection"]
+    source_terms: ["no checkpoint averaging", "Table 3"]
+    operation: "For the English–German development variations, decode with the trained model parameters without combining checkpoint arrays. Apply the corresponding vocabulary and translation evaluation."
+    condition: "This evaluation accompanies Table 3 architecture variations; it is not a controlled measurement of averaging versus the headline test procedure."
+    evidence: "Report's Table 2–3 discussion and the Table 3 development comparison paragraph."
+    section: "what-the-diagrams-and-results-establish"
+  - id: linearized-parsing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a conditional sequence model output a structured syntactic analysis?"
+    purpose: "Represent a parse as a token sequence and adapt output search to its length."
+    keywords: ["structured output", "linearized tree", "constituency parsing", "long target sequence"]
+    source_terms: ["English constituency parsing", "WSJ", "linearized parse"]
+    operation: "Train the conditional Transformer to generate a linearized constituency analysis from sentence tokens. Use a four-layer, width-1024 model with beam width 21, length penalty 0.3 and cap of source length plus 300."
+    condition: "Requires supervised or semi-supervised parsing data and the matching parse serialization/evaluator. The Wall Street Journal-only and semi-supervised settings have distinct F1 scores; the translation output head does not supply a parser."
+    evidence: "§6.3 and Table 4; report's parsing paragraph."
+    section: "use-and-adapt-the-method"
+  - id: restricted-neighborhood
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can long inputs be processed without evaluating every token pair?"
+    purpose: "Use a fixed local neighborhood and accept longer paths to distant evidence."
+    keywords: ["local window attention", "restrict pair count", "local neighbors", "long input"]
+    source_terms: ["restricted self-attention", "neighborhood size r", "Table 1"]
+    operation: "Restrict each query's key/value participants to a neighborhood centered at that position and normalize among allowed keys. Implement only those pair calculations to reduce work."
+    condition: "The 2017 source proposes this for investigation, without reporting a translation outcome. Fixed local access can require stacked layers to connect distant tokens."
+    evidence: "§4 and Table 1, reported explicitly in the dense-pair section."
+    section: "dense-pair-mixing-under-a-long-sequence-budget"
+  - id: recurrent-alignment
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can each new output use an input-dependent alignment while a decoder state advances sequentially?"
+    purpose: "Learn to select source annotations anew for each prediction."
+    keywords: ["recurrent decoder", "learned source alignment", "weighted source annotations", "cross attention"]
+    source_terms: ["Bahdanau attention", "alignment distribution", "context vector"]
+    operation: "Bahdanau, Cho and Bengio's recurrent sequence model scores source annotations for the current decoding step, normalizes the alignment and sums the annotation vectors. The decoder uses that context and recurrent state to predict the next output."
+    condition: "Requires encoded source annotations and the previous decoder state at generation. Unlike parallel target self-attention at training, recurrent states retain their sequential dependence."
+    evidence: "Report's Bahdanau paragraph citing §3 of their paper."
+    section: "method-coverage-and-inherited-foundations"
+  - id: convolutional-transduction
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can known sequence positions be processed in parallel with a local mixing operator?"
+    purpose: "Use convolutional stacks with source attention inside the decoder."
+    keywords: ["parallel sequence training", "local sequence modeling", "convolutional decoder", "source attention"]
+    source_terms: ["Gehring et al.", "ConvS2S", "convolutional sequence to sequence learning"]
+    operation: "Gehring et al. stack convolutions over sequence positions and use attention to source states in decoder layers. Train in parallel at known target positions while respecting prediction history."
+    condition: "Local kernels need successive layers to connect distant positions. Conditional generation still requires the observed source and preceding outputs."
+    evidence: "Report's Gehring paragraph citing §§2–3 of their paper."
+    section: "method-coverage-and-inherited-foundations"
+  - id: head-pruning
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can the number of working attention heads be reduced after training?"
+    purpose: "Learn which trained heads can be removed under a prediction objective."
+    keywords: ["remove attention heads", "post-training pruning", "trained head redundancy", "learned gates"]
+    source_terms: ["Voita et al.", "head pruning", "regularized objective"]
+    operation: "Gate previously learned heads, train with a sparsity penalty and task loss, then prune inactive heads. In the cited encoder experiment fine-tune the encoder with the decoder frozen."
+    condition: "Requires a trained model and recovery data. The experiment does not establish equivalence to training a one-head model from scratch or choosing by attention visualizations alone."
+    evidence: "Voita et al. §§6.1–6.3 as discussed in the report's head-pruning paragraph."
+    section: "what-the-diagrams-and-results-establish"
+  - id: pre-residual-normalization
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can normalization precede a learned branch while preserving a direct residual path?"
+    purpose: "Test an alternative stack order whose initial gradients and warmup needs can differ."
+    keywords: ["normalization placement", "pre normalization", "pre norm", "direct residual path"]
+    source_terms: ["Xiong et al.", "Pre-LN", "final layer normalization"]
+    operation: "Apply a sublayer to a normalized token state, add its output to the original state and normalize at the stack output. Train with an initialization and schedule selected for this architecture."
+    condition: "This changes a post-normalized checkpoint's computation. Xiong et al. study particular initialization assumptions and experiments; warmup removal is not established for every such stack."
+    evidence: "Report's Xiong paragraph citing §3 and Table 1."
+    section: "what-the-diagrams-and-results-establish"
+  - id: exact-tiled-attention
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can all pairs remain visible when storing a full attention matrix exceeds memory?"
+    purpose: "Compute exact dense attention with lower memory traffic."
+    keywords: ["exact dense attention", "avoid storing scores", "all pairs", "memory limited attention"]
+    source_terms: ["FlashAttention", "tiling", "recomputation"]
+    operation: "Dao et al. process blocks of queries, keys and values with online normalization and recompute needed intermediates on the backward pass. Keep the dense operator and value mixture in the translation architecture."
+    condition: "The mask and precision must support the same dense operation. Tiling still evaluates allowed pairs; no historical speed or translation gain from this later implementation is established here."
+    evidence: "Report's Dao paragraph citing FlashAttention §§2.2–3.2 and the dense-pair section."
+    section: "what-the-diagrams-and-results-establish"
+  - id: local-global-routes
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a long sequence retain selected direct long-range communication alongside a local window?"
+    purpose: "Give selected positions global visibility and keep ordinary queries mostly local."
+    keywords: ["local and global attention", "global tokens", "select long range connections", "task selected tokens"]
+    source_terms: ["Longformer", "local and global attention"]
+    operation: "Longformer combines sliding-window attention with designated global positions. Global queries read all valid sequence values; ordinary queries can read globals as well as their local keys and values."
+    condition: "Globals must be selectable from inputs available at inference. Actual local gathering or a suitable kernel is needed to reduce arithmetic. This is not the report's alternating full-layer proposal."
+    evidence: "Longformer §3.1 cited in the report's dense-pair paragraph."
+    section: "dense-pair-mixing-under-a-long-sequence-budget"
+  - id: relative-key-score
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a query's compatibility with a token depend explicitly on signed distance or edge type?"
+    purpose: "Alter attention logits with a learned relation for each permitted query-key pair."
+    keywords: ["relative position", "signed distance", "pairwise relation score", "query dependent bias", "use relative displacement in the attention score", "token distance", "relative distance"]
+    source_terms: ["Shaw et al.", "relative position representations", "key edge vector"]
+    operation: "Shaw et al. index learned relative vectors by the clipped key-minus-query offset, add the corresponding vector to each key in its query's dot product, and normalize over admissible keys. The content values can remain unchanged."
+    condition: "A pair needs meaningful coordinates or an available relation. Clipping merges larger offsets. This alternative does not use the report's zero-initialized logarithmic buckets."
+    evidence: "Shaw et al. §§3.1–3.3 cited in the first two paragraphs of the position-semantics section."
+    section: "position-semantics-that-depend-on-distance-or-relations"
+  - id: relative-value-payload
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a selected object send a different payload depending on its relation to the query?"
+    purpose: "Include an edge representation in the content transmitted by attention."
+    keywords: ["relative value", "relation dependent payload", "edge messages", "pair-specific value"]
+    source_terms: ["Shaw et al.", "value edge representation", "relative position value"]
+    operation: "In Shaw et al., add the learned relation vector associated with a directed pair to its value contribution, then take the attention-weighted sum. The key-side relation for weighting and this value-side contribution are separately selectable."
+    condition: "Requires a relation index defined for each permitted pair and value-width vectors. The report's key-only checkpoint adaptation leaves values untouched and supplies no result for the value modification."
+    evidence: "Report's clipped-distance comparison citing Shaw et al. §§3.1–3.3 (their Eqs. 3–4)."
+    section: "position-semantics-that-depend-on-distance-or-relations"
+  - id: image-patch-encoder
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a sequence model produce one prediction for a grid made of local patches?"
+    purpose: "Map patches to width-compatible tokens and read one image prediction."
+    keywords: ["image patches", "image classification", "spatial positions", "class token", "encoder only"]
+    source_terms: ["Vision Transformer", "ViT", "patch embedding"]
+    operation: "Vision Transformer projects nonoverlapping patches, adds a class token and position representations, applies a bidirectional pre-normalized vision encoder with Gaussian Error Linear Units, and classifies from its class state."
+    condition: "Requires an image, its patch-grid geometry and a compatible trained encoder and task head at prediction. Translation vocabulary or source-conditioned decoder weights do not transfer directly."
+    evidence: "Report's image-classification row citing Dosovitskiy et al. §3.1."
+    section: "use-and-adapt-the-method"
+  - id: shared-subword-vocabulary
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can source and target text use compatible token identities and represent words with smaller units?"
+    purpose: "Segment both languages into a shared inventory that the translation model can embed and predict."
+    keywords: ["subword tokenization", "shared vocabulary", "paired languages", "byte-pair encoding", "token identity"]
+    source_terms: ["shared source-target vocabulary", "BPE", "English–German"]
+    operation: "Learn a joint byte-pair subword vocabulary on permitted training text. Encode source and target with the saved merges and shared indices, train the conditional model on those units and decode generated units with the same tokenizer."
+    condition: "The English–German run used about 37,000 units. Compatible token meanings permit the separate choice of weight tying. The actual tokenizer artifact and complete evaluation signature were not recovered."
+    evidence: "P1 §5.1 and report §1 tokenizer paragraph; the vocabulary and tokenization are inherited preparation, not an attention ablation."
+    section: "1-define-tokens-positions-and-prediction-targets"
+  - id: wordpiece-vocabulary
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a translation model use subword units when its text corpus and vocabulary differ from a shared byte-pair setup?"
+    purpose: "Define a separate word-piece input and output inventory for the language pair."
+    keywords: ["subword tokenization", "word pieces", "token vocabulary", "different language pair"]
+    source_terms: ["word-piece vocabulary", "English–French", "32,000 tokens"]
+    operation: "Segment English–French text with the study's 32,000-unit word-piece vocabulary. Train and decode with consistent token identifiers and preserve its vocabulary for use at prediction."
+    condition: "The English–French corpus differed from the English–German shared byte-pair run, so the reported scores cannot isolate the choice of tokenizer. The original tokenizer artifact is unavailable."
+    evidence: "P1 §5.1 and report §1 tokenizer paragraph, English–French sentence. The separately reported 41.8 vs 41.0 score discrepancy is unresolved."
+    section: "1-define-tokens-positions-and-prediction-targets"
+  - id: length-batching
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a sequence model form training batches without letting exceptionally long examples dominate padding?"
+    purpose: "Group paired sequences of similar length and budget training by tokens."
+    keywords: ["length-based batching", "token budget", "variable-length training", "padding overhead", "paired sequences"]
+    source_terms: ["approximate sequence length", "25,000 source tokens", "25,000 target tokens"]
+    operation: "Batch sentence pairs by approximate length, targeting about 25,000 source and 25,000 target tokens in the reported eight-device translation setup. Train on valid labels and keep the paired source and target together."
+    condition: "This is a training data arrangement. It does not require batching new inputs the same way at prediction. Match realized valid token exposure when comparing training budgets."
+    evidence: "P1 §5.1, §5.2; the report's historical recipe paragraph below the Adam equations preserves the token counts."
+    section: "5-connect-the-objective-updates-and-termination"
+  - id: annotated-parsing-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a sequence model predict structured outputs when only manually annotated examples may be used?"
+    purpose: "Train linearized constituency prediction using the annotated treebank alone."
+    keywords: ["fully supervised parsing", "no silver labels", "manual annotations only", "structured prediction", "limited labeled data"]
+    source_terms: ["WSJ only", "discriminative", "Wall Street Journal"]
+    operation: "Fit a four-layer width-1024 encoder-decoder to generate linearized trees using only the Wall Street Journal training sentences and their supplied parses. Decode with the parsing-specific beam and length settings."
+    condition: "The paper reports about 40,000 training sentences and a 16,000-token vocabulary here. Annotation and evaluation conventions must match; the source-only setting and the larger semi-supervised route have different training data."
+    evidence: "P1 §6.3 and Table 4: 91.3 F1 on WSJ section 23; the report's published parsing transfer paragraph distinguishes the two regimes."
+    section: "use-and-adapt-the-method"
+  - id: additional-parses
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can structured-output training use a larger supply of parser-generated labels?"
+    purpose: "Augment the training corpus for a sequence-to-tree prediction task."
+    keywords: ["semi-supervised parsing", "additional labeled corpus", "silver parses", "structured output", "parser-generated labels"]
+    source_terms: ["semi-supervised", "high-confidence and BerkleyParser corpora", "WSJ 23"]
+    operation: "Train the same four-layer conditional parsing architecture with the larger corpora of parses used in the paper's semi-supervised setting. Decode its serialized tree and evaluate under the same WSJ section 23 protocol."
+    condition: "The source reports approximately 17 million sentences and a 32,000-token vocabulary in the larger setting, versus about 40,000 and 16,000 for WSJ-only training. This does not isolate the effect of any one extra corpus."
+    evidence: "P1 §6.3 and Table 4: 92.7 F1 in the semi-supervised setting; report Use and adapt the method, parsing paragraph."
+    section: "use-and-adapt-the-method"
+report_notes:
+  - id: greedy-generation
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a conditional model generate a bounded sequence with a single active hypothesis?"
+    purpose: "Choose the most probable next token from the growing prefix."
+    keywords: ["greedy decoding", "single hypothesis", "stop at end token"]
+    source_terms: ["greedy argmax", "full-prefix decoding"]
+    operation: "Encode the complete source once. Re-evaluate the decoder on its shifted prefix, append the largest next-token logit, and stop on an end token or output cap. Return decoded output with its termination status."
+    condition: "Requires a trained conditional causal decoder and its vocabulary. This tutorial baseline differs from the paper's beam-search evaluation."
+    evidence: "Report §6, first paragraph and full-prefix decoder explanation."
+    section: "6-generate-unknown-outputs-and-interpret-reported-decoding"
+  - id: cached-decoding
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a source-conditioned decoder avoid recomputing previous positions while generating?"
+    purpose: "Retain each layer's causal keys and values and its projected fixed source memory."
+    keywords: ["decoder cache", "incremental inference", "reuse past states", "beam parent reorder", "fixed source memory"]
+    source_terms: ["key/value cache", "causal self-attention", "cross-attention projections"]
+    operation: "Save per-layer target keys and values and append only the new token's pair at its absolute position. Project complete source memory once per decoder layer, carry it through subsequent steps, and reorder or copy per-beam state with parent selection."
+    condition: "Requires a trained causal decoder, fixed source and weights, compatible position and masking rules, and isolated example/beam state. Full-prefix decoding supplies the reference output."
+    evidence: "Report §6, optional-cache paragraph, and §7 cost explanation. The paper's benchmark does not establish this particular cache implementation."
+    section: "6-generate-unknown-outputs-and-interpret-reported-decoding"
+  - id: periodic-full-layers
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can an otherwise local encoder periodically compare distant positions directly?"
+    purpose: "Alternate local mixing with a full self-attention layer every chosen number of layers."
+    keywords: ["occasional dense layers", "local and global attention", "long range access", "local attention budget"]
+    source_terms: ["local encoder layers", "full mixing layer", "radius"]
+    operation: "Use local valid source keys and values in most layers and all valid source keys and values in every kth layer. Train the changed graph under the same translation task loss."
+    condition: "Use an actual local kernel, choose k no greater than depth when a full read is required, and account for dense peak cost. Compare quality on distant dependencies and real savings to efficient dense and pure local baselines."
+    evidence: "Report's local/full schedule and rejection comparison. The specific layer schedule is a proposal."
+    section: "dense-pair-mixing-under-a-long-sequence-budget"
+  - id: binned-relation-port
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a trained absolute-position encoder initially preserve its logits while learning more distant relation distinctions?"
+    purpose: "Add signed exact-near and logarithmically grouped far key offsets to the score."
+    keywords: ["preserve checkpoint at initialization", "signed distance buckets", "pairwise relation score", "far offsets"]
+    source_terms: ["zero-initialized key table", "logarithmic tail", "relation index"]
+    operation: "Retain absolute position inputs. In each encoder layer add a zero-initialized learned key-side table shared across heads, index by signed offset or supplied edge, and train with the task objective. Keep values, causal decoder and cross-attention unchanged."
+    condition: "Requires valid positions/edge features during inference, saved bucket rule and new parameter slots. Clipping and bucketing still merge distances. Compare against absolute and published clipped-relative baselines."
+    evidence: "Report's key-only conversion, bucket example and validation discussion following the Shaw comparison."
+    section: "position-semantics-that-depend-on-distance-or-relations"
+  - id: forecast-origin
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can an attention model forecast when future measurements are unavailable?"
+    purpose: "Construct only inputs and forecast queries available at the forecast origin."
+    keywords: ["forecast horizon", "future leakage", "irregular time", "time series forecasting"]
+    source_terms: ["multivariate forecasting", "future queries"]
+    operation: "Embed observed measurements with timestamps and missingness, construct admissible future queries and use a regression or distributional prediction head. Choose direct or autoregressive horizon targets explicitly."
+    condition: "Real time must describe irregular intervals. Future-derived scaling, hidden-state paths or teacher-forced unavailable targets would invalidate deployment; effectiveness was not evaluated."
+    evidence: "Report's multivariate forecasting row and online-arrivals discussion."
+    section: "use-and-adapt-the-method"
+  - id: set-visibility
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can attention respect unordered inputs without imposing an arbitrary sequence order?"
+    purpose: "Preserve object correspondence and use the required symmetry at readout."
+    keywords: ["unordered objects", "set prediction", "permutation invariance", "relation features"]
+    source_terms: ["sets or relational objects", "invariant or equivariant readout"]
+    operation: "Use object features and available relations with permissible attention edges, omit arbitrary row coordinates, and combine contextualized outputs with an invariant or equivariant readout appropriate to the target."
+    condition: "The task must justify the symmetry and relation labels must be known at use time. No particular set model or measured result is supplied."
+    evidence: "Report's sets or relational objects row."
+    section: "use-and-adapt-the-method"

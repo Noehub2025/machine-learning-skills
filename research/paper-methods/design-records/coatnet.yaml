@@ -1,0 +1,520 @@
+report: ../coatnet-2021-convolution-attention.md
+choices:
+  - id: late-global-stages
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "At what stage can a hierarchy switch from local filters to global content comparisons?"
+    purpose: "Keep local detail processing early and give coarser features access to the full grid."
+    keywords: ["choose stage operators", "local then global", "allocate global attention", "hybrid backbone"]
+    source_terms: ["C-C-T-T", "CoAtNet"]
+    operation: "After a convolutional stem, use inverted bottlenecks in S1 and S2, then full relative self-attention and feedforward blocks in S3 and S4. Reduce the grid at stage entrances and train the complete classifier."
+    condition: "Spatial reductions and increasing widths accompany the switch. Table 2 compares transfer after source pretraining; source precision alone did not distinguish the two leading layouts."
+    evidence: "P1 Figure 1, Table 2 and Appendix A.1. At 224 the two-late-stage model reached 82.39 compared with 81.78 for three attention stages after the reported fine-tune."
+    section: "evidence-and-possible-causes"
+  - id: relative-bias
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can global interactions depend on both content and the signed displacement between inputs?"
+    purpose: "Learn direction-specific preferences even for pairs with similar content."
+    keywords: ["pairwise bias", "signed relative position", "direction matters", "global attention", "use relative displacement in the attention score"]
+    source_terms: ["relative attention", "Eq. 3"]
+    operation: "In each head add the scalar for the query-minus-key grid offset to the content logit. Normalize across the full feature map and combine its values. Learn separate two-dimensional tables per block and head."
+    condition: "A fixed grid and signed offset convention are required. Finite boundaries and stride still affect translation behavior. A scalar normalized weight per head does not implement an arbitrary signed channelwise filter."
+    evidence: "P1 Eqs. 1–3, Appendix A.1 and Table 6. At 224 the reported top-1 changed from 83.8 without bias to 84.1 with bias."
+    section: "construction-and-development"
+  - id: narrow-residual-bottleneck
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a block filter many intermediate channels while connecting narrower representations?"
+    purpose: "Separate spatial filtering from channel mixing at a local stage."
+    keywords: ["per-channel local filter", "narrow shortcuts", "inverted bottleneck"]
+    source_terms: ["MobileNetV2", "MBConv"]
+    operation: "Expand channels pointwise, filter each expanded channel independently and project to a narrow output. Link matching narrow representations by a residual connection."
+    condition: "MobileNetV2 supplies the earlier bottleneck. The CoAtNet instantiation adds gates and uses its own activations, preactivation and stride placement."
+    evidence: "MobileNetV2 Section 3 and Table 1, cited under construction; P1 Appendix A.1 specifies the CoAtNet instance."
+    section: "construction-and-development"
+  - id: bucketed-offsets
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How could layers share a position preference while grouping distant displacements?"
+    purpose: "Share a compact bias lookup across a stack."
+    keywords: ["distance bucket", "reuse across layers", "relative distance", "use relative displacement in the attention score"]
+    source_terms: ["T5 relative position bias"]
+    operation: "Use T5's learned scalar offsets bucketed by relative distance for each head, sharing the bias parameters across layers."
+    condition: "T5 is the cited precedent on sequences. The CoAtNet image experiment instead learns an unbucketed two-dimensional table separately in each block."
+    evidence: "T5 Section 2.1 as identified in the report. CoAtNet did not run a matched T5 bucket ablation."
+    section: "construction-and-development"
+  - id: window-bias
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can local content comparisons retain relative position at bounded cost per site?"
+    purpose: "Keep displacement biases when each site reads a limited window."
+    keywords: ["local attention", "bounded neighborhood", "relative position", "use relative displacement in the attention score"]
+    source_terms: ["Swin", "window-restricted relative bias"]
+    operation: "Restrict a query to its window and add a head-specific relative-position bias before weighting values."
+    condition: "This is the Swin construction cited for comparison. Restricting the eligible keys changes CoAtNet's unrestricted attention graph."
+    evidence: "Construction paragraph comparing T5 and Swin. No matched replacement result in P1."
+    section: "construction-and-development"
+  - id: all-local
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a hierarchy use local convolutions at every compared stage?"
+    purpose: "Test whether late global attention is needed at a given data and training budget."
+    keywords: ["choose stage operators", "all local", "convolution only"]
+    source_terms: ["C-C-C-C", "Figure 1"]
+    operation: "Keep the common convolutional stem and use mobile convolution blocks in all four body stages. Train the full classifier in the matched layout study."
+    condition: "Figure 1 uses comparable size and arithmetic, different original training lengths on the two datasets and no main-recipe augmentation. This is not a universal ceiling on convolution."
+    evidence: "P1 Section 2 and Figure 1, all-convolution curve. The JFT ordering differed from that on ImageNet."
+    section: "evidence-and-possible-causes"
+  - id: last-only-global
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Is one late stage of global mixing sufficient for the predicted result?"
+    purpose: "Reserve the most expensive interactions for the coarsest stage."
+    keywords: ["choose stage operators", "last stage only", "one attention stage"]
+    source_terms: ["C-C-C-T", "Figure 1"]
+    operation: "Use local mobile convolution in the first three body stages and Transformer blocks in the last. Train under the same layout comparison protocol."
+    condition: "The full hierarchy was tested. Similar arithmetic does not imply equal hardware time or isolate a single kernel's effect."
+    evidence: "P1 Section 2 and Figure 1, one-attention-stage curve."
+    section: "evidence-and-possible-causes"
+  - id: early-global
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What changes if global mixing begins one stage earlier?"
+    purpose: "Compare longer access to global context against retaining another local stage."
+    keywords: ["choose stage operators", "earlier global context", "stage allocation"]
+    source_terms: ["C-T-T-T", "Table 2"]
+    operation: "After the common stem and first convolutional body stage, use relative attention for all three remaining stages. Fine-tune the chosen pretrained model on the target data."
+    condition: "The additional attention starts at a finer grid. Under Table 2's transfer setting JFT source precision was 34.36 versus 34.40 for C-C-T-T; evaluate the target metric separately."
+    evidence: "P1 Figure 1 and Table 2. Transfer top-1 at 384 was 84.02 versus 84.23, without a reported uncertainty interval."
+    section: "evidence-and-possible-causes"
+  - id: single-scale-patches
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should the network start directly from coarse patches instead of constructing a multistage hierarchy?"
+    purpose: "Test an attention stack with one aggressive initial spatial reduction."
+    keywords: ["patch stem", "single scale", "coarse input tokens"]
+    source_terms: ["ViTrel", "Figure 1"]
+    operation: "Form patches with the ViT-style stem and apply relative attention at a common scale. Compare the resulting classifier against the stage-based models."
+    condition: "The initial reduction, the hierarchy and the body differ. The authors suggest early detail loss as one explanation."
+    evidence: "P1 Section 2 and Figure 1, ViTrel control."
+    section: "evidence-and-possible-causes"
+  - id: content-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does a learned displacement preference improve predictions beyond content similarity alone?"
+    purpose: "Isolate the relative bias in an otherwise compatible attention block."
+    keywords: ["content alone", "remove positional bias", "position ablation"]
+    source_terms: ["Table 6", "no relative attention bias"]
+    operation: "Use the Transformer’s inherited multihead scaled query-key dot products without an offset term. Normalize each head over the complete grid, combine its values, concatenate and project the heads, and train the comparison model."
+    condition: "Use matching resolution and training setup. Table 6's transfer row does not specify a complete checkpoint."
+    evidence: "Construction names Transformer as the predecessor. P1 Table 6 tests this content-only control: ImageNet 83.8 and 85.3 at 224 and 384, and 87.4 after ImageNet-21K transfer, against 84.1, 85.7 and 87.9 with bias."
+    section: "evidence-and-possible-causes"
+  - id: depth-allocation
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Where should additional blocks go at a fixed total depth?"
+    purpose: "Trade local-stage work for later global-stage work."
+    keywords: ["allocate depth", "move blocks between stages", "local global balance"]
+    source_terms: ["CoAtNet-2", "Table 7"]
+    operation: "Compare stage depths (2,2,6,14,2), (2,2,2,18,2) and (2,2,8,12,2) using the same stage types and total block count."
+    condition: "Moving a block changes the grid, width and operator at which it works. Equal count does not preserve the compute budget."
+    evidence: "P1 Table 7 reports 84.1, 83.4 and 84.0 for CoAtNet-2 on ImageNet. Its separate CoAtNet-3 transfer comparison tests only the first two layouts: source precision is 53.0 for both and target top-1 is 87.6 vs 87.4."
+    section: "evidence-and-possible-causes"
+  - id: head-width
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How many feature coordinates should share one set of attention weights?"
+    purpose: "Vary attention head width while holding the stage width fixed."
+    keywords: ["head dimension", "number of heads", "shared spatial weights"]
+    source_terms: ["head size 32 or 64", "Table 8"]
+    operation: "Partition the same stage width into heads of size 32 or 64. Each head computes its own softmax and relative bias."
+    condition: "Reinterpreting old channel partitions changes the function. Device speed and predictive quality are separate outcomes."
+    evidence: "P1 Table 8, CoAtNet-2 84.1 for 32 and 83.9 for 64 at 224. Appendix A.2 Table 11 also uses width 64 for the CoAtNet-5 JFT model. The report's procedure for reusing a checkpoint is separate."
+    section: "evidence-and-possible-causes"
+  - id: modernize-recipe
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Does an apparent architecture advantage persist under a stronger baseline training recipe?"
+    purpose: "Establish a fair starting point before changing structure."
+    keywords: ["baseline training policy", "matched comparison", "modernize training"]
+    source_terms: ["ConvNeXt", "ResNet-50"]
+    operation: "Train the convolutional baseline under the updated training recipe before applying architecture changes and then measure the new starting score."
+    condition: "The ConvNeXt recipe and baseline are a separate experiment. The combined changes do not isolate the causal contribution of any one training setting to CoAtNet."
+    evidence: "Cited ConvNeXt Section 2.1, which reports 76.1 to 78.8 for its own baseline."
+    section: "evidence-and-possible-causes"
+  - id: sparse-global
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can high-resolution features access distant locations without all-to-all comparisons?"
+    purpose: "Add long-distance interactions at an earlier stage while bounding each attention group."
+    keywords: ["early global context", "sparse grid", "window and grid"]
+    source_terms: ["MaxViT block attention", "grid attention"]
+    operation: "Apply local block attention and sparse grid attention to different groupings of the feature map so distant sites can exchange features within the hierarchy."
+    condition: "The resulting graph changes pair access. It cannot be substituted as an exactly equivalent implementation of CoAtNet full attention."
+    evidence: "MaxViT Section 3.2 and Table 7 as cited for the different allocation and early interaction."
+    section: "evidence-and-possible-causes"
+  - id: family-scaling
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can stage widths and block counts be varied across a family without searching every stage independently?"
+    purpose: "Scale the stages carrying most local and global computation while keeping a common structure."
+    keywords: ["scale a family", "middle stage depth", "stage widths"]
+    source_terms: ["CoAtNet 0 through 4", "Table 3"]
+    operation: "Keep the same succession of operators. Increase S2 and S3 repeats in the deeper variants, select S0 width separately and double widths from S1 through S4."
+    condition: "Table 3 defines each variant. Depth, width, cost and recipe can change together. This describes fresh model configurations."
+    evidence: "P1 Section 4.1 and Table 3, including the 6/14 and 12/28 repeat allocations."
+    section: "1-declare-the-grid-parameters-and-complete-taught-variant"
+  - id: pointwise-stride
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Where can a local block halve resolution before doing its spatial filtering?"
+    purpose: "Reduce the expanded activation size early."
+    keywords: ["early downsampling", "stride placement", "smaller intermediate map", "largest feature maps", "reduce early activation size"]
+    source_terms: ["MBConv", "Equation 5"]
+    operation: "Set the main branch’s expansion pointwise convolution to stride two and keep stride one in the subsequent depthwise filter. Max-pool and project the unnormalized shortcut, then add the branches on the target grid."
+    condition: "The main branch samples the input before the spatial filter. Its output shape matches the alternative with stride in the filter, but it does not read the same samples."
+    evidence: "P1 Equation 5 and Table 9. The tutorial's precise padding and pooling conventions are additional decisions."
+    section: "2-local-blocks-and-stage-transitions"
+  - id: channel-gate
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can local filters change their channel responses according to the whole sample?"
+    purpose: "Modulate expanded channel features using their pooled context."
+    keywords: ["input-dependent channel gain", "pool then gate", "channel attention"]
+    source_terms: ["squeeze-and-excitation", "MBConv"]
+    operation: "Pool expanded features across space, produce one sigmoid gain per channel using two channel transforms, and multiply before the narrow projection."
+    condition: "P1 specifies mobile blocks with squeeze-and-excitation. The transition width basis and hidden activations of the fully specified tutorial are not all recovered historically."
+    evidence: "P1 Appendix A.1 and Figure 4 as qualified by the local-block reconstruction."
+    section: "2-local-blocks-and-stage-transitions"
+  - id: pool-before-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should a transition reduce both a global-interaction branch and its shortcut?"
+    purpose: "Let attention operate on the reduced grid and align the residual addition."
+    keywords: ["pool before attention", "downsample shortcut", "branch alignment"]
+    source_terms: ["Equation 4", "preactivation"]
+    operation: "Normalize the main branch before pooling and compute relative attention on the resulting grid. Pool and project the unnormalized shortcut, add the branch and then apply the residual feedforward block."
+    condition: "Reordering normalization and pooling changes the operation. Exact historical pooling geometry is not fully documented."
+    evidence: "P1 Appendix A.1 Equation 4, Figure 4 and the report's annotated transition."
+    section: "3-relative-attention-two-residuals-and-final-prediction"
+  - id: pooled-readout
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a variable-size grid feed a fixed-width classifier?"
+    purpose: "Aggregate the final spatial representation without a class token."
+    keywords: ["global mean", "whole-sample classification", "fixed readout width"]
+    source_terms: ["global average pooling", "fully connected layer"]
+    operation: "Average the last grid over its two spatial axes, then apply the learned class projection."
+    condition: "Suitable for an input-level label. For dense targets the discarded spatial positions are needed by a different readout."
+    evidence: "P1 Figure 4 classifier readout. The report's explicit scoring and tie conventions are tutorial details."
+    section: "3-relative-attention-two-residuals-and-final-prediction"
+  - id: smoothed-mixup
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can joint input and target mixing be combined with uncertain class supervision?"
+    purpose: "Use a consistent soft target for a mixed training observation."
+    keywords: ["mix samples and labels", "soft targets", "label smoothing", "same mixing coefficient"]
+    source_terms: ["Mixup 0.8", "label smoothing 0.1"]
+    operation: "During single-label ImageNet training mix a pair of input images and their smoothed targets with the same coefficient. Use mean softmax cross-entropy to train the backbone and classifier. Predict an unmixed image using its class scores."
+    condition: "Table 10 gives the joint training configuration, without isolating each part. The report supplies details of target construction."
+    evidence: "P1 Table 10, single-label ImageNet setup; the private-source sigmoid objective differs."
+    section: "4-objective-complete-update-state-and-selection"
+  - id: independent-labels
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should source training handle several labels that can be present together?"
+    purpose: "Train class outputs using separate sigmoid scores for source pretraining."
+    keywords: ["multiple positive labels", "independent labels", "pretraining objective"]
+    source_terms: ["sigmoid loss", "ImageNet-21K", "JFT"]
+    operation: "Use separate sigmoid logits and losses for jointly present source labels to train the backbone and source head on ImageNet-21K or JFT. Transfer the learned representation and fine-tune with single-label softmax on ImageNet-1K; return predictions in the target vocabulary."
+    condition: "Table 10 lists a source smoothing value, but its exact implementation, reduction and treatment of unknown labels are unresolved. The report's known-label masking and reduction are tutorial choices."
+    evidence: "P1 Appendix A.2 Table 10 distinguishes the source sigmoid and target softmax columns; the objective section explains the different meanings of the outputs."
+    section: "4-objective-complete-update-state-and-selection"
+  - id: drop-path
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a deep residual classifier vary its training regularization with model size?"
+    purpose: "Train with stochastic residual branches and deliver the deterministic network."
+    keywords: ["stochastic depth", "drop residual branch", "depth regularization"]
+    source_terms: ["DropPath", "Table 10"]
+    operation: "Apply stochastic depth in fitting, with the published maximum depending on model size. Evaluate the unmasked network."
+    condition: "P1 specifies maxima, not the tutorial's exact allocation to every branch or per-example random policy. Changing rates changes training, not inference structure."
+    evidence: "Table 10 and local-block discussion distinguish the published schedule limits from the tutorial."
+    section: "4-objective-complete-update-state-and-selection"
+  - id: finetune-ema
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What weights should be selected after short low-rate adaptation of a pretrained classifier?"
+    purpose: "Smooth weight changes during fine-tuning and evaluate a specific inference artifact."
+    keywords: ["fine-tune pretrained weights", "averaged weights", "short adaptation"]
+    source_terms: ["EMA 0.9999", "Table 10"]
+    operation: "Update the pretrained backbone and classifier from labeled target examples for 30 epochs at constant rate 0.00005. After updates, average the parameters with decay 0.9999 for target prediction."
+    condition: "P1 gives weight decay, averaging and batch sizes for the different source models. Handling batch-normalization buffers in the average is unresolved."
+    evidence: "P1 Table 10 and the training section. The separate calibration recipe comes from the report."
+    section: "4-objective-complete-update-state-and-selection"
+  - id: pretrain-transfer-policy
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should the source training recipe anticipate augmentation on the target task?"
+    purpose: "Choose source regularization by its effect on transferred performance."
+    keywords: ["source vs target metric", "pretraining augmentation", "transfer policy"]
+    source_terms: ["PT-RA", "RandAugment"]
+    operation: "Include modest augmentation and stochastic depth in selected source runs, then evaluate downstream after fine-tuning. Compare the target scores as well as source scores."
+    condition: "The authors observed that introducing an augmentation only at transfer often hurt in their runs. No isolated universal causal effect follows."
+    evidence: "P1 Section 4.1 and Tables 4 and 10. At 512, CoAtNet-4 transferred at 88.1 with ordinary 90-epoch pretraining and 88.4 with pretraining RandAugment at 90 epochs. The 88.56 cell also extends source training to 150 epochs. The report's factorial flip test was not run."
+    section: "carry-the-source-training-policy-into-transfer-decisions"
+  - id: interpolate-bias
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a trained relative-position table be reused at a new grid size?"
+    purpose: "Initialize the new displacement parameters from the pretrained table."
+    keywords: ["change resolution", "resize relative bias", "pretrained transfer"]
+    source_terms: ["relative position interpolation", "fine-tuning"]
+    operation: "Bilinearly interpolate each layer and head’s learned relative-position table to the larger displacement grid, then fine-tune on labeled target images at that resolution. Predict with the adapted classifier and tables."
+    condition: "The learned array, valid displacements and attention normalizer change. P1 documents interpolation; the endpoint alignment, aspect-ratio handling and moment reset in the tutorial are additional choices."
+    evidence: "P1 Appendix A.1, 2D Relative Attention, and Section 4.1 on fine-tuning when resolution changes. Larger evaluation crops alone do not reproduce this fine-tune."
+    section: "resolution-and-aspect-ratio"
+  - id: depthwise-stride
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a local spatial filter see fine detail before reducing the sequence or grid?"
+    purpose: "Keep the expansion dense and reduce resolution with the spatial kernel."
+    keywords: ["delayed downsampling", "stride placement", "sample after filtering"]
+    source_terms: ["depthwise stride", "Table 9"]
+    operation: "Move stride two from the expansion into the depthwise convolution. The shortcut and stage output sizes stay the same."
+    condition: "This increases the size of the intermediate expansion. In CoAtNet-0 top-1 rose from 81.6 to 82.0; CoAtNet-2 did not show the same gain."
+    evidence: "P1 Appendix A.2 Table 9. At 224 pixels, earlier vs depthwise stride gives 81.6/82.0 for CoAtNet-0, 83.3/83.5 for CoAtNet-1 and 84.1/84.1 for CoAtNet-2. Arithmetic rises in every pair. Converting a trained checkpoint is a report proposal."
+    section: "move-the-downsampling-operation"
+  - id: mixed-coarse-stage
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Where can more local filtering be inserted when scaling a very large hierarchy?"
+    purpose: "Extend local computation on the coarse map before a deep global stack."
+    keywords: ["large model stage allocation", "mixed stage", "scale architecture", "choose stage operators"]
+    source_terms: ["CoAtNet-6/7", "Table 12"]
+    operation: "Move eight MBConv blocks to S3 ahead of 42 attention blocks, and use attention head width 128 in the large variants."
+    condition: "Preserve the mixed-stage widths and transition. This is a source architecture trained with private data; its headline score does not isolate this move."
+    evidence: "P1 Appendix A.2 Table 12 and its preceding paragraph describe the mixed S3, with MBConv/attention widths 768/1536 in CoAtNet-6 and 1024/2048 in CoAtNet-7."
+    section: "add-remove-or-relocate-blocks"
+  - id: norm-choice
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which statistics should local blocks use when training batches are small?"
+    purpose: "Choose the axes used to normalize features in convolutional stages."
+    keywords: ["small batch", "batch vs channel statistics", "replace normalization"]
+    source_terms: ["BatchNorm", "LayerNorm", "Table 8"]
+    operation: "Compare normalization that uses batch and spatial statistics with layer normalization over features at each location in the local blocks."
+    condition: "Measured accuracies depend on the original training geometry and device. The report's conversion/reset plan for trained weights is not a paper ablation."
+    evidence: "P1 Table 8 changes normalization in MBConv: CoAtNet-2 gives 84.1 with either norm at 224; CoAtNet-3 after ImageNet-21K pretraining gives 87.9 with batch and 87.8 with layer normalization at 384. Replacing stem norms also is part of the report’s proposed transfer procedure."
+    section: "width-heads-normalization-and-output-changes"
+  - id: class-token-readout
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can one learned position gather the information for a sample-level prediction?"
+    purpose: "Use an input-dependent summary token for classification instead of averaging all spatial outputs."
+    keywords: ["classification token", "whole-sample classification", "learned readout", "global summary"]
+    source_terms: ["ViT", "class token", "classification head"]
+    operation: "In Vision Transformer, prepend a learned class token to the image-patch sequence, let it exchange information in self-attention, then apply the classifier to its final representation."
+    condition: "This is the ViT readout that CoAtNet names as an alternative. P1 chooses average pooling for simplicity and does not give a controlled class-token replacement at its chosen hierarchy."
+    evidence: "P1 Appendix A.1 Classification head identifies ViT; ViT Section 3.1 specifies the token and readout. The maintained final-prediction passage identifies the absence of this token in CoAtNet."
+    section: "3-relative-attention-two-residuals-and-final-prediction"
+  - id: post-softmax-offset
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a spatial offset add to a content weight after the content weights have been normalized?"
+    purpose: "Separate the published post-softmax positional contribution from an offset that competes in the softmax."
+    keywords: ["pairwise bias", "add after softmax", "signed relative position", "position outside normalization"]
+    source_terms: ["Equation 3", "post-normalization", "relative attention"]
+    operation: "Normalize content scores across the grid first. Add a learned scalar at each query-key displacement to the resulting coefficient, then use those coefficients to aggregate values."
+    condition: "Equation 3 specifies this alternative. CoAtNet selects the before-softmax variant; Table 6 compares that selected version with no relative bias. The added coefficients need not sum to one."
+    evidence: "P1 Section 2.1 Equation 3 gives both formulas. The report’s construction paragraph distinguishes adding after normalization from its implemented operator. No matched result for the post-softmax formula is reported."
+    section: "construction-and-development"
+  - id: gated-local-stages
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can early local stages learn per-channel spatial filters with a narrow residual path?"
+    purpose: "Let local features depend on the current sample before later stages compare all sites."
+    keywords: ["per-channel filter", "depthwise bottleneck", "gated local features", "narrow shortcuts"]
+    source_terms: ["CoAtNet MBConv", "pre-activation", "GELU", "squeeze-and-excitation"]
+    operation: "Normalize the branch input, expand channels fourfold, filter each expanded channel locally, gate channels from pooled features, then project to the narrow output and add the shortcut. CoAtNet uses GELU and learns these blocks with the rest of its classifier."
+    condition: "S1/S2 precede the global stages in the standard layout. The first block reduces the grid and projects its shortcut. P1 leaves the precise expansion basis at width changes and internal normalization sites incompletely specified."
+    evidence: "P1 Appendix A.1, Figure 4 and Equation 5. Construction identifies MobileNetV2 as the bottleneck predecessor; the report labels its own micro-conventions separately."
+    section: "2-local-blocks-and-stage-transitions"
+  - id: two-convolution-stem
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model reduce input size gradually before its first global interaction?"
+    purpose: "Extract local features near the input resolution before introducing the hierarchy."
+    keywords: ["early downsampling", "gradual reduction", "convolutional stem", "preserve finer detail"]
+    source_terms: ["S0", "two 3x3 convolutions", "ViTrel"]
+    operation: "Apply two spatial convolutions in S0, with stride two only in the first; send its half-resolution grid to the mobile stages for subsequent reductions."
+    condition: "The single-scale patch control also changes the remaining architecture. Figure 1 does not estimate the stem’s isolated effect."
+    evidence: "P1 Table 3 and Figure 4 give the stem; Section 2.2 and Figure 1 compare whole layouts. Exact padding and normalization in the worked stem are tutorial conventions."
+    section: "1-declare-the-grid-parameters-and-complete-taught-variant"
+  - id: frozen-bias-cache
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can prediction reuse position scores that depend only on a fixed grid?"
+    purpose: "Avoid repeating an offset lookup for each new input at inference."
+    keywords: ["cache attention bias", "inference reuse", "fixed grid", "avoid repeated lookup"]
+    source_terms: ["2D Relative Attention", "pre-computed relative bias"]
+    operation: "For each frozen attention block and head, gather its table into query-key bias values once and reuse them for successive images with the same grid. Compute content scores for every image."
+    condition: "Caching the full pair matrix costs quadratic storage. Changing weights, grid or head partition invalidates the cache. During training cache indices or gather live parameters so the table can receive gradients."
+    evidence: "P1 Section 3 and Appendix A.1 specify inference caching. The report's limits and attention implementation explain invalidation, memory cost and live trainable values."
+    section: "specific-limits-and-candidate-improvements"
+  - id: smooth-single-label-target
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can supervised training soften a categorical target even when no examples are mixed?"
+    purpose: "Give non-target classes some probability mass when training a single-label classifier."
+    keywords: ["label smoothing", "single-label target", "soft targets", "softmax cross-entropy"]
+    source_terms: ["Table 10", "label smoothing 0.1"]
+    operation: "Give the labeled class its one-hot target weighted by 0.9 and add 0.1 divided by the class count to every target entry. Train the backbone and head on softmax cross-entropy; the fitted classifier predicts one class per image."
+    condition: "The ImageNet-only recipe also used Mixup. Table 10 lists target ImageNet-1K fine-tuning after ImageNet-21K/JFT with smoothing and no Mixup. No ablation here isolates smoothing."
+    evidence: "P1 Appendix A.2 Table 10 specifies the loss and settings by phase. The report’s objective paragraph writes the smoothed distribution."
+    section: "4-objective-complete-update-state-and-selection"
+  - id: extend-source-training
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Is a longer source training run worth its cost when the decision depends on target accuracy?"
+    purpose: "Compare source duration while retaining the same pretraining augmentation."
+    keywords: ["pretraining duration", "longer source training", "target accuracy", "transfer budget"]
+    source_terms: ["PT-RA", "PT-RA-E150", "CoAtNet-4"]
+    operation: "Train CoAtNet-4 on ImageNet-21K for 90 or 150 epochs with pretraining RandAugment, then fine-tune on ImageNet-1K and compare at the same target resolution."
+    condition: "The longer run spends more source compute. The ordinary unaugmented 90-epoch control differs in two respects from the 150-epoch result."
+    evidence: "P1 Table 4 and its caption: PT-RA vs PT-RA-E150 reaches 88.3/88.4 at 384 pixels and 88.4/88.56 at 512. The report’s 88.56 discussion identifies duration and augmentation."
+    section: "evidence-and-possible-causes"
+report_notes:
+  - id: portable-block-conventions
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How should a local stage be specified if the paper leaves padding and internal dimensions ambiguous?"
+    purpose: "Make a reproducible variant with explicit sample alignment and width choices."
+    keywords: ["transition padding", "pool alignment", "initialization convention"]
+    source_terms: ["SAME", "CoAtNet-0 reconstruction"]
+    operation: "Use the input width for expansion and gate dimensions, declare norm sites and initialization, and fix asymmetric stride-two padding and nonoverlapping pooling phases."
+    condition: "Checkpoint compatibility with the historical implementation is unknown. The specific micro-conventions are supplied by the report."
+    evidence: "Tutorial declaration of the complete variant and worked transition."
+    section: "1-declare-the-grid-parameters-and-complete-taught-variant"
+  - id: calibrate-averaged-norms
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can averaged weights be evaluated with normalization statistics that fit them?"
+    purpose: "Avoid mismatched weights and running moments at model selection."
+    keywords: ["averaged weights", "recalibrate batch normalization", "calibration data"]
+    source_terms: ["EMA calibration"]
+    operation: "Install averaged weights. With stochastic paths disabled, collect moments on fitting data successively for each normalization layer with earlier layers already calibrated. Save and select that artifact."
+    condition: "Requires representative non-evaluation examples and extra forward passes. P1 does not identify its own buffer policy."
+    evidence: "Report training and selection procedure, following the published EMA recipe."
+    section: "4-objective-complete-update-state-and-selection"
+  - id: restore-complete-update
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "What state must be rolled back after a failed update in a model with normalization and averaging?"
+    purpose: "Prevent partial updates from contaminating the next attempt."
+    keywords: ["failed update", "normalization buffers", "resume stochastic training"]
+    source_terms: ["transactional update"]
+    operation: "Stage moments, weights, running statistics, moving averages and data/random position. Commit only after numerical checks and restore the previous state before retrying."
+    condition: "Requires the corresponding snapshots and the same example reduction across workers. No historical implementation claim."
+    evidence: "Report's training pseudocode and rejected-update policy."
+    section: "4-objective-complete-update-state-and-selection"
+  - id: two-phase-augmentation
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a transfer test distinguish source augmentation history from the effect of target augmentation?"
+    purpose: "Separate which phase benefited in a matched experiment."
+    keywords: ["source target augmentation", "factorial comparison", "transfer baseline"]
+    source_terms: ["four flip policies"]
+    operation: "Cross presence of a label-preserving transformation in source training with presence at target fine-tuning. Use the same original checkpoint type, split and tuning allowance for each planned arm."
+    condition: "The reflection example requires label invariance. The report's four settings and optional ramp are untested."
+    evidence: "Report's transfer policy experiment."
+    section: "carry-the-source-training-policy-into-transfer-decisions"
+  - id: spectrogram-transfer
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Can a pretrained grid classifier be adapted to measurements arranged by time and frequency?"
+    purpose: "Exploit the two real ordered axes when classifying a complete example."
+    keywords: ["transfer to spectrogram", "ordered grid", "offline classification", "spectral frames", "sound history", "time-frequency patches", "audio window"]
+    source_terms: ["spectrogram transfer"]
+    operation: "Fix sampling/window definitions, replace the input kernel and output head, adapt compatible middle weights, and use augmentation valid for the measured signal."
+    condition: "Full attention and global pooling can read future frames. A causal streaming task requires another construction."
+    evidence: "Report's spectrogram mapping, with no target performance claim."
+    section: "resolution-and-aspect-ratio"
+  - id: identity-insert
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a trained network acquire an extra block while preserving its predictions at insertion?"
+    purpose: "Introduce depth without losing the original function immediately."
+    keywords: ["grow a checkpoint", "identity insertion", "residual block"]
+    source_terms: ["zero output projection"]
+    operation: "At matching resolution and width, zero the last projection of each new residual branch, with random upstream maps. Preserve old drop rates and reset new optimizer state."
+    condition: "Only final projections normally obtain initial task gradients in new branches. Transitions with different interfaces do not satisfy the identity argument."
+    evidence: "Report's insertion rules for attention and mobile convolution."
+    section: "add-remove-or-relocate-blocks"
+  - id: delete-relocate
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a trained hierarchy be shortened or redistribute computation across stages?"
+    purpose: "Retain compatible blocks and isolate the effect of removing or moving learned work."
+    keywords: ["relocate blocks", "prune depth", "recovery training"]
+    source_terms: ["stage ordinal mapping"]
+    operation: "Retain required transitions, map surviving blocks by stage and index, and rebuild blocks that move to another resolution or width. Recover with matched training."
+    condition: "Removing a learned transformation generally changes predictions. P1's stage-depth ablation is not a validation of checkpoint surgery."
+    evidence: "Report's removal and relocation procedure."
+    section: "add-remove-or-relocate-blocks"
+  - id: rebuild-heads
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can head partitions be changed in a trained model of fixed total width?"
+    purpose: "Test alternative head widths while accounting for changed score scaling."
+    keywords: ["repartition heads", "convert pretrained heads", "recovery training"]
+    source_terms: ["32 to 64", "relative table averaging"]
+    operation: "Rebuild query, key, value and output maps for the new heads, average the corresponding old bias tables as priors, and compare against directly reinterpreting the old projections."
+    condition: "Each new head shares its softmax across a different set of channels. Neither initialization preserves the old function in general."
+    evidence: "Report's trained-model modification; Table 8 compares the fresh configurations."
+    section: "width-heads-normalization-and-output-changes"
+  - id: dense-readout
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a sample-level classifier expose spatial detail for a prediction at each site?"
+    purpose: "Use several stages to build a dense output with known alignment."
+    keywords: ["dense targets", "stage features", "per-position predictions"]
+    source_terms: ["multi-scale pixel head"]
+    operation: "Project four stage maps, resize to the S1 grid, sum, apply a spatial layer and a per-site class projection, and resize logits. Score observed pixels over the full batch."
+    condition: "Requires aligned labels and valid regions. Keeping the feature taps alone does not implement a detector."
+    evidence: "Proposed pixel classifier under output changes."
+    section: "width-heads-normalization-and-output-changes"
+  - id: exact-query-chunks
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can the full sequence of interactions be preserved when attention storage exceeds memory?"
+    purpose: "Limit the number of score rows in memory during forward and backward."
+    keywords: ["exact global attention", "training memory", "query chunks", "no pair dropped"]
+    source_terms: ["query chunking", "bias rows"]
+    operation: "Compute all keys for each subset of queries including their original bias rows. Recompute each subset in backward and accumulate gradients from all subsets before updating."
+    condition: "Arithmetic remains quadratic. Saving every chunk's dense scores or materializing the full expanded bias loses part of the memory saving. Keep branch masks consistent and run normalization outside the chunk loop."
+    evidence: "Report's exact-memory construction. No implementation timing or speedup established."
+    section: "specific-limits-and-candidate-improvements"
+  - id: recover-normalization
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a pretrained convolutional model handle small batches without confounding the change with stale statistics?"
+    purpose: "Compare retaining, recalibrating and replacing the normalization of a pretrained local feature extractor."
+    keywords: ["small batch", "frozen batch statistics", "normalization conversion", "matched recovery"]
+    source_terms: ["MBConv input norms", "stem normalization", "LayerNorm"]
+    operation: "Compare frozen old batch statistics, recalibrated statistics and per-location layer normalization in the stem and mobile inputs. For the replacement copy convolutional weights, initialize the new affine parameters, discard batch moments, reset changed optimizer slots and give each arm equal recovery training."
+    condition: "Changing normalization axes alters the initial function. P1 compares norm choices in MBConv, while the report proposes the broader conversion and three-way checkpoint comparison."
+    evidence: "Report’s small-batch paragraph under width, heads, normalization and output changes."
+    section: "width-heads-normalization-and-output-changes"
+  - id: lattice-offset-reuse
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "When a grid grows, should biases for an old physical displacement keep their existing values?"
+    purpose: "Compare preserving lattice offsets with rescaling their field of view."
+    keywords: ["resolution transfer", "same offset", "extend positional table"]
+    source_terms: ["fixed-offset reuse", "zero table"]
+    operation: "Copy old signed offsets exactly, extend out-of-range offsets with the nearest boundary value and fine-tune. Compare interpolated and fresh zero tables under matched recovery."
+    condition: "Constant lattice spacing has a different meaning from subdividing the same field of view. Unseen long displacements start indistinguishable."
+    evidence: "Report's positional-transfer alternatives, distinct from P1's interpolation."
+    section: "specific-limits-and-candidate-improvements"

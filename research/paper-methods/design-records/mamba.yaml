@@ -1,0 +1,729 @@
+report: ../mamba-2024-selective-state-spaces.md
+choices:
+  - id: selective-state
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the current observation change what a fixed-size memory writes, keeps and reads?"
+    purpose: "Choose the features that control how earlier observations influence later predictions."
+    keywords: ["fixed memory", "retain relevant history", "content-dependent forgetting", "streaming prediction"]
+    source_terms: ["S6", "selective state space", "Delta B C"]
+    operation: "Project the current convolved features to a positive step, a write vector and a read vector. Decay each channel's diagonal state, add the scaled write, then read the updated state."
+    condition: "The step changes both retention and write amplitude. All coefficients for the layer can be computed before its state updates. History remains compressed."
+    evidence: "Algorithms 1–2 and the pinned selective mixer. Table 7 tests the full selective combination against individually selective and fixed controls."
+    section: "construction-and-development"
+  - id: fixed-kernel
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can one sequence mixer use a convolution for training and a small recurrent state for prediction?"
+    purpose: "Reuse one fixed transition over an ordered sequence."
+    keywords: ["fixed memory", "stationary signals", "parallel training", "fixed filter", "use the same sequence model online and offline"]
+    source_terms: ["S4", "linear time invariant", "diagonal SSM"]
+    operation: "Keep the transition, write and read maps constant. Form the lag kernel for a whole sequence or run the corresponding recurrence one token at a time."
+    condition: "The simple convolution formula assumes zero incoming state. An input-dependent transition generally breaks the fixed-kernel representation."
+    evidence: "Construction credits S4 and diagonal successors. Table 6 tests fixed real and complex cores inside both wrappers. Table 7 supplies a different control with no input-dependent step, write or read."
+    section: "construction-and-development"
+  - id: qrnn-pooling
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can local features control a fast recurrent aggregator?"
+    purpose: "Predict recurrent pooling coefficients at all positions in parallel."
+    keywords: ["local features", "parallel gates", "streaming prediction"]
+    source_terms: ["Quasi-Recurrent Neural Networks", "QRNN"]
+    operation: "Use causal convolution to generate candidate and gate features, then apply recurrent pooling across sequence positions."
+    condition: "The pooling recurrence still follows time order. This is a historical architecture in the report."
+    evidence: "Construction cites the QRNN original for parallel convolution followed by recurrent pooling."
+    section: "construction-and-development"
+  - id: s5-multi-input
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can several features update the same state in one sequence transformation?"
+    purpose: "Give multiple input and output channels access to a common recurrent state."
+    keywords: ["shared state", "parallel training", "multi-channel sequences"]
+    source_terms: ["S5", "multi-input multi-output"]
+    operation: "Drive a single multi-input, multi-output state-space layer with a sequence of feature vectors and compute ordered updates with a parallel scan."
+    condition: "Its shared state and coefficient structure differ from the selective per-channel recurrence. The Mamba ablation does not isolate this choice."
+    evidence: "Construction credits the S5 publication for the multi-input state and parallel scan."
+    section: "construction-and-development"
+  - id: h3-wrapper
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can gated state-space layers retain associations between earlier tokens and later queries?"
+    purpose: "Compare an earlier gated mixer and feed-forward arrangement with a single combined block."
+    keywords: ["associative recall", "gated sequence mixer", "alternate feed-forward layers"]
+    source_terms: ["H3", "state passing"]
+    operation: "Use the gated H3 sequence architecture and its feed-forward layers. The controlled comparison also substitutes fixed and selective cores in the H3 wrapper."
+    condition: "Keep the wrapper fixed when attributing a change to the core. The published H3 system and the paper's H3/selective control are different instances."
+    evidence: "H3 primary study in Construction and development. Table 6 crosses wrapper and core."
+    section: "construction-and-development"
+  - id: causal-local-branch
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a token's recent context control a recurrent update without using future observations?"
+    purpose: "Expose short-range patterns to the write, read and step branches."
+    keywords: ["local order", "causal window", "recent inputs", "online decoding"]
+    source_terms: ["depthwise causal convolution", "SiLU"]
+    operation: "Convolve each projected input channel over the current and earlier positions, apply SiLU, then derive the recurrence coefficients. The separate output gate bypasses this filter."
+    condition: "Preserve the last raw projected inputs during decoding. A centered window would change what a prediction may use."
+    evidence: "Figure 3 and mamba_simple.py define branch and kernel placement."
+    section: "1-choose-a-complete-block"
+  - id: output-gate
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can the current input control which retrieved features reach the next layer?"
+    purpose: "Modulate the mixer output while leaving the outer residual available."
+    keywords: ["multiply two feature branches", "modulate readout", "residual sequence block"]
+    source_terms: ["SiLU gate", "Mamba mixer"]
+    operation: "Multiply the recurrent read plus its direct input term by a separate SiLU-activated projection of the same token, project back and add the residual."
+    condition: "Gate changes the emitted feature. Decay and write parameters separately change information available later."
+    evidence: "Figure 3 and the released mixer distinguish the gate, direct term and residual."
+    section: "1-choose-a-complete-block"
+  - id: shared-read-write
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can channels keep different timescales while sharing the cost of computing memory addresses?"
+    purpose: "Share the read and write projections over expanded feature channels."
+    keywords: ["shared memory addresses", "independent decay rates", "projection sharing"]
+    source_terms: ["B and C sharing", "diagonal A"]
+    operation: "Generate one write and one read vector for a token and broadcast both across channels. Each channel keeps its own rates, step, input and state."
+    condition: "The memory allocation still grows with channels times state width. This sharing does not create one common state across all channels."
+    evidence: "Algorithms 1–2 and the pinned mixer dimensions in the block contract."
+    section: "1-choose-a-complete-block"
+  - id: tokenwise-norm
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can each time step be normalized without reading later steps or other samples?"
+    purpose: "Keep normalization consistent between a complete prompt and a single-token update."
+    keywords: ["normalize channels at each position", "streaming normalization", "residual stack"]
+    source_terms: ["RMSNorm", "pre-normalization"]
+    operation: "Normalize current-token channels before each mixer and apply a final RMS normalization before the vocabulary projection."
+    condition: "The selected improved language recipe has an outer normalization. The simple released mixer has no extra inner normalization."
+    evidence: "Block definition, mixer_seq_simple.py and the discussion of the paper's optional inner LayerNorm."
+    section: "1-choose-a-complete-block"
+  - id: released-write
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How strongly should a new input enter memory when a token requests a long update step?"
+    purpose: "Use the input discretization implemented by the published mixer."
+    keywords: ["write amplitude", "change memory timescale", "streaming prediction"]
+    source_terms: ["selective scan", "Euler input term", "Delta B"]
+    operation: "Multiply the input write by the positive step and decay the prior state exponentially using that step and the learned rate."
+    condition: "A large step suppresses old memory but can increase the new write without bound. The paper's convex-gate identity uses a different input factor."
+    evidence: "Pinned selective scan reference and Section 3.5's gate derivation compared in this passage."
+    section: "2-reconcile-discretization-before-implementing-gates"
+  - id: hold-input-integral
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When should a memory write integrate a held input across the update interval?"
+    purpose: "Match a continuous system whose input is constant during one interval."
+    keywords: ["bounded input gain", "continuous time", "integrate constant input"]
+    source_terms: ["zero-order hold", "ZOH", "Theorem 1"]
+    operation: "Use the integral of the continuous transition to scale the write. With scalar rate minus one and unit input coefficient this gives complementary sigmoid retention and write weights."
+    condition: "The scalar identity assumes one state coordinate, rate minus one, unit write coefficient and a softplus step from a linear input logit. Replacing the released input factor changes the function."
+    evidence: "Section 2 discretization and Section 3.5 theorem. The report compares the exact input factor with the inspected release."
+    section: "2-reconcile-discretization-before-implementing-gates"
+  - id: ordered-scan
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a recurrent sequence be trained in parallel when its coefficients depend on each observation?"
+    purpose: "Produce the same sequence of states using ordered prefix compositions."
+    keywords: ["parallel training", "prefix state", "same recurrence", "input-dependent memory"]
+    source_terms: ["selective scan", "associative scan"]
+    operation: "Compute each token's decay and write. Compose neighboring affine updates in time order and read each inclusive prefix."
+    condition: "The coefficients may depend on inputs but must be available independently of this layer's preceding state. Floating-point association can change rounding."
+    evidence: "Section 3.3 and the report's derivation of affine composition."
+    section: "3-build-a-recurrent-reference-then-parallelize-it"
+  - id: fused-recompute
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training avoid writing every expanded memory state to device memory?"
+    purpose: "Reduce memory traffic while keeping gradients through the selective update."
+    keywords: ["training memory", "recompute activations", "memory bandwidth", "long sequences"]
+    source_terms: ["kernel fusion", "selective scan", "recomputation"]
+    operation: "Fuse discretization, state scan and read in fast memory. Use saved summaries and recompute interior states in backward."
+    condition: "Materializing every state in an ordinary implementation loses the traffic advantage. Paper timings have specified shapes, hardware and workloads."
+    evidence: "Section 3.3 and Figure 8. The scan benchmark uses bfloat16 inputs, batch one, width 1,024 and state width 16 on an A100 80 GB PCIe. It excludes surrounding projections."
+    section: "3-build-a-recurrent-reference-then-parallelize-it"
+  - id: last-state-gradient
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can the released full-sequence scan pass gradients through a state returned to another segment?"
+    purpose: "Choose a scan interface that supports the required gradient path."
+    keywords: ["gradient across chunks", "final state gradient", "train long sequences"]
+    source_terms: ["selective_scan_interface", "last_state"]
+    operation: "The inspected scan evaluates one sequence and can return its last state for further use. Its backward ignores gradients arriving through that returned state."
+    condition: "Using this returned state cannot give full backpropagation through an arbitrary split sequence. Ordinary within-call token gradients remain available."
+    evidence: "Pinned C1 selective-scan interface and the section's distinction between whole-sequence and differentiable chunk use."
+    section: "4-preserve-the-complete-gradient-path"
+  - id: step-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Could the current input control forgetting while the memory's write and read directions stay fixed?"
+    purpose: "Isolate a learned time step from learned addresses."
+    keywords: ["content-dependent forgetting", "fixed read and write", "selective retention"]
+    source_terms: ["selective Delta only", "Table 7"]
+    operation: "Generate only the step size from the input and use constant input and read coefficients."
+    condition: "Changing the step still changes the input gain in the released recurrence. Table 7 tests this under one language recipe."
+    evidence: "Table 7, step-only row: perplexity 9.81, versus 10.93 with none selective and 8.71 with all three."
+    section: "evidence-and-possible-causes"
+  - id: write-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can an input choose what enters memory while retention and the readout stay fixed?"
+    purpose: "Test content-dependent writes alone."
+    keywords: ["write to fixed memory", "content-dependent write", "fixed timescale"]
+    source_terms: ["selective B only", "Table 7"]
+    operation: "Generate the input coefficient from token features. Keep the step and read coefficient independent of the token."
+    condition: "This control uses the same language ablation as the read-only and step-only cases. Its result does not establish a universal ordering."
+    evidence: "Table 7, write-only row: perplexity 10.15 with the other two coefficients fixed."
+    section: "evidence-and-possible-causes"
+  - id: read-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a query select what to retrieve while the state accumulates inputs under fixed dynamics?"
+    purpose: "Vary only the readout of stored history."
+    keywords: ["query stored memory", "content-dependent read", "fixed writes"]
+    source_terms: ["selective C only", "Table 7"]
+    operation: "Generate the read coefficient from the current token and hold the step and input coefficient fixed."
+    condition: "Today's read changes without giving the current token a content-dependent write direction. The results are from the language ablation."
+    evidence: "Table 7, read-only row: perplexity 9.98 with the other two coefficients fixed."
+    section: "evidence-and-possible-causes"
+  - id: state-width
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Would a larger memory help when a model confuses similar histories?"
+    purpose: "Choose the number of state coordinates together with how the model reads and writes them."
+    keywords: ["fixed memory capacity", "remember more associations", "state width", "decoding memory"]
+    source_terms: ["N", "Table 10"]
+    operation: "Train different state widths with selective input/read vectors, and repeat with both vectors fixed while retaining the selective step."
+    condition: "The language study found a larger gain in the selective pair. Cache and per-token work grow with state width."
+    evidence: "Table 10 fixes step rank at 64. Growing state width from 1 to 16 reduces perplexity from 9.73 to 8.71 with selective write/read vectors and from 9.88 to 9.81 with both fixed."
+    section: "evidence-and-possible-causes"
+  - id: step-rank
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How many independent features should control the timescales of existing memory channels?"
+    purpose: "Adjust the flexibility of the step projection while keeping state capacity fixed."
+    keywords: ["timescale control", "low-rank projection", "input-dependent forgetting"]
+    source_terms: ["dt_rank", "Table 9"]
+    operation: "Project the token to a narrow intermediate representation and expand it to per-channel step logits. Compare intermediate ranks at fixed state width."
+    condition: "The reported perplexity changes are not monotonic across all adjacent widths. Increasing rank changes step control rather than state capacity."
+    evidence: "Table 9 and the released low-rank step projection."
+    section: "evidence-and-possible-causes"
+  - id: audio-fixed-outer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should every stage of a multiscale sequence model adapt its dynamics to its input?"
+    purpose: "Allow the densely sampled outer stages to use fixed filters."
+    keywords: ["stationary signals", "fixed filter", "dense samples", "layer-specific dynamics"]
+    source_terms: ["YouTubeMix", "S4", "audio U-Net"]
+    operation: "Compare uniform blocks at all stages, then hold the outer blocks fixed as Mamba-S4 and vary only the center. Read held-out next-sample bits per byte."
+    condition: "Figure 10 changed size, context range, peak learning rate and update count from Figure 7. Varying center dynamics with fixed outer layers produced smaller differences; transfer of that boundary to other signals is untested."
+    evidence: "Appendix E.4.1 and Figure 10 compared with Figure 7."
+    section: "evidence-and-possible-causes"
+  - id: speech-sample-quality
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What should guide model size when likelihood and generated sample quality favor different runs?"
+    purpose: "Evaluate the outputs used at deployment alongside the training objective."
+    keywords: ["sample fidelity", "likelihood disagrees", "model selection", "spoken digits"]
+    source_terms: ["SC09", "Fréchet inception distance", "negative log likelihood"]
+    operation: "Train differently sized unconditional waveform generators and compare both held-out likelihood and generated-sample metrics."
+    condition: "The larger spoken-digit model improved the reported fidelity metric while likelihood worsened. The result is distinct from the piano ablation."
+    evidence: "Section 4.4.2, Table 4, Appendix E.4.2. Scaling from 6.1M to 24.3M worsens negative log likelihood from 1.852 to 1.860 while Fréchet inception distance improves from 0.94 to 0.67."
+    section: "evidence-and-possible-causes"
+  - id: context-pretraining
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training compare longer observation windows without also increasing tokens per update?"
+    purpose: "Separate the amount of data processed from sequence length."
+    keywords: ["long context", "tokens per update", "length warmup", "next-token pretraining"]
+    source_terms: ["HG38", "length scaling"]
+    operation: "Train next-nucleotide prediction at different context lengths while holding nominal training tokens and tokens per update fixed and applying the documented length warmup."
+    condition: "Window sampling and warmup still vary. The same token budget cannot be assumed for the segment-classification comparison."
+    evidence: "Section 4.3, Figure 5 and Appendix E.3."
+    section: "evidence-and-possible-causes"
+  - id: segment-classification
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does a longer contiguous observation affect prediction of a label for the whole sequence?"
+    purpose: "Test whether a pretrained encoder can use broader context for sequence classification."
+    keywords: ["whole sequence classification", "context length", "contiguous segments", "species identification"]
+    source_terms: ["five great apes", "Table 13"]
+    operation: "Fine-tune models pretrained at the matching context length to predict a species label for each sampled segment. Hold examples per update fixed when comparing lengths."
+    condition: "Longer samples then increase cost. Accuracy varies nonmonotonically over the reported comparisons. The tutorial's exact head and split conventions are separate."
+    evidence: "Section 4.3, Figure 6, Table 13 and Appendix E.3."
+    section: "evidence-and-possible-causes"
+  - id: irregular-copy
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a test determine whether a model retained the relevant observations or merely learned a fixed delay?"
+    purpose: "Vary spacing between the items that must be copied."
+    keywords: ["selective retention", "distractors", "unequal gaps", "copying task"]
+    source_terms: ["selective copying", "Figure 2"]
+    operation: "Present relevant sequence items at variable positions among distractors and train the model to reproduce them in order."
+    condition: "A delay filter can exploit fixed spacing in the original copying control. The synthetic task tests one retention demand."
+    evidence: "Figure 2 and Table 1."
+    section: "what-the-diagrams-establish"
+  - id: induction-recall
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can an earlier key predict which value follows when that key reappears much later?"
+    purpose: "Measure retrieval across distances beyond the training length."
+    keywords: ["long-distance recall", "retrieve earlier association", "repeated key"]
+    source_terms: ["induction heads", "Table 2"]
+    operation: "Train on sequences containing repeated associations and query the value following the recurring key at longer evaluation lengths."
+    condition: "Training used length 256 and vocabulary size 16. The reported extension to length 2^20 used differing widths, training durations and selected learning rates across models. Distance and number of stored facts are separate demands."
+    evidence: "Figure 2, Table 2 and the length-generalization discussion."
+    section: "evidence-and-possible-causes"
+  - id: interleave-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When should a bounded-state sequence model also directly read earlier token features?"
+    purpose: "Test explicit retrieval in an otherwise recurrent stack."
+    keywords: ["retrieve earlier association", "hybrid attention", "history access", "growing cache"]
+    source_terms: ["Mamba-MHA", "Figure 9"]
+    operation: "Interleave sequence blocks with attention layers and train the mixed architecture against the homogeneous stack."
+    condition: "The attention layers retain length-dependent keys and values. This paper's alternating comparison differs from adding an identity-initialized branch to a checkpoint."
+    evidence: "Figure 9 left panel and Appendix E.2 interleaved-block tests."
+    section: "what-the-diagrams-establish"
+  - id: interleave-mlp
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Do all layers need to update sequence memory?"
+    purpose: "Compare sequence mixing at every block with alternating positionwise transformations."
+    keywords: ["reduce recurrent layers", "feed-forward layers", "per-token processing"]
+    source_terms: ["Mamba-MLP", "Figure 9"]
+    operation: "Interleave Mamba blocks with ordinary gated feed-forward blocks in place of a uniformly recurrent stack."
+    condition: "The change affects where tokens can exchange information as well as model allocation. Read the panel legend for the relevant comparison."
+    evidence: "Figure 9 left panel, Appendix E.2."
+    section: "what-the-diagrams-establish"
+  - id: rate-initialization
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can memory channels start with a range of decay times?"
+    purpose: "Give diagonal state coordinates distinct negative rates."
+    keywords: ["forgetting timescales", "memory initialization", "decay rates"]
+    source_terms: ["S4D-Real", "A_log", "Table 8"]
+    operation: "Initialize the stored log rates from successive positive integers and use the negative exponential in the forward pass."
+    condition: "The paper's random initialization row has a sign ambiguity. Its score alone cannot specify a compatible parameter assignment."
+    evidence: "Table 8 compares the real initialization with complex, common-rate and random alternatives. The pinned constructor specifies the implemented real initialization."
+    section: "5-initialize-and-train-a-complete-model"
+  - id: release-step-prior
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should the initial rate of memory update vary across channels?"
+    purpose: "Give channels positive reference steps spread across orders of magnitude."
+    keywords: ["initial memory timescale", "step bias", "log uniform"]
+    source_terms: ["dt_min", "dt_max", "inverse softplus"]
+    operation: "Sample release reference steps log-uniformly, apply inverse softplus to initialize the bias and initialize the step projection separately."
+    condition: "The reference step is exact at zero projected logit. The manuscript describes uniform sampling instead."
+    evidence: "Section 3.6 and pinned C1 constructor are compared in the initialization section."
+    section: "5-initialize-and-train-a-complete-model"
+  - id: paper-step-prior
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should each part of an initial time-step interval receive equal probability?"
+    purpose: "Retain the manuscript's alternative to the release initialization."
+    keywords: ["initial memory timescale", "uniform sampling", "time step prior"]
+    source_terms: ["uniform Delta initialization", "Section 3.6"]
+    operation: "Draw reference steps uniformly in the stated positive range rather than log-uniformly and set the corresponding positive-step parameterization."
+    condition: "The release uses log-uniform sampling. No comparison here isolates their effect."
+    evidence: "Published Section 3.6, contrasted with C1 in the report."
+    section: "5-initialize-and-train-a-complete-model"
+  - id: language-recipe
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should competing sequence mixers be compared after changing the training recipe?"
+    purpose: "Check whether optimization changes explain part of a backbone comparison."
+    keywords: ["matched training budget", "learning rate warmup", "sequence training"]
+    source_terms: ["AdamW", "improved recipe", "Figure 9"]
+    operation: "Compare Hyena under its original and improved training recipes before changing the core. The improved language setup changes peak learning rate, normalization and Adam settings together."
+    condition: "The exact warmup duration for language is unrecovered. Figure 9 combines several changes, so it cannot isolate the benefit of one."
+    evidence: "Figure 9 right panel compares Hyena with Hyena+ before changing to H3+ and H3++. Table 12 and the initialization/training section specify the improved recipe."
+    section: "5-initialize-and-train-a-complete-model"
+  - id: stream-cache
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model predict the next item without revisiting an ever longer prefix?"
+    purpose: "Carry the complete fixed-size state needed for the next recurrent step."
+    keywords: ["fixed memory", "online decoding", "streaming prediction", "bounded history", "fixed memory for streaming prediction"]
+    source_terms: ["inference cache", "conv_state", "ssm_state"]
+    operation: "Prefill per-layer recurrent state and raw convolution history from the prompt. Update both for each subsequent token before producing next-token scores."
+    condition: "Per-layer state and raw filter history cost grows with channel/state and filter widths. Figure 8 uses 2,048 prompt tokens, 128 generated tokens, varying batches and an untrained 6.9B timing model. It provides no matched-quality latency comparison."
+    evidence: "C1 cache allocation and step; Figure 8 times generation under specified hardware and batch conditions."
+    section: "6-decode-and-account-for-all-state"
+  - id: shared-scalar-successor
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a larger state use matrix products over chunks of a long sequence?"
+    purpose: "Trade independent diagonal rates for a shared decay within each head."
+    keywords: ["chunked training", "larger state", "fixed memory", "matrix multiplication"]
+    source_terms: ["Mamba-2","State Space Duality","SSD"]
+    operation: "In the successor, constrain the within-head transition to one scalar and evaluate local interactions with matrix products plus boundary states."
+    condition: "Averaging distinct rates in an existing diagonal model generally changes predictions. The successor also changes projections and normalization."
+    evidence: "Mamba-2 paper and the linked report, cited in the bandwidth discussion."
+    section: "specific-limits-and-candidate-improvements"
+  - id: fixed-long-filter
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a long filter learned once replace content-dependent updates?"
+    purpose: "Test a fixed long mixing kernel with the same outer architecture."
+    keywords: ["stationary signals", "fixed filter", "long convolution"]
+    source_terms: ["Hyena inner layer", "architecture ablation"]
+    operation: "Use the implicit long convolution of the Hyena comparison as the inner sequence layer and compare with real, complex or selective state-space layers in the same wrapper."
+    condition: "The fixed inner kernel is one part of a nonlinear gated model. The experiment compares two wrappers."
+    evidence: "P1 Table 6 tests Hyena's implicit long kernel inside H3 and Mamba wrappers. Appendix E.2.2 also replaces the Hyena kernel with S4D under the improved recipe to form H3+."
+    section: "what-the-diagrams-establish"
+  - id: fixed-complex
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should memory be able to oscillate as well as decay?"
+    purpose: "Represent damped periodic behavior with complex state coordinates."
+    keywords: ["oscillatory memory", "periodic signals", "fixed filter"]
+    source_terms: ["S4D-Lin","complex S4","SaShiMi","Table 6"]
+    operation: "Use a fixed diagonal complex state-space kernel with damped rotating coordinates. Compare real fixed and selective cores under the same wrapper."
+    condition: "Count both real and imaginary components when comparing memory. The fixed-complex Table 6 comparison differs from Table 8's selective-core initialization and the report's portable complex model."
+    evidence: "Table 6 uses S4D-Lin. Figure 10 compares complex and real choices in the audio setting."
+    section: "what-the-diagrams-establish"
+  - id: common-rate-init
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a simpler identical initial decay work before the state coordinates specialize?"
+    purpose: "Compare a common starting rate with a spread of rates."
+    keywords: ["forgetting timescales", "identical initial rates", "memory initialization"]
+    source_terms: ["Table 8", "constant minus one-half"]
+    operation: "Initialize the real transition rates to minus one-half for all coordinates and train the selective model."
+    condition: "This is an initialization choice. The coordinates are free to change under training."
+    evidence: "P1 Table 8 reports 8.85 for real rates initialized to minus one-half and 8.71 for ordered real rates. Both use the selective model."
+    section: "what-the-diagrams-establish"
+  - id: audio-coded-next
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a causal model learn to predict and generate discretized waveforms?"
+    purpose: "Use the same discrete representation for next-sample prediction and sequential synthesis."
+    keywords: ["generate audio", "quantize waveform", "next-sample prediction"]
+    source_terms: ["8-bit mu-law", "YouTubeMix", "SC09"]
+    operation: "Encode mono samples into eight-bit mu-law symbols and train a causal multiscale model on the next symbol. Use the model's predicted distribution to produce successive samples."
+    condition: "Sampling rate and quantization determine the target. P1 reports eight-bit mu-law. The report separately chooses the precise rounding and an illustrative single-stack codec; it does not recover the inherited U-Net alignment."
+    evidence: "Sections 4.4 and E.4 document the audio tasks and representation. The portable codec is identified separately."
+    section: "match-objects-information-and-outputs"
+  - id: fixed-selection-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can the same memory block work without changing its coefficients in response to individual observations?"
+    purpose: "Separate the contribution of selection from the surrounding gate and local filter."
+    keywords: ["stationary signals","fixed read and write","fixed memory timescale","remove input-dependent forgetting"]
+    source_terms: ["Table 7","constant Delta B C","S4"]
+    operation: "Hold step, write and read coefficients independent of the token inside the sequence block. Compare with step-only, write-only, read-only and fully selective variants."
+    condition: "A fixed core still sits inside a nonlinear network. Table 6 separately crosses two wrappers with several different inner layers."
+    evidence: "Table 7 reports perplexity 10.93 for the fixed control and 8.71 when all three coefficients depend on the token."
+    section: "evidence-and-possible-causes"
+  - id: random-rate-init
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does a selective memory need a prescribed set of initial timescales?"
+    purpose: "Compare a random initialization with a real spectrum ordered by state coordinate."
+    keywords: ["random decay rates","memory initialization","forgetting timescales"]
+    source_terms: ["Table 8","random A initialization","S4D-Real"]
+    operation: "Train the random-rate control and compare its perplexity with the ordered real, common real and complex initializations."
+    condition: "The random row prints a positive exponential. The actual sign convention for that run remains uncertain. A direct copy into a negative-rate implementation is unsupported."
+    evidence: "Table 8 prints 8.71 for both the random and ordered-real initializations. The report documents the sign ambiguity."
+    section: "5-initialize-and-train-a-complete-model"
+  - id: complex-rate-init
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Would a bank of oscillating timescales help initialize a selective sequence model?"
+    purpose: "Test an oscillatory initialization under the language objective."
+    keywords: ["oscillatory memory","periodic signals","memory initialization"]
+    source_terms: ["Table 8","S4D-Lin","complex initialization"]
+    operation: "Initialize complex coordinates with real part minus one half and coordinate-dependent imaginary frequencies. Compare with a real initialization while training the selective model."
+    condition: "This language control changes the state representation as well as its initial spectrum. The fixed-complex inner layer in Table 6 answers a different question."
+    evidence: "P1 Table 8 reports 9.16 perplexity for the complex row and 8.71 for the ordered real row."
+    section: "what-the-diagrams-establish"
+  - id: speech-center-block
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which stages of a multiscale sequence generator should use an expensive sequence mixer?"
+    purpose: "Separate the choice of center blocks from the costlier outer blocks at higher sample resolution."
+    keywords: ["generate audio","multiscale sequence model","stage-specific processing","sample fidelity"]
+    source_terms: ["SC09","SaShiMi","Table 5","MHA+MLP","S4+MLP"]
+    operation: "For each choice of Mamba or S4-plus-MLP outer blocks, vary the center between attention plus MLP, S4 plus MLP and Mamba. Score spoken-digit likelihood and generated samples."
+    condition: "All models are around six million parameters. Attention was tested only at the compressed center. The table cannot establish its suitability at full sample resolution."
+    evidence: "Table 5 and Appendix E.4.2. With Mamba outer blocks the three center choices give Fréchet inception distances 1.37, 1.07 and 0.94, respectively."
+    section: "what-the-diagrams-establish"
+  - id: piano-context-length
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Would longer context improve the prediction of a continuous waveform?"
+    purpose: "Test longer excerpts while controlling the training compute budget."
+    keywords: ["long context","next-sample prediction","stationary signals","continuous waveform"]
+    source_terms: ["YouTubeMix","SaShiMi","Figure 7","complex SSM"]
+    operation: "Train multiscale causal models at successive context lengths on four hours of 16 kHz solo piano; compare Mamba with the S4-plus-feed-forward baseline in bits per byte."
+    condition: "The long-context run used complex Mamba dynamics. The available minute-long clips cap real length at 960,000 samples. Figure 10 used a separate training setup."
+    evidence: "Section 4.4.1, Figure 7 and Appendix E.4.1 report improved piano likelihood for both architectures with longer context."
+    section: "evidence-and-possible-causes"
+  - id: h3-head-width
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a recurrent mixer carry more features per head without increasing parameter count?"
+    purpose: "Distinguish a wider recurrent computation from a new kernel or improved training recipe."
+    keywords: ["more features per head","memory capacity","matched parameter count","per-token work"]
+    source_terms: ["H3+","H3++","Figure 9","linear attention head dimension"]
+    operation: "Starting from the H3+ model with the improved recipe and S4D kernel, increase its linear attention head dimension to eight in H3++."
+    condition: "The wider head increases work in the recurrence with no increase in parameter count. Comparing directly with the original Hyena also changes the kernel and training recipe."
+    evidence: "Appendix E.2.2 and Figure 9 right panel identify the sequence of Hyena, Hyena+, H3+ and H3++ controls."
+    section: "what-the-diagrams-establish"
+  - id: matched-language-models
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which complete sequence model works better at the same tokenizer and pretraining scale?"
+    purpose: "Compare next-token perplexity with downstream performance at a common language-model scale."
+    keywords: ["next-token prediction","language model scaling","matched training tokens","task accuracy"]
+    source_terms: ["The Pile","Pythia","NeoX tokenizer","Table 3"]
+    operation: "Evaluate complete models trained on 300 billion tokens at context 2,048. Compare Pile perplexity only at a compatible tokenizer and dataset, then inspect the downstream tasks separately."
+    condition: "The GPT-2-tokenizer scaling experiments used smaller token budgets. Table 3 compares whole models; several architecture and training choices differ."
+    evidence: "Section 4.2, Table 3, Appendix E.2. At 2.8B Mamba and Pythia score 6.22 and 6.73 Pile perplexity, with mean task accuracies of 63.3 and 59.1."
+    section: "evidence-and-possible-causes"
+  - id: training-memory-comparison
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Will a bounded decoding state also reduce the memory needed to train the whole model?"
+    purpose: "Measure training memory for a matched model size and sequence length."
+    keywords: ["training memory","batch size","fixed memory","full model memory"]
+    source_terms: ["Table 15","FlashAttention-2","A100"]
+    operation: "Compare complete 125M models on one A100 at sequence length 2,048 across batch sizes, using the optimized Transformer implementation."
+    condition: "A fixed inference cache does not determine the size of activations in training. The scan-only and generation-throughput benchmarks use different workloads."
+    evidence: "Appendix E.5 and Table 15 report 4.8 vs 4.6 GB at batch one and 38.2 vs 34.5 GB at batch 32 for Mamba vs Transformer."
+    section: "evidence-and-possible-causes"
+  - id: tied-vocabulary-head
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can the model reuse its input vectors to score the next member of the same vocabulary?"
+    purpose: "Share a learned vocabulary matrix between the input and output of the sequence model."
+    keywords: ["share embedding weights","next-token prediction","output vocabulary"]
+    source_terms: ["weight tying","mixer_seq_simple.py"]
+    operation: "Use the learned token-embedding matrix to project the normalized final hidden vector to vocabulary logits."
+    condition: "Input and output widths and token IDs must agree. The report offers no isolated quality comparison of weight tying."
+    evidence: "Inspected language-model implementation and the report’s block and initialization sections."
+    section: "1-choose-a-complete-block"
+  - id: combined-sequence-block
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Could one gated layer perform both local feature processing and sequence mixing?"
+    purpose: "Choose a homogeneous stack instead of alternating a sequence mixer with a separate feed-forward block."
+    keywords: ["combined sequence block","gated sequence mixer","reduce separate layers","local features"]
+    source_terms: ["Mamba block","H3 wrapper","Figure 3","Table 6"]
+    operation: "Use one block with a short convolution, an inner sequence layer and a parallel multiplicative gate. Compare against the H3 wrapper at the same choice of inner layer."
+    condition: "Changing the wrapper and the inner dynamics together obscures their separate effects. When the core is fixed and real, the wrapper ordering differs from the selective-core ordering."
+    evidence: "Table 6: Mamba vs H3 is 10.56 vs 10.34 with the fixed real core and 8.69 vs 8.95 with the selective core."
+    section: "evidence-and-possible-causes"
+  - id: direct-input-path
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the current observation reach the mixer output without being compressed into memory?"
+    purpose: "Retain a learned per-channel contribution alongside the state read."
+    keywords: ["retain current input","direct signal path","streaming prediction","skip connection"]
+    source_terms: ["D skip","D times x","selective mixer"]
+    operation: "Add each filtered input channel, scaled by its learned skip coefficient, to that channel’s state read before applying the output gate."
+    condition: "The outer residual bypasses the full mixer. The direct term still depends on the input branch and output gate."
+    evidence: "Pinned mamba_simple.py and the full block equations identify both bypasses."
+    section: "1-choose-a-complete-block"
+  - id: short-and-long-language-context
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does sequence length affect the choice of architecture at a given pretraining budget?"
+    purpose: "Compare language-model scaling at matched context and compute."
+    keywords: ["long context","training compute","next-token prediction","language model scaling"]
+    source_terms: ["Figure 4","GPT-2 tokenizer","Transformer++","H3++"]
+    operation: "Compare language models across sizes at the same sequence length and token-budget protocol. Read validation perplexity against training compute for the participating baselines."
+    condition: "Some long-context baselines are absent. The 300B-token Table 3 comparisons use the NeoX tokenizer and a different budget."
+    evidence: "Section 4.2, Figure 4 and Appendix E.2. The diagram guide distinguishes the visible curves and missing comparisons."
+    section: "what-the-diagrams-establish"
+  - id: depth-scaled-residual-init
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should the initial contribution of each residual mixer change when the stack gets deeper?"
+    purpose: "Control the size of newly initialized residual updates as the number of branches grows."
+    keywords: ["residual scaling","deep stacks","stable initialization","output projection"]
+    source_terms: ["rescale_prenorm_residual","n_residuals_per_layer","mixer_seq_simple.py"]
+    operation: "Initialize the residual output projection and divide its weights by the square root of the total number of residual branches."
+    condition: "This rule applies to freshly initialized weights. The portable insertion proposal preserves the existing trained branches and initializes the newly inserted mixer differently."
+    evidence: "C1 mixer_seq_simple.py, _init_weights, scales selected residual projections. The report explains the distinction when adding depth."
+    section: "5-initialize-and-train-a-complete-model"
+  - id: decay-exemptions
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which recurrent parameters should a training optimizer exempt from weight decay?"
+    purpose: "Preserve the release’s intended treatment of timescales and the direct signal path."
+    keywords: ["optimizer groups","weight decay exemptions","memory timescale"]
+    source_terms: ["A_log","D skip","_no_weight_decay"]
+    operation: "Build optimizer groups that honor the no-weight-decay flags on log rates and direct-path weights. Preserve the separately marked step bias when initializing the model."
+    condition: "The Mamba-1 constructor protects the step bias against generic reinitialization. Exempting all biases and norm scales from decay belongs to the report’s broader policy."
+    evidence: "Pinned mamba_simple.py and the initialization section distinguish the flagged parameters from the tutorial choices."
+    section: "5-initialize-and-train-a-complete-model"
+  - id: optional-inner-layernorm
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can the mixer use an additional channel normalization while retaining a pre-normalized residual stack?"
+    purpose: "Preserve the Mamba manuscript’s optional normalization as an architecture choice."
+    keywords: ["normalize channels at each position","inner normalization","gated sequence mixer"]
+    source_terms: ["LayerNorm","Section 3.4","Mamba mixer"]
+    operation: "Add the manuscript’s optional inner LayerNorm to the block and keep the outer residual normalization separate. Compare with the simple released mixer that omits the inner normalization."
+    condition: "The source does not establish an isolated improvement for this choice or a uniquely specified historical gate ordering. Mamba-2’s post-gate RMS normalization has its own evidence."
+    evidence: "P1 Section 3.4 and C1 mamba_simple.py, compared in the report’s full block definition."
+    section: "1-choose-a-complete-block"
+report_notes:
+  - id: missing-channel-forecast
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could an ordered model forecast the next observation when individual channels are sometimes missing?"
+    purpose: "Give a sensor forecaster the values, presence and age of each measurement."
+    keywords: ["sensor forecasting", "missing measurements", "elapsed time", "fixed memory", "channel age", "time since last observation", "missing readings", "elapsed time per channel", "per-channel observation age"]
+    source_terms: ["mask and age features", "masked squared error"]
+    operation: "For each channel on the time grid, supply its standardized value, presence indicator and log(1 + observation age / grid interval). Set the age to zero when observed. For a missing value use zero in standardized coordinates and advance its age, using time since session start until the first observation. Predict the next grid vector. Divide total squared error by the count of observed targets over the entire update."
+    condition: "A common time grid and deployment-aligned splits are assumed. No sensor result in the source tests this recipe."
+    evidence: "Report's proposed sensor variant and worked loss example."
+    section: "match-objects-information-and-outputs"
+  - id: widen-state
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Can an existing recurrent model gain memory coordinates while preserving its initial outputs?"
+    purpose: "Add writable coordinates before learning to read them."
+    keywords: ["widen pretrained model", "retain existing predictions", "add memory capacity"]
+    source_terms: ["zero new read rows", "extended B and C"]
+    operation: "Keep old coordinates, initialize new write projections nonzero and new read projections zero, then rebuild prefix state. Train the new read weights before the write path receives gradients."
+    condition: "Requires no normalization across the expanded state and unchanged old parameter slices. Effects after training are unknown."
+    evidence: "Report's Section A conversion and first-gradient argument."
+    section: "a-change-state-width-or-step-projection-rank"
+  - id: grow-step-rank
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could a trained model gain more independent controls over forgetting without changing the initial predictor?"
+    purpose: "Expand the intermediate step projection with a zero output contribution."
+    keywords: ["grow projection rank", "preserve predictions", "memory timescale"]
+    source_terms: ["dt_rank extension"]
+    operation: "Add nonzero new input-projection rows and zero new output-projection columns. Keep the old step bias and rebuild caches."
+    condition: "The added output columns can learn first. Increasing control rank does not increase state dimension."
+    evidence: "Report's Section A conversion proposal."
+    section: "a-change-state-width-or-step-projection-rank"
+  - id: extend-local-filter
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could a trained causal filter read farther into its local past?"
+    purpose: "Extend the kernel while preserving existing lag alignment."
+    keywords: ["extend receptive field", "longer causal filter", "preserve predictions"]
+    source_terms: ["lag-aligned zero extension"]
+    operation: "Keep every old coefficient at the same lag, insert zeros for older lags and rebuild convolution history."
+    condition: "A shorter filter can lose nonzero terms. A benefit from extra context must be tested."
+    evidence: "Report's Section B filter conversion."
+    section: "b-change-context-filter-width-or-depth"
+  - id: insert-residual
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could a trained sequence model gain depth without changing its initial predictions?"
+    purpose: "Insert an initially inactive residual branch that can learn."
+    keywords: ["add depth", "preserve predictions", "residual insertion"]
+    source_terms: ["zero output projection"]
+    operation: "Insert a normally initialized mixer, zero only its final projection, preserve existing layers and replay the prefix for its new cache."
+    condition: "The output projection learns first if the inner features are nonzero. The proposal does not establish a quality gain."
+    evidence: "Report's Section B insertion."
+    section: "b-change-context-filter-width-or-depth"
+  - id: insert-retrieval
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could a trained bounded-state model directly look up earlier items when memory is overloaded?"
+    purpose: "Give it a separately trainable path to individual earlier features."
+    keywords: ["retrieve earlier association", "exact history access", "grow pretrained model"]
+    source_terms: ["causal attention insertion", "zero output projection"]
+    operation: "Insert a pre-normalized residual attention layer, initialize its output projection at zero and rebuild the key/value cache. Select full-prefix or windowed access."
+    condition: "Full-prefix attention grows with history. A finite window cannot directly retrieve outside the window. Existing hybrid experiments do not test this conversion."
+    evidence: "Report's proposed retrieval extension, distinguished from Figure 9's training comparison."
+    section: "specific-limits-and-candidate-improvements"
+  - id: chunk-boundary-gradients
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can separate chunks give the gradient of a single continuous training sequence?"
+    purpose: "Carry boundary-state gradients as well as forward state."
+    keywords: ["gradient across chunks", "full backpropagation", "chunk boundaries"]
+    source_terms: ["boundary adjoint", "initial-state gradient"]
+    operation: "Connect the returned state to the next chunk under the same weights and pass its loss gradient back through the boundary, including the convolution history."
+    condition: "Detaching a boundary changes the training derivative. The pinned scan's returned last state does not implement this interface."
+    evidence: "Report's reverse recurrence and the pinned scan interface."
+    section: "4-preserve-the-complete-gradient-path"
+  - id: transactional-cache
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could generation resume from the last valid prefix after a failed update midway through the network?"
+    purpose: "Keep all layer caches synchronized for retries."
+    keywords: ["retry decoding", "stream state recovery", "failed inference"]
+    source_terms: ["candidate caches", "whole-model commit"]
+    operation: "Stage every layer's new recurrent and convolution state, check the output, then commit all states and the processed token count together."
+    condition: "This requires working storage or rollback. The pinned release updates caches in place."
+    evidence: "Report's proposed decoder contract and two-layer failure example."
+    section: "6-decode-and-account-for-all-state"
+  - id: fresh-fixed-dynamics
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could selected layers of a new waveform model use stable, input-independent memory dynamics?"
+    purpose: "Test fixed outer layers or a fully fixed core while retaining the same gating and convolution."
+    keywords: ["stationary signals","fixed outer layers","fresh training","next-sample prediction"]
+    source_terms: ["constant Delta B C","fixed-dynamics variant"]
+    operation: "Replace token-dependent read and write vectors with independently initialized learned constants and use a per-channel fixed step. Compare all-selective, fixed-outer and fully fixed models with matched tuning."
+    condition: "Switching arbitrary trained selective coefficients to constants changes the function. P1 motivates the comparison but does not test this portable implementation."
+    evidence: "Section C specifies the new parameterization and controls."
+    section: "c-reduce-selectivity-or-introduce-oscillatory-memory"
+  - id: paired-oscillatory-state
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could a new recurrent model look for periodic patterns with damped oscillations?"
+    purpose: "Add complex coordinates and compare them at an equal real-valued state budget."
+    keywords: ["oscillatory memory","periodic signals","state storage","damped frequencies"]
+    source_terms: ["conjugate pairs","doubled real-part read","complex memory"]
+    operation: "Represent each conjugate pair through one complex coordinate, learn frequency and negative real decay, and return twice the real component of the read plus the direct term. Train from scratch."
+    condition: "Count two real components per complex coordinate. Check frequency against sample rate and retune at equal budget. The historical audio checkpoint is not reconstructed."
+    evidence: "Section C gives the explicit portable selective and fixed variants."
+    section: "c-reduce-selectivity-or-introduce-oscillatory-memory"
+  - id: portable-audio-codec
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could a plain causal stack generate playable audio from discrete sample predictions?"
+    purpose: "Fix encoding, decoding, sampling and the waveform returned to the caller."
+    keywords: ["generate audio","quantize waveform","sampling temperature","inverse companding"]
+    source_terms: ["8-bit mu-law","256 sample codes"]
+    operation: "Clip and compand each sample, round to one of 256 codes, train shifted code prediction, then sample codes at a specified temperature and invert the transform."
+    condition: "The report chooses rounding and decoding conventions and uses a plain causal stack. The historical multiscale audio architecture and exact codec are outside this proposal."
+    evidence: "The standalone audio construction immediately follows the sensor worked example."
+    section: "match-objects-information-and-outputs"
+  - id: reset-independent-streams
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How should an online sequence model handle padding or a change of document?"
+    purpose: "Keep previous observations from influencing an unrelated stream while preserving real context across computing tiles."
+    keywords: ["independent documents","padding","reset sequence state","convolution history"]
+    source_terms: ["identity padding","two-tap filter example"]
+    operation: "Clear both recurrent memory and raw filter history at an independent start. Do not shift history or apply decay at padding. Carry both at a compute-only split."
+    condition: "Resetting only the recurrence still lets old filter inputs contaminate new predictions. Token loss must exclude cross-document targets."
+    evidence: "The scalar recurrence and two-tap convolution traces illustrate both leak routes."
+    section: "4-preserve-the-complete-gradient-path"
+  - id: convert-to-hold-integral
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could an existing selective model adopt a held-input discretization safely?"
+    purpose: "Use released weights as a warm start while testing the new write factor."
+    keywords: ["bounded input gain","discretization change","warm start","write scale"]
+    source_terms: ["expm1","zero-order hold conversion"]
+    operation: "Replace the released step multiplier with the continuous-time input integral, evaluate its near-zero limit stably, differentiate through rate and step, rebuild caches and retune against the unchanged recipe."
+    condition: "The gate identity in P1 is analytical. The report proposes this training conversion and provides no measured benefit."
+    evidence: "Section 2 distinguishes the exact theorem, the released simplified write and the proposed conversion."
+    section: "2-reconcile-discretization-before-implementing-gates"
+  - id: hold-token-versus-example-budget
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "What should stay fixed when training context is lengthened?"
+    purpose: "Keep the loss participants and compute budget explicit for the task."
+    keywords: ["long context","tokens per update","sequence classification","examples per update"]
+    source_terms: ["training context","tile size","token weighting"]
+    operation: "Distinguish longer training examples from a change in computational tile size. Record tokens per update for token prediction and preserve example weighting for sequence classification."
+    condition: "Longer examples at a fixed example count cost more. Changing a compute tile alone preserves access to the same history."
+    evidence: "Section B contrasts tile size, context length and the task’s sampling unit."
+    section: "b-change-context-filter-width-or-depth"

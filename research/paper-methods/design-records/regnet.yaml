@@ -1,0 +1,674 @@
+report: ../regnet-2020-network-design-spaces.md
+choices:
+  - id: population-comparison
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I compare whole families of architectures under the same resource budget?"
+    purpose: "Estimate the chance a random member clears an error threshold."
+    keywords: ["architecture search", "population of models", "resource budget", "distribution of errors", "independently trained candidates"]
+    source_terms: ["empirical distribution function", "AnyNet", "network design spaces"]
+    operation: "Sample models under each family's own measure, keep a common arithmetic band, independently train accepted models with the same recipe, and compare the fractions with error strictly below each threshold. Refine the family and repeat."
+    condition: "The sampling distribution, admissible architectures and training duration affect the answer. The early ImageNet study used 500 models per space at 360–400 million multiply-adds for ten epochs. The later 100-model, 25-epoch studies changed the reference rate."
+    evidence: "Paper §§3–4, Eq. 1 and Figs. 1–2. RegNet adopts distribution comparison from Radosavovic et al., On Network Design Spaces for Visual Recognition, and uses it for successive refinements. The report adds a failure policy."
+    section: 1-define-the-population-before-training-it
+  - id: winner-bootstrap
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which parameter values recur among the best models in small random searches?"
+    purpose: "Summarize how the winning settings vary across resampled sets of architecture trials."
+    keywords: ["bootstrap", "winner variability", "best of several draws", "hyperparameter selection"]
+    source_terms: ["empirical bootstrap", "best model", "95% interval"]
+    operation: "Draw one quarter of the observed parameter–error pairs with replacement, retain the lowest-error pair, repeat 10,000 times, and report the median and central 95% range of winning parameter values."
+    condition: "Requires a sampled population under a specified recipe. The interval describes winners of these resamples. Effects of correlated settings and optimality beyond the sampled population remain unresolved."
+    evidence: "Paper §3 and Figs. 2, 5, 11. The report supplies rounding, tie and all-failed-sample rules."
+    section: 1-define-the-population-before-training-it
+  - id: independent-stages
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a search allocate depth, width and channel mixing independently across stages?"
+    purpose: "Provide a flexible comparison for a rule that ties stage dimensions together."
+    keywords: ["per-stage width", "independent stage depth", "architecture search", "network capacity allocation"]
+    source_terms: ["AnyNetXA", "four stages", "bottleneck ratio", "group width"]
+    operation: "For each of four resolution stages independently draw depth, width, bottleneck ratio and channels per group. Hold the stem, head and X block family fixed. Reject out-of-band costs and train the compatible classifiers independently."
+    condition: "Uses the paper's log-uniform sampling description with widths divisible by eight. Exact historical rounding and sampling probabilities are incomplete. This initial family has 16 stage parameters."
+    evidence: "Paper §3.2, Fig. 3 and Table 1. The report distinguishes its explicit substitute sampler."
+    section: construction-and-development
+  - id: tie-bottleneck
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can all stages use one ratio between outer and inner width?"
+    purpose: "Reduce the number of width decisions in the search."
+    keywords: ["tie stage parameters", "shared expansion ratio", "bottleneck width"]
+    source_terms: ["AnyNetXB", "shared bottleneck ratio"]
+    operation: "Draw a single bottleneck ratio per model and use it for every stage. Keep the other per-stage variables free as in AnyNetXA."
+    condition: "Paper ratio divides outer width to give inner width. Comparing independently sampled 10-epoch families at 360–400 million multiply-adds gave nearly unchanged error distributions."
+    evidence: "Paper §3.2 and Fig. 5 left, Table 1."
+    section: construction-and-development
+  - id: tie-group-width
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can all stages use one number of channels per convolution group?"
+    purpose: "Simplify the search over local channel connectivity."
+    keywords: ["grouped convolution", "channels per group", "share group size across stages"]
+    source_terms: ["AnyNetXC", "shared group width"]
+    operation: "Draw one nominal number of channels per group for the network and apply it at each stage, adjusting inner widths for compatibility. Retain the already shared bottleneck ratio."
+    condition: "Group count changes with inner width. The comparison adds this restriction to AnyNetXB, with nearly unchanged sampled error distributions in the 10-epoch study."
+    evidence: "Paper §3.2, Fig. 5 middle and Table 1. Release group compatibility is described under Generate widths and stage boundaries."
+    section: construction-and-development
+  - id: increasing-width
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which stage-width ordering should I try as spatial resolution falls?"
+    purpose: "Concentrate sampled architectures on nondecreasing channel widths."
+    keywords: ["increase stage width", "channel allocation", "pyramid"]
+    source_terms: ["AnyNetXD", "nondecreasing widths"]
+    operation: "Require each stage width to be at least as large as the previous width on top of AnyNetXC's shared ratio and shared group width. Train members in the same cost band."
+    condition: "Fig. 7 compares increasing, equal and decreasing widths with freely drawn stage depths. The increasing family had a better distribution under the short ImageNet recipe."
+    evidence: "Paper §3.2, Fig. 7 left and Table 1."
+    section: construction-and-development
+  - id: constant-stage-width
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can every resolution stage have the same width?"
+    purpose: "Keep the channel dimension fixed throughout the body while varying stage depths."
+    keywords: ["constant width", "uniform channel count", "stage width ordering"]
+    source_terms: ["Fig. 7", "equal widths"]
+    operation: "Constrain the four AnyNetXC stage widths to equality while retaining the shared ratio and group width. Accept by cost and train the sampled models."
+    condition: "This is a control for the stage ordering experiment, separate from the release's zero-slope generator, which can create a single width run. Fig. 7 shows higher errors than nondecreasing-width sampling."
+    evidence: "Paper §3.2 and Fig. 7 left, equality row."
+    section: construction-and-development
+  - id: decreasing-width
+    origin: paper-or-release
+    pass: full-report
+    problem: "What if later stages use fewer channels than earlier stages?"
+    purpose: "Test concentrating width in earlier, higher-resolution stages."
+    keywords: ["decrease width", "wide early stages", "stage width ordering"]
+    source_terms: ["Fig. 7", "nonincreasing widths"]
+    operation: "On the shared-ratio and shared-group-width family require each next width to be at most its predecessor's. Sample and train cost-matched members."
+    condition: "Depths remain free here. This ordering produced a worse sampled error distribution than nondecreasing widths at the study budget."
+    evidence: "Paper §3.2 and Fig. 7 left, decreasing-width row."
+    section: construction-and-development
+  - id: increasing-depth
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should block counts change across successive stages?"
+    purpose: "Concentrate more repeated computation in the later, lower-resolution stages."
+    keywords: ["increase stage depth", "allocate blocks", "later stages"]
+    source_terms: ["AnyNetXE", "nondecreasing depths"]
+    operation: "Build on AnyNetXD's nondecreasing widths and require each stage to have at least as many blocks as its predecessor."
+    condition: "Sampled error distributions improved in the exploratory regime. The restriction applies to the AnyNet comparison. A generated RegNet may have a shorter last stage."
+    evidence: "Paper §3.2, Fig. 7 right and Table 1."
+    section: construction-and-development
+  - id: constant-stage-depth
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can each stage repeat its block the same number of times?"
+    purpose: "Fix the distribution of block counts across resolution stages."
+    keywords: ["equal stage depth", "uniform repeats", "block allocation"]
+    source_terms: ["Fig. 7", "equal depths"]
+    operation: "Constrain all four stage depths to equality while retaining AnyNetXD's nondecreasing widths, shared bottleneck ratio and shared group width."
+    condition: "In the reported cost band and ten-epoch recipe the population compared less favorably than the nondecreasing-depth population. Total depth is not fixed across all draws."
+    evidence: "Paper §3.2 and Fig. 7 right, equality row."
+    section: construction-and-development
+  - id: decreasing-depth
+    origin: paper-or-release
+    pass: full-report
+    problem: "What if earlier stages receive more repeated blocks?"
+    purpose: "Evaluate a bias toward early high-resolution computation."
+    keywords: ["decrease stage depth", "more early blocks", "stage depth ordering"]
+    source_terms: ["Fig. 7", "nonincreasing depths"]
+    operation: "Starting with AnyNetXD, require each successive stage depth to be less than or equal to the previous one. Keep widths nondecreasing."
+    condition: "Compared with increasing depths on cost-matched sampled classifiers in the exploratory recipe. The result concerns the distribution of these draws."
+    evidence: "Paper §3.2 and Fig. 7 right, decreasing-depth row."
+    section: construction-and-development
+  - id: quantized-linear-widths
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a few parameters generate both channel widths and stage depths?"
+    purpose: "Turn a block-by-block width trend into a variable sequence of repeated stages."
+    keywords: ["architecture generator", "allocate depth and width", "piecewise constant width", "network capacity scaling"]
+    source_terms: ["RegNet", "quantized linear parameterization", "generate_regnet"]
+    operation: "For each block compute initial width plus slope times block index. Round its logarithmic level to the nearest power of a multiplier relative to the initial width. The release rounds the resulting width to a multiple of eight, then groups equal neighboring widths into stages."
+    condition: "Depth and initial width must be positive with valid logarithms. The release admits zero slope and uses ties-to-even rounding. Form stage boundaries before group adjustment. Every retained stage still downsamples, even if adjusted widths coincide."
+    evidence: "Paper §3.3, Eqs. 2–4, Figs. 8–9. Release generate_regnet and RegNet.__init__ specify additional rounding and stage construction."
+    section: 2-generate-widths-and-stage-boundaries
+  - id: double-stage-levels
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I fix the ratio between adjacent width levels instead of searching it?"
+    purpose: "Reduce the degrees of freedom in the generated width profile."
+    keywords: ["double width", "fixed width multiplier", "stage capacity"]
+    source_terms: ["RegNetX wm = 2", "Fig. 9"]
+    operation: "Set the geometric quantization multiplier to two and continue searching the depth, starting width, slope and block settings under the same budget."
+    condition: "Distinct adjacent occupied levels can skip a power. This constraint slightly improved the exploratory distribution. The authors retained variable multipliers for model diversity."
+    evidence: "Paper §3.3, Fig. 9 middle. The report's generator formula identifies where this setting enters."
+    section: 2-generate-widths-and-stage-boundaries
+  - id: tie-start-to-slope
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I use one parameter for both the starting width and width growth?"
+    purpose: "Remove an independent choice from the width generator."
+    keywords: ["tie initial width to slope", "one-parameter width trend", "stage capacity"]
+    source_terms: ["RegNetX w0 = wa", "Fig. 9"]
+    operation: "Tie initial width to slope so the unquantized width at index j is slope times j+1. Retain the multiplier and quantization into stages."
+    condition: "Fig. 9 tests this restriction separately from doubling the multiplier. Its sampled distribution improved in this experiment. It was not imposed on final models."
+    evidence: "Paper §3.3, Fig. 9 middle and the report's linear-width equation."
+    section: 2-generate-widths-and-stage-boundaries
+  - id: compatible-groups
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the channel widths a generator produces support the requested group size?"
+    purpose: "Convert nominal widths to valid grouped kernels before constructing the network."
+    keywords: ["divisibility", "channels per group", "channel count alignment", "grouped convolution"]
+    source_terms: ["adjust_ws_gs_comp", "bottleneck multiplier", "group compatibility"]
+    operation: "Form the internal width using the inverse of the paper's ratio, cap group width at that inner width, round inner width to a multiple of the capped group width, and recompute outer width. Use inner width divided by group width as the group count."
+    condition: "Apply within each existing run. Arbitrary fractional ratios can cause discrepancies on conversion back and forth. The report's final consistency rejection is an added check."
+    evidence: "Paper Appendix D and release generator at cd1cfb1. The 400MF X example adjusts a nominal first width of 24 to 32 for groups of 16."
+    section: 2-generate-widths-and-stage-boundaries
+  - id: constrained-family
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should I narrow a family after observing which models work at each compute budget?"
+    purpose: "Use measured trends to restrict future architecture draws."
+    keywords: ["constrained architecture search", "parameter budget", "activation budget", "depth cap"]
+    source_terms: ["RegNetX U", "RegNetX C", "Figure 13"]
+    operation: "Compare the original space with a restricted one using equal inner and outer widths, at most 40 blocks, width multiplier at least two, and limits on parameter and activation counts. For the final model study restrict depths further to 12–28."
+    condition: "This changed several constraints together. The improved distributions in Fig. 13 cannot identify the contribution of each restriction. Appropriate ranges may change with block, training duration and workload."
+    evidence: "Paper §4, Figs. 11–13. Appendix D also adjusts sampled group widths with arithmetic budget."
+    section: diagrams-and-source-reconciliation
+  - id: fixed-total-depth
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I raise model capacity across budgets without increasing total depth?"
+    purpose: "Spend extra compute on widths and groups while holding the number of blocks fixed."
+    keywords: ["fixed depth scaling", "scale width", "equal number of blocks"]
+    source_terms: ["d = 20", "Figure 19"]
+    operation: "Sample and train networks at different arithmetic budgets with depth fixed at 20 blocks. Compare them with variable-depth members in the 12–28 range."
+    condition: "The 100-epoch comparison matched variable-depth results across the tested regimes. The result depends on operator family, resolution and training duration."
+    evidence: "Paper Appendix B, Fig. 19 left. Later ResNet scaling evidence in the report uses a different family and recipe."
+    section: diagrams-and-source-reconciliation
+  - id: stage-count
+    origin: paper-or-release
+    pass: full-report
+    problem: "How many distinct spatial stages should a width generator retain?"
+    purpose: "Vary the number of downsampling steps and repeated-width runs."
+    keywords: ["three stages", "four stages", "five stages", "number of downsamples"]
+    source_terms: ["Fig. 10", "Fig. 19", "stages"]
+    operation: "Filter generated members by stage count. Compare five-stage random families with the usual four-stage setting. Separately evaluate three versus four stages at high arithmetic cost."
+    condition: "The five-stage test compared RegNet and AnyNet space orderings. The 6.4-billion, 100-epoch three-stage comparison had worse errors than four stages with the studied stem and head."
+    evidence: "Paper §3.4 Fig. 10 and Appendix B Fig. 19 middle. These are distinct comparisons."
+    section: diagrams-and-source-reconciliation
+  - id: bottleneck-width
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should the hidden transformation narrow, match or expand the channel dimension?"
+    purpose: "Allocate computation inside a residual block while retaining the interface width."
+    keywords: ["bottleneck", "internal width", "expansion ratio", "width-preserving block"]
+    source_terms: ["b = 1", "b > 1", "bottleneck ratio"]
+    operation: "Set the internal width to outer width divided by the chosen paper ratio. A ratio of one preserves width across the pointwise boundaries. A ratio greater than one compresses it before the grouped or dense spatial convolution."
+    condition: "The X-family sweep favored ratio one in its regimes. For dense R blocks Appendix D reports a preference for compression. Group divisibility can change effective widths."
+    evidence: "Paper Fig. 11 and Appendix D, with reciprocal ratio convention and rounding in the report's generator."
+    section: diagrams-and-source-reconciliation
+  - id: inverted-bottleneck
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I expand channels inside a spatial transformation while keeping a narrower interface?"
+    purpose: "Test extra internal channels independently of the external stage width."
+    keywords: ["inverted bottleneck", "expand then project", "hidden expansion"]
+    source_terms: ["b < 1", "Figure 14", "Figure 19"]
+    operation: "Set the paper ratio below one, expand with the first pointwise convolution, apply the grouped spatial convolution, and project down with the last pointwise layer. Keep the residual route."
+    condition: "Fig. 14 varied ratios from one eighth to one with groups allowed. Fig. 19 compared one half with one at 6.4 billion multiply-adds and 100 epochs. Both concern these RegNet settings."
+    evidence: "Paper §4 Fig. 14 left and Appendix B Fig. 19 right. The block mechanism is inherited from inverted-bottleneck work."
+    section: diagrams-and-source-reconciliation
+  - id: depthwise-spatial
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can every channel have its own spatial filter while channels still mix in the block?"
+    purpose: "Replace grouped spatial mixing with the most separated group setting."
+    keywords: ["depthwise convolution", "one filter per channel", "separate spatial and channel mixing"]
+    source_terms: ["g = 1", "Fig. 14", "depthwise conv"]
+    operation: "Set channels per group to one in the internal three-by-three spatial convolution, giving one group per internal channel. Keep the pointwise convolutions for learned cross-channel mixing."
+    condition: "The Fig. 14 depthwise row also allowed inverted bottlenecks. It had poorer population errors in that setting. Fig. 20 shows the activation choice changes its relative performance."
+    evidence: "Paper §4, Figs. 12, 14 and 20, with group semantics in the pinned block and generator."
+    section: diagrams-and-source-reconciliation
+  - id: resolution-sweep
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should input resolution vary as arithmetic budget grows?"
+    purpose: "Spend a given compute budget on spatial detail or internal channels and depth."
+    keywords: ["input resolution", "spatial sampling", "fixed image size", "compute budget"]
+    source_terms: ["r = 224", "Figure 14", "RegNetX"]
+    operation: "At matched arithmetic budgets compare families using fixed 224-pixel inputs with families sampling image resolutions up to 448; generate and train models compatible with each cost limit."
+    condition: "In 400M and 800M comparisons the fixed-resolution distribution performed better. This depends on the model family and training recipe; varying resolution also changes which members pass the budget."
+    evidence: "Paper §4 Fig. 14 middle. EfficientNet's joint scaling is a separate alternative."
+    section: diagrams-and-source-reconciliation
+  - id: residual-grouped-block
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a block mix channels in groups while preserving a direct route for earlier features?"
+    purpose: "Use a grouped spatial transformation and an additive bypass."
+    keywords: ["residual connection", "shortcut", "grouped convolution", "projection shortcut", "carry earlier features"]
+    source_terms: ["RegNetX", "ResNeXt bottleneck", "X block"]
+    operation: "Apply pointwise projection, three-by-three grouped convolution, and final pointwise projection, with normalization after each and rectification after the first two. Add an identity or stride-and-width-matched normalized projection, then rectify. Use spatial stride on the grouped kernel and shortcut projection."
+    condition: "The X block has no channel gate. Stage entrances downsample and require a compatible skip. The reported classifier results combine this inherited block with selected architecture and training settings."
+    evidence: "Paper Figs. 3–4, ResNeXt lineage, and pinned anynet.py at cd1cfb1 resolve activation/addition order."
+    section: 3-build-a-complete-classifier
+  - id: squeeze-excitation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a model weight its channels differently for each input using context from all locations?"
+    purpose: "Use a global summary to gate local features before the residual projection."
+    keywords: ["channel attention", "channel recalibration", "input-dependent channel weight", "global pooling", "gating"]
+    source_terms: ["RegNetY", "squeeze-and-excitation", "SE"]
+    operation: "Spatially average each internal channel after the grouped convolution and activation, reduce with a biased learned map and ReLU, expand back and apply sigmoid. Multiply each channel's full map by its gate before the final projection. Gradients pass through both signal and gate."
+    condition: "Squeeze width in the pinned release uses one quarter of block input width rounded to even ties, including at stage boundaries. Fig. 14 compares sampled X with X+SE under the cost band; precise X/Y-400MF configurations also differ elsewhere."
+    evidence: "Paper §4 Fig. 14 right, Appendix D, and pinned anynet.py. Hu et al. introduced the gate. The paper evaluates its use in the Y family."
+    section: 3-build-a-complete-classifier
+  - id: dense-bottleneck
+    origin: paper-or-release
+    pass: full-report
+    problem: "What if I keep the residual bottleneck but let every internal channel mix spatially with every other?"
+    purpose: "Remove group separation while retaining the same block outline."
+    keywords: ["dense convolution", "no groups", "residual bottleneck"]
+    source_terms: ["RegNetR", "R block", "Fig. 23"]
+    operation: "Use the X block with one dense three-by-three convolution between its pointwise layers and retain residual addition. Reapply the candidate network families with this block."
+    condition: "R can prefer a compressing bottleneck. Fig. 10 compares family orderings within the R block; Fig. 23 separately compares R with X, V and VR. Those populations can differ in selected widths."
+    evidence: "Paper §3.4 and Appendix D Figs. 10 and 23, R row."
+    section: diagrams-and-source-reconciliation
+  - id: single-spatial-block
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a network stage use only a plain spatial convolution at each block?"
+    purpose: "Evaluate a simpler body without the bottleneck and bypass."
+    keywords: ["plain convolution", "no residual", "simple block"]
+    source_terms: ["RegNetV", "V block", "Fig. 23"]
+    operation: "Use the paper's V block consisting of one three-by-three spatial convolution without a residual connection inside the staged family. Compare independently trained sampled networks."
+    condition: "Appendix D specifies this one-convolution body. The inspected release's VanillaBlock uses two spatial convolutions. It cannot stand in for the paper's V comparison."
+    evidence: "Paper §3.4 and Appendix D Figs. 10 and 23, V row; report Method coverage and Diagrams identify the release discrepancy."
+    section: diagrams-and-source-reconciliation
+  - id: single-spatial-residual
+    origin: paper-or-release
+    pass: full-report
+    problem: "What does an additive bypass change in a single-convolution block?"
+    purpose: "Compare a plain spatial transformation with the same transformation plus the input."
+    keywords: ["single convolution residual", "simple bypass", "skip connection"]
+    source_terms: ["RegNetVR", "VR block", "Fig. 23"]
+    operation: "Add a residual connection to the paper's single-three-by-three V block. Apply the same architecture-family study with these blocks."
+    condition: "Fig. 23 reported little benefit of adding the bypass in this V/VR comparison. The pinned two-convolution residual basic class has a different body."
+    evidence: "Paper §3.4 and Appendix D Figs. 10 and 23, VR row; report explicitly distinguishes release classes."
+    section: diagrams-and-source-reconciliation
+  - id: global-readout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier turn a variable-size spatial grid into one class prediction?"
+    purpose: "Produce a fixed-width feature vector without a location-specific dense layer."
+    keywords: ["global average pooling", "spatial mean", "fixed-size readout", "classification head"]
+    source_terms: ["Fig. 3", "head", "global pooling"]
+    operation: "Average the final feature map across both spatial axes independently per channel, then apply a biased linear layer to produce class logits. Train with average cross-entropy."
+    condition: "This head discards spatial position at readout. A 224-pixel input with the standard stem and four stages gives a seven-by-seven final map. The staged body and training recipe contribute to the published results."
+    evidence: "Paper Fig. 3 and pinned classifier under Build a complete classifier."
+    section: 3-build-a-complete-classifier
+  - id: stage-downsampling
+    origin: paper-or-release
+    pass: full-report
+    problem: "Where should a multistage network reduce spatial resolution while keeping residual paths aligned?"
+    purpose: "Create a consistent resolution change at each stage entrance."
+    keywords: ["pyramid", "downsample", "stride two", "resolution hierarchy", "stage entrance"]
+    source_terms: ["RegNet stem", "Fig. 3", "X block stride"]
+    operation: "Apply a stride-two three-by-three stem with 32 channels, normalization and rectification, then downsample only in the first block of each stage. Place stride two in the grouped spatial convolution and the matching skip projection."
+    condition: "The projection also aligns channels where needed. Other blocks preserve resolution. The five reductions on a 224-pixel image end at seven pixels per side."
+    evidence: "Paper Figs. 3–4, release anynet.py. Directly retaining stage boundaries matters even if adjusted widths match."
+    section: 3-build-a-complete-classifier
+  - id: fixed-member
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I select an architecture at a fixed budget without repeating an architecture search?"
+    purpose: "Instantiate a released member with exact stage widths and depths."
+    keywords: ["reuse architecture", "fixed compute budget", "released configuration", "skip search"]
+    source_terms: ["RegNetX-400MF", "RegNetY-400MF", "official configurations"]
+    operation: "Select an X or Y 400MF configuration and generate its stages. X uses depths 1,2,7,12 and widths 32,64,160,384. Y uses depths 1,3,6,6 and widths 48,104,208,440 plus the input-conditioned channel gate."
+    condition: "These are architecture configurations for a specified workload. Their observed difference does not isolate the gate. Shape checks in this report were derived without running the models."
+    evidence: "Exact configurations at release cd1cfb1 in the two-row table. Paper Figs. 15–16 use rounded labels."
+    section: 2-generate-widths-and-stage-boundaries
+  - id: screen-and-rerun
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I choose a network from a sampled family without reporting the luckiest training seed?"
+    purpose: "Separate selection of the architecture from estimates of its training variability."
+    keywords: ["random search", "train from scratch", "candidate selection", "independent reruns", "seed variation", "rank candidate networks", "weights for the selected network"]
+    source_terms: ["25 candidates", "five 100-epoch runs", "model zoo"]
+    operation: "Select a model from 25 sampled candidates in each resource setting using validation performance, then independently train the selected architecture five times for 100 epochs and summarize the errors. For model-zoo weights choose the completed model closest to the run mean."
+    condition: "Selection and rerun costs differ. The report does not recover every historical screening transition. Explicit tie, failure and export rules beyond the documented model-zoo policy are proposed additions."
+    evidence: "Paper §5 and model-zoo protocol, report Construction and development and final selection paragraph of §4."
+    section: 4-preprocess-train-select-and-return
+  - id: compound-scaling
+    origin: other-publication
+    pass: full-report
+    problem: "How can one baseline architecture be enlarged across compute budgets?"
+    purpose: "Increase model depth, channel width and input resolution jointly."
+    keywords: ["jointly scale dimensions", "compound scaling", "grow width depth resolution"]
+    source_terms: ["EfficientNet", "compound model scaling"]
+    operation: "Tan and Le first obtain a baseline network and then use a compound scaling rule over its depth, width and resolution to construct larger models."
+    condition: "The cited predecessor supplies the scaling method. RegNet Table 4 retrains the existing EfficientNet models under a 100-epoch recipe with separately tuned rate and decay. The original model results used a different recipe."
+    evidence: "EfficientNet primary reference in Construction and development. RegNet §5.3 Table 4, with the original and reproduction columns, supplies the comparison."
+    section: construction-and-development
+  - id: training-horizon-scaling
+    origin: other-publication
+    pass: full-report
+    problem: "Should I use a longer compute budget to deepen a network or widen it?"
+    purpose: "Choose a scaling direction conditional on training time and image resolution."
+    keywords: ["depth versus width", "short training", "long training", "scale model capacity"]
+    source_terms: ["Bello et al.", "ResNet scaling", "10, 100 and 350 epochs"]
+    operation: "Bello et al. compare ResNet width and depth scaling at several durations and resolutions, tuning regularization and measuring training time. They found width preferable at ten epochs, depth at 350 and a resolution-dependent ordering at 100."
+    condition: "This is an external ResNet comparison. It does not identify the best RegNet allocation on a new task."
+    evidence: "Bello et al. §§5–6 as summarized under Evidence and competing explanations."
+    section: evidence-and-competing-explanations
+  - id: activation-count
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which cost measure can help compare networks with similar arithmetic but different runtimes?"
+    purpose: "Count intermediate convolution outputs as an additional cost proxy."
+    keywords: ["activation count", "intermediate tensors", "inference time proxy", "compute budget"]
+    source_terms: ["activations", "Figure 12", "flops"]
+    operation: "Sum the number of output elements across convolutions and compare that total, parameter count and arithmetic with measured inference time. The release additionally counts gate layers and classifier outputs."
+    condition: "Fig. 12 measured batches of 64 on a V100. Stronger correlation in this study establishes neither peak memory nor a transferable latency estimate. Count group-adjusted actual widths."
+    evidence: "Paper §4 Fig. 12 and release accounting described in Count cost after compatibility."
+    section: 5-count-cost-after-compatibility
+  - id: device-latency-objective
+    origin: other-publication
+    pass: full-report
+    problem: "How can architecture search trade accuracy against measured latency on the device that will run the model?"
+    purpose: "Prefer candidates that balance predictive quality and actual inference time."
+    keywords: ["hardware-aware search", "target device", "measured latency", "accuracy latency tradeoff"]
+    source_terms: ["MnasNet", "mobile phone latency", "multi-objective search"]
+    operation: "In MnasNet, obtain inference latency on a real phone for a candidate and include it with accuracy in the search objective."
+    condition: "The device and workload determine the latency. This published method balances objectives. The report's separate proposal applies hard latency and memory cutoffs to independent RegNet samples."
+    evidence: "MnasNet primary abstract cited in Specific limitations and realizable improvements, arithmetic constraints paragraph."
+    section: specific-limitations-and-realizable-improvements
+  - id: relu-activation
+    origin: paper-or-release
+    pass: full-report
+    problem: "When should a block use a hard rectifier as its activation?"
+    purpose: "Compare an inexpensive activation with a smooth input-dependent gate at different scales."
+    keywords: ["rectified linear unit", "activation function", "depthwise interaction"]
+    source_terms: ["ReLU", "Swish vs. ReLU", "Fig. 20"]
+    operation: "Use max(0,x) in RegNetY's activation comparison, holding the block family at the specified group setting. Compare with the Swish population at the same arithmetic budget."
+    condition: "ReLU gave lower errors at 6.4 billion than Swish with ordinary group choices, while ordering reversed at 400 million. Constraining to depthwise convolution also changed the comparison."
+    evidence: "Paper Appendix B Fig. 20. This comparison uses RegNetY, including its channel gate."
+    section: diagrams-and-source-reconciliation
+  - id: swish-activation
+    origin: paper-or-release
+    pass: full-report
+    problem: "When might a smooth activation that gates a feature by its own value help a block?"
+    purpose: "Test whether the interaction between a nonlinearity and channel connectivity changes performance."
+    keywords: ["activation function", "smooth activation", "self-gated activation", "depthwise convolution"]
+    source_terms: ["Swish", "RegNetY", "Fig. 20"]
+    operation: "Use Swish, x times sigmoid(x), as the alternative to rectification in RegNetY and evaluate its sampled error distribution with ordinary group choices or depthwise spatial filters."
+    condition: "Swish did better at 400M and worse at 6.4G in the ordinary grouped comparison. It compared favorably when g was restricted to one. These observations do not identify a cause."
+    evidence: "Paper Appendix B Fig. 20 as mapped under Diagrams and source reconciliation."
+    section: diagrams-and-source-reconciliation
+  - id: fan-out-initialization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should I initialize grouped spatial filters and the learned maps inside a channel gate?"
+    purpose: "Set initial scales according to how each weight is used in the residual network."
+    keywords: ["fan-out initialization", "gate weights", "residual branch scale", "grouped filters"]
+    source_terms: ["pycls init_weights", "final BN", "RegNetY"]
+    operation: "Initialize convolution weights with standard deviation sqrt(2/(kernel area times output channels)), including grouped kernels and both gate maps. Start normalization scales at one and offsets at zero, and the classifier weights at standard deviation 0.01."
+    condition: "The zero-final-scale switch is off in the released X/Y configurations. Gate biases keep the framework constructor's draws. The report's explicit zero gate biases are a portable alternative."
+    evidence: "Pinned pycls utils/net.py and the two release configurations, classifier initialization paragraphs."
+    section: 3-build-a-complete-classifier
+  - id: crop-flip
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier learn from random changes of crop, scale and orientation?"
+    purpose: "Vary geometry during training while giving evaluation examples a repeatable crop."
+    keywords: ["random resized crop", "image augmentation", "horizontal flip", "center crop"]
+    source_terms: ["BGR", "random crop", "ImageNet preprocessing"]
+    operation: "Sample area uniformly from 8–100% and aspect ratio linearly from 3:4 to 4:3, try up to ten crops, resize and randomly flip. Use a centered fallback. At evaluation resize the short side to 256 and center-crop 224."
+    condition: "The pinned loader's integer origins exclude the last fitting offset when a crop is smaller. Class labels must survive cropping and flipping. Its BGR order and channel normalization also apply at evaluation."
+    evidence: "Pinned pycls datasets/imagenet.py and transforms.py, first two preprocessing paragraphs."
+    section: 4-preprocess-train-select-and-return
+  - id: pca-color-jitter
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can augmentation vary image colors along correlated channel directions?"
+    purpose: "Perturb illumination and color while preserving spatial structure."
+    keywords: ["color augmentation", "channel correlation", "lighting jitter", "PCA color jitter"]
+    source_terms: ["principal-component color jitter", "BGR"]
+    operation: "Draw three normal coefficients scaled by 0.1, weight by the release's color eigenvalues and eigenvectors, reverse the RGB perturbation to BGR and add it without clipping. Apply frozen channel normalization."
+    condition: "The stored eigensystem, units and channel order matter. Random color perturbations are training-only. This recipe was used with crop/flip and no standalone effect was measured."
+    evidence: "Pinned transforms and the eigensystem in Preprocess, train, select and return."
+    section: 4-preprocess-train-select-and-return
+  - id: batch-scaled-warmup
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I change the learning-rate schedule when increasing the global batch size?"
+    purpose: "Use a higher reference step size with a gradual start and cosine decay."
+    keywords: ["linear learning rate scaling", "large batch", "warmup", "cosine decay"]
+    source_terms: ["linear scaling rule", "five warmup epochs", "400MF"]
+    operation: "Scale the reference learning rate 0.1 at batch 128 to 0.8 at batch 1024 on eight devices. Multiply the epochwise cosine rate by a factor rising from 0.1 to one over the first five epochs."
+    condition: "The final 100-epoch runs keep local batch size fixed. The early exploratory 10-epoch study used 0.05 at 128. Batch normalization uses device-local examples and the last executed cosine rate is positive."
+    evidence: "Paper Appendix C and pinned lr_policy.py, schedule equation in §4 of the report."
+    section: 4-preprocess-train-select-and-return
+  - id: nesterov-coupled-decay
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which updates in a residual classifier should receive weight decay and momentum?"
+    purpose: "Implement the optimizer actually used in the released training recipe."
+    keywords: ["momentum optimizer", "coupled weight decay", "normalization parameters", "update all weights"]
+    source_terms: ["Nesterov", "mean cross-entropy", "400MF"]
+    operation: "Differentiate mean classification cross-entropy, add decay times each trainable parameter, update its momentum buffer, and step using the current decayed gradient plus momentum times the updated buffer."
+    condition: "The selected defaults include normalization affine parameters and biases. No path dropout, dropout, label smoothing or weight averaging is used in this baseline. Augmentation still applies."
+    evidence: "Paper describes momentum. Pinned pycls optimizer and defaults resolve Nesterov and decay coverage; report §4 gives the update equation."
+    section: 4-preprocess-train-select-and-return
+  - id: tune-rate-and-decay
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I tune learning rate and regularization when comparing architecture families?"
+    purpose: "Allow changes in learning rate and weight decay to affect the population comparison."
+    keywords: ["joint hyperparameter sweep", "learning rate", "weight decay", "equal tuning opportunity"]
+    source_terms: ["Figures 21 and 22", "lr × wd"]
+    operation: "Randomly vary starting learning rate and weight decay across sampled RegNetX models, inspect error as a function of each and their product, and repeat across regimes. Apply a separate sweep to EfficientNet before the shared-recipe comparison."
+    condition: "RegNet's selected rate and decay were 0.1 and 0.00005 at batch 128, versus 0.2 and 0.00001 for EfficientNet. The product trend does not separately identify their effects."
+    evidence: "Paper Appendix C Figs. 21–22. Table 4 evaluates whole models, with their family-specific tuning."
+    section: diagrams-and-source-reconciliation
+  - id: longer-training-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How much can extending training change the performance of a fixed architecture?"
+    purpose: "Measure the effect of more epochs before attributing a difference to the architecture."
+    keywords: ["training duration", "longer schedule", "regularization comparison"]
+    source_terms: ["EfficientNet-B0", "Table 7", "100 versus 250 epochs"]
+    operation: "Keep the EfficientNet-B0 architecture and the basic RegNet-paper training recipe and compare training for 100 or 250 epochs. Table 7 gives 25.6% and 25.0% error."
+    condition: "The separate 250-epoch DropPath row and original 350-epoch enhanced row change regularization or more of the recipe. Do not attribute their full gains to duration."
+    evidence: "Paper Appendix C Table 7, first two rows; report Diagrams, optimization and training duration."
+    section: diagrams-and-source-reconciliation
+  - id: droppath-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can dropping whole paths during training improve a fixed network after the schedule has been matched?"
+    purpose: "Separate a path regularizer from the effect of extra epochs."
+    keywords: ["drop path", "stochastic depth", "path dropout", "regularize residual branches"]
+    source_terms: ["DropPath", "EfficientNet-B0", "Table 7"]
+    operation: "Train EfficientNet-B0 for 250 epochs with DropPath, randomly suppressing eligible paths during training, and compare with the same study's plain 250-epoch run. The errors were 24.4% and 25.0%."
+    condition: "The 100-epoch plain run and original 350-epoch multi-enhancement result answer other questions. The report does not establish the exact same masking policy as another network's implementation."
+    evidence: "Paper Appendix C Table 7, rows 2–4 and caption. A comparison on an inherited architecture."
+    section: diagrams-and-source-reconciliation
+  - id: empirical-width-fit
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can I check whether a simpler width rule approximates the architectures that perform well in a larger space?"
+    purpose: "Test the proposed generator against observed stage profiles before restricting future draws to it."
+    keywords: ["fit width profile", "compare candidate architectures", "simplify search space", "width allocation"]
+    source_terms: ["mean log-ratio", "Figure 8", "quantized linear fit"]
+    operation: "Fix depth to the observed network's block count, grid-search initial width, slope and multiplier, and relate the resulting fit to each model's independently measured error."
+    condition: "The paper reports a mean log-ratio without fully specifying its reduction or the candidate grid. The report's absolute-log-ratio fit and deterministic tie policy belong to its note."
+    evidence: "Report generation section's last paragraph and P1 Section 3.3/Figure 8. This diagnostic is separate from using the fitted form to generate new architectures."
+    section: 2-generate-widths-and-stage-boundaries
+  - id: random-budget-efficiency
+    pass: full-report
+    origin: paper-or-release
+    problem: "How many independently trained candidates must I sample from an architecture space to find a useful model?"
+    purpose: "Compare the best error obtainable as the number of random candidate evaluations increases."
+    keywords: ["random search", "random architecture", "rank candidate architectures", "search budget", "sample efficiency", "best of several models"]
+    source_terms: ["random search efficiency", "AnyNetXA", "RegNetX", "Figure 9"]
+    operation: "Compare random search over AnyNetXA and RegNetX in the same arithmetic band and short training setting. Relate the lowest candidate error found to the number of sampled models; each candidate has its own fitted weights."
+    condition: "P1 Figure 9 gives a sample-size comparison for those distributions. The result depends on the sampling measure, compute regime and training duration. It is distinct from the quarter-sample bootstrap for winning hyperparameters."
+    evidence: "Report evidence opening and P1 Section 3.3/Figure 9 right, best candidate versus search sample size."
+    section: evidence-and-competing-explanations
+  - id: matched-manual-baselines
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can I compare discovered and hand-designed architectures without attributing a training-recipe difference to the model?"
+    purpose: "Retrain fixed reference architectures under the same recipe and compare within resource groups."
+    keywords: ["compare candidate architectures", "train from scratch", "control training recipe", "matched baseline", "resource budget"]
+    source_terms: ["ResNet", "ResNeXt", "Table 3", "activation-matched", "flop-matched"]
+    operation: "Train selected manual ResNet and ResNeXt baselines and RegNetX models with the same setup. Compare error in groups matched by activation count or approximate arithmetic work and report measured timing separately."
+    condition: "Similar arithmetic does not guarantee similar wall time. Table 3's fixed-arithmetic comparison gives 21.4% for RegNetX and 23.2% for ResNet-50 near 4G, with 69 and 53 ms for the reported inference workload."
+    evidence: "Report evidence opening numerical comparison; P1 Section 5.2/Table 3 distinguishes matched training from Table 2's literature comparisons."
+    section: evidence-and-competing-explanations
+  - id: new-test-set-ordering
+    pass: full-report
+    origin: paper-or-release
+    problem: "Does the ordering of selected architectures persist on a new test set for the same task?"
+    purpose: "Repeat a fixed-model comparison on independently collected evaluation images without conducting another search."
+    keywords: ["rank candidate architectures", "distribution shift", "independent evaluation", "new test set", "ranking stability"]
+    source_terms: ["ImageNetV2", "Tables 5 and 6"]
+    operation: "Evaluate the chosen RegNet, ResNet, ResNeXt and EfficientNet configurations on ImageNetV2, then compare their error orderings with the ImageNet results."
+    condition: "Rankings are generally similar but some margins and orderings change. This evaluates existing classifiers under a particular shift and does not retrain models for a new task."
+    evidence: "Report figure/table row covering ImageNetV2 and P1 Appendix A, Tables 5–6."
+    section: diagrams-and-source-reconciliation
+  - id: release-two-convolution-plain
+    pass: full-report
+    origin: paper-or-release
+    problem: "What is the public implementation's plain spatial block when reproducing this search space?"
+    purpose: "Use the exact release operation when the experiments require its implementation rather than the appendix variant."
+    keywords: ["plain convolution block", "no residual shortcut", "two spatial convolutions", "baseline block"]
+    source_terms: ["VanillaBlock", "V block", "anynet.py"]
+    operation: "Use two successive 3-by-3 convolutions, each followed by batch normalization and ReLU. Only the first uses the requested stage stride and adjusts channels. Return the second activation with no shortcut."
+    condition: "The paper's V diagram specifies a single convolution. Its Figure 23 result cannot be assigned to this two-convolution release class."
+    evidence: "Method coverage final paragraph; pinned pycls/models/anynet.py VanillaBlock and P1 Appendix D/Figure 23."
+    section: method-coverage
+  - id: release-two-convolution-residual
+    pass: full-report
+    origin: paper-or-release
+    problem: "How does the release add a shortcut to a two-convolution spatial block?"
+    purpose: "Keep the release's exact residual operations distinct from the one-convolution appendix comparison."
+    keywords: ["residual shortcut", "residual connection", "two spatial convolutions", "baseline block"]
+    source_terms: ["ResBasicBlock", "BasicTransform", "VR block", "anynet.py"]
+    operation: "Apply 3-by-3 convolution, normalization and ReLU, then another 3-by-3 convolution and normalization. Add the unchanged input or a normalized stride-compatible pointwise projection, then rectify."
+    condition: "The appendix VR diagram instead adds a shortcut to one convolution. No reported VR comparison verifies the released two-convolution class at the same settings."
+    evidence: "Method coverage final paragraph; pinned pycls/models/anynet.py BasicTransform and ResBasicBlock; P1 Appendix D/Figure 23."
+    section: method-coverage
+  - id: zero-final-normalization-switch
+    pass: full-report
+    origin: paper-or-release
+    problem: "How can a residual branch start with zero contribution while the rest of the block remains usable?"
+    purpose: "Start the scale of the branch's final normalization at zero using a release option."
+    keywords: ["zero residual branch", "identity initialization", "final normalization scale", "zero initialization"]
+    source_terms: ["ZERO_INIT_FINAL_GAMMA", "final_bn", "zero-final-scale switch"]
+    operation: "In the pinned initializer set the scale of the last marked batch-normalization layer of each residual transform to zero when the switch is on, keeping offsets zero and independently initializing the convolution kernels. Other normalization scales start at one."
+    condition: "The released reference X/Y configurations disable this option. A matching skip followed by ReLU preserves a nonnegative input initially; projection shortcuts still change the input. The report's insert-new-blocks continuation is a separate note."
+    evidence: "Classifier initialization paragraph and pinned pycls/utils/net.py init_weights with pycls/models/anynet.py final_bn; no isolated experiment establishes a benefit."
+    section: 3-build-a-complete-classifier
+report_notes:
+  - id: group-expansion
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I allow extra channel connections without changing a trained block's starting predictions?"
+    purpose: "Extend connectivity while preserving the initial transformation."
+    keywords: ["function-preserving expansion", "merge groups", "copy trained weights"]
+    source_terms: ["adjacent old groups", "zero cross-group weights"]
+    operation: "Merge adjacent groups by an integer factor with unchanged inner width, copy their old filters into corresponding entries, and zero the newly available cross-group coefficients. Copy compatible state and start new momentum entries at zero."
+    condition: "The equivalence assumes the old groups nest inside the new ones. New connections can receive first-step gradients. Added arithmetic and any accuracy benefit require separate evaluation."
+    evidence: "Report adaptation A. The paper studied group settings but did not evaluate this continuation."
+    section: a-increase-group-width-without-changing-the-initial-function
+  - id: insert-identity-blocks
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I add depth to a trained residual network without disturbing its starting predictions?"
+    purpose: "Insert blocks that initially reproduce their inputs and can subsequently learn."
+    keywords: ["add layers", "function-preserving depth", "zero final normalization scale", "identity initialization"]
+    source_terms: ["post-ReLU", "final normalization", "equal-width block"]
+    operation: "Insert equal-width stride-one residual blocks after nonnegative activations. Initialize their normal convolution weights and set their final normalization scale and offset to zero. Keep prior paths and initialize new optimizer and normalization state."
+    condition: "The identity relies on post-addition rectification preserving a nonnegative input. Only the final affine parameters initially receive branch task gradients; earlier weights may still change through decay. No measured gain."
+    evidence: "Report adaptation B. The release default for its original trained network uses scale one."
+    section: b-add-blocks-inside-an-existing-stage
+  - id: small-grayscale-transfer
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a classifier preserve local evidence on small single-channel images?"
+    purpose: "Reduce early downsampling and adapt the data and head to the new task."
+    keywords: ["small images", "grayscale", "preserve spatial resolution", "pretrained body"]
+    source_terms: ["32 pixels", "one-channel inspection"]
+    operation: "Use a one-channel stem, change both stem and first-stage strides to one, keep the last three reductions, fit training-only grayscale normalization and a new label head, and copy compatible body tensors. Compare with the original stride pattern."
+    condition: "Requires spatial neighborhoods and image-level labels. On 32-pixel inputs the last map is four pixels wide. Correlated views need grouped splits, color jitter is removed, and existing normalization statistics may require calibration."
+    evidence: "Report adaptation C, proposed inspection task. Its accuracy has not been measured."
+    section: c-transfer-to-small-grayscale-inspection-images
+  - id: recalibrate-normalization
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I adapt running normalization statistics to new data with small batches?"
+    purpose: "Estimate deployable moments on training inputs with fixed network weights."
+    keywords: ["batch normalization recalibration", "small batch", "frozen statistics", "domain shift"]
+    source_terms: ["topological order", "grayscale transfer"]
+    operation: "For each normalization layer in forward order, run augmentation-free target training images through already calibrated upstream layers and accumulate finite moments at that layer. Replace its buffers only after a valid traversal, then validate the finished model."
+    condition: "Requires repeated traversals and target training inputs. This changes predictions even with frozen weights. The report also offers keeping the copied buffers fixed when batches are too small."
+    evidence: "Report adaptation C, normalization calibration paragraph. This is a proposed transfer procedure."
+    section: c-transfer-to-small-grayscale-inspection-images
+  - id: two-slope-widths
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I allow an architecture generator to change its rate of width growth partway through a network?"
+    purpose: "Add flexibility to width allocation while keeping relatively few search dimensions."
+    keywords: ["piecewise linear widths", "breakpoint", "flexible stage allocation"]
+    source_terms: ["two slopes", "AnyNet control"]
+    operation: "Sample an interior breakpoint and two nonnegative slopes, accumulate widths around the breakpoint and use the original quantization, run grouping and channel compatibility. Train accepted models from scratch."
+    condition: "Compare the nested one-slope family and the independently parameterized AnyNet under both equal accepted draws and equal search work. Accuracy benefits and acceptance rates remain unverified."
+    evidence: "Report proposal under The width rule excludes many useful allocations."
+    section: specific-limitations-and-realizable-improvements
+  - id: hard-device-filter
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I enforce both a latency ceiling and a memory limit before investing in training architectures?"
+    purpose: "Exclude candidates that already fail a measured deployment constraint."
+    keywords: ["hard latency constraint", "peak memory", "target device", "feasibility before training"]
+    source_terms: ["hardware-aware selection", "hard feasibility filter"]
+    operation: "Instantiate compatible candidate networks, measure inference time and peak memory under a fixed target workload, and reject those over either bound before independent training. Retain a comparison filtered only by arithmetic cost."
+    condition: "Requires the intended device, software, precision and batch size. Filtering changes the sampled distribution. The paper measured timing for comparison but did not evaluate this proposed filter."
+    evidence: "Report proposal under Arithmetic constraints miss operator efficiency. MnasNet's published latency objective is a separate choice."
+    section: specific-limitations-and-realizable-improvements
+  - id: declared-sampling
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I make architecture sampling, duplicates and failed trials reproducible?"
+    purpose: "Specify the distribution that a population statistic actually describes."
+    keywords: ["sampling measure", "repeated draws", "failed training", "error distribution"]
+    source_terms: ["proposed sampler", "failure mass"]
+    operation: "Choose explicit discrete probabilities and bounds, log every proposal, retain duplicates with independent seeds for the original measure, and count failed accepted attempts as infinite error at finite thresholds. Stop after a finite proposal limit."
+    condition: "Removing duplicates changes the target distribution. With no accepted members statistics are unavailable; with no finite runs a winner is unavailable. Historical exact sampling and failure handling were not recovered."
+    evidence: "Report's study, draw_proposal and summarize procedures plus failure cases. The strict error distribution and quarter-sample bootstrap themselves are published."
+    section: 1-define-the-population-before-training-it
+  - id: width-fit-diagnostic
+    origin: report-proposal
+    pass: full-report
+    problem: "How closely does a compact generator approximate the widths of an existing network?"
+    purpose: "Make a reproducible fit diagnostic when the historical objective is underspecified."
+    keywords: ["fit width profile", "approximation error", "grid search"]
+    source_terms: ["mean absolute log-ratio", "width-fitting grid"]
+    operation: "Fix observed block count, enumerate a declared finite grid of initial widths, slopes and multipliers, and minimize the mean absolute log ratio of generated to observed widths with a deterministic tie rule."
+    condition: "Requires positive observed widths. This supplies a concrete reduction and grid for a diagnostic. The exact historical grid and nonnegative reduction are unresolved."
+    evidence: "Paper Fig. 8 motivated the test. The final paragraph of Generate widths and stage boundaries supplies the report's completion."
+    section: 2-generate-widths-and-stage-boundaries
+  - id: full-duration-check
+    origin: report-proposal
+    pass: full-report
+    problem: "Could short training favor the wrong way to allocate depth and width?"
+    purpose: "Check whether the candidate ranking survives the intended training horizon."
+    keywords: ["proxy ranking", "screening duration", "train to target budget", "depth versus width"]
+    source_terms: ["short training recipe", "rank reversals"]
+    operation: "Preselect depth and width alternatives, train them for the full target duration with symmetric retuning, and compare rankings and costs with the initial screening results."
+    condition: "Requires resources for full-duration trials. Later ResNet evidence motivates the check; it does not establish a particular winning RegNet."
+    evidence: "Report improvement under A short training recipe can select the wrong allocation."
+    section: specific-limitations-and-realizable-improvements

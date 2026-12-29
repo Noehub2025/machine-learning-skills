@@ -1,0 +1,564 @@
+report: ../flow-matching-2023-generative-modeling.md
+choices:
+  - id: conditional-velocity-regression
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I train a continuous generator without solving a differential equation on each update?"
+    purpose: "Construct training targets from sampled endpoints and time."
+    keywords: ["train without simulation", "no solver during training", "simulation-free training", "learn instantaneous motion", "noise to data"]
+    source_terms: ["conditional flow matching", "conditional vector field"]
+    operation: "Draw a data point, path noise and time. Construct the intermediate state and analytic conditional velocity. Regress the time-conditioned network against the velocity over these examples. Integrate the fitted marginal field to generate."
+    condition: "The conditional paths are fixed independently of trainable parameters. Different sampled pairs can have different targets at the same state. Matching the expected regression gradient does not remove that variance."
+    evidence: "Equations 5–9 and Theorems 1–2. The report distinguishes the unavailable marginal target from its tractable conditional counterpart."
+    section: "1-fix-the-mathematical-and-data-contract"
+  - id: affine-transport
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I define an interpolation with constant target velocity along each sampled pair?"
+    purpose: "Choose a conditional path with an exact Gaussian source and a smoothed data endpoint."
+    keywords: ["straight path", "noise to data", "source distribution", "choose interpolation"]
+    source_terms: ["OT displacement interpolant", "sigma min"]
+    operation: "With Gaussian e and data y, set x(t)=(1−(1−delta)t)e+ty and target y−(1−delta)e. Train the velocity field with uniform sampled times; at generation integrate from a new Gaussian draw."
+    condition: "Positive delta smooths the data endpoint. The expectation over pairs can define curved marginal trajectories. The report's numerical delta is illustrative."
+    evidence: "P1 §§4.1–4.2 Eqs. 20–23. Table 1's ImageNet 64 comparison gives transport FID 14.45, 138 adaptive evaluations and 3.31 bits per dimension vs 16.88, 187 and 3.33 for the diffusion-path field. The observations cover the complete fits."
+    section: "1-fix-the-mathematical-and-data-contract"
+  - id: zero-endpoint-width
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a sampled interpolation terminate exactly at the drawn data point?"
+    purpose: "Keep the direct pair-difference training target while changing endpoint smoothing."
+    keywords: ["exact data endpoint", "zero endpoint noise", "straight line between samples"]
+    source_terms: ["CondOTScheduler", "zero endpoint noise"]
+    operation: "The later release uses x(t)=(1−t)e+ty and target y−e. Draw times and pairs for training and integrate the fitted field from Gaussian noise."
+    condition: "The direct target is finite at t=1. A divided conditional Gaussian density formula becomes singular there. A finite set of endpoint atoms is a distinct density problem."
+    evidence: "C1 CondOTScheduler and the later-library discussion in section 1. P1 describes positive endpoint width; the exact numerical setting used in its experiments was not recovered."
+    section: "1-fix-the-mathematical-and-data-contract"
+  - id: variance-preserving-velocity
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How do I train a velocity field using the same time-dependent corruption path as a diffusion model?"
+    purpose: "Compare the training target while retaining the Gaussian path."
+    keywords: ["diffusion path", "noise schedule", "predict velocity", "conditional field"]
+    source_terms: ["variance-preserving diffusion", "VP", "FM with diffusion"]
+    operation: "Use decaying data weight and the associated Gaussian standard deviation in the noise-to-data clock. Form each target by differentiating the path mean plus the standard deviation times sampled noise. Fit one time-conditioned field."
+    condition: "Match the clock, schedule and units. The source approximation at finite starting noise differs from the affine path's exact Gaussian source."
+    evidence: "Sections 4 and 6, Appendix D and Table 1. ImageNet 64 gives FID 16.88 and 187 adaptive field evaluations for this complete arm."
+    section: "6-reconcile-diffusion-targets-and-the-appendix-signs"
+  - id: noise-matching-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What happens if the network estimates the sampled noise on the same corruption path used for field regression?"
+    purpose: "Test diffusion noise prediction with the common generator architecture."
+    keywords: ["predict noise", "noisy observation", "compare prediction targets", "predict added noise"]
+    source_terms: ["DDPM baseline", "noise matching"]
+    operation: "Sample a variance-preserving diffusion state and its Gaussian noise. Fit the estimated noise with squared error, convert it to the compatible probability-flow field and integrate for this paper's evaluation."
+    condition: "The sampling procedure and continuous clock belong to this comparison. Discrete ancestral sampling belongs to the original DDPM setting."
+    evidence: "Table 1 and Appendix E.1 Equations 44–46. The report corrects the sign convention in the conversion."
+    section: "6-reconcile-diffusion-targets-and-the-appendix-signs"
+  - id: variance-weighted-score
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a network estimate the log-density gradient at each corruption level?"
+    purpose: "Use noise-variance weighting in denoising score regression."
+    keywords: ["denoising score matching", "weighted corruption levels", "compare prediction targets"]
+    source_terms: ["SM baseline", "variance weighting"]
+    operation: "Train a score field against the conditional Gaussian log-density gradient with loss weight equal to the conditional variance. Convert the marginal score estimate to a probability-flow velocity for sampling."
+    condition: "Use a consistent positive or negative score convention across target and sampler. Absolute metrics depend on the dataset and evaluator."
+    evidence: "Appendix E.1 and Table 1, Score Matching row. This is the paper's implementation of an inherited score objective."
+    section: "6-reconcile-diffusion-targets-and-the-appendix-signs"
+  - id: diffusion-rate-weighted-score
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training favor a likelihood-related score loss on a fixed diffusion path?"
+    purpose: "Change how corruption times weight the score errors."
+    keywords: ["likelihood weighting", "diffusion coefficient", "weighted score loss"]
+    source_terms: ["ScoreFlow", "likelihood-weighted score matching"]
+    operation: "Use the variance-preserving schedule and weight the score residual by the diffusion rate beta(1−t). Sample through the corresponding probability-flow field."
+    condition: "This differs from weighting by conditional variance and from predicting raw Gaussian noise. Assess likelihood, sample quality and solver calls separately."
+    evidence: "Appendix E.1 and Table 1, ScoreFlow row. The inherited choice is tested with the common backbone."
+    section: "6-reconcile-diffusion-targets-and-the-appendix-signs"
+  - id: gaussian-path-family
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I vary the curvature and noise profile of the training path without changing the network's output type?"
+    purpose: "Construct velocity supervision for differentiable conditional Gaussian paths."
+    keywords: ["path choice", "choose noise schedule", "change interpolation", "no solver during training"]
+    source_terms: ["conditional Gaussian probability path", "Theorem 3"]
+    operation: "Choose the conditional mean and positive spread as functions of time. Sample a standard Gaussian and use the derivatives of mean and spread to produce the path derivative. Regress the field on that sample."
+    condition: "Specify the laws at both endpoints. Behavior where spread vanishes needs a direct target or a valid limit. A different path changes the learned field."
+    evidence: "Equations 10–15 in the subject paper, general conditional path and the two worked families."
+    section: "1-fix-the-mathematical-and-data-contract"
+  - id: probability-flow-ode
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a diffusion score model generate a sample deterministically after the starting noise is drawn?"
+    purpose: "Reuse a score estimate to define a deterministic transport field."
+    keywords: ["deterministic sampling", "probability flow", "draw noise once"]
+    source_terms: ["Song et al.", "probability-flow ODE"]
+    operation: "Combine forward drift f and scalar diffusion scale g with the marginal score as f minus half the squared scale times the score in the forward diffusion clock. Integrate in the direction required for generation."
+    condition: "The schedule, direction, and type of network output must agree. A score and a noise estimate differ in scale and sign."
+    evidence: "Song et al. Section 4.3 and Appendix D as discussed in the report, followed by the time/sign conversion in section 6."
+    section: "construction-and-development"
+  - id: density-residual-training
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can I train a continuous generator from density evolution without integrating training trajectories?"
+    purpose: "Use the continuity-equation residual as a training signal."
+    keywords: ["train without simulation", "continuity equation", "density evolution"]
+    source_terms: ["Probability Path Divergence"]
+    operation: "Evaluate the time derivative of log density, its spatial gradient paired with the predicted velocity, and velocity divergence along the chosen path. Penalize failure of mass conservation."
+    condition: "Requires access to the relevant density derivatives and divergence. These requirements differ from sampling a conditional velocity target."
+    evidence: "Ben-Hamu et al. Sections 3.1–3.2, listed as the simulation-free predecessor."
+    section: "construction-and-development"
+  - id: stochastic-interpolant
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can I choose a nonlinear interpolation and still train a transport field by regression?"
+    purpose: "Let a differentiable path determine a sampleable velocity target."
+    keywords: ["nonlinear interpolation", "choose a path", "train without simulation"]
+    source_terms: ["Stochastic Interpolants"]
+    operation: "Specify a differentiable interpolant between endpoint samples. Sample endpoints and time and fit the field to the derivative of the interpolant at the resulting state."
+    condition: "The interpolant and endpoint laws must be well defined. Its flexibility does not supply a universal preferred path."
+    evidence: "Albergo and Vanden-Eijnden Sections 1.1–2, cited in the related development paragraph."
+    section: "construction-and-development"
+  - id: minibatch-transport-pairs
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I reduce conflicting training directions when many pairs cross the same region?"
+    purpose: "Match source and target draws in a minibatch before constructing paths."
+    keywords: ["pair endpoints", "reduce crossing paths", "match noise to data"]
+    source_terms: ["minibatch optimal transport", "OT-CFM"]
+    operation: "Compute costs between two endpoint minibatches and choose pairs from a minibatch transport plan. Train on sampled paths constructed from the coupled endpoints."
+    condition: "A batch coupling is different from optimal transport of the population. Assignment size, feature units and conditioning affect the matches."
+    evidence: "Tong et al. Section 3.2.3 and Algorithm 1. The report's deterministic tie handling, added noise and failure policy are separately proposed."
+    section: "d-change-endpoint-coupling-with-both-endpoint-laws-accounted-for"
+  - id: teacher-reflow
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a student learn straighter trajectories from pairs produced by an existing generator?"
+    purpose: "Teach transport using a frozen model's source and destination pairs."
+    keywords: ["fewer sampling evaluations", "distill a generator", "straighten trajectories"]
+    source_terms: ["Rectified Flow", "Reflow", "Algorithm 1"]
+    operation: "Integrate a trained teacher from noise draws. Regress the student on straight interpolants of those paired initial and final states using their difference as target. Sample from the same source law for student generation."
+    condition: "Requires teacher-generated pairs and their computation. A trained student can inherit the teacher's error. The added all-or-nothing collection policy belongs to the report."
+    evidence: "Liu et al. Algorithm 1, discussed under repeated sampling cost and in the reflow paragraph."
+    section: "specific-limits-and-candidate-improvements"
+  - id: multiscale-time-field
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a field combine detailed input coordinates with global context and time?"
+    purpose: "Produce a velocity vector on the original grid using a multiscale network."
+    keywords: ["time-conditioned network", "multiscale velocity", "preserve local detail"]
+    source_terms: ["diffusion U-Net", "attention resolutions"]
+    operation: "Use the inherited diffusion U-Net with residual blocks, time conditioning, skip features and attention at specified resolutions. Predict one continuous velocity for each state coordinate. Freeze the trained field during integration."
+    condition: "P1 lists architecture settings by resolution. The report supplies a particular skip implementation, time scale and initialization as teaching choices. A checkpoint needs those exact details."
+    evidence: "Appendix E.2 and Table 3, with source boundaries stated in section 2. Table 1 uses a common architecture family across objectives."
+    section: "2-choose-an-explicit-velocity-network"
+  - id: vector-field-mlp
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a generator model continuous low-dimensional vectors without a spatial grid?"
+    purpose: "Use a dense network for the time-dependent field."
+    keywords: ["continuous vector generation", "non-image state", "dense velocity field", "generate continuous data"]
+    source_terms: ["two-dimensional experiments", "multilayer perceptron"]
+    operation: "Fit a time-conditioned multilayer perceptron from a vector state to a velocity of matching dimension. Integrate the fitted field from the chosen source."
+    condition: "P1 specifies depth and width for its two-dimensional experiments. The report's exact activation and output initialization are teaching settings."
+    evidence: "Appendix experimental settings and last paragraph of section 2."
+    section: "2-choose-an-explicit-velocity-network"
+  - id: fixed-and-decaying-rate
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a velocity network warm up and then lower its learning rate over a fixed training budget?"
+    purpose: "Match the learning-rate schedule to the planned training exposure."
+    keywords: ["training schedule", "fixed training budget", "warmup and decay", "linear decay"]
+    source_terms: ["Adam", "Table 3", "linear warmup"]
+    operation: "Train the field with Adam and increase the rate during warmup before decaying over the remaining run. The CIFAR-10 and ImageNet 32/128 configurations use warmup and decay. The 64-pixel control instead keeps a constant rate."
+    condition: "The sizes, update counts and exposures differ together. CIFAR-10 epochs and the reported updates do not agree under ordinary epoch accounting."
+    evidence: "Appendix E.2 describes linear warmup and decay; Table 3 labels the decay polynomial. The report supplies its own endpoint convention for discrete updates."
+    section: "3-generate-targets-and-update-parameters"
+  - id: midpoint-sampling
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I use a fixed number of network evaluations to generate a sample?"
+    purpose: "Trade solver work for accuracy while retaining the learned velocity field."
+    keywords: ["fixed inference budget", "fewer sampling evaluations", "two evaluations per step", "generate images", "generate samples from fresh noise"]
+    source_terms: ["explicit midpoint", "NFE"]
+    operation: "Start from a Gaussian draw. Use the velocity at the current state to estimate a midpoint and use the midpoint velocity to advance the state over the full step. Repeat to the endpoint."
+    condition: "Two field evaluations per interval. Initial noise, path and checkpoint are held fixed when measuring solver error. Extra guidance branches can increase actual network calls."
+    evidence: "Section 6.2 and Figure 7 compare fixed-budget methods. Checks and display conversion in the report are implementation proposals."
+    section: "4-generate-with-a-bounded-numerical-solver"
+  - id: adaptive-sampling
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a sampler spend more work where its local numerical error is larger?"
+    purpose: "Adapt the step size while integrating a trained field."
+    keywords: ["adaptive inference budget", "adaptive sampling", "solver tolerance"]
+    source_terms: ["Dormand–Prince", "adaptive ODE", "NFE"]
+    operation: "Start from one noise draw and integrate with an adaptive Dormand–Prince solver. Evaluate samples and record how many field evaluations the specified error tolerances required."
+    condition: "Neither latency nor neural-call count is fixed in advance. Average calls depend on the path and model as well as tolerance."
+    evidence: "P1 Sections 6.1–6.2 and evaluation appendix specify absolute and relative tolerances of 1e−5. Figure 10 varies over training."
+    section: "4-generate-with-a-bounded-numerical-solver"
+  - id: euler-sampling
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I spend a single field evaluation per numerical step?"
+    purpose: "Compare a first-order integrator at a fixed sampling budget."
+    keywords: ["fewer sampling evaluations", "first order solver", "one call per step"]
+    source_terms: ["Euler", "Figure 7"]
+    operation: "Update the current state by the step length times its predicted instantaneous velocity. Repeat from source to data at the assigned budget."
+    condition: "One large step approximates the full trajectory only when its field permits it. A good local field alone does not establish full-interval quality."
+    evidence: "Figure 7 compares Euler, midpoint and Runge–Kutta at matched evaluation counts."
+    section: "what-the-diagrams-establish"
+  - id: runge-kutta-sampling
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Would a higher-order integration rule give better samples at the same number of field evaluations?"
+    purpose: "Compare a multi-stage solver with a simpler update at equal neural-call cost."
+    keywords: ["higher order solver", "fixed inference budget", "sampling accuracy"]
+    source_terms: ["Runge–Kutta", "RK4", "Figure 7"]
+    operation: "Use the fixed-step fourth-order Runge–Kutta (RK4) solver labelled in the quality plots. Compare its multi-stage field evaluations against Euler and midpoint at the same total number of evaluations."
+    condition: "At equal evaluation count the number of completed steps differs. Endpoint numerical error and sample distribution quality are separate outcomes."
+    evidence: "P1 §6.2, Fig. 7 right-hand legends explicitly label RK4 on ImageNet 32. The left-hand 256-seed numerical-error panel uses midpoint. The figure does not identify the exact implementation or tableau."
+    section: "what-the-diagrams-establish"
+  - id: reverse-density
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How do I score a continuous observation under a trained generator?"
+    purpose: "Recover the source state and account for the change of volume along the trajectory."
+    keywords: ["score an observation", "continuous log density", "log likelihood", "score held-out observations", "log density in the original units", "measurement units"]
+    source_terms: ["continuous normalizing flow", "instantaneous change of variables"]
+    operation: "Integrate the observed state backwards to the source while accumulating velocity divergence. Combine the base log density with the signed volume correction. Enable derivatives with respect to the state during evaluation."
+    condition: "Requires a compatible continuous field, source law and numerical solution. The per-example calculation assumes the field does not depend on other batch members."
+    evidence: "Appendix C and the report's reversed-clock sign derivation. The affine scalar example checks the sign."
+    section: "5-evaluate-continuous-density-and-image-probabilities"
+  - id: fixed-trace-probe
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I estimate density when computing the full velocity Jacobian is too costly?"
+    purpose: "Estimate divergence with one persistent random direction per solve."
+    keywords: ["log likelihood", "stochastic trace", "avoid full Jacobian"]
+    source_terms: ["Hutchinson estimator", "Rademacher probe"]
+    operation: "Draw an independent probe per example, keep it fixed through the integration and contract the velocity's state Jacobian with it to estimate the trace. Integrate the estimate beside the state."
+    condition: "Expectations for the trace and ideal log-density estimate do not imply unbiased probability after exponentiation. Solver accuracy remains separate."
+    evidence: "P1 Appendix C motivates stochastic trace estimation. C1 ODESolver implements a fixed Rademacher probe for the solve. The linked section distinguishes stochastic log-density and probability estimators."
+    section: "5-evaluate-continuous-density-and-image-probabilities"
+  - id: exact-trace
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When is it feasible to calculate the divergence directly for density evaluation?"
+    purpose: "Remove trace-probe noise in low dimensions."
+    keywords: ["exact divergence", "small dimension likelihood", "sum diagonal derivatives"]
+    source_terms: ["trace of Jacobian", "C1 exact divergence"]
+    operation: "Differentiate the velocity with respect to each state coordinate and sum the diagonal derivatives on the flattened state. Accumulate this during reverse integration."
+    condition: "This saves stochastic trace error but increases derivative work with dimension. Numerical integration still introduces error."
+    evidence: "Pinned later C1 solver and the low-dimensional alternative in section 5."
+    section: "5-evaluate-continuous-density-and-image-probabilities"
+  - id: dequantized-bin-mass
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a continuous generator assign a probability to a recorded discrete bin?"
+    purpose: "Average continuous densities across points in the observed bin."
+    keywords: ["discrete likelihood", "integer data", "bits per dimension", "multiple dequantization draws", "score held-out observations"]
+    source_terms: ["uniform dequantization", "logsumexp", "Table 4"]
+    operation: "Draw dequantization offsets, estimate log density for each transformed observation, compute the log of mean density and include the coordinate Jacobian. Compare at a fixed number of draws and trace budget."
+    condition: "Values in display-clipped tails obey different bin rules. A logarithm of noisy exponentiated traces adds another source of error."
+    evidence: "Appendix C and Table 4. CIFAR-10 reporting changes from 3.11 to 2.99 bits per dimension for transport FM as draw count increases from one to 50."
+    section: "5-evaluate-continuous-density-and-image-probabilities"
+  - id: observed-to-fine-target
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a generator return multiple plausible high-resolution outputs for a coarse observation?"
+    purpose: "Condition generation on the low-resolution observation during transport."
+    keywords: ["conditional generation", "recover fine detail", "paired fidelity", "super-resolution"]
+    source_terms: ["64 to 256", "conditional sampling", "Table 2"]
+    operation: "Train a conditional velocity model on paired low- and high-resolution images. Hold the low-resolution image fixed as the model transports Gaussian noise to a high-resolution sample."
+    condition: "The paper reports conditional generation and comparisons. The exact historical degradation pipeline and input wiring are unresolved. Evaluate paired fidelity separately from plausibility."
+    evidence: "Section 6.3 and Table 2 report lower FID but lower PSNR and SSIM than the cited SR3 comparison. The report's explicit degradation and weight mapping are separate."
+    section: "evidence-and-possible-causes"
+  - id: known-marginal-field
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How could a continuous generator be trained if the target marginal velocity were available at sampled states?"
+    purpose: "Distinguish direct velocity regression from substituting a tractable conditional target."
+    keywords: ["direct field supervision", "known velocity", "no solver during training", "marginal velocity"]
+    source_terms: ["Flow Matching objective", "marginal vector field"]
+    operation: "Sample time and a state on the chosen marginal path and regress the field against the known marginal velocity. Integrate the fitted field for generation."
+    condition: "Requires both path samples and their marginal target velocity. For ordinary data–noise pairs the posterior mean is generally unavailable, which motivates conditional regression. This objective is a formulation, not another benchmark arm."
+    evidence: "P1 Eqs. 5–9, linked section's marginal-field definition and squared-error decomposition."
+    section: "1-fix-the-mathematical-and-data-contract"
+  - id: rectified-pair-regression
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a continuous generator learn instantaneous motion from straight paths joining sampled source and destination values?"
+    purpose: "Train one field against pair differences before any teacher-based reflow."
+    keywords: ["straight path", "straighten trajectories", "no solver during training", "pair difference", "source to destination"]
+    source_terms: ["Rectified Flow", "straight-pair regression"]
+    operation: "Sample endpoint pairs, interpolate linearly at random times, and regress the current velocity field against destination minus source. Integrate that field from fresh source draws. A later reflow stage can instead obtain coupled endpoints from a teacher."
+    condition: "This first fit can use original endpoint samples and requires no trained teacher. Straight individual paths do not imply straight learned marginal trajectories."
+    evidence: "Liu et al. §2 (R3), linked related-development paragraph. Algorithm 1 also describes the distinct teacher-pair reflow stage."
+    section: "construction-and-development"
+  - id: variance-exploding-path
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a training path change Gaussian noise around a fixed clean center without changing the data coefficient?"
+    purpose: "Create a diffusion-path alternative for conditional velocity regression."
+    keywords: ["noise schedule", "additive Gaussian corruption", "constant data coefficient", "diffusion path"]
+    source_terms: ["variance-exploding path", "VE conditional field"]
+    operation: "Hold the conditional mean at the sampled datum y and reduce the standard deviation from sigma(1) to zero in the noise-to-data clock. Draw x=y+sigma(1−t)e and use −sigma'(1−t)e as the sampled velocity target."
+    condition: "At finite initial spread the source is data plus Gaussian noise. The paper gives it as a path example; the Table 1 diffusion arm instead uses a variance-preserving schedule. Handle the zero-spread endpoint with the direct sample expression."
+    evidence: "P1 §4.1 Eqs. 16–17 instantiate the Gaussian construction in the linked section; Appendix D gives the related diffusion equation."
+    section: "1-fix-the-mathematical-and-data-contract"
+  - id: uniform-training-time
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training cover continuous time without giving some noise levels extra sampling weight?"
+    purpose: "Use independent uniform times per example for the fixed-path regression objective."
+    keywords: ["uniform times", "time sampling", "training coverage", "unweighted regression"]
+    source_terms: ["uniform time", "Flow Matching"]
+    operation: "Draw each pair and an independent uniform time. Construct its path state and analytic target, and average squared errors to update the live field. Time sampling adds no operation at generation."
+    condition: "The target and path remain fixed. Skewing the time distribution without correction optimizes a differently weighted loss; the effect depends on the new time distribution."
+    evidence: "P1 Eq. 9 and the linked training pseudocode. C1 also retains a uniform branch alongside its skewed sampler."
+    section: "3-generate-targets-and-update-parameters"
+  - id: skew-training-time
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can training place more examples at particular times on a fixed generative path?"
+    purpose: "Change time coverage using the later library's optional skewed draws."
+    keywords: ["time sampling", "training coverage", "noise levels", "nonuniform times", "unweighted regression"]
+    source_terms: ["skewed_timesteps", "skewed_timestep_sample"]
+    operation: "In the later continuous-image trainer draw sigma=exp(1.2 Z−1.2) with Z standard normal and use time 1/(1+sigma) clipped to [0.0001,1]. Use the unweighted mean squared velocity error at those times to update the field."
+    condition: "This changes the training objective relative to uniform draws. The original paper's experiments did not establish the benefit of this later option. The report separately derives inverse-density weighting for continuous samplers."
+    evidence: "Linked Adaptation C; C1 at 14f99df, examples/image/training/train_loop.py, skewed_timestep_sample and the continuous training branch."
+    section: "c-change-path-or-inference-budget"
+  - id: evaluate-averaged-field
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which weights should deliver a generator if training maintains an averaged copy of its velocity network?"
+    purpose: "Use averaged weights for generation while direct path targets train the live field."
+    keywords: ["averaged weights for generation", "evaluation weights", "frozen generator", "weight averaging"]
+    source_terms: ["EMA", "use_ema"]
+    operation: "In the later library fit the live velocity network using analytic sample-pair targets. When averaging is enabled update the exponential weight average after optimizer updates and evaluate the averaged model during generation."
+    condition: "Averaging supplies evaluation parameters. It supplies no learned teacher for the conditional target. This option is documented for the later library; the report's teaching run omits it."
+    evidence: "Linked paragraph after Adam describes optional later evaluation averaging. C1 train_loop.py, model_configs.py and examples/image/models/ema.py (train, update_ema) identify the averaging step and evaluation weight switch."
+    section: "3-generate-targets-and-update-parameters"
+  - id: guided-field-at-sampling
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a user adjust conditioning strength at generation using the same trained velocity network?"
+    purpose: "Combine conditional and unconditional velocities at each solver stage."
+    keywords: ["guidance strength", "conditional generation", "user-adjustable guidance", "unconditional prediction", "two predictions per step"]
+    source_terms: ["classifier-free guidance", "CFGScaledModel", "cfg_scale"]
+    operation: "In the later continuous-image evaluator compute conditional and unconditioned velocities at the same state and time. Return (1+s) times the conditional velocity minus s times the unconditional one. Integrate that combined field. At s=0 the wrapper evaluates only the conditional field."
+    condition: "Requires a trained null-condition route and the corresponding labels. A nonzero scale uses two network evaluations for each field call; the wrapper increments its field counter only once. This is a later-library option, not P1's historical conditional experiment."
+    evidence: "Linked end of section 4 and remaining source limits. C1 examples/image/training/eval_loop.py, CFGScaledModel.forward at 14f99df."
+    section: "4-generate-with-a-bounded-numerical-solver"
+  - id: super-resolution-regression
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can an upscaler return one high-resolution estimate in one call when paired pixel error matters more than generating alternatives?"
+    purpose: "Use direct paired regression as a deterministic comparison for conditional generators."
+    keywords: ["one generator call", "one forward pass", "paired fidelity", "super-resolution", "deterministic regression", "predict conditional mean"]
+    source_terms: ["Regression", "64 to 256", "Table 2"]
+    operation: "Train a U-Net to map low-resolution images directly to the paired high-resolution targets with mean squared error. Return one prediction from the observed image. Saharia et al.'s regression control matches their denoiser's architecture and capacity."
+    condition: "The single prediction can average over plausible fine details. Lipman et al. Table 2 reports FID 15.2, PSNR 27.9 and SSIM 0.801 for regression. The reference row scores original images and is not a generator."
+    evidence: "P1 §6.3 Table 2, linked super-resolution comparison. Saharia et al., Image Super-Resolution via Iterative Refinement §§3, 4.3 defines the inherited control (doi:10.1109/TPAMI.2022.3204461)."
+    section: "evidence-and-possible-causes"
+  - id: super-resolution-denoising
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can an upscaler generate multiple plausible detailed images for the same coarse observation?"
+    purpose: "Condition a diffusion denoiser on the coarse observation throughout iterative generation."
+    keywords: ["conditional generation", "recover fine detail", "paired fidelity", "super-resolution", "multiple plausible outputs"]
+    source_terms: ["SR3", "iterative refinement", "64 to 256"]
+    operation: "Train a U-Net on noisy high-resolution targets at sampled noise levels using the upsampled low-resolution observation as condition. During generation start from Gaussian noise and apply stochastic reverse-diffusion updates conditioned on the same observation."
+    condition: "Requires paired images for training and repeated denoising at prediction. P1 Table 2 reports SR3 FID 5.2, PSNR 26.4 and SSIM 0.762 versus 3.4, 24.7 and 0.747 for the Flow Matching arm."
+    evidence: "P1 §6.3 Table 2 and linked comparison paragraph. Saharia et al., Image Super-Resolution via Iterative Refinement §§2–4, defines the reported baseline."
+    section: "evidence-and-possible-causes"
+  - id: constant-field-training-rate
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a velocity network train at a constant learning rate throughout its available updates?"
+    purpose: "Document the fixed-rate alternative to warming up and decaying the optimizer rate."
+    keywords: ["constant learning rate", "fixed training budget", "no warmup", "no decay"]
+    source_terms: ["ImageNet 64 training", "Adam", "Table 3"]
+    operation: "Keep the Adam rate at 0.0001 for the ImageNet 64 by 64 field training configuration, with no warmup or subsequent decay. Only the field receives updates from the sampled velocity loss."
+    condition: "This is a documented fit at its own data exposure, model size and global batch. It was not a controlled rate-schedule ablation against the other image resolutions."
+    evidence: "P1 Table 3 and Appendix E.2, linked 64-pixel line and the schedule paragraph."
+    section: "3-generate-targets-and-update-parameters"
+  - id: matched-seed-endpoint-error
+    origin: "paper-or-release"
+    problem: "How can I test where a fast generator lands for the same starting state and destination time?"
+    purpose: "Measure the endpoint error introduced by a smaller numerical integration budget."
+    keywords: ["endpoint accuracy", "compare a large jump", "trajectory error", "same starting state", "reference endpoint"]
+    source_terms: ["Figure 7", "fixed-step midpoint", "per-pixel mean squared error", "number of function evaluations"]
+    operation: "Hold the trained field and noise seeds fixed. For each seed, compare the final state from a low-budget midpoint solve with the final state from a 1,000-evaluation solve of that field. Average squared differences per pixel. Assess the distribution of generated samples separately."
+    condition: "The published experiment uses 256 seeds and ImageNet-32 models on the full generation interval. The high-budget solution is a numerical reference. Applying the comparison to a saved intermediate state or a new interval model requires a reference trajectory for that state and field."
+    evidence: "Flow Matching section 6.2 and Figure 7, left, give the solver, seed count, reference budget and error metric. The right panel evaluates generated-image quality for several solvers."
+    section: "what-the-diagrams-establish"
+    pass: "full-report"
+report_notes:
+  - id: add-residual-depth
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I deepen a trained generator without changing its initial field?"
+    purpose: "Insert a trainable identity-initialized transformation in a stage."
+    keywords: ["reuse weights", "increase depth", "preserve initial outputs"]
+    source_terms: ["zero residual exit", "skip stack"]
+    operation: "Insert a same-width residual block with a zero final branch projection. Keep the old skip save/pop positions and old weights. Reset optimizer state for adaptation."
+    condition: "The shortcut must preserve shape. The new exit can learn before the branch interior. The report proposes validating field error and generated outcomes."
+    evidence: "Adaptation A, extra-depth procedure. This conversion has no reported trial."
+    section: "a-change-depth-width-or-attention-placement"
+  - id: remove-residual-block
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Can a trained generator lose a block while keeping the same resolution and skip correspondence?"
+    purpose: "Assess the effect of deleting one transformation."
+    keywords: ["remove a block", "reduce generator cost", "preserve skip layout"]
+    source_terms: ["identity replacement"]
+    operation: "Replace a same-width residual block by identity at its site while preserving the skip-stack push. Compare field outputs on fixed training states before refinement and assess fixed-budget samples."
+    condition: "A weak branch output in one state does not establish that the removed computation is redundant throughout time."
+    evidence: "Adaptation A, removal paragraph."
+    section: "a-change-depth-width-or-attention-placement"
+  - id: distill-width
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I fit a narrower field when the old weight shapes are incompatible?"
+    purpose: "Use the old velocity outputs to supervise a new student."
+    keywords: ["compress generator", "teacher velocity", "change width"]
+    source_terms: ["velocity distillation", "fixed-path training states"]
+    operation: "Initialize a narrower field with compatible groups and heads. Fit its velocities on the same states using both stopped teacher predictions and conditional targets, with an explicit coefficient."
+    condition: "Requires a frozen teacher that accepts the same coordinates, times and path. Check the cost and quality of the narrower network."
+    evidence: "Adaptation A, width changes. The auxiliary regression and coefficient are report proposals."
+    section: "a-change-depth-width-or-attention-placement"
+  - id: move-attention
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I reduce spatial interaction cost in a velocity network?"
+    purpose: "Compare fine- and coarse-scale interaction sites."
+    keywords: ["move attention to coarser stages", "reduce memory", "global structure"]
+    source_terms: ["attention placement", "U-Net stages"]
+    operation: "Move a complete attention block to a coarser stage, set compatible head and channel widths, and initialize newly shaped parameters. Measure local detail and global structure at the same training exposure."
+    condition: "Removing a fine-scale interaction path can affect quality. Reduced pair count does not itself establish runtime improvement."
+    evidence: "Adaptation A, attention placement paragraph."
+    section: "a-change-depth-width-or-attention-placement"
+  - id: zero-condition-columns
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a pretrained generator accept a paired observation without changing its outputs at conversion?"
+    purpose: "Preserve the unconditional response while adding a trainable condition."
+    keywords: ["preserve initial outputs", "add conditioning to pretrained generator", "aligned observation"]
+    source_terms: ["zero new input channels", "upsampled condition"]
+    operation: "Choose a known degradation, bring the observed coarse grid into correspondence with the output grid, copy the old state channels and zero the new condition columns. Train on paired targets and hold the observation fixed through sampling."
+    condition: "A changed deployment degradation needs matching pairs or a forward model. Check predictions when swapping conditions and verify that new columns actually learn."
+    evidence: "Adaptation B gives the concrete teaching procedure. P1 reports super-resolution but does not specify this exact conversion."
+    section: "b-add-observation-conditioning-without-initially-destroying-a-trained-field"
+  - id: frozen-latent-flow
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a velocity generator operate in a compressed representation and deliver samples in original units?"
+    purpose: "Reuse a frozen compressor and model only its latent coordinates."
+    keywords: ["latent generation", "frozen decoder", "reduce feature grid", "restore units"]
+    source_terms: ["codec scale", "latent flow"]
+    operation: "Sample or cache the chosen latent representation. Fix its scale and train a matching field with the required channel count. Undo normalization in reverse order before decoding generated endpoints."
+    condition: "Include reconstruction loss and decoder time when selecting compression. A lossy decoder does not transfer latent likelihood directly to observation likelihood."
+    evidence: "Adaptation B explicitly reuses the latent-diffusion compressor contract. Its application to this flow is a proposal."
+    section: "b-add-observation-conditioning-without-initially-destroying-a-trained-field"
+  - id: conditional-horizon
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I generate a joint distribution of several future measurements given their history?"
+    purpose: "Make the complete future horizon the generated state and keep the past fixed."
+    keywords: ["forecast uncertainty", "conditional time series", "joint future samples", "predict several steps"]
+    source_terms: ["past condition", "future vector", "fixed grid"]
+    operation: "Split timelines before constructing windows, fit scales on training data, concatenate past features with the evolving noisy future and time. Train the field on the future vector. Fix the same past throughout sampling and undo all feature scaling."
+    condition: "The given construction assumes a regular complete grid and matching future feature semantics. One draw is not a calibrated quantile. Validate sampled trajectories and coverage."
+    evidence: "Adaptation B, forecasting paragraphs with the worked horizon and feature shapes. No forecasting trial is reported."
+    section: "b-add-observation-conditioning-without-initially-destroying-a-trained-field"
+  - id: reparameterize-clock
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Can a trained generator spend its fixed solver budget differently without changing the ideal flow?"
+    purpose: "Redistribute evaluations along continuous time."
+    keywords: ["reuse trained generator", "change sampling budget", "change time grid"]
+    source_terms: ["clock reparameterization", "chain rule"]
+    operation: "Pick a monotone differentiable map of the unit interval fixing both endpoints. Feed the warped time to the existing field and multiply its output by the map derivative. Compare the new finite-step solver against the old one from the same source draws."
+    condition: "The exact mathematical endpoint agrees under the stated assumptions. Finite-step endpoints can differ. Check derivative extremes and numerical stability."
+    evidence: "Adaptation C derives the wrapper and gives an exponential example. The report did not measure a speed or quality gain."
+    section: "c-change-path-or-inference-budget"
+  - id: importance-time-sampling
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can I change which noise levels receive training examples while retaining a uniform-time objective?"
+    purpose: "Correct a biased time sample in the regression estimator."
+    keywords: ["importance sampling", "time weighting", "sample difficult noise levels"]
+    source_terms: ["positive time density", "inverse probability weight"]
+    operation: "Draw t from a positive density rho and weight each regression term by 1/rho(t). Compare variance and coverage with uniform draws."
+    condition: "Uncorrected skewed time sampling changes the objective. Clipping the weights changes it again."
+    evidence: "Adaptation C, time-sampling paragraph. The correction is a report derivation; the pinned later library exposes a skewed sampler."
+    section: "c-change-path-or-inference-budget"
+  - id: smoothed-matched-pairs
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "What source should a generator use after coupling batch endpoints and adding independent smoothing noise?"
+    purpose: "Make the training path and the inference source agree."
+    keywords: ["coupled endpoints", "match source variance", "smooth matched pairs"]
+    source_terms: ["minibatch assignment", "independent Gaussian offset"]
+    operation: "Solve a one-to-one assignment using squared distances, add independent Gaussian noise gamma*zeta to the entire paired path and regress matched destination minus source. Start generation from a zero-mean Gaussian with covariance (1+gamma squared) times identity; the final target is data smoothed by independent noise of standard deviation gamma."
+    condition: "Matching creates source-target dependence. Separate assignment batches change the objective. The proposed comparison keeps gamma fixed and accounts for pairing cost."
+    evidence: "Adaptation D constructs a bounded variant of Tong et al. and derives its source and terminal laws."
+    section: "d-change-endpoint-coupling-with-both-endpoint-laws-accounted-for"
+  - id: complete-reflow-collection
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a teacher sampling failure be handled without biasing a student's training pairs?"
+    purpose: "Preserve the declared training-source law during reflow."
+    keywords: ["failed generation", "teacher sampling", "selection bias", "reproducible pair collection"]
+    source_terms: ["complete source collection", "NO_REFLOW_MODEL"]
+    operation: "Predeclare sources and solve for all paired endpoints. If any solve fails, fix the solver and recompute the full original collection or stop that student run. Validate real-data quality as well as errors on valid teacher pairs."
+    condition: "Dropping failed sources can select by input and change the training distribution. This policy extends the published teacher-pairing algorithm."
+    evidence: "Report's reflow procedure and failed-positive-draw counterexample."
+    section: "specific-limits-and-candidate-improvements"
+  - id: fixed-draw-selection
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I select a velocity checkpoint without changing the validation examples and path noise between trials?"
+    purpose: "Measure comparable regression error during training."
+    keywords: ["select checkpoint", "fixed validation draws", "solver budget"]
+    source_terms: ["fixed held-out noise and time"]
+    operation: "Freeze data, noise and times; compare deterministic validation losses and retain the finite best checkpoint. If samples, fidelity or likelihood drive selection, use the corresponding evaluator with fixed budgets."
+    condition: "Regression errors from different target definitions or paths are not directly comparable as generator quality."
+    evidence: "Teaching selection rule after Table 3. Reported benchmark criteria do not validate this stopping rule."
+    section: "3-generate-targets-and-update-parameters"
+  - id: score-convention
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How can a trained noise or score predictor supply a velocity in the correct time direction?"
+    purpose: "Reconcile an output convention before changing the sampler."
+    keywords: ["score sign", "reuse a denoiser", "noise to velocity", "reverse clock"]
+    source_terms: ["VP probability-flow sign", "Appendix E"]
+    operation: "With the report's noise-to-data clock and log-density-gradient convention, convert the predicted noise by subtracting noise divided by sigma from the state and multiplying by beta(1−t)/2. With a score add it to the state instead."
+    condition: "Needs the same variance-preserving schedule and state scale; division near a zero standard deviation needs an endpoint convention."
+    evidence: "Report compares Appendix E Equations 42–46 against Appendix D and standard gradient notation. The conflict does not identify which code ran historically."
+    section: "6-reconcile-diffusion-targets-and-the-appendix-signs"
+  - id: endpoint-smoothing-sweep
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Can a trained field be reused if the desired data endpoint should contain less Gaussian smoothing?"
+    purpose: "Change the conditional target and check the endpoint law and solver accuracy together."
+    keywords: ["endpoint noise", "change training path", "reuse weights", "sharpen generated distribution"]
+    source_terms: ["delta sweep", "endpoint standard deviation"]
+    operation: "For each new delta recompute the interpolant and target y−(1−delta)e. Use old weights only as a warm start and reset optimizer state. Measure fidelity and near-endpoint integration cost."
+    condition: "A changed delta trains for a changed terminal law. Inference cannot remove the unknown training noise sample from an arbitrary generated endpoint. This sweep has no result in the report."
+    evidence: "Report Adaptation C and the specific-limits endpoint smoothing row."
+    section: "c-change-path-or-inference-budget"
+  - id: conditional-target-variance
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Why can a generator's sampled velocity regression loss stay positive even when the field predicts the correct marginal velocity?"
+    purpose: "Separate target conflict between sample pairs from error in the fitted field."
+    keywords: ["irreducible error", "conditional expectation", "target variance", "training loss floor"]
+    source_terms: ["conditional-to-marginal equivalence", "posterior mean"]
+    operation: "Decompose the expected squared conditional error into squared marginal-field error plus the variance of conditional velocities given current time and state. Interpret the second term as independent of field parameters for fixed paths."
+    condition: "Requires a fixed path and square-integrable target. Equal expected gradients do not give equal sample gradients, zero attainable loss, or exact generation by a finite network."
+    evidence: "Report's decomposition in section 1, using P1 Theorems 1–2 and Appendix A."
+    section: "1-fix-the-mathematical-and-data-contract"

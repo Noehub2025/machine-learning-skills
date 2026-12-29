@@ -1,0 +1,683 @@
+report: ../qknorm-2020-query-key-normalization.md
+choices:
+- id: cosine-head-similarity
+  pass: full-report
+  problem: How can attention rank keys by direction while retaining magnitude in the delivered values?
+  purpose: Normalize projected queries and keys within each head before scoring.
+  keywords:
+  - attention concentration
+  - remove query and key magnitude
+  - cosine scores
+  - preserve values
+  - query and key direction
+  - preserve value magnitude
+  source_terms:
+  - QKNorm
+  - scaled cosine similarity
+  operation: Project queries, keys and values, split heads, then divide each query and key by its within-head Euclidean
+    norm with a floor. Scale their cosine by the module's trainable scalar, mask unavailable keys, softmax and mix the original
+    projected values.
+  condition: Normalizing before splitting heads couples their scales. Above the numerical floor, positively collinear keys
+    tie regardless of length. A freely learned negative multiplier can reverse preferences.
+  origin: paper-or-release
+  evidence: Equations 3–5 and released layers.py.
+  section: 2-score-visible-keys-and-mix-values
+- id: module-shared-scale
+  pass: full-report
+  problem: How should attention temperature be shared across heads and attention sites?
+  purpose: Learn one scalar independently for each attention module.
+  keywords:
+  - learnable attention temperature
+  - shared across heads
+  - independent attention modules
+  source_terms:
+  - g
+  - encoder self-attention
+  - decoder cross-attention
+  operation: Create one trainable scalar per encoder self-attention, decoder self-attention and decoder cross-attention
+    module. Share it across that module's heads, rows and positions, multiplying cosine scores before softmax.
+  condition: Different modules have separate trainable parameters. Unit scaling and later head-specific bounded temperatures
+    are separate controls.
+  origin: paper-or-release
+  evidence: Equations 3–5, module construction and released configurations.
+  section: 1-build-the-attention-modules
+- id: training-length-initializer
+  pass: full-report
+  problem: What initial attention scale can prevent long rows from being too diffuse?
+  purpose: Set the scale from lengths in the training corpus.
+  keywords:
+  - sequence length percentile
+  - initial temperature
+  - long attention rows
+  source_terms:
+  - 97.5th percentile
+  - Equation 3
+  operation: Pool lengths of individual source and target training sequences. At their 97.5th percentile $L$, initialize
+    each module's scale with $\log_2(L^2-L)$. The production configurations store the per-direction lengths.
+  condition: Requires $L>1$. Token delimiters and quantile interpolation were unspecified. The report's counting convention
+    is portable; the published rule was chosen empirically.
+  origin: paper-or-release
+  evidence: Equation 3, Table 1, Appendix B and configurations.py.
+  section: 1-build-the-attention-modules
+- id: scaled-dot-product-control
+  pass: full-report
+  problem: How can attention use vector magnitude as well as direction to score visible keys?
+  purpose: Use the inherited Transformer similarity baseline.
+  keywords:
+  - attention baseline
+  - key magnitude
+  - dot-product attention
+  - scaled logits
+  source_terms:
+  - scaled dot product
+  - Transformer
+  operation: Take the dot product between two projected head vectors and divide by the square root of head width. Mask,
+    apply row-wise softmax and mix the projected values.
+  condition: Used with ScaleNorm, PreNorm and FixNorm in the baseline translation package. A query's norm changes row concentration
+    and key norms can alter rankings.
+  origin: paper-or-release
+  evidence: Inherited Transformer operator in Method coverage and the DOT implementation in this section.
+  section: 2-score-visible-keys-and-mix-values
+- id: scalenorm-sublayer
+  pass: full-report
+  problem: How can a residual branch input have a learned common radius without subtracting its mean?
+  purpose: Use the predecessor's ScaleNorm on the branch inputs and final stack output.
+  keywords:
+  - residual input scaling
+  - learned radius
+  - unit-vector normalization
+  source_terms:
+  - Nguyen and Salazar
+  - ScaleNorm
+  operation: Rescale each model-width vector to a trainable radius initialized to the square root of model width. Use the
+    result before the sublayer and at the final stack output.
+  condition: The precursor and both released constructors use the square root; the subject paper's background prints its
+    reciprocal. This radius is separate from the attention multiplier.
+  origin: other-publication
+  evidence: Nguyen and Salazar Sections 2.3 and 3.2 and released layer constructors.
+  section: construction-and-development
+- id: prenorm-residual-host
+  pass: full-report
+  problem: How can an attention experiment retain an identity route through the translation stack?
+  purpose: Normalize branch inputs before residual addition.
+  keywords:
+  - pre-normalized residual branch
+  - identity shortcut
+  - final normalization
+  source_terms:
+  - PreNorm
+  - Nguyen and Salazar
+  operation: Feed normalized activations into each attention or feed-forward branch, then add its output to the original
+    residual stream. Apply a separate final stack normalizer.
+  condition: Both arms retain this predecessor choice. It operates before projection and cannot impose unit norms on the
+    projected queries or keys.
+  origin: paper-or-release
+  evidence: Translation host and precursor cited in Construction and development.
+  section: 3-connect-the-operator-to-translation
+- id: tied-unit-word-embeddings
+  pass: full-report
+  problem: How can tied token inputs and classifier rows share a unit-norm representation?
+  purpose: Normalize vocabulary rows before both lookup and output scoring.
+  keywords:
+  - unit word embeddings
+  - tied output weights
+  - embedding radius
+  source_terms:
+  - FixNorm
+  - Nguyen and Salazar
+  operation: Divide each vocabulary row by its floored norm, use the resulting table for source and target inputs and the
+    tied output projection, and scale only the input word component by the square root of model width.
+  condition: Language and position embeddings remain separate, and zero rows stay zero. Both main comparison arms retain
+    this inherited component.
+  origin: paper-or-release
+  evidence: Released translation host, word_table and embed.
+  section: 3-connect-the-operator-to-translation
+- id: layernorm-sublayer
+  pass: full-report
+  problem: How can residual branches normalize token features independently of cosine attention?
+  purpose: Use ordinary LayerNorm at sublayer inputs and final stack outputs.
+  keywords:
+  - residual normalization
+  - token feature centering
+  - LayerNorm
+  source_terms:
+  - LayerNorm
+  - PreNorm
+  - QKNorm plus LayerNorm
+  operation: Center and scale the input of each branch with its own layer normalizer, retain the residual addition and use
+    a final stack normalization. Learn this host alongside projected cosine scores.
+  condition: The main package changes this normalization and the similarity at once. It does not identify a pure QKNorm
+    versus dot-product effect.
+  origin: paper-or-release
+  evidence: Tables 1–2 and translation host reconstruction.
+  section: 3-connect-the-operator-to-translation
+- id: no-similarity-scale
+  pass: full-report
+  problem: Are normalized query and key directions enough without scaling their cosine logits?
+  purpose: Use unit cosine scores throughout the ablation.
+  keywords:
+  - unit attention scale
+  - no temperature
+  - diffuse softmax
+  source_terms:
+  - without g
+  - Appendix C
+  operation: Remove the multiplier, keeping the English–Vietnamese cosine recipe otherwise as specified. Reported BLEU was
+    24.53 versus 33.24 with the full model.
+  condition: This compares unit scale with the learned-scale recipe. It does not isolate learning versus fixing an appropriately
+    initialized scale.
+  origin: paper-or-release
+  evidence: Appendix C, Table 6, IWSLT 2015 English–Vietnamese ablations.
+  section: evidence-and-possible-causes
+- id: no-residual-layernorm
+  pass: full-report
+  problem: Can normalized attention scores replace sublayer LayerNorm in the tested translation system?
+  purpose: Omit residual LayerNorm and retain the documented remainder of the ablation.
+  keywords:
+  - omit LayerNorm
+  - normalized attention only
+  - residual normalization ablation
+  source_terms:
+  - without LayerNorm
+  - Appendix C
+  operation: Evaluate the English–Vietnamese QKNorm ablation without LayerNorm. The reported score was 31.56 BLEU versus
+    33.24 for the full recipe.
+  condition: The measured result belongs to this deletion in its translation host. Query/key normalization operates later
+    inside attention.
+  origin: paper-or-release
+  evidence: Appendix C, Table 6, IWSLT 2015 English–Vietnamese ablations.
+  section: evidence-and-possible-causes
+- id: no-fixnorm
+  pass: full-report
+  problem: What happens if the tied word table keeps its learned row magnitudes?
+  purpose: Remove FixNorm while retaining the rest of the published ablation.
+  keywords:
+  - raw tied embeddings
+  - no embedding normalization
+  - English Vietnamese
+  source_terms:
+  - without FixNorm
+  - Table 6
+  operation: Use the raw tied vocabulary table for lookup and output scoring; keep the other full-recipe components in the
+    reported English–Vietnamese comparison. BLEU was 32.63.
+  condition: The full model scored 33.24. This is separate from also removing pre-normalization.
+  origin: paper-or-release
+  evidence: Appendix C, Table 6, IWSLT 2015 English–Vietnamese ablations.
+  section: evidence-and-possible-causes
+- id: no-fixnorm-or-prenorm
+  pass: full-report
+  problem: How did the translation system perform when both embedding normalization and PreNorm were omitted?
+  purpose: Keep the published joint ablation intact.
+  keywords:
+  - remove pre-normalization
+  - raw embeddings
+  - joint ablation
+  source_terms:
+  - without FixNorm or PreNorm
+  - Table 6
+  operation: Train the reported English–Vietnamese configuration with neither FixNorm nor PreNorm. The joint configuration
+    reached 32.20 BLEU.
+  condition: The score does not identify the effect of removing PreNorm in isolation. The maintained report does not identify
+    every replacement detail for the removed operations.
+  origin: paper-or-release
+  evidence: Appendix C, Table 6, IWSLT 2015 English–Vietnamese ablations.
+  section: evidence-and-possible-causes
+- id: normalize-projected-values
+  pass: full-report
+  problem: Should values be normalized as well as queries and keys?
+  purpose: Test removing radial information from the vectors averaged by attention.
+  keywords:
+  - value normalization
+  - preserve value magnitude
+  - attention ablation
+  - projected values
+  - value magnitude
+  source_terms:
+  - normalized values
+  - Table 6
+  operation: Normalize projected values too before the softmax-weighted sum, while keeping the remaining English–Vietnamese
+    cosine-attention recipe. This configuration scored 32.34 BLEU.
+  condition: The full query/key-only model scored 33.24. Unit value magnitudes change the payload reaching downstream computation,
+    not just the softmax scores.
+  origin: paper-or-release
+  evidence: Appendix C, Table 6, IWSLT 2015 English–Vietnamese ablations.
+  section: evidence-and-possible-causes
+- id: head-count-comparison
+  pass: full-report
+  problem: How does the number of heads affect normalized attention at fixed model width?
+  purpose: Compare the published head-count alternatives and their implied head widths.
+  keywords:
+  - attention head count
+  - head width
+  - translation ablation
+  source_terms:
+  - Appendix A
+  - Table 4
+  - head-count sweep
+  operation: Run the English–Vietnamese recipe with 2, 4, 8, 16 and 32 heads. The corresponding BLEU values were 32.40,
+    33.16, 33.24, 32.42 and 32.30.
+  condition: Head count must divide model width. Results concern this recipe and corpus; the module still shares one scale
+    across heads.
+  origin: paper-or-release
+  evidence: Appendix A, Table 4, IWSLT 2015 English–Vietnamese.
+  section: evidence-and-possible-causes
+- id: length-percentile-comparison
+  pass: full-report
+  problem: How sensitive is a length-based attention-scale initializer to extreme sequence lengths?
+  purpose: Compare alternative quantiles within the same initialization rule.
+  keywords:
+  - length percentile
+  - attention temperature
+  - maximum length initializer
+  source_terms:
+  - Appendix B
+  - Table 5
+  - length-percentile sweep
+  operation: Run the same corpus and complete QKNorm model at seven choices for the training length statistic. At the 75th,
+    90th, 92.5th, 95th, 97.5th and 99th percentiles and the maximum, test BLEU was 32.58, 32.89, 32.64, 33.13, 33.24, 32.64
+    and 33.10, respectively.
+  condition: This corpus was used to choose the percentile. Validation on another corpus is needed before claiming its best
+    quantile.
+  origin: paper-or-release
+  evidence: Appendix B, Table 5, contains all seven English–Vietnamese runs.
+  section: evidence-and-possible-causes
+- id: demonstration-length-population
+  pass: full-report
+  problem: What preprocessing generated the attention visualization demo's initial scale?
+  purpose: Identify the notebook's different source-length population.
+  keywords:
+  - held-out length leakage
+  - attention visualization
+  - source-only percentile
+  source_terms:
+  - IWSLT 2016 demonstration
+  - figure notebook
+  operation: For the ten-epoch German–English demo compute the percentile over source sequences in training, validation
+    and test, then train and visualize four heads from one layer. The two complete demo models scored 19.4 and 24.33 SacreBLEU.
+  condition: This differs from pooling training-only source and target lengths. The demo calls functional attention dropout
+    without an evaluation flag; head indices in separately trained models have no guaranteed semantic alignment.
+  origin: paper-or-release
+  evidence: Figures 1–2 and released figure notebook.
+  section: what-the-diagrams-establish
+- id: release-mask-and-attention-weights
+  pass: full-report
+  problem: What attention probabilities does the released model expose when keys are masked or dropout is active?
+  purpose: Reproduce the implementation's masking sentinel and diagnostic output.
+  keywords:
+  - fully masked row
+  - attention dropout
+  - returned weights
+  - visualization
+  source_terms:
+  - layers.py
+  - post-dropout attention weights
+  operation: Fill masked logits with a finite negative sentinel, apply softmax and attention dropout, and return the post-dropout
+    weights. The production path disables dropout at evaluation.
+  condition: An entirely masked row can become uniform when the sentinel is representable. The report's explicit zero post-projection
+    row and pre-dropout diagnostic are separate choices.
+  origin: paper-or-release
+  evidence: Released layers.py and report example after attention.
+  section: 2-score-visible-keys-and-mix-values
+- id: input-word-dropout
+  pass: full-report
+  problem: How can I corrupt translation inputs without changing their supervised targets?
+  purpose: Apply unknown-token substitution to private input sequences.
+  keywords:
+  - word dropout
+  - preserve gold labels
+  - translation input corruption
+  source_terms:
+  - UNK
+  - word dropout
+  operation: Independently replace each nonpadding source or decoder input token by UNK with probability 0.1 during training.
+    This includes eligible end and beginning markers. Disable dropout at evaluation.
+  condition: Released model.py mutates the input tensors handed to it. The report creates private copies to protect original
+    examples and gold target IDs when input and label storage might overlap.
+  origin: paper-or-release
+  evidence: Released model.py lines 47–58 and the report's example contrasting decoder inputs and gold labels.
+  section: 3-connect-the-operator-to-translation
+- id: translation-learning-rate
+  pass: full-report
+  problem: How did the released translation system choose and reduce its Adam rate?
+  purpose: Use its warmup and validation-based decay together.
+  keywords:
+  - learning-rate warmup
+  - validation plateau
+  - validation frequency
+  - translation
+  source_terms:
+  - up-flat scheduler
+  - Adam
+  - controller.py
+  operation: Warm up for 8,000 updates using the model-width-scaled linear schedule. Hold the peak until the newest validation
+    BLEU falls below all preceding three values, then multiply by 0.8. Retain the best-validation checkpoint.
+  condition: Validation frequency, lower rate limit and epoch cap affect reproduction. The release saves model tensors including
+    learned scales; exact optimizer continuation needs more state.
+  origin: paper-or-release
+  evidence: Section 4 and the released controller.py.
+  section: use-and-adapt-the-method
+- id: beam-search-and-cache
+  pass: full-report
+  problem: How does the translation release decode multiple candidate sequences while retaining causal attention state?
+  purpose: Use its four-way length-penalized beam search and parent-indexed cache.
+  keywords:
+  - beam search
+  - translation inference
+  - key value cache
+  - length penalty
+  source_terms:
+  - beam width 4
+  - length penalty 0.6
+  - EOS
+  operation: Forbid EOS on the first expansion. Jointly rank parent-token extensions by cumulative log probability divided
+    by the length penalty. Keep four hypotheses, gather self-attention keys and values by parent, and return the top history
+    through its first EOS.
+  condition: The nominal cap is unpadded source length plus 50. In a mixed batch a shorter nonterminating item can exceed
+    its own cap by one; ties have no fixed lexical rule. The release normalizes cached projected keys inside the call.
+  origin: paper-or-release
+  evidence: Released model.py and layers.py, with the termination and cache details in the translation section.
+  section: 3-connect-the-operator-to-translation
+- id: swin-v2-scaled-cosine
+  pass: full-report
+  problem: How can a vision attention mechanism separately control score sharpness by head while retaining positional preferences?
+  purpose: Use the later bounded per-head temperature and additive position bias.
+  keywords:
+  - bounded temperature
+  - per-head temperature
+  - cosine image attention
+  - positional bias
+  source_terms:
+  - Swin Transformer V2
+  - scaled cosine attention
+  operation: Give each head and layer its own positive temperature bounded below by 0.01. Divide cosine similarities by
+    that temperature and add a relative position bias before softmax.
+  condition: Swin V2 uses windowed image attention and other architecture changes. Its evidence does not establish a translation
+    gain for this replacement.
+  origin: other-publication
+  evidence: Liu et al., Section 3.2, cited in Specific limits.
+  section: specific-limits-and-candidate-improvements
+- id: translation-en-vi
+  pass: full-report
+  problem: How did the full cosine-attention translation recipe compare for English to Vietnamese?
+  purpose: Evaluate a complete model on this translation direction.
+  keywords:
+  - English to Vietnamese
+  - low-resource translation
+  - complete attention comparison
+  source_terms:
+  - Table 2
+  - Moses BLEU
+  - QKNorm plus LayerNorm
+  operation: Train with 133,000 sentence pairs and stored length 72. Select the highest-validation-BLEU epoch. The scaled-dot/ScaleNorm
+    comparator scored 32.79 and the cosine/LayerNorm model 33.24 test Moses BLEU. Both use PreNorm and FixNorm.
+  condition: The comparator is the predecessor's published score; the authors reproduced 32.48. Moses scoring used preprocessed
+    tokenized text. The two recipes change both similarity and sublayer normalization. Bootstrap resampling does not measure
+    training-seed variability.
+  origin: paper-or-release
+  evidence: Tables 1–3, English to Vietnamese row and task-specific evaluation notes.
+  section: evidence-and-possible-causes
+- id: translation-ar-en
+  pass: full-report
+  problem: How did the full cosine-attention translation recipe compare for Arabic to English?
+  purpose: Evaluate a complete model on this translation direction.
+  keywords:
+  - Arabic to English
+  - low-resource translation
+  - complete attention comparison
+  source_terms:
+  - Table 2
+  - Moses BLEU
+  - QKNorm plus LayerNorm
+  operation: Train with 214,000 sentence pairs and stored length 75. Select the highest-validation-BLEU epoch. The scaled-dot/ScaleNorm
+    comparator scored 36.09 and the cosine/LayerNorm model 36.75 test Moses BLEU. Both use PreNorm and FixNorm.
+  condition: TED Talks, detokenized scoring. The two recipes change both similarity and sublayer normalization. Bootstrap
+    resampling does not measure training-seed variability.
+  origin: paper-or-release
+  evidence: Tables 1–3, Arabic to English row and task-specific evaluation notes.
+  section: evidence-and-possible-causes
+- id: translation-en-he
+  pass: full-report
+  problem: How did the full cosine-attention translation recipe compare for English to Hebrew?
+  purpose: Evaluate a complete model on this translation direction.
+  keywords:
+  - English to Hebrew
+  - low-resource translation
+  - complete attention comparison
+  source_terms:
+  - Table 2
+  - Moses BLEU
+  - QKNorm plus LayerNorm
+  operation: Train with 212,000 sentence pairs and stored length 72. Select the highest-validation-BLEU epoch. The scaled-dot/ScaleNorm
+    comparator scored 28.28 and the cosine/LayerNorm model 28.96 test Moses BLEU. Both use PreNorm and FixNorm.
+  condition: TED Talks, detokenized scoring. The two recipes change both similarity and sublayer normalization. Bootstrap
+    resampling does not measure training-seed variability.
+  origin: paper-or-release
+  evidence: Tables 1–3, English to Hebrew row and task-specific evaluation notes.
+  section: evidence-and-possible-causes
+- id: translation-gl-en
+  pass: full-report
+  problem: How did the full cosine-attention translation recipe compare for Galician to English?
+  purpose: Evaluate a complete model on this translation direction.
+  keywords:
+  - Galician to English
+  - low-resource translation
+  - complete attention comparison
+  source_terms:
+  - Table 2
+  - Moses BLEU
+  - QKNorm plus LayerNorm
+  operation: Train with 10,000 sentence pairs and stored length 79. Select the highest-validation-BLEU epoch. The scaled-dot/ScaleNorm
+    comparator scored 22.01 and the cosine/LayerNorm model 24.21 test Moses BLEU. Both use PreNorm and FixNorm.
+  condition: The smaller model uses four encoder/decoder layers, four heads and dropout 0.4. The comparison does not isolate
+    corpus size. The two recipes change both similarity and sublayer normalization. Bootstrap resampling does not measure
+    training-seed variability.
+  origin: paper-or-release
+  evidence: Tables 1–3, Galician to English row and task-specific evaluation notes.
+  section: evidence-and-possible-causes
+- id: translation-sk-en
+  pass: full-report
+  problem: How did the full cosine-attention translation recipe compare for Slovak to English?
+  purpose: Evaluate a complete model on this translation direction.
+  keywords:
+  - Slovak to English
+  - low-resource translation
+  - complete attention comparison
+  source_terms:
+  - Table 2
+  - Moses BLEU
+  - QKNorm plus LayerNorm
+  operation: Train with 61,000 sentence pairs and stored length 75. Select the highest-validation-BLEU epoch. The scaled-dot/ScaleNorm
+    comparator scored 32.58 and the cosine/LayerNorm model 33.23 test Moses BLEU. Both use PreNorm and FixNorm.
+  condition: TED Talks, detokenized scoring. The two recipes change both similarity and sublayer normalization. Bootstrap
+    resampling does not measure training-seed variability.
+  origin: paper-or-release
+  evidence: Tables 1–3, Slovak to English row and task-specific evaluation notes.
+  section: evidence-and-possible-causes
+- id: alternative-evaluation-signature
+  pass: full-report
+  problem: How can scoring and baseline provenance change the reported translation comparison?
+  purpose: Retain the separate evaluation signatures for the same language direction.
+  keywords:
+  - translation evaluation
+  - tokenization signature
+  - baseline reproduction
+  - SacreBLEU
+  source_terms:
+  - English–Vietnamese
+  - Moses BLEU
+  - SacreBLEU
+  operation: For English–Vietnamese, report tokenized Moses scores with the predecessor baseline 32.79 and full model 33.24;
+    the authors' own baseline reproduction was 32.48. Their alternative SacreBLEU comparison was 32.41 versus 33.18.
+  condition: These are different scoring protocols; do not pool them with the detokenized TED scores or the German–English
+    demonstration.
+  origin: paper-or-release
+  evidence: Section 4, Tables 1–3 and the tokenization paragraph.
+  section: evidence-and-possible-causes
+- id: small-attention-projection-initialization
+  pass: full-report
+  problem: How can smaller initial projection weights be used in a low-resource attention model?
+  purpose: Preserve the translation host's inherited attention initialization independently of its score normalization.
+  keywords:
+  - small initialization
+  - attention projections
+  - low-resource translation
+  source_terms:
+  - SMALLINIT
+  - Nguyen and Salazar
+  - build
+  operation: Initialize each module's query, key, value and output projections independently with zero bias and Gaussian
+    standard deviation $\sqrt{2/(5D)}$ at model width $D$. Retain these settings in the dot and cosine hosts when comparing
+    their score rules.
+  condition: Inherited from Nguyen and Salazar. The QKNorm comparison assigns no separate BLEU effect to initialization.
+  origin: paper-or-release
+  evidence: Build pseudocode in the maintained report; Nguyen and Salazar Section 3.1 supplies the predecessor.
+  section: 1-build-the-attention-modules
+- id: global-translation-gradient-clip
+  pass: full-report
+  problem: How can I cap the whole translation optimizer gradient without changing its direction?
+  purpose: Clip the aggregated parameter gradient before the Adam step.
+  keywords:
+  - global gradient clipping
+  - translation gradient norm
+  - shared embeddings
+  - threshold one
+  - preserve direction
+  source_terms:
+  - combined gradient norm
+  - Adam
+  - train_step
+  operation: Differentiate the mean smoothed cross-entropy on nonpadding target positions through attention, learned scales
+    and tied embeddings. Clip the combined gradient norm to one before updating all trainable parameters with Adam.
+  condition: The threshold applies to the entire gradient in token-mean units. This host component is separate from attention-score
+    normalization and has no isolated BLEU result.
+  origin: paper-or-release
+  evidence: Translation train_step and released training controller.
+  section: 3-connect-the-operator-to-translation
+- id: allowed-vocabulary-smoothing
+  pass: full-report
+  problem: How can token label smoothing respect language-specific vocabulary restrictions?
+  purpose: Distribute smoothing mass only among target IDs that may be predicted.
+  keywords:
+  - label smoothing
+  - vocabulary mask
+  - ignore padding
+  - forbidden target classes
+  source_terms:
+  - allowed target vocabulary
+  - label smoothing 0.1
+  operation: At each nonpadding target position assign 0.9 mass to the gold token and spread the remaining 0.1 uniformly
+    across allowed vocabulary entries. Mask forbidden IDs including PAD and BOS. Average the loss over valid labels.
+  condition: Source and decoder input words may be dropped without corrupting the gold labels. This rule differs from averaging
+    a smoothing contribution over all vocabulary columns.
+  origin: paper-or-release
+  evidence: Released translation model and the report's translation train_step.
+  section: 3-connect-the-operator-to-translation
+report_notes:
+- id: attention-factorial-comparison
+  pass: full-report
+  problem: How can I separate the effect of cosine attention from the change in residual normalization?
+  purpose: Cross similarity and norm choices under a matched budget.
+  keywords:
+  - factorial ablation
+  - attention versus normalization
+  - matched translation evaluation
+  source_terms:
+  - dot or cosine
+  - ScaleNorm or LayerNorm
+  operation: Train all four combinations with identical PreNorm, FixNorm, dimensions, data, seeds and decoding. Track validation
+    BLEU, length-bucket quality, loss, learned scale and entropy conditional on valid-key count.
+  condition: The five production directions compare only two diagonal combinations. Lower entropy is not a target-task result.
+  origin: report-proposal
+  evidence: Report proposal in Use and adapt the method.
+  section: use-and-adapt-the-method
+- id: checkpoint-scale-calibration
+  pass: full-report
+  problem: How can I convert a dot-attention checkpoint while disturbing its attention probabilities as little as possible?
+  purpose: Fit one scalar per module from centered old logits and cosine scores.
+  keywords:
+  - checkpoint conversion
+  - preserve attention probabilities
+  - temperature calibration
+  source_terms:
+  - teacher-forced calibration
+  - row-centered least squares
+  operation: Collect training-only teacher inputs with dropout off. Center valid old logits and cosine scores within each
+    row, fit their shared scalar by least squares across heads and rows, and discard stale caches. Compare with the published
+    initializer and the continuing old model.
+  condition: Different key/query norm products generally prevent exact matching. A zero fitted scalar temporarily shuts
+    off the query/key score gradients. Check complete-model held-out loss before and after training.
+  origin: report-proposal
+  evidence: Report proposal and worked row in Use and adapt the method.
+  section: use-and-adapt-the-method
+- id: fixed-initialized-scale-control
+  pass: full-report
+  problem: How can I isolate learning the temperature from simply choosing an appropriate scale?
+  purpose: Hold a correctly initialized multiplier fixed in a matched comparison.
+  keywords:
+  - fixed temperature
+  - trainable multiplier
+  - saturation control
+  source_terms:
+  - fixed g0
+  - trainable g
+  - capped scale
+  operation: Compare a trainable scalar with a fixed copy of the same nonunit initialization, and then test a cap if large
+    learned scales coincide with worsening validation loss. Track entropy by length and translation quality.
+  condition: Published omission fixes the scale at one and cannot answer this contrast. Capping trades maximum attainable
+    concentration against numerical control.
+  origin: report-proposal
+  evidence: Report interpretation of Appendix C, Table 6 and proposal in Specific limits.
+  section: specific-limits-and-candidate-improvements
+- id: portable-empty-row
+  pass: full-report
+  problem: How can an attention module explicitly suppress queries with no visible keys?
+  purpose: Return zero after the output projection for empty rows.
+  keywords:
+  - fully masked row
+  - zero attention output
+  - padding safety
+  source_terms:
+  - portable allow-mask
+  - pre-dropout diagnostic
+  operation: Softmax over valid keys only, output all-zero probabilities for an empty set, and zero the projected output
+    including its bias. Return probabilities before dropout for diagnostics.
+  condition: This is a report extension. The release's common finite sentinel can yield a uniform row instead.
+  origin: report-proposal
+  evidence: Report reconstruction and all-masked example beneath attention.
+  section: 2-score-visible-keys-and-mix-values
+- id: cache-normalized-keys
+  pass: full-report
+  problem: How can causal decoding avoid repeatedly normalizing a cached key?
+  purpose: Cache normalized keys under a deterministic inference policy.
+  keywords:
+  - inference cache
+  - normalized keys
+  - beam parent reordering
+  source_terms:
+  - normalized key cache
+  - raw projected key cache
+  operation: Normalize each new deterministic projected key once, retain its values and gather caches along the selected
+    beam parents. Invalidate after changes to projection weights, embeddings or earlier hidden layers.
+  condition: Check dtype, storage and indexing invariance; the release caches projected keys and normalizes inside attention.
+    No savings were measured.
+  origin: report-proposal
+  evidence: Report proposal in Specific limits.
+  section: specific-limits-and-candidate-improvements
+- id: greedy-decoding-control
+  pass: full-report
+  problem: How can a simple single-hypothesis decoder illustrate the attention operator?
+  purpose: Use the report's explicit greedy prediction caller.
+  keywords:
+  - greedy decoding
+  - single hypothesis
+  - stop on EOS
+  source_terms:
+  - translate_one
+  - portable decoder
+  operation: Encode the source, repeatedly choose the highest allowed next-token logit, stop at EOS or a fixed limit, and
+    omit the initial token from the returned sequence.
+  condition: Unlike the released four-way beam decoder this caller can terminate at the first EOS and has a stated lexical
+    tie rule. The published BLEU values cannot be assigned to it.
+  origin: report-analysis
+  evidence: Report reconstruction and explicit comparison following translate_one.
+  section: 3-connect-the-operator-to-translation

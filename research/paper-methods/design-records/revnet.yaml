@@ -1,0 +1,181 @@
+report: ../revnet-2017-reversible-residual-networks.md
+choices:
+  - id: replay
+    origin: paper-or-release
+    problem: How can a deep network train when saving the intermediate values for its backward pass takes too much memory?
+    purpose: Recover the previous activation during differentiation so that many fixed-shape blocks can share a small activation budget.
+    keywords: ["activation memory", "exact inverse in real arithmetic", "reconstruct intermediate features", "backward pass", "reconstruct activations in reversible layers"]
+    case_problem: Storing intermediate activations in a deep classifier consumes training memory.
+    source_terms: [reversible residual block, additive coupling]
+    operation: Split the channels and reverse two additive updates during the backward pass.
+    condition: The inverse applies to fixed-shape blocks. Strided stage transitions are boundaries whose required activations are saved.
+    evidence: Construction and activation-storage comparison. Finite precision affects reconstruction during replay.
+    section: recover-inputs-and-differentiate-the-forward-additions
+    comparison: what-the-experiments-establish
+  - id: paired-updates
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a deep block change both parts of a representation while still permitting reconstruction?"
+    purpose: "Build an invertible forward update using branch networks that can themselves be noninvertible."
+    keywords: ["recover layer inputs","update both halves","invertible feature transform","recover inputs by subtraction"]
+    source_terms: ["additive coupling","reversible residual unit"]
+    operation: "Add a function of the second half to the first, then use that updated first half to change the second. Invert in reverse order."
+    condition: "Both additions require compatible shapes and the same branch parameters and inputs on replay."
+    evidence: "Paper Figure 2 and algebra. The existing replay entry covers its use during differentiation."
+    section: from-residual-learning-to-reversible-training
+  - id: boundaries
+    origin: paper-or-release
+    pass: full-report
+    problem: "Where should a memory-limited model save activations if some layers change shape?"
+    purpose: "Use reconstruction through same-shape runs and ordinary backpropagation across noninvertible boundaries."
+    keywords: ["layer changes shape","memory budget","save activations selectively"]
+    source_terms: ["stage boundary","irreversible subsampling"]
+    operation: "Cache the input to a nonreversible transition and resume reconstruction inside the next reversible run."
+    condition: "Striding or projection can lose coordinates. External heads that consume intermediate activations also change what must be retained."
+    evidence: "Paper/release stage construction and report's storage analysis."
+    section: train-and-classify
+  - id: branch-tape
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can gradients be obtained with less repeated work once activations are reconstructed?"
+    purpose: "Differentiate short forward branch evaluations and release their intermediates immediately."
+    keywords: ["recompute less","local gradient","backward pass memory"]
+    source_terms: ["vector–Jacobian product","local tape"]
+    operation: "Reuse each branch evaluation during reverse traversal to propagate the gradient through the original forward additions."
+    condition: "Differentiate the forward additions at the recovered inputs. Differentiating the subtractions gives incorrect gradients."
+    evidence: "Algorithm 1 differentiates the branch computations. The report distinguishes reusing those evaluations from the published TensorFlow implementation, which reconstructs inputs and reruns the unit. The operation counts are estimates."
+    section: recover-inputs-and-differentiate-the-forward-additions
+    comparison: what-the-experiments-establish
+  - id: matched-capacity
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can reversible and conventional networks be compared at similar depth and capacity?"
+    purpose: "Account for the two sequential branch networks in each reversible unit."
+    keywords: ["fair architecture comparison","half width branches","match computation"]
+    source_terms: ["computational depth","widened representation"]
+    operation: "Use fewer reversible units and adjust stage width before splitting channels to match the comparison network approximately."
+    condition: "On ImageNet, the compared networks used the same effective batch size but different per-device batches for normalization. Matching capacity also leaves runtime and optimization open."
+    evidence: "Authors' CIFAR and ImageNet comparisons. Stored-versus-reconstructed gradients on the same model answer a separate question."
+    section: what-the-experiments-establish
+  - id: inverse-error
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I tell whether numerical reconstruction introduces enough error to affect training?"
+    purpose: "Compare gradients from the two backward procedures on the same network."
+    keywords: ["gradient drift","numerical reversibility","reconstructed activations"]
+    source_terms: ["gradient angle","stored activations"]
+    operation: "Compare stored-activation and reconstructed gradients at the same weights and data, then compare training outcomes under the two procedures."
+    condition: "Control precision, normalization and random draws. A nearby learning curve alone cannot establish accurate reconstruction."
+    evidence: "Paper Figure 4 is a same-network comparison. The report proposes complementary relative-error measurements."
+    section: what-the-experiments-establish
+  - id: boundary-branch
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a split-channel classifier change spatial size or width at a stage boundary?"
+    purpose: "Align two branch outputs with their respective shortcut values at the transition."
+    keywords: ["split channels","shape change","stage transition"]
+    source_terms: ["basic strided transition","bottleneck projection"]
+    operation: "Use pooled and padded shortcuts in the basic profile, or learned projections in the bottleneck profile, with the spatial reduction in the first branch."
+    condition: "This transition ends a reversible run. Shape-compatible additions do not establish an inverse."
+    evidence: "Released classifier profiles reconstructed in the report. The report does not isolate a winner between transition choices."
+    section: build-a-classifier-with-reversible-stages
+  - id: checkpoint
+    origin: other-publication
+    pass: full-report
+    problem: "Can I lower training memory while keeping a fitted network whose layers have no inverse?"
+    purpose: "Trade repeated forward work for fewer saved activations without changing the model."
+    keywords: ["lower training memory", "keep existing layers", "recompute activations", "save intermediate states selectively"]
+    source_terms: ["gradient checkpointing","rematerialization"]
+    operation: "Save selected boundary inputs and rerun the original forward sections when their activations are needed in backward."
+    condition: "Replay needs compatible randomness and state. This works across noninvertible layers and does not require training a new reversible model."
+    evidence: "Published checkpointing alternative cited in the report; the paper's RevNet classification scores do not measure its benefit on this host."
+    section: from-residual-learning-to-reversible-training
+  - id: insert-identity-layer
+    origin: other-publication
+    pass: full-report
+    problem: "How can I add depth to a fitted model and preserve its initial predictions?"
+    purpose: "Give a new layer trainable weights while starting with the fitted model's function."
+    keywords: ["grow pretrained model","extra depth","keep existing predictions"]
+    source_terms: ["Net2DeeperNet","identity initialization"]
+    operation: "Insert a same-width layer initialized to the identity after the existing activation. Allow its weights to change when training resumes."
+    condition: "Applying the activation again must leave the existing activated values unchanged. A rectified linear unit has this property. A second logistic sigmoid generally changes them."
+    evidence: "Net2Net §2.4 gives the construction and activation condition. The report's proposal for inserting two zero-output reversible branches has separate evidence."
+    section: extend-a-trained-stage-without-changing-its-initial-predictions
+  - id: sequence-replay
+    origin: other-publication
+    pass: full-report
+    problem: "How can a deep sequence encoder train without storing an activation for every attention and feed-forward layer?"
+    purpose: "Recover intermediate sequence features during backpropagation."
+    keywords: ["memory for a deep sequence encoder","reconstruct token features"]
+    source_terms: ["Reformer","reversible residual connections"]
+    operation: "Place attention and feed-forward computations inside the two branches of a reversible residual block. Reconstruct the branch inputs from its outputs during the backward pass."
+    condition: "The branch operations must be reproducible during reconstruction. Reformer also uses hashing and chunking to address other costs."
+    evidence: "Reformer §3 and Figure 3 document the sequence design. The RevNet report cites it as a transfer of the construction to a different architecture."
+    section: extend-a-trained-stage-without-changing-its-initial-predictions
+  - id: replay-normalization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can activations be recomputed without updating running statistics twice?"
+    purpose: "Preserve both the training computation and the state used for subsequent predictions."
+    keywords: ["batch statistics updated twice","recomputation changes gradients","running mean drift"]
+    source_terms: ["batch normalization","replay"]
+    operation: "Recompute training moments over the original batch and spatial sites during the backward pass. Suppress the second moving-statistic update."
+    condition: "Keep the original batch participants. Using evaluation statistics in the replay changes the computation being differentiated."
+    evidence: "The released gradient builder disables additional normalization updates. The report traces the moving mean through one and two writes."
+    section: train-and-classify
+  - id: class-readout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can many final feature positions produce one prediction for the whole sample?"
+    purpose: "Average each channel once the reversible stages have finished, then classify the resulting vector."
+    keywords: ["whole sample prediction","one label per input","pool final features","pool local features","equal weight per position"]
+    source_terms: ["global average pooling","classifier head"]
+    operation: "Normalize and rectify the final feature map, average each channel over height and width, then apply the linear classifier."
+    condition: "The irreversible pooling sits after the reversible stages. Reconstructing a stage's input requires its retained output features."
+    evidence: "The released ResNetModel used by RevNet defines the final normalization, activation, global average and classifier. The paper compares complete classifiers."
+    section: build-a-classifier-with-reversible-stages
+  - id: branch-bottleneck
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the spatial transform inside a reversible block operate on fewer channels?"
+    purpose: "Reduce the width of the branch's spatial convolution while preserving width at the addition."
+    keywords: ["narrow internal branch","cheaper spatial convolution","half width branches","limit channels before spatial filtering"]
+    source_terms: ["bottleneck","pointwise reduction","RevNet"]
+    operation: "Inside each bottleneck branch, reduce width with a pointwise convolution, apply the spatial convolution, then restore width with a second pointwise convolution."
+    condition: "This is a choice within each branch. A change of stage size also needs shortcuts whose shapes match the branch outputs."
+    evidence: "Figure 1 and the released bottleneck profile describe the branch. The deepest CIFAR pair uses bottlenecks. The comparison changes more than branch width."
+    section: build-a-classifier-with-reversible-stages
+report_notes:
+  - id: replay-state
+    origin: report-analysis
+    pass: full-report
+    problem: "How can an added stochastic branch reproduce its training computation when reconstructing activations?"
+    purpose: "Reuse the same random decisions during the backward pass."
+    keywords: ["repeat random mask","dropout changes on replay","reproduce random decisions"]
+    source_terms: ["batch normalization","replay mode"]
+    operation: "Save the random state or generate each stochastic mask from a key that identifies its training call and site, then reuse it on replay."
+    condition: "The released residual branch has no stochastic layer. Other side effects or routes may need their own saved state."
+    evidence: "The report proposes this extension for stochastic branches. Its separate normalization example explains why the release suppresses duplicate state updates."
+    section: train-and-classify
+  - id: insert-unit
+    origin: report-proposal
+    pass: full-report
+    problem: "Can extra depth be added to a fitted network without disturbing its initial predictions?"
+    purpose: "Insert a reversible run that initially implements identity."
+    keywords: ["add depth to pretrained model","preserve initial output","expand stage"]
+    source_terms: ["zero branch output","reversible stage extension"]
+    operation: "Insert same-shape units with both branch outputs initially zero and their internal features available for learning."
+    condition: "Only the added chain is reversible in an ordinary host. Preserve old parameters and running state at conversion."
+    evidence: "Report proposal with initial-equivalence and gradient analysis; no accuracy or memory result for the conversion."
+    section: extend-a-trained-stage-without-changing-its-initial-predictions
+  - id: anchors
+    origin: report-proposal
+    pass: full-report
+    problem: "How can long inverse chains be shortened when floating-point reconstruction drifts?"
+    purpose: "Trade some activation memory for shorter intervals of numerical inversion."
+    keywords: ["accumulated inverse error","memory versus precision","checkpoint spacing"]
+    source_terms: ["internal anchors","inverse drift"]
+    operation: "Save periodic outputs within a reversible run and restart reconstruction from an exact saved value while keeping the incoming gradient."
+    condition: "More frequent saves require more memory. Determine spacing using gradient discrepancies on the same model and batches."
+    evidence: "Report proposal motivated by numerical limits and later studies. No measured optimal spacing."
+    section: limit-inverse-drift-without-changing-the-classifier

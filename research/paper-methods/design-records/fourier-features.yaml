@@ -1,0 +1,355 @@
+report: ../fourier-features-2020-low-dimensional-domains.md
+choices:
+  - id: raw-coordinate-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How well can the predictor fit a continuous field when its only inputs are the coordinates themselves?"
+    purpose: "Measure how much detail a plain coordinate network learns from the observed values."
+    keywords: ["raw coordinates", "no encoding", "coordinate baseline", "fine detail", "absolute position"]
+    source_terms: ["no mapping", "ReLU MLP", "raw"]
+    operation: "Pass the coordinate vector directly to a rectified multilayer perceptron. Fit its weights to observations of one field and query unobserved positions with the same coordinates. The image inputs use (column/width, row/height) and the shape notebook uses 2x−1."
+    condition: "The comparison changes first-layer width as well as the basis. On natural images the raw baseline used a higher learning rate than the on-axis and Gaussian networks."
+    evidence: "Input table, Raw row; Main Table 1 and Supplement §E.1 give 19.32 dB for raw natural-image regression. The coordinate conventions section distinguishes the centered occupancy branch."
+    section: what-changes-at-the-input
+  - id: basic-axis-pair
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a fixed pair of periodic features per axis improve interpolation with a very small input?"
+    purpose: "Represent one cycle per coordinate unit along each axis."
+    keywords: ["small input", "periodic coordinates", "one frequency per axis", "sparse observations", "interpolation"]
+    source_terms: ["basic mapping", "identity matrix", "sine and cosine"]
+    operation: "Use the identity as the frequency matrix and concatenate a sine and a cosine of 2π times each coordinate. Fit the resulting 2d inputs with the field network. The image implementation groups all sines before all cosines."
+    condition: "Points separated by an integer along an axis receive the same representation if all other coordinates agree. Use a coordinate convention where that repetition is acceptable."
+    evidence: "Input table, Basic row and Eqs. 5–8; Main Table 1 gives 21.71 dB for natural images and 20.48 for text images with this control."
+    section: what-changes-at-the-input
+  - id: axis-frequency-bank
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a coordinate encoder give a predictor several fixed scales along known axes?"
+    purpose: "Represent directional detail when the pattern aligns with the coordinate system."
+    keywords: ["axis-aligned detail", "coordinate encoding", "periodic features", "fixed multiscale basis", "fine detail", "encode fine detail from coordinates"]
+    source_terms: ["positional encoding", "on-axis mapping", "geometric frequencies", "axis-aligned stripes"]
+    operation: "Place a bank of fixed frequencies along each axis, evaluate sine/cosine pairs, and train a nonlinear network on the resulting vector. The image notebook uses 2^(s·t)−1 on each axis for equally spaced t from zero to one, including a constant pair."
+    condition: "The scales and phase convention vary between paper, supplement and notebook. Oblique variation must be built from the available axes. Keep ordering and units when loading weights."
+    evidence: "Input table and following paragraph, image notebook cells 7 and 14, Supplement Table 2 and Fig. 11. Main Table 1 gives 24.95 dB on natural images."
+    section: what-changes-at-the-input
+  - id: gaussian-frequency-bank
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a predictor learn fine detail between observed coordinates when useful directions are unknown?"
+    purpose: "Supply fixed plane waves spanning many directions, with one tunable frequency scale."
+    keywords: ["coordinate encoding", "random directions", "oblique patterns", "fine detail", "sparse observations", "fixed features", "encode fine detail from coordinates"]
+    source_terms: ["Gaussian Fourier features", "random Fourier features", "isotropic Gaussian", "frequency matrix B"]
+    operation: "Draw each of m frequency vectors once from a zero-mean isotropic Gaussian and use paired sine and cosine of 2π times its dot product with each position. Fit the field network and retain the sampled rows, amplitudes, ordering and coordinate conventions for prediction."
+    condition: "Rows are fixed during the practical fit. Isotropy applies to the sampling distribution. A particular draw is finite and widening the distribution cannot supply withheld information."
+    evidence: "Opening input paragraph and Gaussian row; Eqs. 5–8 and Main Table 1, 25.57 dB on natural images. The coordinate system section records separate units and normalizations by task."
+    section: what-changes-at-the-input
+  - id: linear-random-features
+    origin: other-publication
+    pass: full-report
+    problem: "How can a linear predictor approximate a prescribed translation-invariant similarity?"
+    purpose: "Use sampled basis functions to represent a stationary kernel with a finite inner product."
+    keywords: ["linear predictor", "translation-invariant kernel", "stationary similarity", "finite feature approximation", "random features"]
+    source_terms: ["Rahimi and Recht", "Random Features for Large-Scale Kernel Machines", "stationary kernel"]
+    operation: "Following Rahimi and Recht, sample Fourier features for the chosen stationary kernel, transform each input once and train a linear predictor on those features. The same draw maps new inputs."
+    condition: "The sampling distribution must correspond to the intended kernel. Tancik et al. use a nonlinear downstream network whose limiting kernel is a further function of the feature inner product."
+    evidence: "Mechanism opening paragraph and linked Rahimi and Recht (2007). Main Eqs. 5–8 and the next two report paragraphs distinguish the exact feature identity from the downstream neural tangent kernel."
+    section: the-mechanism-and-the-limits-of-its-explanation
+  - id: nerf-axis-predecessor
+    origin: other-publication
+    pass: full-report
+    problem: "How can a field shared by several viewing rays retain fine coordinate variation when predicting appearance?"
+    purpose: "Provide fixed axis-aligned frequency bands to the position and direction branches of a directional radiance field."
+    keywords: ["coordinate encoding", "fixed multiscale basis", "fine detail", "shared field", "view-dependent output"]
+    source_terms: ["NeRF", "deterministic positional encoding", "raw coordinates", "direction bands"]
+    operation: "In Mildenhall et al.'s NeRF, encode spatial position and viewing direction with separate axis sine/cosine banks. The original release also retains raw coordinates; fit the field from posed images through rendering and use it to render another view of the same scene."
+    condition: "The original feature order, raw paths and angular units matter for checkpoint use. The single-field position-only Lego experiment in the Fourier paper has a different field and training recipe."
+    evidence: "Mechanism opening paragraph cites original NeRF; Choose a scale, View synthesis bullet links the maintained original study and specifies the release differences."
+    section: the-mechanism-and-the-limits-of-its-explanation
+  - id: validation-amplitude-fit
+    origin: paper-or-release
+    pass: full-report
+    problem: "When many one-dimensional frequencies are available, can validation signals determine how strongly each contributes?"
+    purpose: "Fit amplitudes using a finite-time prediction of generalization."
+    keywords: ["frequency weighting", "amplitude selection", "held-out signals", "kernel prediction", "fixed harmonics"]
+    source_terms: ["amplitude optimization", "finite-time NTK", "1d_ntk_opt", "dense frequencies"]
+    operation: "Hold b_j=j fixed. For each candidate amplitude vector, predict finite-time kernel regression on the observed samples, score separate validation signals and optimize the amplitudes against that score. The notebook normalizes the amplitude vector in its encoder."
+    condition: "The kernel calculation must be tractable. These weights were selected using one-dimensional validation data and a kernel approximation; this differs from adjusting frequencies with the fitted network on its training samples."
+    evidence: "Mechanism final paragraph, Supplement §§A.1–A.3 and Fig. 5, notebook optimize; the source inspection identifies amplitudes as the only returned optimized parameters."
+    section: the-mechanism-and-the-limits-of-its-explanation
+  - id: power-law-amplitudes
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can one parameter govern the balance of coarse and fine variation across a dense bank of harmonics?"
+    purpose: "Sweep the decay in frequency amplitudes as a simpler alternative to learning a separate weight for each row."
+    keywords: ["frequency weighting", "harmonics", "amplitude decay", "spectral bias", "one-dimensional regression"]
+    source_terms: ["power-law amplitudes", "dense Fourier features", "amplitude exponent"]
+    operation: "Use the integer frequency bank and set each harmonic amplitude by a power of its frequency. Fit or evaluate the coordinate predictor across exponents and choose from the validation errors."
+    condition: "The one-dimensional study evaluates specific signal spectra. Faster fitting of observed samples can produce worse interpolation."
+    evidence: "Mechanism final paragraph; Main Figs. 2–3 and Supplement Fig. 5 compare the power-law sweep with validation-optimized amplitudes."
+    section: the-mechanism-and-the-limits-of-its-explanation
+  - id: learned-frequency-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Does training the input basis together with the predictor improve interpolation from the same sparse observations?"
+    purpose: "Test whether fitting the frequencies and amplitudes can replace a carefully chosen fixed initialization."
+    keywords: ["learnable frequencies", "end-to-end basis", "coordinate encoding", "trainable amplitudes", "fixed features control"]
+    source_terms: ["joint optimization of a and B", "Supplement Figure 8", "image regression"]
+    operation: "Initialize the image frequency map at one of the tested scales. Differentiate observed-pixel error through both the network and sine/cosine map, updating the amplitudes, frequency rows and dense weights. Save the learned map with the weights for prediction."
+    condition: "This image comparison trained on the observed pixels. It did not improve test quality over freezing the mapping at the tested initial scales. The separate one-dimensional amplitude study used validation signals."
+    evidence: "Mechanism final paragraph; Supplement §§A.1–A.3 and Fig. 8 contrasts fixed and jointly trained mappings."
+    section: the-mechanism-and-the-limits-of-its-explanation
+  - id: frequency-scale-validation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can frequency scale be chosen when good agreement at observed positions can hide poor interpolation?"
+    purpose: "Select the frequency spread using unseen positions of separate validation signals."
+    keywords: ["bandwidth selection", "frequency scale", "held-out interpolation", "overfitting sparse samples", "shared random draw"]
+    source_terms: ["Gaussian scale", "PSNR", "even-even grid", "odd-odd grid", "2d_image_regression"]
+    operation: "Rescale the same standard-normal rows across candidates and fit a fresh network per image. Train on even-row/even-column pixels, compare on odd-row/odd-column pixels and select the scale using the tuning images before fitting the separate test images."
+    condition: "Use a common coordinate convention, mask and budget. The supplement used 16 tuning and 16 test images per dataset. The notebook logs uncapped peak signal-to-noise ratios at 25-step intervals. Capped scoring and failure handling in the report are portable additions."
+    evidence: "Implement the field, paragraphs after field and after the axis/order hand check; Supplement §E.1 and Table 3, image notebook cells 7, 11, 14–15. Reference scales were 10 and 14 for natural and text images on the half-open unit grid."
+    section: implement-the-field
+  - id: direct-image-fit
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can one continuous predictor reconstruct missing field values from sparse position/value pairs?"
+    purpose: "Fit one function per observed field and query it directly at the missing coordinates."
+    keywords: ["direct supervision", "coordinate regression", "interpolation", "observed field values", "one field per sample", "per signal", "fit each new field separately", "between observed locations", "instance-specific fit", "different signals fitted separately"]
+    source_terms: ["image regression", "sigmoid RGB head", "even-even pixels", "odd-odd pixels"]
+    operation: "For each image, train a new coordinate network from observed colors with squared error, passing the coordinates or their fixed features through three rectified hidden layers and a sigmoid color head. At prediction, apply the same map and weights to each requested position and place the result back at its pixel."
+    condition: "The trained weights represent one image. The released offset test set is odd-odd pixels, not the entire complement of even-even observations. Natural and text images used different tuned settings."
+    evidence: "Implement the field, fit_image and query_image plus the supplement §E.1 protocol paragraph. Main Table 1 natural/text rows report the four encoding comparisons."
+    section: implement-the-field
+  - id: sparse-frequency-sampling
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a small random set of frequencies replace a dense bank for a one-dimensional field?"
+    purpose: "Reduce the input width while checking what signal detail survives between measured positions."
+    keywords: ["reduce feature count", "sparse frequencies", "bandwidth versus distribution", "one-dimensional interpolation", "frequency budget"]
+    source_terms: ["Gaussian", "uniform", "uniform log", "Laplacian", "16 of 1024"]
+    operation: "Sample a small fixed set of frequencies instead of using the dense bank, pair sine and cosine features and fit the same nonlinear predictor. Compare held-out errors against the empirical spread of each sampled set and the dense reference."
+    condition: "The Fig. 4 caption describes 16 of 1,024 frequencies for three one-dimensional signal families. The cited release's scatter notebook constructs the dense bank from 512 positive rows at N_train=1,024. Its plotted spread is the root mean squared frequency, labeled standard deviation. Several sparse families approach the dense result; these protocols do not establish equivalence elsewhere."
+    evidence: "Comparison opening paragraph and Main Fig. 4 (legend and caption). Gaussian, uniform, log-uniform and Laplacian draws are alternatives within the distribution-shape comparison."
+    section: what-the-comparisons-establish
+  - id: network-depth-frequency-count
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can extra nonlinear layers compensate for a smaller bank of input frequencies?"
+    purpose: "Trade input feature count against network depth when fitting fine spatial variations."
+    keywords: ["feature count", "embedding length", "decoder depth", "input width", "fine detail", "nonlinear frequency mixing"]
+    source_terms: ["Supplement Figures 6 and 7", "kernel spreading", "2 4 8 layers"]
+    operation: "Vary the depth of the coordinate network and the number of input frequency rows, train separate image fits and compare held-out reconstruction. Additional nonlinear layers can combine the supplied frequencies."
+    condition: "The supplement's image sweep found deeper models reached similar image quality with fewer frequencies. It does not match elapsed time or establish a universal width/depth exchange rate."
+    evidence: "Comparison opening paragraph; Supplement Figs. 6–7 and the source inspection's embedding-length panel description."
+    section: what-the-comparisons-establish
+  - id: stripe-orientation-test
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a test reveal whether an encoder relies on alignment between the target and coordinate axes?"
+    purpose: "Rotate an otherwise identical periodic target and compare interpolation at different orientations."
+    keywords: ["orientation bias", "rotated target", "oblique patterns", "coordinate axes", "direction sensitivity", "feature orientation", "narrow structures at different angles"]
+    source_terms: ["axis_aligned_ex", "stripe normals", "Gaussian vs on-axis", "Supplement Figure 11"]
+    operation: "Keep deterministic on-axis and Gaussian encoder constructions fixed while rotating the target sinusoid. Fit the models on each orientation and compare held-out error across angles."
+    condition: "The on-axis encoder performs well for axis-aligned stripes and deteriorates near diagonals. This probes the orientations of this target and does not make a finite Gaussian map exactly rotation invariant."
+    evidence: "Comparison opening paragraph, Supplement Fig. 11 and the linked source inspection's orientation notebook row."
+    section: what-the-comparisons-establish
+  - id: occupancy-label-fit
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a continuous coordinate model learn a solid region from binary labels and be tested near its boundary?"
+    purpose: "Fit occupancy directly and score the places where small boundary displacements matter."
+    keywords: ["binary field", "occupancy labels", "point classification", "boundary accuracy", "uniform versus near-surface sampling"]
+    source_terms: ["shape regression", "intersection over union", "Lucy", "3d_shape_occupancy"]
+    operation: "Fit one network per mesh on inside/outside labels at sampled positions using binary cross-entropy. The release centers and rescales the mesh, normalizes paired features by the amplitude norm and thresholds the predicted sigmoid above 0.5. Compare occupied-point intersection over union near the surface and on uniform samples."
+    condition: "The paper describes perturbed vertices for hard points; the release perturbs barycentric points on sampled triangles. Scale was tuned on Lucy and three separate meshes were evaluated. On-axis/Gaussian results were 0.960/0.973 near the surface and 0.987/0.988 on uniform points."
+    evidence: "Comparison table and following shape paragraph; Choose a scale, Occupancy bullet; Supplement Table 4 and source inspection, Shape notebook row."
+    section: what-the-comparisons-establish
+  - id: projection-supervision
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a coordinate field be fitted when each observation averages many locations along a known projection?"
+    purpose: "Predict the sampled projections from the field and use their errors as supervision."
+    keywords: ["indirect observations", "projection measurements", "integrated measurements", "known forward operator", "tomographic reconstruction", "line integral", "limited angles", "attenuation from transmission", "known paths"]
+    source_terms: ["computed tomography", "CT projections", "ct_project", "phantoms", "ATLAS"]
+    operation: "Fit a fresh coordinate network to each simulated slice by evaluating its scalar field and applying the known projection operator before comparing to observations. The released operator centers its rotation grid, rotates sample locations, selects nearest pixels and averages along an axis."
+    condition: "The study used 20 projection angles. Its tested Gaussian scales were 4 for phantoms and 5 for ATLAS. Reconstructions were scored against known reference images. For calibrated line integrals, use the physical path-length weights of that measurement. The released slice experiment uses a projection mean. Transfer to calibrated three-dimensional transmission data was not tested."
+    evidence: "Comparison table, two CT rows (Gaussian 28.33 and 19.88 dB); Choose a scale, CT and MRI bullet; supplement §§D and E and source inspection CT notebook ct_project."
+    section: what-the-comparisons-establish
+  - id: masked-transform-supervision
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a spatial predictor learn from an incomplete set of measured transform coefficients instead of per-position labels?"
+    purpose: "Use the known transform and sampling mask to supervise the full field through its measurements."
+    keywords: ["indirect observations", "partial measurements", "known forward operator", "missing coefficients", "transform-domain loss", "inverse problem"]
+    source_terms: ["magnetic resonance imaging", "masked discrete Fourier transform", "ATLAS", "model_loss_mri"]
+    operation: "Evaluate one coordinate network at all voxels in acquisition order, apply the unnormalized three-dimensional discrete Fourier transform, and backpropagate squared complex residuals at measured coefficients to the network through the transform. Use the fitted map and weights to reconstruct the volume."
+    condition: "The toy study used about 13% of coefficients of 96³ volumes, six tuning and six evaluation volumes. The portable loss divides by twice the full voxel count; the release's off-mask target term is constant in the weights. Full-reference data are needed for the reported quality metric only."
+    evidence: "Measured-volume section, fit_measured_volume and the two-voxel example; Supplement §§D, E.4 and Table 6, Main Table 1 MRI row (Gaussian 34.51 dB)."
+    section: fit-a-field-when-observations-are-measurements-of-many-positions
+  - id: position-only-ray-field
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can one coordinate field predict an entire observation by integrating its position-dependent outputs along a ray?"
+    purpose: "Fit one position-only field from posed images while comparing its input encodings."
+    keywords: ["indirect observations", "ray-integrated measurements", "position-only field", "single network", "view-independent color", "coordinate encoding", "fit per scene"]
+    source_terms: ["simplified NeRF", "Lego", "no hierarchical sampling", "Gaussian vs on-axis"]
+    operation: "Use one model to predict color and density from each world-space location and integrate the samples along each ray before comparing with its observed pixel. Update the model from posed RGB and render held-out views with the same map and weights. This variant omits direction conditioning and hierarchical sampling."
+    condition: "Only one Lego scene, 100 training, seven validation and 13 test views. Main-table Gaussian and on-axis means are 25.48 and 25.28 dB. At the original alignment the tuned on-axis row was 26.27 dB. The released angular scale and 50,001 updates differ from supplement §E.5."
+    evidence: "Comparison table, Simplified NeRF row and following paragraph; Choose a scale, View synthesis bullet; Supplement Table 7, notebook cells 8, 11 and 18."
+    section: what-the-comparisons-establish
+  - id: footprint-encoding
+    origin: other-publication
+    pass: full-report
+    problem: "How should a coordinate encoding change when a measurement averages a finite region?"
+    purpose: "Filter spatial frequencies using the extent of the measurement footprint."
+    keywords: ["footprint averaging", "aliasing", "resolution changes", "spatial filtering", "point samples", "account for the size of a query region"]
+    source_terms: ["Mip-NeRF", "integrated positional encoding", "conical frustum"]
+    operation: "Mip-NeRF (Barron et al.) represents a ray interval's conical footprint by a Gaussian and averages the positional encoding under it. High-frequency components are attenuated as the footprint grows, before the field predicts density and color."
+    condition: "This requires a footprint estimate and a renderer that carries it. The 2020 Fourier-feature comparisons used point queries and did not test this replacement."
+    evidence: "Final limitation paragraph of Add a band links Mip-NeRF §3; the coordinated renderer and footprint operation belong to the later work."
+    section: add-a-band-to-an-existing-image-model
+  - id: paired-stationary-features
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can two coordinate representations have a similarity that depends on their displacement rather than their absolute location?"
+    purpose: "Make translation-invariant input similarities while allowing direction and frequency weights to be chosen separately."
+    keywords: ["translation-invariant similarity", "relative displacement", "stationary kernel", "shared shift", "coordinate encoding", "frequency weighting"]
+    source_terms: ["paired Fourier feature mapping", "composed neural tangent kernel", "cosine difference identity", "Equation 5"]
+    operation: "For every fixed frequency vector use both the sine and cosine of its projected phase with the same amplitude. Their dot product between two positions contributes squared amplitude times the cosine of their phase difference. Sum over the rows to get a similarity that is unchanged if both positions move together."
+    condition: "Any fixed bank with paired amplitudes has this property. Only under the paper's initialization and limiting-network assumptions does the subsequent neural tangent kernel inherit it from the constant-norm inputs. A fitted scalar field need not be invariant to translating its input."
+    evidence: "The mechanism section derives the exact feature dot product from Tancik et al. Eqs. 5–8, distinguishes the composed limiting kernel, and cites the Rahimi–Recht predecessor. An isotropic Gaussian frequency distribution is one instance, not a prerequisite."
+    section: the-mechanism-and-the-limits-of-its-explanation
+  - id: dense-frequency-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "What can an exhaustive bank of frequencies recover on a short one-dimensional signal compared with sampling only a few frequencies?"
+    purpose: "Provide a dense harmonic reference for judging the cost and accuracy of sparse frequency sampling."
+    keywords: ["dense frequency bank", "all harmonics", "full basis", "frequency budget", "sparse frequencies", "one-dimensional interpolation"]
+    source_terms: ["dense Fourier features", "Figure 4 dashed reference", "integer frequency bank", "1024 frequencies"]
+    operation: "On the short one-dimensional regression task, supply the coordinate predictor with the densely sampled harmonic bank. Fit or evaluate it on the same signal family as the sparse random mappings and compare errors at unobserved positions."
+    condition: "The Fig. 4 caption describes 16 of 1,024 frequencies. In the pinned scatter notebook, N_train=1,024 and the positive-frequency rows run from 1 through 512, yielding 1,024 sine/cosine entries. Its power-law exponent is selected per signal family. Best sparse fits could match the dense reference on these tasks."
+    evidence: "Comparisons opening paragraph and Tancik et al. §5, Fig. 4, dense reference. Pinned 9c110c3 release, Experiments/1d_scatter_plots.ipynb cells 5–7, specifies the row count and amplitudes. The mechanism section gives the integer-harmonic construction."
+    section: what-the-comparisons-establish
+  - id: frequency-resolved-learning-curves
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a test distinguish slow learning of fine variation from fitting it too strongly between observations?"
+    purpose: "Inspect errors at different frequencies during learning as well as total error on independent positions."
+    keywords: ["spectral bias", "fine detail", "frequency bands", "learning curves", "training versus interpolation", "high-frequency error"]
+    source_terms: ["Figure 3", "low mid high frequency error", "finite-time NTK", "1D sampled signal"]
+    operation: "Fit the coordinate network to the sampled one-dimensional signal, varying the mapping's amplitude decay. Compare its evolving low-, mid- and high-frequency errors with the finite-time kernel prediction while tracking training and held-out error separately."
+    condition: "The frequency interpretation is particularly direct on a regular periodic grid with a known reference signal. The wide-network, small-step kernel calculation does not predict all trajectories of a finite trained network with Adam."
+    evidence: "Comparison opening paragraph and main Figs. 2–3; the supporting inspection identifies training, test and the three frequency bands over 50,000 updates. The mechanism section states the eigenvalue-based approximation and its assumptions."
+    section: what-the-comparisons-establish
+  - id: bounded-uniform-frequencies
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a randomized frequency bank impose an upper bound on the frequencies sampled?"
+    purpose: "Draw frequencies evenly from a chosen bounded interval instead of using an unbounded distribution."
+    keywords: ["bounded frequencies", "uniform sampling", "random frequency bank", "hard frequency limit", "one-dimensional interpolation"]
+    source_terms: ["Figure 4", "uniform distribution", "unif", "1d_scatter_plots"]
+    operation: "In the reported one-dimensional comparison, sample 16 fixed frequencies. The released notebook draws independent uniform u in [0,1) and uses s·u at positive scale s. Pair unit-amplitude sines and cosines, normalize the feature vector by the amplitude norm, and fit network weights to the observed samples."
+    condition: "The bound applies to sampled input rows, not to frequencies the nonlinear network can combine. Figure 4 compares interpolation against the spread of the realized bank on three signal families; no higher-dimensional advantage is established."
+    evidence: "Comparisons opening paragraph and main Fig. 4. Pinned Tancik release 9c110c3, Experiments/1d_scatter_plots.ipynb cells 3, 5–7, define the uniform arm and its fitting procedure."
+    section: "what-the-comparisons-establish"
+  - id: log-uniform-frequencies
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a small random bank place frequency rows across multiplicative scales?"
+    purpose: "Give equal sampling opportunity to equal ranges of log frequency."
+    keywords: ["log-spaced random frequencies", "multiplicative scales", "random frequency bank", "one-dimensional interpolation"]
+    source_terms: ["Figure 4", "uniform log", "power1", "1d_scatter_plots"]
+    operation: "For each of 16 fixed one-dimensional frequency rows draw a uniform u in [0,1) and form s^u with positive scale s. Use normalized paired sines and cosines with unit amplitudes and train the coordinate network on alternating observed positions."
+    condition: "The sampled frequencies lie between 1 and s. This random construction differs from deterministic geometric bands and from a power law on the amplitudes of fixed harmonics. The held-out result is specific to the one-dimensional sweep."
+    evidence: "Comparisons opening paragraph and main Fig. 4. The pinned 9c110c3 scatter notebook, cells 3, 5–7 and 9, maps the power1 generator to the Uniform log legend."
+    section: "what-the-comparisons-establish"
+  - id: laplace-frequencies
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a random frequency bank retain a chance of large frequencies with a different tail shape from a Gaussian?"
+    purpose: "Compare a Laplace-frequency distribution at a chosen scale with other random bases."
+    keywords: ["heavy-tailed frequencies", "random frequency bank", "large frequencies", "distribution shape", "one-dimensional interpolation"]
+    source_terms: ["Figure 4", "Laplacian", "Laplace distribution", "1d_scatter_plots"]
+    operation: "Sample 16 independent standard Laplace variates times a positive scale. Freeze their frequencies with unit amplitudes, use the normalized paired sine/cosine encoder, train the dense predictor on observed values, and score the intervening unobserved values."
+    condition: "Unbounded tails do not ensure useful high-frequency information. Figure 4's family comparison shares the one-dimensional signal families and feature count; it gives no recommendation for a new spatial domain."
+    evidence: "Comparisons opening paragraph, main Fig. 4 and pinned 9c110c3 scatter notebook, cells 3, 5–7 and 9, identify the Laplace draw and its test data."
+    section: "what-the-comparisons-establish"
+  - id: shifted-target-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does a coordinate model fit a localized pattern as well when the same pattern occurs elsewhere?"
+    purpose: "Probe position sensitivity by translating a target function and comparing errors from raw and mapped coordinates."
+    keywords: ["shifted target", "translation sensitivity", "localized pattern", "position bias", "stationary kernel"]
+    source_terms: ["Supplement Fig. 14", "Gaussian target", "unencoded versus mapped coordinates"]
+    operation: "Compare fitting a one-dimensional Gaussian target centered at different coordinates with the raw and Fourier-mapped networks. Score their fits across target positions to see whether the input representation changes sensitivity to the center."
+    condition: "This is a finite target-placement comparison. Translation-invariant feature inner products and a stationary limiting kernel do not make every fitted prediction translation invariant."
+    evidence: "The mechanism section cites the paper's kernel analysis; the linked source inspection's supplement Figs. 12–14 paragraph identifies Fig. 14, where the raw model fits the centered target best and the mapped model is less sensitive to the shift."
+    section: "what-the-comparisons-establish"
+report_notes:
+  - id: affine-coordinate-port
+    origin: report-analysis
+    pass: full-report
+    problem: "How can a fitted coordinate network keep the same output when input units or the coordinate origin changes?"
+    purpose: "Transform slopes and phase offsets together when porting a fixed frequency map."
+    keywords: ["checkpoint conversion", "change coordinate units", "origin shift", "pixel centers", "phase offset"]
+    source_terms: ["affine coordinates", "cycles to radians", "BD", "Bc"]
+    operation: "For old training coordinates x=Du+c, use angular rows 2πBD and offsets 2πBc in a receiving radian encoder. Preserve amplitudes, feature order and every consuming weight, or permute those weights consistently with the feature layout."
+    condition: "Requires a known affine mapping and support for phase offsets or an equivalent rotation of each sine/cosine pair. Numerical rounding can still remove small displacements at large phases. A new signal or domain may need a different head."
+    evidence: "Choose a scale, concrete port paragraph, derived from the phase in Eq. 5 and the distinct notebook coordinate conventions; no conversion benchmark."
+    section: choose-a-scale-in-the-correct-coordinate-system
+  - id: feature-norm-port
+    origin: report-analysis
+    pass: full-report
+    problem: "How can a fitted model retain its predictions when a new input encoder divides every feature by a constant?"
+    purpose: "Compensate in the consuming layer for a change in feature normalization."
+    keywords: ["feature normalization", "checkpoint conversion", "preserve predictions", "rescale first layer", "basis order"]
+    source_terms: ["amplitude norm", "shape-style encoder", "first-layer preactivations"]
+    operation: "When the new encoder divides every paired feature by the same positive amplitude norm, multiply every first-layer input weight by that norm and retain the bias. If blocks were reordered, apply the corresponding weight permutation as well."
+    condition: "Requires identical frequencies, coordinates and amplitudes, with all consumers adjusted. This is immediate functional equivalence. Resuming an optimizer requires separate consideration of its transformed gradient units."
+    evidence: "Choose a scale, concrete port paragraph; the normalization difference is documented by the image and shape notebooks. The weight conversion is the report's derivation."
+    section: choose-a-scale-in-the-correct-coordinate-system
+  - id: aliased-observations
+    origin: report-analysis
+    pass: full-report
+    problem: "When can two different frequency patterns make exactly the same predictions at observed locations?"
+    purpose: "Identify what the sampling arrangement cannot distinguish before adding frequencies."
+    keywords: ["aliasing", "unidentifiable detail", "regular lattice", "measurement null space", "sparse samples", "limited angles", "projection ambiguity", "unobserved detail"]
+    source_terms: ["sampling interval", "f plus reciprocal spacing", "Gaussian tails"]
+    operation: "On a regular axis grid with spacing Δ, compare frequencies f and f+1/Δ: their phases agree modulo a full turn at lattice points measured from the origin. For an indirect linear measurement, differences in its null space likewise leave observations unchanged."
+    condition: "Boundaries, multi-dimensional directions and the actual operator change the indistinguishable set. A finite draw can add variety but Gaussian scale does not impose a hard band limit."
+    evidence: "Choose a scale, last paragraph; the measured-volume section's two-voxel example exhibits a null direction. These deductions do not measure an interpolation error."
+    section: choose-a-scale-in-the-correct-coordinate-system
+  - id: expanded-fixed-band
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a fitted model learn a newly identified periodic pattern while preserving every previous prediction at conversion?"
+    purpose: "Add fixed basis rows and train only their initially zero connections."
+    keywords: ["preserve predictions", "add input features", "fine detail", "frequency extension", "new weights only", "frozen backbone"]
+    source_terms: ["extend_image", "sine-then-cosine order", "zero input weights", "new frequency rows"]
+    operation: "Choose distinct frequency rows from a known period or training/validation evidence. Insert their sine and cosine channels with zero first-layer weights, relocating the old cosine block as needed. On observed colors, update only the new connections with fresh Adam and keep the extended map and weights for inference."
+    condition: "Assumes one consuming layer with an unnormalized map and unchanged coordinates. Check immediate agreement, then compare held-out directional and overall error with old-model continuation and extra random rows. Dead activations or absent residuals can keep the new gradients zero."
+    evidence: "Add a band, extend_image and adapt and subsequent comparisons. The report proposes this adaptation and supplies an analytical zero-weight check; no fit was run."
+    section: add-a-band-to-an-existing-image-model
+  - id: matched-encoding-controls
+    origin: report-proposal
+    pass: full-report
+    problem: "How can the effect of frequency direction be tested separately from input width or training budget?"
+    purpose: "Match the number of features and training opportunity before comparing input bases."
+    keywords: ["matched capacity", "matched compute", "orientation comparison", "linear readout control", "scale tuning"]
+    source_terms: ["matched row count", "on-axis and Gaussian", "linear head"]
+    operation: "Compare on-axis and random rows at equal count, masks, backbone, updates, initialization policy and learning-rate search. Fit a linear head on the same features to probe the extra role of nonlinear layers. Compare equal elapsed time separately."
+    condition: "Coordinate units, sampling and target must be shared. Differences between raw coordinates and hundreds of features also change first-layer size; neither this proposed design nor the toy stripe comparison determines a universal orientation choice."
+    evidence: "Choose a scale, final paragraph; these are the report's proposed comparisons and differ from the measured angle, depth and scale sweeps."
+    section: choose-a-scale-in-the-correct-coordinate-system
+  - id: capped-scale-selection
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a scale search handle an exact match or a numerical failure on one validation field?"
+    purpose: "Keep aggregate validation scores finite and reject any candidate that fails a required evaluation."
+    keywords: ["validation aggregation", "exact fit", "score cap", "failed validation trial", "frequency scale selection"]
+    source_terms: ["mse_floor", "select_image_scale", "mean capped PSNR"]
+    operation: "Predeclare a positive error floor, cap each peak signal-to-noise ratio by flooring the mean squared error and average over validation signals and seeds. Drop a scale if any necessary training or evaluation result fails, then choose the smallest among tied successful scales."
+    condition: "Requires meaningful target precision, separate tuning signals and consistent masks and budgets. The cap changes the scoring objective from the released notebook's uncapped scores and final logged step."
+    evidence: "Implement the field, selection pseudocode and the overflowing held-out phase example. The score cap, failure rule and tie policy are report proposals."
+    section: implement-the-field

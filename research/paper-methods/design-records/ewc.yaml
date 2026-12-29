@@ -1,0 +1,553 @@
+report: ../ewc-2017-elastic-weight-consolidation.md
+choices:
+  - id: fisher-anchor
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model retain old predictions while it learns a new task without replaying old examples at each update?"
+    purpose: "Allow parameters that mattered little to the old predictions to move more freely."
+    keywords: ["sequential learning", "forgetting", "preserve old predictions", "protect important weights", "no old data during new training", "retain learned tasks"]
+    source_terms: ["elastic weight consolidation", "EWC", "diagonal Fisher"]
+    operation: "At a completed checkpoint store each protected weight and its diagonal predictive importance. Add half the weighted sum of squared displacements from those weights to the new task loss. Only live weights learn. Prediction uses the current network."
+    condition: "Requires representative old inputs and a probability model at consolidation. Local diagonal sensitivity can miss joint changes. Digits used a shared ten-way output; Atari additionally needed context routing and replay."
+    evidence: "Kirkpatrick et al., Eq. 3 and Figs. 2–3. The digit comparison separates uniform anchoring and ordinary learning. The game comparison holds the routed agent design in place."
+    section: "what-the-penalty-remembers"
+  - id: uniform-anchor
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can I keep a new task's weights near a prior solution when I have no estimate of which weights mattered?"
+    purpose: "Use a common cost for changing any previous weight."
+    keywords: ["preserve old predictions", "uniform weight protection", "prior checkpoint", "forgetting", "sequential learning", "old checkpoint only", "train without old examples"]
+    source_terms: ["L2 regularization", "fixed quadratic constraint"]
+    operation: "Start from the previous solution and add a common coefficient times its squared parameter displacement to the new loss. Optimize all live weights. No importance estimates or old inputs enter the update."
+    condition: "Anchor is the prior solution, not zero. In the fixed-duration three-permutation digit comparison it protected old accuracy but impeded acquisition."
+    evidence: "Kirkpatrick et al., Fig. 2A green curve, Table 1 fixed 20 epochs per dataset. Compare the same task-only and importance-weighted arms."
+    section: "the-digit-experiments-and-fisher-overlap"
+  - id: sequential-task-only
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What baseline shows how much a shared predictor forgets when trained only on successive tasks?"
+    purpose: "Measure acquisition and forgetting without any old-weight penalty."
+    keywords: ["new task only", "fine tune sequentially", "unconstrained fine-tuning", "forgetting baseline", "old checkpoint only", "train without old examples"]
+    source_terms: ["plain SGD", "no EWC"]
+    operation: "Carry the trained fully connected network into the next input permutation and update its shared weights using only that permutation's digit labels. Evaluate its ten-way predictions on all seen tasks."
+    condition: "No dropout in Fig. 2A. Task order and output vocabulary are shared across controls. Training on each permutation is not training a new standalone model."
+    evidence: "Kirkpatrick et al., Fig. 2A blue curve and Appendix Table 1. The report checks the curve labels against the reversed adjacent prose."
+    section: "the-digit-experiments-and-fisher-overlap"
+  - id: dropout-sequence
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can training with randomly omitted inputs and hidden units retain previous tasks without saving parameter importance?"
+    purpose: "Test stochastic regularization during ordinary sequential fine-tuning."
+    keywords: ["forgetting baseline", "dropout during sequential learning", "randomly omit hidden units", "without importance estimates"]
+    source_terms: ["SGD with dropout", "dropout regularization"]
+    operation: "Train a shared classifier on successive digit permutations, dropping input units with probability 0.2 and hidden units with probability 0.5 in the described comparator. Apply the trained classifier in evaluation mode to all seen permutations."
+    condition: "The ten-permutation search included architecture, learning rate and stopping settings. Dropout supplies no previous-task anchor or replay."
+    evidence: "Kirkpatrick et al., Fig. 2B and Appendix 4.1. Graph readings after ten tasks are about 0.79 for ordinary training with dropout and 0.97 for the EWC system."
+    section: "the-digit-experiments-and-fisher-overlap"
+  - id: seen-task-stopping
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I choose when to leave a new task while still checking earlier skills?"
+    purpose: "Select the checkpoint using average validation loss or error across seen tasks."
+    keywords: ["early stopping", "select checkpoint", "retain earlier tasks", "old validation data"]
+    source_terms: ["average validation error", "hyperparameter search"]
+    operation: "Track the digit classifier's validation error across all permutations seen so far. After more than five successive increases stop the task segment, restore the weights with the lowest mean error and advance."
+    condition: "Requires old validation examples even though ordinary new-task updates use current training data. Fixed-duration digit panels did not use this procedure."
+    evidence: "Kirkpatrick et al., Appendix 4.1, Table 1 and Fig. 2B. Random hyperparameter search tried 50 combinations where applied."
+    section: "the-digit-experiments-and-fisher-overlap"
+  - id: fixed-duration-digits
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I advance between sequential training tasks when I cannot select checkpoints using old validation examples?"
+    purpose: "Give each task a preset training duration."
+    keywords: ["fixed training horizon", "switch task after fixed epochs", "no early stopping"]
+    source_terms: ["20 epochs", "permutation A B C", "Table 1"]
+    operation: "Run the digit classifier for the declared number of epochs on each permutation, then switch the input permutation and continue from the resulting weights. The shared prediction interface stays fixed."
+    condition: "Fig. 2A used 20 epochs per task without dropout or early stopping. Fig. 2C used 100 epochs for a different six-layer overlap study. Neither comparison isolated duration as a cause."
+    evidence: "Kirkpatrick et al., Appendix Table 1, panel A and C rows. Distinguish panel B's validation-selected trajectory."
+    section: "the-digit-experiments-and-fisher-overlap"
+  - id: permutation-family
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I create sequential tasks that change input coordinates while keeping the labels and output head comparable?"
+    purpose: "Test interference or vary task similarity without changing the target names."
+    keywords: ["fixed input permutation", "task similarity", "domain shift with shared labels", "sequential benchmark"]
+    source_terms: ["permuted MNIST", "8 by 8", "26 by 26"]
+    operation: "Sample one permutation of the input pixels per digit task and apply it consistently to all examples in that task. For the similarity study vary the centrally permuted area. Compare aligned layer importances across tasks."
+    condition: "A new permutation per example changes the problem. A stable ten-class output head serves every task with no task-ID routing at prediction."
+    evidence: "Kirkpatrick et al., Figs. 2A–C and Appendix 4.3. Early-layer overlap was higher with an 8×8 central region than with 26×26."
+    section: "the-digit-experiments-and-fisher-overlap"
+  - id: layer-overlap
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I compare which parameters two tasks rely on without comparing their raw gradient scales?"
+    purpose: "Quantify overlap of aligned, normalized importance in each layer."
+    keywords: ["shared parameters", "compare importance between tasks", "layer similarity", "task overlap"]
+    source_terms: ["Fisher overlap", "Fréchet distance", "unit trace"]
+    operation: "Align the two nonnegative importance diagonals in one layer, normalize each to sum to one, and sum the square roots of their coordinatewise products. Repeat across layers."
+    condition: "Both sums must be positive and the coordinates must have the same meaning. The score excludes parameter correlations and gradient directions."
+    evidence: "Kirkpatrick et al., Fig. 2C and Appendix 4.3. The diagonal expression follows the trace form as explained in the report. Its second printed norm expression omits a square."
+    section: "the-digit-experiments-and-fisher-overlap"
+  - id: fisher-all-classes
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I measure sensitivity of old predictions when inputs are available without their labels?"
+    purpose: "Average parameter sensitivity over every predicted class at each old input."
+    keywords: ["unlabeled old inputs", "prediction sensitivity", "parameter importance", "all classes", "preserve old predictions"]
+    source_terms: ["exact model Fisher", "class averaging", "EXACT"]
+    operation: "At the frozen old checkpoint differentiate each class log probability separately. Square each coordinate, weight by the detached class probability, sum over classes and average over old inputs. Save the resulting diagonal for future penalties."
+    condition: "Requires differentiable normalized class probabilities. Per-example scores are squared before averaging. Later split CIFAR-10 used known task IDs and two-class heads. The original digit implementation is unspecified."
+    evidence: "Van de Ven, On the Computation of the Fisher Information, Exact and Split CIFAR-10; 84.91 ± 0.65% final mean at its best swept setting versus 69.53 ± 1.34% without EWC."
+    section: "estimate-the-diagonal-from-individual-predictions"
+  - id: fisher-subset-inputs
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I reduce boundary-time computation while still summing over all predicted classes at each retained input?"
+    purpose: "Subsample old inputs for the outer expectation."
+    keywords: ["sample old inputs", "subsample consolidation data", "parameter importance", "less boundary compute"]
+    source_terms: ["EXACT n=500", "sampling data points"]
+    operation: "Randomly select a subset of old training inputs. For each, sum probability-weighted squared log-probability gradients over all classes at the frozen checkpoint and average across that subset."
+    condition: "Keep old input coverage representative. This reduces input count, whereas class sampling changes the inner sum. Later benchmark used a known task identity."
+    evidence: "Van de Ven, linked through the report's estimator paragraph, Sampling Data Points and Split CIFAR-10 table, EXACT (n=500) versus EXACT."
+    section: "estimate-the-diagonal-from-individual-predictions"
+  - id: fisher-sampled-class
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I estimate old predictive sensitivity with one backward pass per old input and no observed labels?"
+    purpose: "Sample the output of the old predictive distribution."
+    keywords: ["unlabeled old inputs", "one label per input", "Monte Carlo importance", "parameter importance"]
+    source_terms: ["sampled labels", "SAMPLE", "model Fisher"]
+    operation: "Draw one class from the old model's detached probabilities for each input, differentiate that class's log probability, then average coordinatewise squared derivatives across inputs. Store the diagonal and old anchor."
+    condition: "The inner expectation is unbiased under model sampling. A predicted maximum or supplied label usually gives a different quantity. Randomness and low coverage matter."
+    evidence: "Van de Ven, Sampling Labels and split-task comparisons, linked in the estimator discussion. The 2017 preprint does not identify this as its historical digit implementation."
+    section: "estimate-the-diagonal-from-individual-predictions"
+  - id: fisher-observed-class
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I weight movement from old parameters using the labels actually observed on old examples?"
+    purpose: "Estimate importance from sensitivity of the recorded outcomes."
+    keywords: ["known old labels", "empirical importance", "per-example loss gradient", "parameter importance"]
+    source_terms: ["observed labels", "empirical Fisher", "EMPIRICAL"]
+    operation: "For each old labeled input evaluate the recorded class log-probability at the frozen model, square its parameter derivatives coordinate by coordinate, then average. Use the diagonal in the displacement penalty."
+    condition: "Recorded labels and a compatible class map are required. Systematic prediction errors change the result relative to averaging over model outputs."
+    evidence: "Van de Ven, Empirical Fisher. The report's p=0.9 example shows how either observed label can differ from the model expectation."
+    section: "estimate-the-diagonal-from-individual-predictions"
+  - id: fisher-predicted-class
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I use a single deterministic predicted label for each unlabelled old input when estimating weight importance?"
+    purpose: "Use the model's most likely class as a proxy."
+    keywords: ["unlabeled old inputs", "most likely class", "hard pseudo-label", "parameter importance"]
+    source_terms: ["pred", "argmax class", "fisher_labels"]
+    operation: "Take the argmax of the frozen old classifier's probabilities, differentiate that class's log probability for each input and average squared coordinate scores. Keep this estimate separate from probability-weighted class averaging."
+    condition: "The top class ignores probability assigned to alternative labels. Single-input gradients avoid the extra approximation introduced by batched gradients."
+    evidence: "Van de Ven's linked implementation, estimate_fisher pred branch, and the report's estimator definitions. The published comparison table does not report an argmax row."
+    section: "estimate-the-diagonal-from-individual-predictions"
+  - id: fisher-batch-gradient
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can I estimate an old-task penalty using one ordinary backward pass for each whole minibatch?"
+    purpose: "Use a batch-gradient approximation when individual gradients are expensive."
+    keywords: ["batch gradient approximation", "cheap parameter importance", "batch size", "gradient cancellation"]
+    source_terms: ["batched empirical Fisher", "BATCHED", "Fisher batch 128"]
+    operation: "At the old checkpoint take the observed-label mean loss gradient for each minibatch. Square that batch gradient per parameter and average the estimates. Use the result to weight displacement in later training."
+    condition: "Within-batch cancellation and batch size change the estimate and useful penalty scale. Later task-incremental split CIFAR-10 used known task and separate heads."
+    evidence: "Van de Ven, Batched Approximation and Split CIFAR-10, batch 128 best-over-sweep 83.38 ± 0.66%. The report contrasts opposite signed scores."
+    section: "estimate-the-diagonal-from-individual-predictions"
+  - id: separate-task-anchors
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I preserve several old tasks while keeping each task's anchor and importance identifiable?"
+    purpose: "Retain one displacement penalty per completed task."
+    keywords: ["retain multiple tasks", "per-task memory", "separate old anchors", "forgetting"]
+    source_terms: ["separate EWC terms", "task-specific Fisher"]
+    operation: "After each task freeze the selected checkpoint and estimate importance from that task's predictive distribution. During later training sum all historical quadratics with the new task loss. The predictors use live weights."
+    condition: "Store each task's own likelihood importance, excluding derivatives of earlier penalties. State grows with the number of tasks. Revisits require an explicit rule."
+    evidence: "Kirkpatrick et al., separate-anchor description for three or more tasks as compared in the report with Huszár's recursive construction."
+    section: "what-to-store-after-two-or-more-tasks"
+  - id: latest-center-curvature
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I retain accumulated importance with only one stored checkpoint as tasks change?"
+    purpose: "Recenter the previous posterior approximation at the latest penalized solution."
+    keywords: ["constant memory", "latest checkpoint", "multiple old tasks", "recursive parameter protection"]
+    source_terms: ["sequential Laplace", "Huszár", "recentered curvature"]
+    operation: "Fit the new task while penalizing movement from the previous posterior mode. At completion replace the center with the fitted solution and add the new task's local precision to accumulated precision. Use this pair next time."
+    condition: "The local posterior approximation assumes suitable curvature near the mode. Recentring changes the gradient relative to combining separate historical fixed-center penalties."
+    evidence: "Huszár, On Quadratic Penalties in Elastic Weight Consolidation, as linked in the report. The report's two-center scalar example compares the gradients."
+    section: "what-to-store-after-two-or-more-tasks"
+  - id: discounted-online
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I let older tasks gradually lose influence while keeping a fixed amount of parameter memory?"
+    purpose: "Discount past importance when recentering at each new checkpoint."
+    keywords: ["forget older tasks", "constant memory", "decay old importance", "sequential learning"]
+    source_terms: ["online EWC", "gamma", "Progress and Compress"]
+    operation: "During task t weight displacement from the latest anchor by lambda times rho times the previous precision. On completion set precision to rho times the old precision plus this task's Fisher and set the anchor to the latest trained weights."
+    condition: "Rho=1 retains cumulative importance. Rho=0 removes the previous task's penalty from the next loss. This convention discounts in both the loss and the stored recursion at the indicated times."
+    evidence: "Schwarz et al., Progress & Compress §4 Eqs. 8–9. This indexed component is the online penalty, separate from the full two-network system."
+    section: "what-to-store-after-two-or-more-tasks"
+  - id: progressive-frozen-columns
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I preserve old predictors exactly if I may increase model capacity for each task?"
+    purpose: "Freeze complete task columns and learn new columns using lateral features."
+    keywords: ["freeze old model", "retain old predictions", "expand capacity", "task routing"]
+    source_terms: ["Progressive Neural Networks", "lateral connections"]
+    operation: "For each task add a trainable network column with connections from frozen earlier columns. Optimize the new column on new examples. Route old tasks to their original immutable predictors."
+    condition: "Requires a task selector and growing storage/computation. EWC digit or game scores do not benchmark this architecture."
+    evidence: "Rusu et al., Progressive Neural Networks, linked in the report's comparison of guarantees."
+    section: "from-old-data-to-a-parameter-space-constraint"
+  - id: shared-dictionary
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a model retain approximate old objectives while sharing a compact learned basis across tasks?"
+    purpose: "Represent each task's solution with sparse coefficients over a shared dictionary."
+    keywords: ["sequential learning", "shared task basis", "local quadratic surrogate", "task-specific coefficients"]
+    source_terms: ["ELLA", "Efficient Lifelong Learning Algorithm"]
+    operation: "Approximate a completed task's loss near its fitted parameters using local curvature. Fit sparse coefficients for its representation in the shared dictionary and update the dictionary from the task surrogates. Use the task coefficients and shared basis for prediction."
+    condition: "Requires compatible task parameterizations and task-specific coefficients. This earlier method has different memory and inversion costs from a coordinatewise penalty in a deep model."
+    evidence: "Ruvolo and Eaton, Efficient Lifelong Learning Algorithm, linked in the prior-work paragraph, §3."
+    section: "from-old-data-to-a-parameter-space-constraint"
+  - id: noise-error-surface
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I approximate an earlier task's error surface without replaying its original labeled cases on every new update?"
+    purpose: "Probe a trained network using random inputs to construct a local surrogate."
+    keywords: ["retain previous task", "approximate old loss", "random input probe", "parameter sensitivity"]
+    source_terms: ["French and Chater", "error surface", "noise"]
+    operation: "Use random input probes to estimate a local quadratic surface for the old network's error, then use the surrogate to constrain changes during new learning."
+    condition: "This earlier method estimates the old surface from noise. The quality of its probes and local approximation matters. It was not a control in the digit or Atari figures."
+    evidence: "French and Chater, Using Noise to Compute Error Surfaces in Connectionist Networks, and Kirkpatrick et al. Discussion, linked in this section."
+    section: "from-old-data-to-a-parameter-space-constraint"
+  - id: past-example-replay
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a new training step obtain an old-task gradient at the model's current parameters?"
+    purpose: "Interleave retained earlier examples with current training examples."
+    keywords: ["rehearsal", "replay previous examples", "retain learned tasks", "forgetting", "preserve old predictions by revisiting old examples with their task targets", "retain accuracy on past examples"]
+    source_terms: ["episodic memory", "multitask learning", "interleaved data"]
+    operation: "Store eligible past cases. During new training revisit them along with current cases and optimize their losses on the live shared network. At inference use the learned network."
+    condition: "Requires permission, memory and labels or targets appropriate to replay. The sequential Atari contribution ordinarily sampled only the current context buffer for task gradients. This is a discussed alternative."
+    evidence: "Kirkpatrick et al., Introduction on interleaved data and episodic memory, and the report's contrast with gradients at the saved anchor."
+    section: "from-old-data-to-a-parameter-space-constraint"
+  - id: latent-context
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I tell which prior task has returned when no external task identifier is available?"
+    purpose: "Infer a persistent context from observations to select private state and detect task boundaries."
+    keywords: ["infer task identity", "unknown task boundary", "returning task", "latent context", "route model"]
+    source_terms: ["Forget-me-not", "hidden Markov model", "Dirichlet-multinomial"]
+    operation: "On downsampled grayscale frames score each context with a product of pixel brightness probabilities, combine with switch priors, and filter context probabilities. Provisionally update densities over a window, keep the winner's updates, undo the rest, and promote a new context when the unused candidate wins. Route the agent by this estimate."
+    condition: "Assumes frame statistics distinguish games. Wrong routing changes the replay, gains, biases and exploration state. The report specifies a normalized transition and tie conventions missing in the paper."
+    evidence: "Kirkpatrick et al., Appendix 4.2, simplified Forget-me-not observation model; Fig. 3B inferred-context versus oracle. Neither frame discretization nor exact growth bookkeeping is fully fixed."
+    section: "how-the-atari-system-supplies-goals-context-and-a-boundary"
+  - id: context-affine
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can tasks share network weights while each task adjusts the scale and offset of the shared features?"
+    purpose: "Keep private gains and biases for each routed context."
+    keywords: ["context-specific parameters", "shared weights", "scale and shift", "task conditioning", "feature modulation"]
+    source_terms: ["biases and gains", "game-specific affine parameters"]
+    operation: "For the selected game compute (Wx+b_context) times g_context elementwise before activating each layer. Initialize private bias to zero and gain to one. Train shared weights and the current private parameters, then select that context's parameters for action prediction."
+    condition: "Training and prediction need a context or reliable inferred route. Private allocations grow. The reported game results use the routed/replay/EWC system together."
+    evidence: "Kirkpatrick et al., Appendix 4.2 network architecture and Fig. 3. No standalone affine-modulation ablation."
+    section: "how-the-atari-system-supplies-goals-context-and-a-boundary"
+  - id: context-buffer
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an agent revisit recent experience for the active task without mixing transitions from other tasks?"
+    purpose: "Keep and select a distinct short-term replay buffer per context."
+    keywords: ["task-specific replay", "current context only", "return to earlier task", "sequential reinforcement learning"]
+    source_terms: ["short-term experience replay", "separate replay buffers"]
+    operation: "Store frames/actions/rewards/next states for each game separately. On a normal learning step sample transitions from the active game's buffer for action-value updates. On a qualifying departure sample that game's buffer for importance estimation."
+    condition: "Needs a context mapping and enough local history. Table 2 gives 50,000 transitions and the prose gives 500,000 experiences. The source leaves their reconciliation unresolved."
+    evidence: "Kirkpatrick et al., §2.2 and Appendix 4.2 Table 2; 32 transitions per optimization minibatch, 100 replay batches for the consolidation estimate."
+    section: "how-the-atari-system-supplies-goals-context-and-a-boundary"
+  - id: context-exploration
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a returning task resume its own exploration schedule after long gaps?"
+    purpose: "Track exploration progress separately for each game."
+    keywords: ["task-specific exploration", "resume exploration", "returning task", "per-context state"]
+    source_terms: ["epsilon-greedy", "separate timers"]
+    operation: "Store exploration progress per context. Start a new game at random action probability one, then decrease it linearly to 0.01. Restore the appropriate timer on a revisit. Use action values for exploitation."
+    condition: "Requires routing. The prose/table differ in labeling frame versus agent-step clock. No isolated estimate of its contribution to the combined game result."
+    evidence: "Kirkpatrick et al., Appendix 4.2 and Table 2, plateau and decay periods described in the replay/exploration paragraph."
+    section: "how-the-atari-system-supplies-goals-context-and-a-boundary"
+  - id: eligible-boundary
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When should I start protecting a recently encountered task whose model has had little experience?"
+    purpose: "Delay consolidation until a departing context has received enough training."
+    keywords: ["minimum experience", "task boundary", "when to consolidate", "delay parameter protection"]
+    source_terms: ["20 million frames", "100 minibatches", "Atari EWC"]
+    operation: "On a detected game change count that game's experienced frames. After at least 20 million, estimate importance for its shared parameters from 100 replay minibatches and use the resulting old-weight penalty during learning of other games."
+    condition: "Atari used coefficient 400 and game-specific replay. The exact action likelihood and update on repeated visits remain unresolved. Early segments were ineligible."
+    evidence: "Kirkpatrick et al., §2.2, Fig. 3 caption and Appendix Table 2. Divergence depends on revisiting games that qualified for protection."
+    section: "how-the-atari-system-supplies-goals-context-and-a-boundary"
+  - id: atari-protected-agent
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a single action-value network retain performance across sequential tasks with unannounced switches?"
+    purpose: "Combine shared-weight protection with context-specific prediction and experience."
+    keywords: ["retain old tasks", "reinforcement learning", "sequential agent", "unknown task identity", "forgetting"]
+    source_terms: ["EWC agent", "Atari", "Double DQN"]
+    operation: "Use the inferred context to choose gains, biases, replay and exploration clock. Train shared action values from current-context transitions with detached Double Q targets plus eligible old-game penalties. Predict among the 18 action values of the routed network."
+    condition: "Experiments used ten games per selected set with revisits. They combine a larger network, private state, replay and consolidation. Requires observable task differences. A portable Q likelihood is a separate proposal."
+    evidence: "Kirkpatrick et al., §2.2, Figs. 3–4, Appendix 4.2. End-of-segment ten-game total was around six or more near 500 million frames for the EWC arms."
+    section: "how-the-atari-system-supplies-goals-context-and-a-boundary"
+  - id: double-q-target
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an agent select a next action and estimate its training target using different networks?"
+    purpose: "Reduce coupling between action selection and evaluation during bootstrapping."
+    keywords: ["action selection versus evaluation", "lagged target network", "action value", "bootstrapped target"]
+    source_terms: ["Double DQN", "Double Q-learning"]
+    operation: "In current-context replay choose the next action with the online network, evaluate it with a lagged copy and add its discounted value to clipped reward for nonterminal transitions. Train the chosen current action on this detached target, alongside applicable EWC terms. Periodically refresh the target copy."
+    condition: "Needs valid next states and a consistent action/context mapping. The capped temporal-difference error and action repetition are companions. The published timings use inconsistent clock labels."
+    evidence: "Kirkpatrick et al., Appendix 4.2/Table 2, inherited from van Hasselt et al., Deep Reinforcement Learning with Double Q-learning. The report separates its portable reward aggregation and clipping order."
+    section: "how-the-atari-system-supplies-goals-context-and-a-boundary"
+  - id: oracle-route
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I isolate the effect of task-recognition errors in a sequential agent?"
+    purpose: "Route training and prediction using the true task identifier as a control."
+    keywords: ["known task identity", "oracle routing", "task label supplied", "context recognition control"]
+    source_terms: ["true task label", "oracle-context EWC"]
+    operation: "Provide the game identity instead of inferring it from frames. Use it to select that game's private parameters, buffer and clock and to trigger consolidation at switches in the EWC agent."
+    condition: "Requires true IDs in training and deployment for this arm. The experiment changes access to identity while retaining the routed architecture and penalty."
+    evidence: "Kirkpatrick et al., Fig. 3B brown versus red curve. A modest improvement on the chosen ten-game sets. It does not isolate whether private state is needed."
+    section: "what-the-game-results-establish"
+  - id: no-penalty-agent
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does protecting shared weights improve a routed agent that already has separate state and replay for each task?"
+    purpose: "Keep the rest of the game learner and remove only the explicit old-task penalty."
+    keywords: ["ablate old weight penalty", "unprotected shared model", "task-specific replay", "forgetting baseline"]
+    source_terms: ["SGD agent", "no EWC", "Atari"]
+    operation: "Update the shared network and active context's private parameters on its replayed action-value targets. Omit the historical displacement term and score all games after each segment."
+    condition: "This control still uses a routed multi-game learner and replay. It differs from training a normal independent network per game."
+    evidence: "Kirkpatrick et al., Fig. 3B blue curve, aggregate around or below one compared with the EWC arms near six or above toward the end; Fig. 4 reports separate per-game scores."
+    section: "what-the-game-results-establish"
+  - id: separate-experts
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much performance is attainable if every task has its own complete model?"
+    purpose: "Establish a single-task reference without shared-parameter interference."
+    keywords: ["separate model per task", "task-specific expert", "no shared parameters", "retention reference"]
+    source_terms: ["separate DQNs", "single-game DQN", "single-task accuracy"]
+    operation: "Train one action-value agent exclusively on each game. Evaluate its raw game return and compare with the shared sequential learner at comparable game experience."
+    condition: "Needs one network per task and routing to the correct expert. Standalone architecture, resources and training experience differ. The game gap cannot be assigned solely to the penalty."
+    evidence: "Kirkpatrick et al., Fig. 4, separate-network curves for individual games. Star Gunner illustrates a large gap."
+    section: "what-the-game-results-establish"
+  - id: normalized-game-return
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I compare one learner across tasks whose scores use incompatible units?"
+    purpose: "Normalize performance within tasks and cap superhuman scores before aggregation."
+    keywords: ["compare heterogeneous tasks", "normalized return", "multi-task evaluation", "performance across games"]
+    source_terms: ["human-normalized score", "random agent", "sum over games"]
+    operation: "After each segment evaluate all ten games without model updates. Subtract each random reference from the raw return, divide by the human-minus-random reference, cap each value at one and sum the ten results."
+    condition: "Requires comparable references and nonzero denominators. Negative values survive. The total does not count the number of games solved. Paper sampled ten sets and four seeds each."
+    evidence: "Kirkpatrick et al., Fig. 3A/B and Appendix 4.2; Fig. 4 reports unnormalized per-game scores separately."
+    section: "what-the-game-results-establish"
+  - id: noise-isotropic
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I measure sensitivity to generic parameter perturbations during sequential prediction?"
+    purpose: "Test a baseline that perturbs all coordinates equally."
+    keywords: ["parameter noise", "sensitivity test", "isotropic perturbations", "robustness under perturbation"]
+    source_terms: ["uniform Gaussian noise", "Breakout"]
+    operation: "At each decision in ten Breakout episodes draw fresh equal-variance Gaussian noise for every weight around the trained base network, choose actions with the perturbed view and vary noise magnitude."
+    condition: "Uses a single-game agent and closed-loop returns. Draws are renewed each step. This is a diagnostic, not the training update."
+    evidence: "Kirkpatrick et al., Fig. 3C black curve. Equal-direction noise degraded returns at lower plotted magnitudes than inverse-Fisher noise."
+    section: "what-the-game-results-establish"
+  - id: noise-inverse-fisher
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a stored importance estimate identify directions where a model tolerates larger parameter perturbations?"
+    purpose: "Use more noise where estimated importance is low."
+    keywords: ["parameter noise", "perturb less important weights", "sensitivity test", "inverse importance"]
+    source_terms: ["inverse Fisher noise", "regularized covariance", "Breakout"]
+    operation: "At each decision draw fresh Gaussian noise with coordinate variance proportional to the inverse damped importance, perturb the frozen agent temporarily and measure return as magnitude varies."
+    condition: "Damping affects the comparison. The original does not settle all norm-matching choices. Every step starts from the base parameters."
+    evidence: "Kirkpatrick et al., Fig. 3C blue curve versus uniform and null-space alternatives on Breakout, ten episodes."
+    section: "what-the-game-results-establish"
+  - id: noise-null-space
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Are parameters with zero estimated importance genuinely irrelevant to closed-loop predictions?"
+    purpose: "Perturb only the estimated insensitive subspace."
+    keywords: ["parameter noise", "zero importance", "sensitivity test", "null direction", "robustness under perturbation"]
+    source_terms: ["Fisher nullspace", "Breakout"]
+    operation: "Draw a new Gaussian perturbation at every game step restricted to the estimated null space. Evaluate the single-game agent's episode returns over a range of magnitudes."
+    condition: "For a diagonal matrix this targets zero-importance coordinates. Threshold choice and scaling can change the experiment. Eventually even this noise reduced returns."
+    evidence: "Kirkpatrick et al., Fig. 3C orange curve compared with isotropic and inverse-Fisher noise, not a guarantee of invariance."
+    section: "what-the-game-results-establish"
+  - id: structured-laplace
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I preserve important changes that involve several weights moving together without storing a full network curvature matrix?"
+    purpose: "Approximate within-layer correlations during consolidation."
+    keywords: ["parameter correlations", "coupled weight changes", "forgetting", "structured curvature", "retain old predictions"]
+    source_terms: ["Kronecker-factored curvature", "online structured Laplace"]
+    operation: "At the trained mode approximate each layer's curvature using factors for inputs and output-side derivatives. Use the resulting structured local quadratic in sequential updates, retaining cross-parameter interactions within its approximation."
+    condition: "Needs layer structure and sufficient memory for factors. Larger cost and different approximation from a diagonal. Old predictive retention under a new task still needs evaluation."
+    evidence: "Ritter et al., Online Structured Laplace Approximations for Overcoming Catastrophic Forgetting, cited in the report's Unseen parameter interactions paragraph. The small selected-block construction there is a proposal."
+    section: "decide-whether-ewc-fits-a-new-system"
+  - id: normalize-task-precision
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can I stop one task from dominating retention because its measured importance is larger overall?"
+    purpose: "Give each task's within-model pattern of importance a common overall scale."
+    keywords: ["equal task weight", "normalize task importance", "relative parameter sensitivity"]
+    source_terms: ["normalised Fisher", "task reweighting"]
+    operation: "Before adding a task's Fisher to the online precision, normalize its scale so relative importance within that task determines protection. Use the resulting accumulated precision at the latest checkpoint."
+    condition: "Schwarz et al. discuss normalization of variable task Fisher norms. Equal task protection deliberately gives up absolute scale information; §4 does not give a unique normalization convention in that paragraph."
+    evidence: "Schwarz et al., Progress & Compress §4, paragraph after Eq. 9. The report places this choice alongside discounting."
+    section: "what-to-store-after-two-or-more-tasks"
+  - id: single-task-classifier
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What accuracy can the classifier reach if it only has to learn one task?"
+    purpose: "Estimate single-task performance before measuring the cost of learning additional tasks."
+    keywords: ["single task reference", "without task interference", "standalone classifier"]
+    source_terms: ["single-task accuracy", "Figure 2B dashed line"]
+    operation: "Fit the supervised digit classifier on one fixed input permutation with the common ten-label vocabulary. Compare its accuracy with the mean accuracy on seen tasks during sequential training."
+    condition: "This reference measures supervised classification on one task. It supplies no mechanism for routing multiple tasks or retaining them in a shared network."
+    evidence: "Kirkpatrick et al., Figure 2B caption and the report paragraph describing its dashed reference. The separate game networks in Figure 4 are evaluated with returns."
+    section: "the-digit-experiments-and-fisher-overlap"
+  - id: combine-fixed-penalties
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I apply penalties for multiple earlier tasks as a single quadratic?"
+    purpose: "Reduce the number of terms evaluated at each new training update while keeping the original training gradient."
+    keywords: ["combine old task penalties", "reduce penalty storage", "one quadratic", "fixed anchor"]
+    source_terms: ["sum of quadratic penalties", "Equation 3"]
+    operation: "Combine each coordinate’s historical quadratic terms into one quadratic before adding the new task loss. The combined curvature is their sum and its center is their precision-weighted mean wherever the total is positive."
+    condition: "Uses fixed penalties at the earlier measurement points. Replacing the center with the most recent checkpoint changes the objective. Individual tasks cannot be removed from the aggregate alone."
+    evidence: "Kirkpatrick et al., paragraph after Equation 3, explicitly offer one quadratic as an alternative to separate penalties. The report derives its center and the conditions for dropping the additive constant. No separate accuracy test is reported."
+    section: "what-to-store-after-two-or-more-tasks"
+report_notes:
+  - id: merge-fixed-quadratics
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Which sufficient statistics implement a merge of fixed penalties, and what must I keep if one task may be removed?"
+    purpose: "Store the exact combined diagonal precision and weighted anchor numerator."
+    keywords: ["constant memory", "merge task penalties", "same gradient", "fixed historical anchors"]
+    source_terms: ["completing the square", "weighted center"]
+    operation: "Sum the historical precisions and their products with their respective anchors. Compute the gradient as total precision times the live parameter minus the weighted numerator. Retain the discarded constant when comparing absolute objectives."
+    condition: "Exact for fixed diagonal penalties on aligned coordinates. Removing one revisited task subsequently requires its identity and factor. The merged center generally differs from the latest solution."
+    evidence: "Kirkpatrick et al. suggest combining the terms after Equation 3. The report derives the sufficient statistics, the zero-precision convention, the lost task identity and the constant needed for absolute objective values."
+    section: "what-to-store-after-two-or-more-tasks"
+  - id: importance-scale
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Why does an unchanged retention coefficient act differently when I change sample weights, batches or loss reductions?"
+    purpose: "Compare new-task and old-task objectives on the same scale."
+    keywords: ["loss scaling", "summed versus mean loss", "gradient accumulation", "penalty strength"]
+    source_terms: ["sample mass", "mean Fisher", "lambda"]
+    operation: "Track whether old importance and new loss are sums or means. For a summed-likelihood interpretation with unweighted old/new means scale old precision by their sample-count ratio, and apply the intended penalty once per global mean update."
+    condition: "Requires a declared likelihood, sample weights and objective. Changing support, temperature or observation noise changes curvature. This accounting does not identify an optimal coefficient."
+    evidence: "Report, Loss scale belongs to the model specification and per-example square-before-averaging discussion."
+    section: "estimate-the-diagonal-from-individual-predictions"
+  - id: matched-checkpoint
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How do I ensure a boundary penalty matches the exact predictor carried into the next task?"
+    purpose: "Compute importance at the selected snapshot and preserve its semantic parameter map across restarts."
+    keywords: ["selected checkpoint", "consolidation boundary", "resume training", "old predictions"]
+    source_terms: ["pending factor", "parameter IDs", "normalization buffers"]
+    operation: "Restore the chosen model with the matching buffers, compute detached importance in a stable inference view using authorized old inputs, validate its aligned parameter IDs and commit the factor once for this visit. Keep pending state on failure."
+    condition: "Needs accessible boundary inputs, matching output support and a replayable snapshot. A parameter penalty does not protect mutable normalization statistics."
+    evidence: "Report's reference consolidate and fit_sequence procedures and discussion of selected checkpoints and retry behavior."
+    section: "reference-procedure-for-sequential-classification"
+  - id: value-likelihood
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a continual learner protect numerical action values when its old predictor outputs unnormalized scores?"
+    purpose: "Define a likelihood whose sensitivity tracks the old value scale."
+    keywords: ["preserve action values", "regression importance", "old state action pairs", "unnormalized outputs"]
+    source_terms: ["Gaussian value-preserving Fisher", "Q values"]
+    operation: "Use old occupied state-action pairs and a fixed Gaussian observation variance around the old Q prediction. At the frozen snapshot average each squared value derivative divided by that variance and use it in the next parameter penalty."
+    condition: "Requires old occupancy, comparable return units and a declared variance. The paper's 100-batch estimate and coefficient 400 do not specify this likelihood or validate its calibration."
+    evidence: "Report proposal, What is the Fisher of an action-value function and departing-context pseudocode."
+    section: "how-the-atari-system-supplies-goals-context-and-a-boundary"
+  - id: policy-likelihood
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I protect the old ordering of actions when a common offset in their scores does not matter?"
+    purpose: "Treat relative action preferences as a predictive distribution."
+    keywords: ["preserve relative preferences", "action probabilities", "policy retention", "unnormalized scores"]
+    source_terms: ["policy-preserving Fisher", "softmax temperature"]
+    operation: "At old states form a softmax distribution of the old Q values at a declared temperature. Compute its per-action probability-weighted squared log-probability derivatives and use the averaged diagonal to constrain future training."
+    condition: "Needs old states, consistent actions and temperature. A common additive offset is invisible to this criterion, so numerical values can drift. Historical Atari estimator was not specified."
+    evidence: "Report proposal contrasted with fixed-variance value estimates in What is the Fisher of an action-value function."
+    section: "how-the-atari-system-supplies-goals-context-and-a-boundary"
+  - id: replace-revisited-task
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I consolidate a revisited task without repeatedly counting its old replay records?"
+    purpose: "Replace an identified task factor on departure."
+    keywords: ["repeat visits", "do not double count old data", "replace task penalty", "returning context"]
+    source_terms: ["per-context factor", "visit policy"]
+    operation: "While relearning a context apply the other contexts' factors. On departure use the selected current snapshot and an authorized sample of that context's updated buffer to replace its stored factor once."
+    condition: "The strategy requires retaining per-context factors and durable task IDs, and reliable routing. Independent new evidence may warrant a different policy."
+    evidence: "Report's practical revisit policy in the paragraph before the value/policy likelihood variants. Exact original repeated-visit bookkeeping is unknown."
+    section: "how-the-atari-system-supplies-goals-context-and-a-boundary"
+  - id: regression-anchor
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I apply a predictive-sensitivity penalty to a regression model whose outputs have physical units?"
+    purpose: "Translate a declared observation noise scale into parameter importance."
+    keywords: ["continual regression", "retain numerical predictions", "continuous targets", "observation variance"]
+    source_terms: ["fixed Gaussian observation scale", "regression Fisher"]
+    operation: "At old inputs average squared derivatives of the predicted mean divided by a fixed Gaussian variance, save the old weights, and penalize displacement using these importances during the new task."
+    condition: "Requires fixed known or chosen noise variance in matching units. Learned variance and correlated output noise require extra derivative or covariance terms."
+    evidence: "Report transfer, Same outputs, changed input distribution. No new regression outcome was evaluated."
+    section: "decide-whether-ewc-fits-a-new-system"
+  - id: expanded-head
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How should old parameter importances follow a classifier when new labels are added?"
+    purpose: "Align stored protection with old semantic rows and leave genuinely new rows free."
+    keywords: ["new classes", "expand output head", "retain old classes", "joint softmax"]
+    source_terms: ["zero old importance", "semantic parameter IDs"]
+    operation: "Copy matching old class rows, biases and their importance, initialize new rows with zero old importance, and fit the expanded head on the intended support. Test old and new classes under the deployment decision rule."
+    condition: "Old label meanings and features must match. A joint softmax can lower old probabilities even if old logits stay fixed. A one-class task-only softmax has no discriminative gradient."
+    evidence: "Report proposal, New classes, changing heads or parameter layout."
+    section: "decide-whether-ewc-fits-a-new-system"
+  - id: replay-factorial
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I determine whether old examples and old-weight penalties provide complementary protection?"
+    purpose: "Compare rehearsal and EWC separately and together at the same budget."
+    keywords: ["buffer-matched rehearsal", "compare replay and regularization", "retain old tasks", "forgetting"]
+    source_terms: ["new-only rehearsal-only EWC-only combined"]
+    operation: "Fit four learners on the same task sequence with neither intervention, replay only, penalty only or both. Match permitted buffer storage and updates. Measure new acquisition and old performance at the actual output support."
+    condition: "Requires authorized old examples for the rehearsal arms and independently held-out evaluation. Repeating replay records need not add independent Fisher evidence."
+    evidence: "Report proposal, New classes, changing heads or parameter layout and Costs and evaluation."
+    section: "decide-whether-ewc-fits-a-new-system"
+  - id: small-curvature-block
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "When can an importance penalty permit coordinated parameter changes that leave the old prediction unchanged?"
+    purpose: "Retain cross terms in selected small parameter blocks."
+    keywords: ["correlated weights", "preserve old predictions", "off-diagonal importance", "coupled changes"]
+    source_terms: ["block Fisher", "score outer product"]
+    operation: "At old inputs accumulate score outer products for selected blocks, then use a quadratic displacement with the resulting block matrix during new training. Keep diagonal terms elsewhere and compare old behavior at equal new-task quality."
+    condition: "A width-k block costs k squared entries and needs aligned, well-estimated coordinates. This proposal differs from a published Kronecker-factored layer approximation."
+    evidence: "Report's Unseen parameter interactions example with predictions depending on the sum of two weights."
+    section: "decide-whether-ewc-fits-a-new-system"
+  - id: equal-norm-noise
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I compare different orientations of parameter noise at the same expected perturbation energy?"
+    purpose: "Control total perturbation magnitude when testing sensitive directions."
+    keywords: ["equal noise energy", "match perturbation norm", "parameter sensitivity"]
+    source_terms: ["root-mean-square normalization"]
+    operation: "Normalize each nonzero vector of coordinate noise scales by its root mean square, multiply by the same amplitude, redraw independent Gaussian noise at each decision and compare resulting returns."
+    condition: "Needs a nonempty subspace and declared damping and thresholds. This changes the scale convention in the historical perturbation plot."
+    evidence: "Report analysis and proposed normalization after the Fig. 3C comparison. No norm-matched outcome is supplied."
+    section: "what-the-game-results-establish"

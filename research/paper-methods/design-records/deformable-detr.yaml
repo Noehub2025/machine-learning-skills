@@ -1,0 +1,443 @@
+report: ../deformable-detr-2021-object-detection.md
+choices:
+  - id: sparse-sampling
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can each query choose a few continuous locations to read instead of attending to every grid cell?"
+    purpose: "Learn where to sample a dense feature field and how much each sample contributes."
+    keywords: ["sparse attention", "learned sampling locations", "continuous coordinates", "query-dependent offsets", "avoid all pairs", "spatial sampling"]
+    source_terms: ["deformable attention", "sampling offsets", "bilinear interpolation"]
+    operation: "Project the query into offsets and weight logits. Project image values, zero padded values after projection, sample the maps by half-pixel bilinear interpolation with zero outside, then sum the samples per head using a joint softmax over all levels and sample points. Concatenate and project the heads."
+    condition: "Needs continuous grid coordinates and spatially varying values. A fixed query sets the weights before inspecting samples. Far outside valid support, coordinate gradients can vanish. Full value-map projection and decoder query self-attention remain."
+    evidence: "P1 Eqs. 2–3, Figures 1–2 and public sampler at 11169a6. §3 gives the joint normalization, half-pixel equations and zero-padding behavior."
+    section: "3-implement-sampling-before-using-attention"
+  - id: radial-initialization
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a learned sampler examine different locations before its query-dependent offsets have trained?"
+    purpose: "Spread heads and sample radii at initialization while keeping aggregation weights equal."
+    keywords: ["sampling initialization", "head diversity", "radial offsets", "uniform sampling weights", "initial spatial coverage"]
+    source_terms: ["sampling_offsets", "head directions", "concentric initialization"]
+    operation: "Zero offset and weight projection matrices and weight biases. Set offset biases to evenly spaced head directions scaled by increasing sample radius, repeated across levels. Initial attention is uniform over the samples and value/output projections are trainable."
+    condition: "Distinct feature values and local gradients allow initially zero projection matrices to learn. Flat maps and unsupported locations can remove those signals. This initializes a sampler, without evidence for an isolated AP gain."
+    evidence: "Pinned sampling module in §3, final paragraph; §4 notes the paper and release scale box offsets differently."
+    section: "3-implement-sampling-before-using-attention"
+  - id: single-scale-single-point
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What can a localizer achieve when each head can read only one point at one resolution?"
+    purpose: "Establish the lower sampling-capacity control without multiscale evidence."
+    keywords: ["single scale", "single resolution", "one sampling point", "single point per head", "sampling control"]
+    source_terms: ["MS inputs off", "MS attention off", "K=1"]
+    operation: "Give the detector one feature scale and one deformable sample per head; omit cross-level attention and any feature pyramid neck. Train using the Table 2 comparison setup."
+    condition: "This is the single-scale one-point control. Calling it a general replacement for deformable convolution would require compatible projections, sampling bases and kernel weights."
+    evidence: "P1 §5.2 Table 2 on COCO 2017 validation: 39.7 AP versus 41.4 after providing multiple scales with one point and no cross-level attention."
+    section: "evidence-and-possible-causes"
+  - id: multiscale-separate
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a prediction use fine and coarse observations without exchanging features between resolutions?"
+    purpose: "Separate access to multiscale inputs from cross-level attention."
+    keywords: ["multiple resolutions", "independent feature levels", "no cross-level exchange", "multiscale input", "no feature pyramid neck"]
+    source_terms: ["MS inputs", "MS attention off", "Table 2"]
+    operation: "Supply multiple backbone maps but disable cross-level attention and omit a pyramid neck. Each individual sampling operation stays within its feature level. Train with one or four points for the per-head coverage comparison."
+    condition: "The staged ablation tests the remaining detector and shared training recipe. At four points it provides the matched control for adding cross-level exchange."
+    evidence: "P1 §5.2 Table 2: one point, single vs multiscale, 39.7 vs 41.4 AP. With four points multiscale reaches 42.3 before enabling cross-level exchange."
+    section: "evidence-and-possible-causes"
+  - id: point-budget
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much does increasing the number of sampled locations help when cross-scale exchange stays off?"
+    purpose: "Adjust spatial coverage per head while keeping the available resolutions fixed."
+    keywords: ["sample count", "sampling budget", "more points per head", "spatial coverage", "sampling capacity"]
+    source_terms: ["K=1", "K=4", "number of sampling points"]
+    operation: "Increase each head's offsets and weight logits from one sampled point to four. Aggregate the resulting interpolated features and train the detector under the same multiscale-input, no-cross-level, no-neck comparison."
+    condition: "Point count is per head per level. More samples change parameter widths and interpolation work; the reported gain does not establish an optimal count or a checkpoint conversion."
+    evidence: "P1 §5.2 Table 2: 41.4 to 42.3 COCO validation AP for one vs four points, before cross-level exchange. §3 supplies the sampler and Sample count and spatial scale explains the width change."
+    section: "evidence-and-possible-causes"
+  - id: cross-level-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a query combine evidence from fine and coarse grids in one attention decision?"
+    purpose: "Let sampled locations compete across resolutions without a separate pyramid fusion network."
+    keywords: ["cross-scale attention", "cross-level exchange", "multiple resolutions", "multiscale fusion", "joint sample weights", "small objects", "localize small defects"]
+    source_terms: ["multi-scale deformable attention", "MS attention", "level embeddings"]
+    operation: "Map a reference to each feature level using its valid ratio, predict a set of offsets and logits per level and head, normalize all level/point logits together and aggregate their interpolated values. Each encoder cell can receive information from other levels."
+    condition: "Needs aligned grids, level identities and valid extents. A softmax per level changes the operation. The matched Table 2 comparison keeps multiscale inputs, four points and no pyramid neck. The published detection evidence is on COCO; it does not demonstrate localization of industrial defects."
+    evidence: "P1 Eq. 3, Figures 1–2 and Table 2. Enabling cross-level exchange takes the four-point control from 42.3 to 43.8 COCO validation AP."
+    section: "3-implement-sampling-before-using-attention"
+  - id: pyramid-free-maps
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can one query read features at several resolutions without first merging their grids?"
+    purpose: "Build a common-width multiscale input directly from backbone stages."
+    keywords: ["multiscale features", "no pyramid neck", "multiple resolutions", "common width", "pyramid-free backbone maps"]
+    source_terms: ["C3 C4 C5", "additional stride-two map", "level embeddings"]
+    operation: "Project backbone C3/C4/C5 with pointwise convolutions and group normalization, and form the fourth map by a stride-two convolution of raw C5. Add spatial positions and learned level identity, flatten and retain each map's shape and valid mask for sampling."
+    condition: "Uses the stated ResNet-50 feature strides at 8, 16 and 32 before the extra scale. The release's group statistics include padded positions, so batch composition can affect them."
+    evidence: "P1 Figure 4 and pinned adapters in §2. With four points and cross-level attention the no-neck row reaches 43.8 AP; Table 2 also tested two necks."
+    section: "2-build-features-positions-and-residual-layers"
+  - id: top-down-neck
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does passing coarse context into finer features help when a query already reads across resolutions?"
+    purpose: "Mix coarse information into finer maps before cross-level sampling."
+    keywords: ["feature pyramid", "top-down fusion", "pyramid neck", "coarse to fine", "multiscale fusion control"]
+    source_terms: ["FPN", "Feature Pyramid Network", "Lin et al."]
+    operation: "Add the Lin et al. feature pyramid's top-down fusion path to the multiscale maps, then run the four-point cross-level deformable detector and evaluate it with its existing head."
+    condition: "Compared with the same four-point cross-level model and no neck. The report identifies the added neck, but does not recover every implementation setting."
+    evidence: "P1 §§2 and 5.2 Table 2, inherited FPN comparison: 43.8 AP with FPN and 43.8 without on COCO 2017 validation."
+    section: "evidence-and-possible-causes"
+  - id: bidirectional-neck
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should fine and coarse features exchange information in both directions before a query reads them?"
+    purpose: "Test a bidirectional pyramid before the existing cross-level sampler."
+    keywords: ["bidirectional pyramid", "bottom-up and top-down", "pyramid neck", "multiscale fusion control"]
+    source_terms: ["BiFPN", "bidirectional feature pyramid", "Tan et al."]
+    operation: "Add Tan et al.'s bidirectional feature pyramid, which repeatedly combines top-down and bottom-up paths over scales. Supply the fused levels to the four-point cross-level detector."
+    condition: "Compared at the same four-point, multiscale-input and cross-level setting. The difference is small and does not establish general superiority or a measured speed benefit."
+    evidence: "P1 §§2 and 5.2 Table 2, BiFPN row: 43.9 AP vs 43.8 without a neck and 43.8 with FPN."
+    section: "evidence-and-possible-causes"
+  - id: dense-focal-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does sparse image sampling compare with a dense detector using the same query budget and focal classification?"
+    purpose: "Retain dense image attention in the adjusted detector control."
+    keywords: ["dense attention baseline", "dense image attention", "matched query count", "focal classification", "training budget control"]
+    source_terms: ["DETR baseline", "focal loss", "300 object queries", "DETR-DC5+"]
+    operation: "Keep dense image attention on the higher-resolution DETR-DC5 feature grid, use focal classification and 300 object queries, and train for 50 epochs with set matching."
+    condition: "COCO 2017 validation and the stated backbone/training recipe. Geometry, resolution and reference coupling still change in Deformable DETR; this is a system comparison."
+    evidence: "Table 1 compares 50-epoch DETR-DC5 (35.3 AP), DC5+ with focal loss and 300 queries (36.2), and plain Deformable DETR (43.8); original 500-epoch DETR uses a different setup."
+    section: "evidence-and-possible-causes"
+  - id: detr-set-detector
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a detector predict an unordered set of objects without a proposal stage?"
+    purpose: "Use a fixed set of queries and pair targets with predictions one to one."
+    keywords: ["unordered objects", "set prediction", "fixed detection slots", "no proposal stage", "dense detector"]
+    source_terms: ["DETR", "Hungarian assignment", "Carion et al."]
+    operation: "DETR encodes convolutional image features with a Transformer, lets learned decoder queries interact and read image memory, and fits a fixed set of class and box outputs with Hungarian target assignment."
+    condition: "Needs annotated classes and boxes, plus enough prediction slots. The original dense architecture and classification convention differ from the adjusted focal-loss 300-query control."
+    evidence: "DETR §3 as cited in Construction and development; Deformable DETR P1 Table 1 gives 42.0 AP for the original 500-epoch comparator."
+    section: "construction-and-development"
+  - id: dense-query-interaction
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can output slots coordinate predictions while their reads from an input grid remain sparse?"
+    purpose: "Let each object query communicate with every other query."
+    keywords: ["output slot interaction", "query-to-query attention", "dense self-attention", "coordinate object queries", "unordered output queries"]
+    source_terms: ["decoder self-attention", "object queries"]
+    operation: "Use dense scaled dot-product decoder self-attention with content plus query position as queries and keys, and content as values. Add and normalize, then use updated content plus position to predict sparse reads from image memory."
+    condition: "This route is among known object slots without a causal mask; it is distinct from sampling over image locations. Its pair cost grows quadratically with query count."
+    evidence: "P1 Figure 1 and pinned decoder §2. DETR supplies the inherited query-interaction design; the paper does not isolate its detection effect."
+    section: "2-build-features-positions-and-residual-layers"
+  - id: learned-query-reference
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can prediction slots learn initial search locations without selecting proposals from the input?"
+    purpose: "Initialize each slot's content and reference from persistent task-trained parameters."
+    keywords: ["learned object queries", "initial reference points", "one-stage query initialization", "learned search centers", "no encoder proposals"]
+    source_terms: ["one-stage", "query_embed", "reference_points"]
+    operation: "Split a learned query row into position and initial content. Project position and apply sigmoid to get a valid-image point. That point locates the first decoder read; offsets are expressed in feature cells. Fitting the detector updates the table and point projection."
+    condition: "The public one-stage decoder begins with points, whereas the manuscript describes a full initial box. Subsequent refinement can switch to box-relative sampling. Query count must cover the target set."
+    evidence: "P1 one-stage mechanism and release §4, paragraphs about the 300-row table and initialization. The plain and iterative variants share this start."
+    section: "4-construct-encoder-references-and-decoder-outputs"
+  - id: point-reference
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a query use the same reference location across several sizes of padded feature grid?"
+    purpose: "Express offsets in cells and preserve the physical reference across resolutions."
+    keywords: ["point reference", "grid coordinates", "valid ratios", "feature cell offsets", "spatial alignment"]
+    source_terms: ["2D reference points", "offset_normalizer", "valid ratios"]
+    operation: "Multiply the reference in unpadded coordinates by each level's horizontal and vertical valid ratios. Add a learned offset divided by padded width and height, then interpolate. Encoder cells derive references from valid cell centers; one-stage decoders learn their initial points."
+    condition: "Requires rectangular valid extents and correct horizontal/vertical order. Uses offsets in cells rather than fractions of a reference box. Padded values are zeroed after their projection."
+    evidence: "P1 Eqs. 2–3 and the release point branch in §3. §8 traces a real cell in a padded 4-by-8 map."
+    section: "3-implement-sampling-before-using-attention"
+  - id: box-reference
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the search area follow the size of an object predicted by the previous stage?"
+    purpose: "Scale learned sampling offsets by the current box extent."
+    keywords: ["box-relative sampling", "object extent", "size-adaptive attention", "current bounding box", "relative offsets"]
+    source_terms: ["4D reference points", "box refinement", "sampling_offsets"]
+    operation: "Map the box center to each level's padded frame, then add its scaled offsets times the valid box width/height divided by twice the sample count. Read values by interpolation at these positions."
+    condition: "Requires four-dimensional box references: later one-stage refinement layers or selected proposals in two-stage decoding. The release applies the scale each forward. The paper's initialization description is not an extra multiplier."
+    evidence: "Pinned runtime box branch in §3 and the worked §8 displacement; P1 describes the reference-centred sampling and scaled initialization."
+    section: "3-implement-sampling-before-using-attention"
+  - id: plain-shared-head
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can repeated decoder stages predict boxes without feeding their predictions into the next search?"
+    purpose: "Keep one point reference and share prediction heads across depth."
+    keywords: ["no iterative refinement", "shared decoder heads", "fixed reference point", "plain detector", "no feedback of predicted boxes"]
+    source_terms: ["plain variant", "shared class and box heads"]
+    operation: "At every decoder depth use the same attached original 2D reference, shared class/box heads and point-relative coordinates. Supervise each stage; do not update the reference from its box. Use the final outputs for inference."
+    condition: "A usable one-stage detector. It differs from iterative refinement in head sharing, reference updates and offset units. Class and box heads still receive gradients from all supervised stages."
+    evidence: "P1 Table 1 plain Deformable DETR 43.8 AP, iterative 45.4 at 50 epochs; release §4 last paragraph gives the shared-head rule."
+    section: "4-construct-encoder-references-and-decoder-outputs"
+  - id: iterative-refinement
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can successive stages refine a box without sending later coordinate gradients into earlier box heads?"
+    purpose: "Use the previous estimate to guide the next stage while directly supervising each attached prediction."
+    keywords: ["iterative box refinement", "stagewise localization", "detach box references", "intermediate supervision", "separate prediction heads"]
+    source_terms: ["with_box_refine", "iterative bounding box refinement", "inverse sigmoid"]
+    operation: "Give each depth its own head. Predict coordinate deltas relative to the current reference in logit space, apply sigmoid, supervise the attached prediction, then detach its coordinates for the next stage's sampling and relative prediction. Keep the hidden-state chain differentiable."
+    condition: "The release first uses a point, then boxes. Inference reads the final layer. Detachment applies only to references; later class and hidden-state losses can still train earlier hidden layers."
+    evidence: "P1 Table 1: 45.4 AP with refinement vs 43.8 plain; §4 release decoder and auxiliary outputs. This varies references and head ownership together."
+    section: "4-construct-encoder-references-and-decoder-outputs"
+  - id: encoder-proposal-queries
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can the current input determine the initial locations of prediction slots?"
+    purpose: "Seed slots from ranked encoder proposals instead of an image-independent query table."
+    keywords: ["input-dependent queries", "encoder proposals", "two-stage initialization", "top ranked boxes", "query selection"]
+    source_terms: ["two-stage Deformable DETR", "top-k proposals", "channel zero"]
+    operation: "Predict boxes by adding deltas to multiscale cell priors. In the release supervise encoder outputs with their own assignment and targets in channel zero, rank that channel, detach top boxes, and transform a sinusoidal code of their coordinates into decoder position and content. Refine with independent heads."
+    condition: "The release does not explicitly mask invalid proposal logits before selection. The report's separate prefilter and scalar foreground head change the historical route. Decoder loss still reaches image memory but not the detached proposal head via selection."
+    evidence: "P1 Table 1 two-stage 46.2 vs iterative one-stage 45.4 AP at 50 epochs. §5 describes prior sizes, encoder supervision, ranking and coordinate-derived queries."
+    section: "5-add-the-two-stage-variant-without-hidden-proposal-rules"
+  - id: set-matching
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model train unordered predictions when it does not know which slot represents each target?"
+    purpose: "Find a unique assignment for the observed set and supervise its matched predictions."
+    keywords: ["unordered set prediction", "one-to-one matching", "target assignment", "fixed prediction slots", "permutation-independent labels", "one box per object", "one box per instance", "nearby objects"]
+    source_terms: ["Hungarian matching", "bipartite matching", "focal matching cost"]
+    operation: "At each decoder depth independently solve a minimum-cost injective target-to-query assignment from focal class cost, box absolute distance and negative generalized intersection over union. Hold matches fixed for differentiation, train class scores for all slots and box losses for matched slots."
+    condition: "Requires enough queries for all targets and exhaustive annotations or an ignore policy. Empty images still train negative class scores. The two-stage encoder receives its own assignment. One box per annotated object describes the training assignment; inference may miss or duplicate instances."
+    evidence: "Inherited DETR assignment, P1 detector recipe and pinned matcher/criterion in §6. The published weights 2, 5 and 2 belong to this detector."
+    section: "6-match-targets-and-compute-the-actual-objective"
+  - id: sigmoid-focal-head
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can unmatched output slots learn background without adding an explicit background class?"
+    purpose: "Train independent class scores while reducing the influence of easy negatives."
+    keywords: ["implicit background", "focal loss", "many negative slots", "independent class logits", "unmatched queries"]
+    source_terms: ["sigmoid focal loss", "positive and negative matching cost"]
+    operation: "For matched slots set only the target class to one; leave all classes zero for unmatched slots. Sum binary focal losses over slots/classes, paired with box losses on matches. Use sigmoid scores at inference."
+    condition: "Assumes missing annotations are handled; otherwise genuinely unlabeled objects become negative examples. Public detector uses alpha 0.25 and gamma 2 with auxiliary supervision. This classification choice also appears in the adjusted dense baseline."
+    evidence: "§6: P1 and pinned matcher/criterion. §7 shows scores ranked as query/class pairs. Table 1 adjusts both focal classification and query count for the dense control."
+    section: "6-match-targets-and-compute-the-actual-objective"
+  - id: pair-ranking
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can an unordered detector return scored classes and boxes without suppressing overlaps?"
+    purpose: "Rank query/class pairs directly from the final predictions."
+    keywords: ["detection postprocessing", "no nonmaximum suppression", "top scoring predictions", "multiple classes per box", "output limit", "output limit for bounding boxes"]
+    source_terms: ["top 100 query/class pairs", "sigmoid", "COCO evaluation"]
+    operation: "Apply sigmoid to all final-layer class logits, rank across query/class pairs, keep 100 in the release, and convert each associated normalized box to original image coordinates. No overlap suppression is applied."
+    condition: "A box may appear with more than one class. The tutorial defines fewer-than-100 and tie handling. Direct mapping to original coordinates in the report assumes resize-only validation."
+    evidence: "Pinned postprocessing in §7, after the validation pseudocode. Evaluation uses COCO's full-dataset rules; this policy is distinct from per-query argmax."
+    section: "7-train-select-and-return-usable-state"
+  - id: slow-geometry-updates
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When should learned sampling coordinates take smaller optimization steps than the features being sampled?"
+    purpose: "Assign separate rates to the pretrained backbone and coordinate-generating maps."
+    keywords: ["geometry learning rate", "parameter groups", "sampling offsets", "smaller backbone rate", "training geometry"]
+    source_terms: ["AdamW", "reference point projection", "sampling_offsets"]
+    operation: "Optimize the trainable backbone and reference/offset projections at one tenth of the base rate, with the remaining tensors including the sampling weight projection at the base rate. Clip the combined gradient and apply one optimizer update."
+    condition: "The paper's 50-epoch schedule drops the rate after epoch 40. The pinned release uses decoupled AdamW; clipping and rates are recipe settings. No isolated rate comparison is reported."
+    evidence: "§7 paper schedule and inspected optimizer groups; backbone trainability/frozen normalization are specified in §2."
+    section: "7-train-select-and-return-usable-state"
+  - id: deformable-convolution
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a convolution learn to sample away from its regular grid of kernel positions?"
+    purpose: "Adapt spatial support while retaining convolutional kernel aggregation."
+    keywords: ["learned sampling locations", "continuous coordinates", "adaptive convolution", "deformed kernel", "bilinear interpolation"]
+    source_terms: ["Deformable Convolutional Networks", "learned offsets"]
+    operation: "Dai et al. learn offsets to regular convolution sample locations, use differentiable interpolation to obtain values and combine them with convolutional kernel weights."
+    condition: "Needs a meaningful spatial grid. It does not supply a joint query-dependent softmax across all levels and points. The claimed special case requires compatible projections, base samples and weights."
+    evidence: "Deformable Convolutional Networks §2.1 Eqs. 1–4; Construction and development contrasts this predecessor with Deformable DETR."
+    section: "construction-and-development"
+  - id: shared-sampled-keys
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can attention check the sampled content before assigning its weight?"
+    purpose: "Reuse a set of deformed keys across queries and compare their contents with each query."
+    keywords: ["content-dependent sample weights", "sampled keys", "query-key matching", "learned spatial samples", "shared sampling locations"]
+    source_terms: ["Deformable Attention Transformer", "DAT", "deformed keys"]
+    operation: "In Xia et al.'s Deformable Attention Transformer, predict deformed sampling positions, sample shared keys and values, and score queries against the sampled keys. Use normalized scores to combine the corresponding values."
+    condition: "The sampled keys are shared rather than separately selected by every detector query. DAT is a vision backbone, and its comparison changes sampling, projections and cost. It does not test the report's per-query detector retrofit."
+    evidence: "DAT §3.2 and Appendix A as cited in Query-only weights cannot inspect the sampled content before weighting it."
+    section: "query-only-weights-cannot-inspect-the-sampled-content-before-weighting-it"
+  - id: denoising-queries
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a set predictor learn object localization when early target-to-slot assignments change frequently?"
+    purpose: "Provide extra training queries with known target identities."
+    keywords: ["unstable assignment", "noisy targets", "query denoising", "set prediction training", "matching stability"]
+    source_terms: ["DN-DETR", "denoising training"]
+    operation: "DN-DETR adds training queries built from perturbed known labels and boxes and trains them to recover their known targets alongside the usual detection queries. Keep training-target information isolated from the ordinary prediction queries; inference uses detection queries."
+    condition: "Requires labeled targets during training. It is a later alternative to improve learning and does not explain an isolated portion of the historical sparse detector gain."
+    evidence: "DN-DETR §§3–4 and its attention mask, as identified in Construction and development and its linked source inspection. No DN score is imported."
+    section: "construction-and-development"
+  - id: anchor-queries
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a detector give object queries an explicit box-shaped spatial identity?"
+    purpose: "Use dynamic anchor boxes to represent the positions of decoder queries."
+    keywords: ["query formulation", "dynamic anchor boxes", "box query positions", "spatial query initialization"]
+    source_terms: ["DAB-DETR", "dynamic anchor box queries"]
+    operation: "In DAB-DETR use box coordinates as explicit query anchors and update them through decoder stages to guide where each query obtains image features."
+    condition: "Requires a detector with box geometry. The matched Deformable DETR refinement comparison changes the query formulation; original paper baseline rows are separate."
+    evidence: "DAB-DETR Appendix C/Table 5 cited in Construction and development, 46.3 vs 46.8 COCO AP in the matched released refinement comparison."
+    section: "construction-and-development"
+  - id: look-forward-twice
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a later box loss train an earlier refinement instead of stopping every coordinate gradient?"
+    purpose: "Let a subsequent prediction supervise the preceding box update while keeping a separate coordinate path for sampling."
+    keywords: ["adjacent-layer supervision", "box gradient path", "iterative refinement", "later loss", "reference detachment"]
+    source_terms: ["DINO detector", "look forward twice", "box-gradient paths"]
+    operation: "In the DINO detector let the next stage's supervised prediction backpropagate through the immediately preceding box update, while maintaining a detached route for decoder reference construction. The added gradient reaches the preceding box head."
+    condition: "Requires adjacent decoder refinements and their losses. DINO adds query selection and denoising as well; the cumulative comparison does not isolate the cause of Deformable DETR's historical gain."
+    evidence: "DINO detector §§3.4–3.5, Eq. 2 and Table 4 in Construction and development and its linked source inspection."
+    section: "construction-and-development"
+  - id: sample-first-projection
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can I sample a few grid locations before paying for a feature projection at every site?"
+    purpose: "Avoid projecting every grid cell when linear projection and interpolation can be exchanged."
+    keywords: ["sample before projection", "sparse value projection", "image resolution cost", "few queries"]
+    source_terms: ["Appendix A.1", "sample-first evaluation"]
+    operation: "Sample image features at the required positions, then apply the compatible linear value map to those interpolated features. The public implementation uses the reverse order and projects every cell."
+    condition: "Equality requires compatible linear maps, padding and bias treatment, especially if interpolation weights lose mass near invalid support. This alternative is an analytical cost option without an observed speedup in the report."
+    evidence: "P1 Appendix A.1 and §9 Account for complete costs distinguish the proposed order from the released value-first sampler."
+    section: "9-account-for-complete-costs"
+  - id: dense-finer-grid
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can smaller objects get a finer feature grid while keeping dense attention?"
+    purpose: "Distinguish higher input feature resolution from sparse sampling."
+    keywords: ["small objects", "higher resolution", "fine feature grid", "dense high-resolution baseline"]
+    source_terms: ["DETR-DC5", "dilated C5"]
+    operation: "Use the dense DETR variant with dilation in its final backbone stage and a finer last feature grid; keep dense encoder and decoder image attention."
+    condition: "Higher resolution increases the dense interactions. The original and focal-loss-adjusted DC5 configurations have different training recipes."
+    evidence: "Carion et al., DETR Section 4.1; Zhu et al. Table 1 includes both dense DC5 rows and reports speed and training cost."
+    section: "evidence-and-possible-causes"
+  - id: mixed-query-selection
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Should a data-dependent proposal initialize both the location and the contents of an output slot?"
+    purpose: "Use the input to locate objects while keeping separately learned initial content."
+    keywords: ["initialize prediction slots", "select position not content", "data dependent queries", "input dependent anchors"]
+    source_terms: ["mixed query selection", "DINO detector"]
+    operation: "Select encoder proposals to supply the positional anchors and learn the initial decoder content independently instead of deriving both from the proposals."
+    condition: "This is the later detector, not the self-supervised image encoder or the earlier two-stage detector. The ablation adds components progressively."
+    evidence: "DINO Sections 3.4–3.5, Table 4. [Source](https://arxiv.org/html/2203.03605)."
+    section: "construction-and-development"
+  - id: contrastive-noisy-anchors
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can auxiliary training examples teach a set predictor which near-miss proposals to reject?"
+    purpose: "Teach recovery from smaller perturbations and rejection of larger ones."
+    keywords: ["denoising queries", "near miss", "reject false proposals", "positive and negative training examples"]
+    source_terms: ["contrastive denoising training", "DINO detector"]
+    operation: "Construct paired positive and negative noisy anchors from ground-truth boxes during training. Reconstruct the target for positives; classify negatives as no object."
+    condition: "Labels and boxes supply auxiliary queries at training only. The contrastive positive/negative scheme differs from the original denoising-query predecessor."
+    evidence: "DINO Section 3.3 and Table 4, linked in the report; the system comparison does not isolate all effects."
+    section: "construction-and-development"
+  - id: sampling-diagnostics
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I distinguish the locations a model reads from the locations its result is sensitive to?"
+    purpose: "Inspect two different explanations of spatial support before attributing a gain to attention."
+    keywords: ["learned sample locations", "input sensitivity", "what the model reads", "gradient visualization"]
+    source_terms: ["Figures 5 and 6", "sampling locations", "input gradients"]
+    operation: "Inspect sampled positions around a query and, separately, visualize sensitivity through input gradients rather than treating either map as the other."
+    condition: "Overlaid scales conceal separate level contributions. Neither display tests what happens when an input is removed."
+    evidence: "Deformable DETR Figures 5 and 6 and their report discussion; interpretive limitations are analysis."
+    section: "what-the-diagrams-establish"
+  - id: post-residual-normalization
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Where does normalization act when attention reads a sampled representation?"
+    purpose: "Keep the checkpoint’s block ordering when replacing dense image reads with sparse ones."
+    keywords: ["normalize after residual addition", "block ordering", "post normalization", "reuse detector weights", "normalize after the attention residual addition"]
+    source_terms: ["post-norm encoder and decoder", "Deformable DETR"]
+    operation: "Add the attention or feed-forward output back to the input and normalize the sum. The decoder applies this ordering to dense query interaction, sampled image reading and its feed-forward sublayer."
+    condition: "This is the released detector arrangement. A pre-normalized variant changes the function and is not supported as a drop-in replacement."
+    evidence: "Report Section 2, decoder trace in Section 4, and the [official transformer module](https://github.com/fundamentalvision/Deformable-DETR/blob/main/models/deformable_transformer.py)."
+    section: "2-build-features-positions-and-residual-layers"
+report_notes:
+  - id: expand-samples
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a pretrained sampler start with more points and the same predictions?"
+    purpose: "Duplicate samples while preserving their total softmax weight and physical coordinates."
+    keywords: ["add sampling points", "preserve initial predictions", "checkpoint conversion", "sampling capacity"]
+    source_terms: ["integer sample expansion", "log mass correction"]
+    operation: "For expansion by an integer r, duplicate each sample r times and subtract log r from each copied logit bias. Keep point offsets unchanged, and multiply box-relative offset weights and biases by r to cancel the changed denominator."
+    condition: "Preserves evaluation output before rounding. Identical copies can remain symmetric; moving them apart introduces a measurable change. Reset changed optimizer slots and check positions and outputs."
+    evidence: "Report proposal in Sample count and spatial scale. Table 2 compares trained point counts; it does not test this conversion."
+    section: "sample-count-and-spatial-scale"
+  - id: sampled-key-retrofit
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can each query inspect its own chosen locations while retaining a pretrained detector's initial output?"
+    purpose: "Add a content-based score to the existing query-only sample logits."
+    keywords: ["content-dependent sample weights", "per-query sampled keys", "preserve initial predictions", "query-specific samples"]
+    source_terms: ["sampled-key scores", "zero query projection"]
+    operation: "Sample an added learned key map at the existing query-specific points. Add its dot product with a new query projection to the existing logits, then apply the old joint softmax and value aggregator. Zero the query projection alone at conversion."
+    condition: "Requires the old coordinates and masks. The key branch receives task gradients after the new query projection moves. Extra memory must be compared with more ordinary samples under matched cost."
+    evidence: "Report proposal in Query-only weights cannot inspect the sampled content before weighting it. DAT supplies a different, published shared-key design."
+    section: "query-only-weights-cannot-inspect-the-sampled-content-before-weighting-it"
+  - id: bounded-samples
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can decoder sampling stay in the valid image rectangle when learned offsets drift outside it?"
+    purpose: "Introduce a bounded coordinate map without dropping the old sampling route at conversion."
+    keywords: ["out-of-bounds samples", "valid image support", "coordinate gradients", "bounded decoder sampling"]
+    source_terms: ["logit displacement", "coordinate sigmoid", "aggregate gate"]
+    operation: "Map a legal decoder center to logits, add a learned displacement, take a sigmoid, then map to the level's valid ratio. Blend old and bounded aggregates before output projection with a gate initialized at zero."
+    condition: "Only decoder cross-attention has the required legal centers. Monitor gate opening, saturation, valid mass and boundary localization; training and inference costs include both active branches."
+    evidence: "Report proposal in Unconstrained sampling can enter regions with no coordinate gradient. The DAT bounded-offset precedent does not measure this variant."
+    section: "unconstrained-sampling-can-enter-regions-with-no-coordinate-gradient"
+  - id: gated-depth
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a pretrained post-normalized detector gain a decoder layer without changing its initial output or loss count?"
+    purpose: "Blend in the new hidden state while preserving the existing final head reference."
+    keywords: ["add decoder depth", "identity initialization", "preserve initial predictions", "preserve intermediate losses"]
+    source_terms: ["gated decoder extension", "reference generator"]
+    operation: "Use the detached old final box for a new decoder layer, blend its hidden state with the old final hidden state at a zero gate and evaluate copied final heads using the old final head's input reference. Replace the old final supervised output exactly once."
+    condition: "Requires the retained frozen reference generator, unchanged earlier loss weights and a gate that opens during adaptation. Validate after training; a reference copied from the wrong stage changes the boxes."
+    evidence: "Report proposal in Depth, refinement and query capacity, including the conversion pseudocode."
+    section: "depth-refinement-and-query-capacity"
+  - id: temporal-intervals
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can a detector localize intervals in regularly sampled measurements with overlapping windows?"
+    purpose: "Adapt geometry, ownership and output units to timestamped events."
+    keywords: ["interval detection", "regular time series", "event localization", "overlapping windows", "one-dimensional sampling"]
+    source_terms: ["temporal pyramid", "interval references", "central responsibility"]
+    operation: "Construct temporal feature maps, interpolate with two neighboring samples and predict interval centers and widths. Match class and interval predictions to targets with temporal generalized intersection over union. Return timestamped predictions whose centers belong to each window's assigned interval."
+    condition: "Offline measurements need consistent time sampling and labels, subject-level splitting, context sufficient for the declared maximum event extent and task-specific scoring. No causal operation or measured transfer is established."
+    evidence: "Report proposal in Cross-domain example: interval detection in sensor streams; its matching, inference and overlapping-window paragraphs."
+    section: "cross-domain-example-interval-detection-in-sensor-streams"
+  - id: proposal-filter
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Can a high-scoring proposal be invalid for the downstream decoder?"
+    purpose: "Prevent padding or out-of-range anchors from occupying limited prediction slots."
+    keywords: ["invalid proposal", "filter before ranking", "padding mask", "too few valid candidates"]
+    source_terms: ["two-stage top K", "finite valid priors"]
+    operation: "Filter invalid priors before ranking instead of assuming invalid coordinates also suppress their class scores; fail explicitly if too few legal proposals remain."
+    condition: "Region validity concerns the proposed geometry, not merely whether a floating score is finite. The inspected release does not explicitly mask the invalid class scores before selection."
+    evidence: "Report repair, separated from the published two-stage selection."
+    section: "5-add-the-two-stage-variant-without-hidden-proposal-rules"
+  - id: slot-and-return-budget
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Can all annotated instances be returned when both the network and the final result have a size limit?"
+    purpose: "Separate capacity to assign each target in training from the number of predictions retained at inference."
+    keywords: ["one box per object", "nearby objects", "duplicate boxes", "return all instances", "detection limit", "one-to-one assignment"]
+    source_terms: ["query capacity", "top query/class pairs", "final detection cap"]
+    operation: "Inspect object counts, choose enough distinct query slots, and check the caller and evaluation caps too. When expanding a checkpoint, copy old queries, initialize new ones independently and evaluate the changed predictions."
+    condition: "Training needs at least one query for every retained object in an image. The release ranks the top 100 query/class pairs: the same box can consume multiple entries under different classes while using only one decoder query. Raise a cap only when the protocol permits it. Even sufficient slots and returned entries do not guarantee recall."
+    evidence: "Report adaptation and counting argument; the released 300 queries and top-100 pairs are documented operating choices, not a tested guarantee for crowded cases."
+    section: "depth-refinement-and-query-capacity"

@@ -1,0 +1,751 @@
+report: ../mamba2-2024-state-space-duality.md
+choices:
+  - id: scalar-transition
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a sequence model keep many values in memory while using matrix multiplication during training?"
+    purpose: "Use a common token-dependent decay within each head to expose a block matrix computation."
+    keywords: ["fixed memory", "parallel training", "input-dependent forgetting", "matrix multiplication"]
+    source_terms: ["State Space Duality","structured state space duality","SSD","scalar identity transition"]
+    operation: "Scale each head's entire previous state by one token-dependent scalar, add a value/write-vector outer product and query the updated matrix with a read vector."
+    condition: "All coordinates within the head have the same decay. More state coordinates store more features but do not add independent forgetting rates."
+    evidence: "Sections 5–6 derive the recurrent and masked matrix forms. Figure 10 times the core on the stated hardware."
+    section: "construction-and-development"
+  - id: dense-causal-form
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a small dense reference verify a chunked recurrent implementation?"
+    purpose: "Compute explicit causal token weights from the same frozen coefficients."
+    keywords: ["verify recurrent outputs", "reference implementation", "causal sequence weights"]
+    source_terms: ["semiseparable mask", "state space duality"]
+    operation: "Weight each earlier value by its write/read inner product and the product of intervening decays, including the current value. Sum the weighted values for each query."
+    condition: "Signed weights need no denominator. The input-dependent coefficients still receive gradients. A dense reference costs quadratic space if materialized."
+    evidence: "Section 5 dual form and the report's expansion from zero state."
+    section: "construction-and-development"
+  - id: constant-dynamics
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a fixed lag kernel serve both parallel training and recurrent prediction?"
+    purpose: "Use the earlier input-independent solution when dynamics can remain stationary."
+    keywords: ["streaming prediction", "fixed filter", "parallel training", "fixed memory"]
+    source_terms: ["S4", "linear time invariance"]
+    operation: "Use fixed transition, write and read maps. Evaluate their convolution over a training sequence or perform the equivalent recurrent update at inference."
+    condition: "A single fixed convolution does not implement content-dependent transitions. Incoming state needs its own contribution."
+    evidence: "Construction cites S4. Section 2 compares convolutional and recurrent forms."
+    section: "construction-and-development"
+  - id: diagonal-predecessor
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "When should different coordinates within a memory have different decay times?"
+    purpose: "Keep independent rates before considering a shared-decay implementation."
+    keywords: ["different timescales", "memory capacity", "selective retention"]
+    source_terms: ["Mamba-1", "S6", "diagonal transition"]
+    operation: "Use channel-specific diagonal dynamics, deriving step and write/read features after local convolution. Compute the input-dependent sequence with a selective scan."
+    condition: "The scalar-mask algorithm cannot generally reuse arbitrary independent diagonal rates unchanged."
+    evidence: "Sections 2–3, 10.1 and the cited Mamba implementation."
+    section: "construction-and-development"
+  - id: normalized-attention-memory
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a finite feature map summarize past examples while keeping a normalized query score?"
+    purpose: "Compare recurrent kernel attention with an unnormalized state read."
+    keywords: ["fixed memory", "normalize retrieval scores", "bounded history"]
+    source_terms: ["linear attention", "normalizer state"]
+    operation: "Accumulate key-feature/value products and a separate sum of key features. For each query divide the projected value sum by the projected key sum."
+    condition: "Requires the kernel's denominator to be meaningful. Ordinary SSD allows signed features without this normalization."
+    evidence: "The linked Linear Attention report describes its value and denominator states. Mamba-2 Section 7.3 and Table 6 test a denominator with the additional SSD decay mask."
+    section: "construction-and-development"
+  - id: parallel-coefficients
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can the write, read and step projections run without waiting for the value branch?"
+    purpose: "Shorten dependencies and make the block easier to distribute."
+    keywords: ["parallel branches", "share input projection", "sequence mixer"]
+    source_terms: ["parallel projection", "Table 4"]
+    operation: "Generate value, write, read, gate and step branches from the block input in parallel. Convolve the value, write and read channels."
+    condition: "Table 4 fixes the sequence core. Parameter counts vary between wrappers and the timing of a kernel alone cannot establish total speed."
+    evidence: "Figure 6 and Table 4. With the same SSD core the parallel rows score 11.66 without added normalization and 11.49 with it; both have 126.5M parameters."
+    section: "evidence-and-possible-causes"
+  - id: sequential-coefficients
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should the local feature transformation happen before deciding how to read or write memory?"
+    purpose: "Compare coefficient projections that depend on the processed value branch."
+    keywords: ["sequential projections", "local feature conditioning", "read and write memory"]
+    source_terms: ["sequential projection", "Table 4"]
+    operation: "First compute the main features through local convolution, then derive recurrence coefficients from those intermediate features. Use the SSD core for the ablation."
+    condition: "Use the same inner normalization choice when comparing with parallel projections. This row retains the restricted core."
+    evidence: "Section 7 and Table 4. The sequential rows score 11.76 without added normalization and 11.54 with it; both have 129.3M parameters."
+    section: "evidence-and-possible-causes"
+  - id: post-gate-norm
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Where should normalization occur when two feature branches are multiplied?"
+    purpose: "Stabilize the magnitude reaching the output projection after gating."
+    keywords: ["normalize channels at each position", "multiply two feature branches", "normalize gated features"]
+    source_terms: ["gated RMSNorm", "Table 4"]
+    operation: "Multiply the sequence read and its direct path by the activated gate, normalize the product, then project it into the residual stream."
+    condition: "Outer pre-normalization serves a separate purpose. The ablation compares models trained with different wrappers."
+    evidence: "Figure 6, Table 4 and pinned layernorm_gated.py establish order and scope."
+    section: "evidence-and-possible-causes"
+  - id: omit-inner-norm
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a gated sequence mixer keep only the normalization outside the mixer?"
+    purpose: "Provide a matched control for the inner normalization."
+    keywords: ["remove inner normalization", "gated features", "pre-normalization"]
+    source_terms: ["no gated normalization", "Table 4"]
+    operation: "Pass the product of the gated branches straight to the output projection. Keep the surrounding residual block and SSD core."
+    condition: "Pair the same projection layout when attributing a difference to inner normalization. The paper tests both layouts."
+    evidence: "Table 4 crossed comparison with and without normalization."
+    section: "evidence-and-possible-causes"
+  - id: multi-input
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which memory inputs should vary by head if each head can carry a different value?"
+    purpose: "Share the addressing features and keep head-specific values and decays."
+    keywords: ["share memory addresses", "multiple value channels", "head sharing"]
+    source_terms: ["multi-input SSM", "multi-value attention", "MIS"]
+    operation: "Give each head a value and transition while broadcasting the write and read vectors across heads in the compared multi-input configuration."
+    condition: "The equal-depth comparison with multi-contract and multi-expand holds more factors fixed than the depth-adjusted rows."
+    evidence: "Section 7.2, Equation 20 and Table 5. At 125M, 2.5B tokens and 24 layers, multi-input scores 11.66 vs 12.62 for multi-contract and 12.59 for multi-expand; state width and value width are 64."
+    section: "evidence-and-possible-causes"
+  - id: multi-contract
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can different heads ask different questions of the same values and write addresses?"
+    purpose: "Share values and write vectors while retaining separate read vectors."
+    keywords: ["shared values", "independent queries", "head sharing"]
+    source_terms: ["multi-contract SSM", "multi-query attention"]
+    operation: "Broadcast the value and write vector across heads and give each head its own read vector and transition."
+    condition: "This changes which readouts may specialize. Compare with multi-input and multi-expand at matched depth."
+    evidence: "Section 7.2, Equation 18 and Table 5."
+    section: "evidence-and-possible-causes"
+  - id: multi-expand
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can different heads write a shared observation in different ways while keeping the same read address?"
+    purpose: "Allow head-specific write features under shared values and queries."
+    keywords: ["independent writes", "shared queries", "head sharing"]
+    source_terms: ["multi-expand SSM", "multi-key attention"]
+    operation: "Broadcast the value and read vector across heads while giving each head a distinct write vector and transition."
+    condition: "The score difference applies to the published language comparison. Full multi-head variants also change depth in the matched-budget table."
+    evidence: "Section 7.2, Equation 19 and Table 5."
+    section: "evidence-and-possible-causes"
+  - id: multi-head
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should values, reads and writes all specialize by head?"
+    purpose: "Compare independent head projections with more aggressive sharing."
+    keywords: ["independent projections", "head sharing", "larger projection budget"]
+    source_terms: ["multi-head SSM", "Table 5"]
+    operation: "Provide independent value, write, read and transition quantities per head. Adjust network depth as in the paper's matched-parameter control."
+    condition: "The 125M comparison changes layer count. Use the printed projection counts when interpreting the inconsistent lower-table labels."
+    evidence: "Section 7.2 Equation 17 and Table 5. Section 9.4.2 distinguishes the head counts; the lower 360M labels conflict with those counts."
+    section: "evidence-and-possible-causes"
+  - id: multi-state
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can heads share the current input and addresses while maintaining distinct timescales?"
+    purpose: "Allocate head variation to the recurrent transition alone."
+    keywords: ["share values and addresses", "independent decay rates", "head sharing"]
+    source_terms: ["multi-state SSM", "MSS"]
+    operation: "Give the heads the same value and write/read projections; let each head use its own transition in the 125M comparison."
+    condition: "The paper adjusts depth to match model size. Its larger-model row labels require checking the reported head counts."
+    evidence: "Table 5, 125M multi-state row; read the printed head counts and depth for the lower 360M comparison in Section 9.4.2."
+    section: "evidence-and-possible-causes"
+  - id: denominator-control
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should a retrieval score be normalized by the total matching weight?"
+    purpose: "Test the effect of normalizing the query-dependent read."
+    keywords: ["normalize retrieval scores", "denominator instability", "sequence memory"]
+    source_terms: ["denominator term","ReLU + normalization","Table 6"]
+    operation: "Append a constant-one value channel to run the same decayed sequence transformation for the denominator. Divide the ordinary read by its query-dependent mass, then compare the same feature map without division."
+    condition: "A meaningful denominator needs positive mass. ReLU can produce an all-zero row, so handling zero mass matters. Section 9.4.3 reports instability for most tested variants."
+    evidence: "Sections 7.3 and 9.4.3, Table 6: ReLU gives 11.73 perplexity and normalized ReLU gives 11.64. Table 7 instead compares feature expansions."
+    section: "evidence-and-possible-causes"
+  - id: larger-state
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Would more stored coordinates improve recall without changing the number of sequence steps?"
+    purpose: "Test memory capacity against task recall and cache cost."
+    keywords: ["fixed memory capacity","remember more associations","associative recall","key-value lookup"]
+    source_terms: ["state dimension N","multi-query associative recall","MQAR"]
+    operation: "Vary state size and measured recall across model widths and sequence lengths. Compare matched state sizes as well as the larger affordable state."
+    condition: "Figure 8 compares lengths 256, 512 and 1,024 across model widths; Mamba-2 at state width 16 already differs from Mamba-1 at width 16. Larger N adds coordinates, while the head's scalar still decays all of them together."
+    evidence: "Figure 8 compares Mamba-1 at N=16, Mamba-2 at N=16, 64 and 256, attention and Based. Figure 10 measures core time under separate conditions."
+    section: "evidence-and-possible-causes"
+  - id: hybrid-attention
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When should selected layers directly access earlier observations instead of relying entirely on compressed state?"
+    purpose: "Compare pure recurrent processing with sparse placement of full attention layers."
+    keywords: ["retrieve earlier association", "growing cache", "hybrid attention", "explicit retrieval"]
+    source_terms: ["Mamba-2 hybrid", "Table 2", "Table 3"]
+    operation: "Train a stack replacing selected internal sequence layers with attention, which reads individual earlier keys and values. Vary how many layers are replaced."
+    condition: "Full attention adds a growing cache. The 350M layer-count sweep used 7B Pile tokens and GPT-2 tokenization. Table 3 uses 300B tokens and NeoX at 2.7B. The best fraction in one sweep cannot fix the allocation elsewhere."
+    evidence: "Table 2, 350M and 48 layers: six attention replacements give the lowest listed perplexity, 8.26. Table 3, 2.7B and 300B Pile tokens: six attention layers yield 5.95 perplexity and 61.0 mean task accuracy vs pure SSD at 6.09 and 60.2."
+    section: "evidence-and-possible-causes"
+  - id: local-address-filter
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should nearby observations influence where a token writes and reads, as well as the value it carries?"
+    purpose: "Expose short local context to the address projections."
+    keywords: ["causal window", "local features", "context-aware addresses"]
+    source_terms: ["depthwise convolution", "xBC", "SiLU"]
+    operation: "Convolve raw value, write and read channels separately with a short causal filter, activate, then split them. Gate and step logits bypass the filter."
+    condition: "A serving cache must retain the raw convolution history as well as the matrix state. Copying the first-generation branch layout changes the computation."
+    evidence: "Figure 6 and C1 mamba2.py."
+    section: "1-define-the-block-and-state-contract"
+  - id: positive-step
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a model take different-sized memory steps while preserving a decaying state transition?"
+    purpose: "Use one positive step to control decay and input strength for each head."
+    keywords: ["content-dependent forgetting", "update magnitude", "memory timescale"]
+    source_terms: ["softplus Delta", "negative exponential A"]
+    operation: "Constrain the rate negative and the step positive. Multiply them before exponentiating for retention and scale the input write by the step."
+    condition: "The release's write factor differs from the integral of a held input. Passing an exponentiated decay into a log-decay argument changes its meaning."
+    evidence: "Block contract and C1 mamba2.py and ssd_minimal.py."
+    section: "1-define-the-block-and-state-contract"
+  - id: group-addresses
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can several heads share their write and read features without tying all heads together?"
+    purpose: "Choose how many independent sets of addresses to compute."
+    keywords: ["grouped heads", "share memory addresses", "projection width"]
+    source_terms: ["ngroups", "grouped B and C"]
+    operation: "Project one pair of write and read vectors per group and broadcast them over the contiguous heads assigned to that group."
+    condition: "The head count must be divisible by the group count. In the stock module the grouping setting also changes inner normalization groups."
+    evidence: "Pinned constructor and block contract; Section B explains the normalization coupling."
+    section: "1-define-the-block-and-state-contract"
+  - id: chunked-matmul
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can parallel training use the same fixed-size history that processes one observation at a time?"
+    purpose: "Use dense matrix products within short chunks and carry their boundary states."
+    keywords: ["parallel training", "chunked training", "same recurrence", "fixed memory"]
+    source_terms: ["SSD", "state passing", "Listing 1"]
+    operation: "Compute causal within-chunk reads and each chunk's zero-initial-state write. Propagate its affine boundary update and add the incoming state's read at every position."
+    condition: "Order and decay factors at boundaries matter. Chunk length controls execution, while the incoming state preserves context from earlier chunks."
+    evidence: "Section 6, Figure 5 and Listing 1. The report identifies what each of the four terms contributes."
+    section: "3-derive-the-chunk-algorithm"
+  - id: dense-chunk-scan
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When is a simple matrix reference for passing chunk states adequate?"
+    purpose: "Provide an inspectable comparison for a faster state-passing implementation."
+    keywords: ["dense reference", "chunk boundaries", "verify recurrent outputs"]
+    source_terms: ["Listing 1", "chunk-to-chunk matrix"]
+    operation: "Form the causal matrix of inter-chunk decay products and use it to combine preceding chunk summaries into boundary states."
+    condition: "The compact implementation uses work quadratic in the number of chunks. That cost matters as the sequence grows."
+    evidence: "Listing 1 and the report's distinction from the released optimized state passing."
+    section: "3-derive-the-chunk-algorithm"
+  - id: sequential-state-passing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can chunk boundaries be propagated with linear work in the number of chunks?"
+    purpose: "Choose a low-overhead schedule for propagating chunk states."
+    keywords: ["linear work", "long sequences", "chunk boundaries", "parallel state coordinates"]
+    source_terms: ["ssd_state_passing", "state passing"]
+    operation: "Loop over chunks in sequence order and update the boundary states while parallelizing across state coordinates."
+    condition: "This implementation has a sequential dependency across chunks even though work inside chunks uses matrix products."
+    evidence: "Pinned ssd_state_passing.py compared with Listing 1."
+    section: "3-derive-the-chunk-algorithm"
+  - id: stable-segments
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can long decay sequences avoid subtracting nearly equal prefix sums?"
+    purpose: "Compute segment decay weights more stably."
+    keywords: ["numerical cancellation", "long sequences", "stable accumulation", "precision"]
+    source_terms: ["stable segment sum", "log decay"]
+    operation: "Use the release's masked segment construction and additions to form the local causal decay matrix."
+    condition: "The pinned code still uses subtraction for some end-state factors. The report's addition-only implementation throughout has separate provenance."
+    evidence: "Section 3 of the tutorial contrasts Listing 1 and ssd_minimal.py, with the author's stability explanation."
+    section: "3-derive-the-chunk-algorithm"
+  - id: boundary-gradient
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a loss in a later chunk also train the computations in an earlier chunk?"
+    purpose: "Use a state-passing interface that preserves the complete gradient across chunks."
+    keywords: ["gradient across chunks", "final state gradient", "full backpropagation"]
+    source_terms: ["ssd_combined", "final-state gradient"]
+    operation: "Pass the previous segment's final state into the next and propagate its gradient back. The combined backward accepts final-state gradients and returns gradients for incoming states."
+    condition: "The short convolution also has a boundary dependency. Detaching either dependency changes full-sequence training."
+    evidence: "Pinned combined backward, with the report's adjoint derivation."
+    section: "4-gradients-and-boundary-checks"
+  - id: initial-decay
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can memory heads start with different positive steps and negative rates?"
+    purpose: "Establish a range of initial forgetting times before fitting the input dependence."
+    keywords: ["initial memory timescale", "positive step bias", "state initialization"]
+    source_terms: ["A_log", "dt_bias", "inverse softplus"]
+    operation: "Draw each head's positive rate magnitude uniformly from 1 to 16 and use its negative in the recurrence. Draw a reference step log-uniformly from 0.001 to 0.1 and set its bias by inverse softplus."
+    condition: "The drawn value sets the step only at zero projected logit. Generic bias reinitialization would overwrite it."
+    evidence: "Pinned C1 constructor, initialization and training section."
+    section: "5-initialization-objective-and-complete-updates"
+  - id: decay-exemptions
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Which parameters should retain their designed timescales under weight decay?"
+    purpose: "Respect release-specific optimizer exclusions for recurrent parameters."
+    keywords: ["optimizer groups", "weight decay exemptions", "memory timescale"]
+    source_terms: ["no_weight_decay", "A_log", "dt_bias", "D"]
+    operation: "Put the rate logs, step biases and direct-path weights in optimizer groups exempt from weight decay as requested by their flags."
+    condition: "The optimizer must honor the flags. The report's broader treatment of biases and normalization is a separate convention."
+    evidence: "C1 constructor flags distinguished from tutorial policy in Section 5."
+    section: "5-initialization-objective-and-complete-updates"
+  - id: language-recipe
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should a state-space language model be trained when comparing it with another mixer?"
+    purpose: "Preserve the optimizer and budget accompanying the reported comparisons."
+    keywords: ["learning rate warmup", "matched training budget", "next-token prediction"]
+    source_terms: ["AdamW", "cosine decay", "Appendix D"]
+    operation: "Optimize next-token cross-entropy with the documented AdamW moments, clipping, warmup and cosine schedule. Match tokenizer and data when reproducing a comparison."
+    condition: "The report did not recover exact warmup duration or the complete trainer. Scaling and large-model comparisons used different tokenizers."
+    evidence: "Appendix D and Table 9, together with Section 5's scope."
+    section: "5-initialization-objective-and-complete-updates"
+  - id: stream-cache
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What must a streaming predictor carry between updates if it also uses a short local filter?"
+    purpose: "Make decoding memory independent of prefix length for the pure model."
+    keywords: ["fixed memory", "online decoding", "bounded history", "streaming prediction", "fixed memory for streaming prediction"]
+    source_terms: ["SSD cache", "convolution cache", "prefill"]
+    operation: "Prefill the prompt then retain each layer's matrix state and raw convolution history. Advance both on each consumed token."
+    condition: "State grows with head and state width. An attention hybrid also needs its keys and values."
+    evidence: "C1 step and cache contract, with the report's Section 6 size accounting."
+    section: "6-prefill-decoding-and-resource-accounting"
+  - id: head-partition
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can several workers share a sequence model while keeping each head's state local?"
+    purpose: "Place projections and state computation on the same worker as the corresponding heads."
+    keywords: ["tensor parallel", "head partition", "distributed training"]
+    source_terms: ["Figure 7", "tensor parallelism"]
+    operation: "Partition heads and their coefficient projections across devices, compute local mixer outputs, then sum the output-projection contributions."
+    condition: "Normalization groups and shared addresses must be consistently assigned. A changed grouping can change the model's function."
+    evidence: "Section 8 and Figure 7. The report derives full-block constraints without claiming a tested distributed schedule."
+    section: "specific-limits-and-candidate-improvements"
+  - id: context-partition
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can workers process consecutive portions of one sequence without losing history at the split?"
+    purpose: "Pass the state required to resume a contiguous sequence."
+    keywords: ["context parallel", "chunk boundaries", "gradient across chunks"]
+    source_terms: ["sequence partition", "boundary state", "convolution halo"]
+    operation: "Send the outgoing matrix state to the next partition; retain the filter's recent inputs across the same cut. Preserve both dependencies in training."
+    condition: "The paper establishes the SSD state handoff. The additional convolution halo and backward obligations follow from the whole block. End-to-end speed is unmeasured here."
+    evidence: "Section 8 and Figure 7 for state passing. Full-block halo and gradient requirements are report deductions."
+    section: "specific-limits-and-candidate-improvements"
+  - id: delta-correction
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can rewriting one stored association avoid indiscriminately weakening unrelated keys?"
+    purpose: "Separate targeted correction from general forgetting."
+    keywords: ["overwrite a stored value", "retrieve earlier association", "stale associations", "fixed memory"]
+    source_terms: ["Gated DeltaNet", "delta rule", "scalar decay"]
+    operation: "Decay the old matrix state, read its current prediction for the write key and add a gated outer product of the value error and key."
+    condition: "A shared key direction can still create interference for correlated keys. This later result used a different training recipe from Mamba-2."
+    evidence: "R4 Sections 2–4, Equation 10 and Table 2. The later study used 1.3B models and 100B FineWeb-Edu tokens. Its rule differs from the tutorial's fresh-training redesign."
+    section: "specific-limits-and-candidate-improvements"
+  - id: fixed-decay-retention
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a sequence mixer discount older items in parallel training and in one-step prediction without learning a new decay from each item?"
+    purpose: "Use a fixed geometric decay with recurrent, parallel or chunkwise evaluation."
+    keywords: ["parallel training","fixed memory","streaming prediction","constant forgetting rate"]
+    source_terms: ["RetNet","retention","fixed decay mask"]
+    operation: "Weight an earlier read/write interaction by a fixed decay raised to the number of intervening steps. Use a causal matrix, a recurrent accumulator or a chunkwise computation."
+    condition: "A fixed decay does not let the current observation choose the retention rate. Preserve the causal lower triangle despite the reversed indicator printed on P1 page 14."
+    evidence: "RetNet, cited as R1 in Construction and development. P1 Sections 4.3 and 10.4 identify the fixed-decay special case."
+    section: "construction-and-development"
+  - id: gateloop-transition
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a recurrent model choose its decay from the current input and also expose pairwise dependencies?"
+    purpose: "Relate a data-dependent update to its attention-like form."
+    keywords: ["input-dependent forgetting","parallel training","streaming prediction","pairwise sequence weights"]
+    source_terms: ["GateLoop","surrogate attention"]
+    operation: "Use an input-dependent transition and express earlier-token contributions by the product of intervening transitions in the surrogate attention form."
+    condition: "The report inspected this predecessor to establish the relationship. It did not reproduce its accuracy or timing."
+    evidence: "R2 in Construction and development and P1 Section 10.4 describe the two representations."
+    section: "construction-and-development"
+  - id: gated-linear-attention
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Could a linear attention memory forget according to the contents of the stream?"
+    purpose: "Combine learned forgetting with hardware-aware chunkwise execution."
+    keywords: ["input-dependent forgetting","fixed memory","chunked training","linear attention"]
+    source_terms: ["Gated Linear Attention","GLA"]
+    operation: "Apply input-dependent gates to a recurrent linear attention memory and use a chunkwise algorithm for parallel computation."
+    condition: "This related model has its own transition structure and kernel. The SSD benchmark does not supply its full-model speed."
+    evidence: "R3 in Construction and development and P1 Section 10.4 establish the gating and chunkwise comparison."
+    section: "construction-and-development"
+  - id: unweighted-causal-mask
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "Can a finite-feature mixer keep equal temporal weight on every previous write?"
+    purpose: "Separate causal exclusion of future positions from the decay of older entries."
+    keywords: ["equal weight across time","no forgetting","parallel training","fixed memory"]
+    source_terms: ["linear attention","all-ones causal mask","cumulative sum"]
+    operation: "Use a lower-triangular mask of ones over query/key interactions; accumulate earlier value and key-feature outer products without decay."
+    condition: "Individual interactions still depend on features. A kernel denominator is a separate operation. The all-ones mask here describes the causal support and age weighting."
+    evidence: "P1 Section 4.2 and Figure 3, identified as the Linear Attention predecessor."
+    section: "what-the-diagrams-establish"
+  - id: plain-address-features
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Does a sequence mixer need any activation on its read and write features?"
+    purpose: "Keep a simple control for nonlinear feature maps."
+    keywords: ["remove activation","linear address features","memory read and write","feature map"]
+    source_terms: ["none","Swish","Table 6","kernel activation"]
+    operation: "Train the SSD variant without the kernel activation and compare it with the default elementwise Swish activation under the same ablation."
+    condition: "The sequence transformation still includes its data-dependent decay mask. This ablation does not remove the entire block’s nonlinearities."
+    evidence: "Table 6 reports 11.58 with no feature activation and 11.66 with Swish. Section 9.4.3 notes limited testing of removal."
+    section: "evidence-and-possible-causes"
+  - id: pointwise-address-features
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Could pointwise nonlinear features suffice for comparing a query with stored items?"
+    purpose: "Compare simple transformations before expanding the feature map."
+    keywords: ["nonnegative features","pointwise activation","memory read and write","feature map"]
+    source_terms: ["Swish","SiLU","Exp","ReLU","Table 6"]
+    operation: "Transform the read and write features elementwise using the selected map; compare Swish, exponential and rectified linear activations at the same sequence core. Apply any denominator as a separate choice."
+    condition: "The maps have different signs and scales. A nonnegative map alone does not give a normalized read."
+    evidence: "Table 6 reports 11.66 for Swish, 11.62 for Exp and 11.73 for ReLU without denominator normalization."
+    section: "evidence-and-possible-causes"
+  - id: random-fourier-features
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Could random features approximate exponential similarity between a memory query and a write?"
+    purpose: "Compare randomized Fourier features with ordinary elementwise address activations inside SSD."
+    keywords: ["random features","approximate exponential similarity","memory addresses","feature map"]
+    source_terms: ["Random Feature Attention","RFA","Table 6"]
+    operation: "Project read and write features into random Fourier features using sine and cosine before taking their inner product inside the masked sequence operator."
+    condition: "The source method was introduced for attention; this row credits Mamba-2 for testing it with the SSD decay mask. It does not establish equivalence to softmax."
+    evidence: "P1 Sections 4.1.3 and 9.4.3, Table 6: this control scores 11.57, close to the no-activation control at 11.58."
+    section: "evidence-and-possible-causes"
+  - id: positive-random-features
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Could a query use positive random features instead of signed oscillatory features?"
+    purpose: "Test a positive approximation to exponential query and key similarity."
+    keywords: ["positive random features","nonnegative features","approximate exponential similarity","feature map"]
+    source_terms: ["Performer","positive random features","Table 6"]
+    operation: "Use random projections followed by positive exponential features for the read/write pair and evaluate the result with the SSD mask."
+    condition: "The adaptation omits the orthogonal-projection component described for Performer. Accuracy of the original attention architecture cannot be inferred from this test."
+    evidence: "P1 Section 4.1.3 identifies the distinction. Table 6 reports 12.21 compared with 11.66 for Swish."
+    section: "evidence-and-possible-causes"
+  - id: locality-weighted-addresses
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can relative position favor nearby interactions inside an attention-like memory?"
+    purpose: "Test an address feature map with cosine position weighting."
+    keywords: ["favor nearby tokens","relative position","locality","feature map"]
+    source_terms: ["cosFormer","cosine reweighting","Table 6"]
+    operation: "Add cosine-based position weighting to the token features used for read/write similarity, then retain the SSD decay mask in the tested block."
+    condition: "This is the published SSD comparison using the cosFormer feature map. It provides no benchmark for a complete cosFormer model."
+    evidence: "P1 Section 4.1.3 gives the positional motivation. Table 6 reports perplexity 11.97."
+    section: "evidence-and-possible-causes"
+  - id: taylor-feature-expansion
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Would expanding memory addresses to include interactions between their components improve lookup?"
+    purpose: "Test quadratic Taylor features beyond a pointwise address activation."
+    keywords: ["expanded feature map","quadratic features","approximate exponential similarity","memory addresses"]
+    source_terms: ["Based","Swish + Taylor","Table 7"]
+    operation: "Apply the Taylor feature expansion to Swish-transformed read/write features. Compare against Swish alone in each model-size group."
+    condition: "Keep the comparison within each group. SSD retains the additional sequence decay mask absent from the softmax approximation that motivated the map."
+    evidence: "Table 7 pairs 12.19 with 11.67 at the smaller scale and 8.71 with 8.58 at the larger scale. Lower perplexity is better."
+    section: "evidence-and-possible-causes"
+  - id: normalize-addresses
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Should memory keys and queries be normalized before comparing them, independently of the output gate?"
+    purpose: "Test normalization at the read/write features themselves."
+    keywords: ["normalize queries and keys","normalize memory addresses","input scale","feature map"]
+    source_terms: ["LayerNorm","QK-Norm","Table 7","B and C"]
+    operation: "Apply LayerNorm to the input and read coefficient features before the state transition and compare with the Swish feature baseline."
+    condition: "This normalization differs from post-gate RMS normalization and from dividing each read by total matching mass. Results at the two scales differ."
+    evidence: "P1 Section 9.4.3, Table 7: 11.50 vs 11.67 at the smaller scale and 8.61 vs 8.58 at the larger scale."
+    section: "evidence-and-possible-causes"
+  - id: squared-address-expansion
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Do quadratic features help beyond normalizing the addresses used for reading and writing?"
+    purpose: "Test the incremental effect of a squared feature expansion at fixed address normalization."
+    keywords: ["expanded feature map","quadratic features","normalize memory addresses","feature map"]
+    source_terms: ["ReBased","LayerNorm + Square","Table 7"]
+    operation: "Add the squared feature map to normalized read/write features and compare with normalization alone."
+    condition: "The experiment does not isolate the value of changing normalization and expansion together by comparison with Swish alone."
+    evidence: "Table 7 compares 11.84 vs 11.50 for smaller models and 8.63 vs 8.61 for larger ones."
+    section: "evidence-and-possible-causes"
+  - id: interleaved-mlp
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Must all blocks in a recurrent stack mix information across tokens?"
+    purpose: "Choose how much computation to allocate to per-token gated feed-forward layers."
+    keywords: ["reduce recurrent layers","per-token processing","short sequence training","feed-forward layers"]
+    source_terms: ["Mamba-2-MLP","gated MLP","Table 3"]
+    operation: "At 2.7B parameters, alternate 32 gated feed-forward layers with 32 SSD layers. Compare with 64 SSD layers under the matched Pile pretraining setup."
+    condition: "The per-token layers have no cross-token state of their own. Section 9.3 discusses a possible short-context speed advantage, while Table 3 measures quality."
+    evidence: "Table 3, 300B Pile tokens: the interleaved model scores 6.13 perplexity and 59.6 mean accuracy vs 6.09 and 60.2 for pure SSD."
+    section: "what-the-diagrams-establish"
+  - id: three-way-hybrid
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Could some layers read the full history while others mix only the current token in a recurrent stack?"
+    purpose: "Compare a stack combining explicit retrieval, compressed memory and feed-forward transformations."
+    keywords: ["hybrid attention","reduce recurrent layers","per-token processing","growing cache"]
+    source_terms: ["Mamba-2-MLP-Attention","Table 3"]
+    operation: "Train a 64-layer stack with 28 SSD layers, four attention layers and 32 interleaved gated feed-forward layers. Compare with the SSD-plus-feed-forward and pure SSD/attention hybrids."
+    condition: "Parameter matching does not separate every simultaneous change relative to the six-attention, zero-MLP model. Cache length still grows at attention layers."
+    evidence: "P1 Section 9.2.3, Table 3 gives 6.00 perplexity and 60.7 mean accuracy for the three-way combination."
+    section: "what-the-diagrams-establish"
+  - id: partial-state-width
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can some channels in a recurrent block avoid maintaining any history?"
+    purpose: "Select how many expanded channels use state and which use a per-token branch inside the same block."
+    keywords: ["reduce recurrent channels","per-token processing","fixed memory","partial state width"]
+    source_terms: ["d_ssm","gated MLP","partial SSD","mamba2.py"]
+    operation: "Apply SSD to the selected share of expanded channels, form a gated feed-forward product from the remaining branches, concatenate the results and project to the residual width."
+    condition: "The SSD channel count must fit whole heads. This released option differs from alternating separate MLP and SSD layers in Table 3. The report reconstructs the full-SSD case."
+    evidence: "The report identifies the optional branch. The pinned C1 mamba2.py constructor and forward split specify d_ssm and the concatenation."
+    section: "1-define-the-block-and-state-contract"
+  - id: variable-length-packing
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can variable-length examples share compute without one example’s memory leaking into another?"
+    purpose: "Pack streams by marking their true sequence boundaries."
+    keywords: ["packed streams","independent documents","variable sequence length","reset sequence state"]
+    source_terms: ["sequence index","seq_idx","Section 8.3"]
+    operation: "Pack independent sequences and prevent SSD state from crossing their boundaries. The inspected fused path accepts sequence indices for boundary handling."
+    condition: "Reset before the next sequence’s first update. Prevent the local convolution and the loss from spanning documents as well. Support differs across wrappers and fallback execution paths."
+    evidence: "P1 Section 8.3 proposes packing. The report resolves its reset indexing and contrasts C1 paths in Section 4."
+    section: "4-gradients-and-boundary-checks"
+  - id: kernel-workload
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When will matrix-based sequence mixing be faster than an elementwise recurrent scan?"
+    purpose: "Measure the inner sequence operation under the target length and state width."
+    keywords: ["core timing","matrix multiplication","training speed","state width","long sequences"]
+    source_terms: ["A100","Figure 10","FlashAttention-2","selective scan"]
+    operation: "Compare SSD core time with a fused scan and causal attention as sequence length changes, then vary state width at length 4,096."
+    condition: "The A100 80 GB PCIe timing excludes whole-model updates. A Transformer with inexpensive feed-forward layers may still train faster on short sequences."
+    evidence: "Figure 10 and Section 9.3: SSD is roughly two to eight times faster than the fused scan at state width 64 under the tested configurations."
+    section: "evidence-and-possible-causes"
+  - id: language-scaling-protocol
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can a complete recurrent model improve next-token prediction at matched training compute?"
+    purpose: "Compare entire architectures under a common scaling protocol."
+    keywords: ["training compute","next-token prediction","language model scaling","long context"]
+    source_terms: ["Figure 9","Transformer++","Mamba-1","The Pile"]
+    operation: "Plot held-out language perplexity against pretraining compute for Transformer++, Mamba-1 and Mamba-2 models from roughly 125M to 1.3B at sequence length 8,192."
+    condition: "The scaling series uses GPT-2 tokenization. Released larger models trained for 300B tokens with NeoX supply a different comparison. No single wrapper or core change is isolated."
+    evidence: "P1 Section 9.2.1 and Figure 9. The report’s diagram guide and training section distinguish both protocols."
+    section: "what-the-diagrams-establish"
+  - id: direct-input-path
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can a streaming predictor preserve the current observation alongside its memory read?"
+    purpose: "Pass a scaled feature directly through the gated mixer."
+    keywords: ["retain current input","direct signal path","streaming prediction","skip connection"]
+    source_terms: ["D skip","D times x","SSD skip"]
+    operation: "After reading each head’s updated state, add that head’s filtered values multiplied by its skip weight, then apply the output gate and inner normalization."
+    condition: "This direct branch and the outer residual bypass different parts of the block. The report’s baseline uses one scalar skip weight per head."
+    evidence: "Pinned C1 mamba2.py and the block equations."
+    section: "1-define-the-block-and-state-contract"
+  - id: residual-sequence-partition
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "Can distributed training avoid repeating the same tokenwise residual and normalization work on every worker?"
+    purpose: "Partition tokenwise activations while using tensor parallelism within the mixer."
+    keywords: ["sequence parallel","distributed training","residual activations","normalization across workers"]
+    source_terms: ["reduce-scatter","all-gather","Section 8.2"]
+    operation: "Decompose the tensor-parallel communication into a reduce-scatter and an all-gather. Run the tokenwise residual and normalization on each worker’s assigned positions between these collectives."
+    condition: "This inherited sequence-parallel approach partitions tokenwise operations. Context parallelism for the token mixer requires additional state transfer. The report supplies no end-to-end distributed timing."
+    evidence: "P1 Section 8.2 credits Korthikanti et al. and distinguishes residual/normalization sequence parallelism from context parallelism. The report points to Section 8 and Figure 7 for the surrounding distributed block."
+    section: "what-the-diagrams-establish"
+  - id: depth-scaled-residual-init
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How should the initial contribution of each residual mixer change when the stack gets deeper?"
+    purpose: "Control the size of newly initialized residual updates as the number of branches grows."
+    keywords: ["residual scaling","deep stacks","stable initialization","output projection"]
+    source_terms: ["rescale_prenorm_residual","n_residuals_per_layer","mixer_seq_simple.py"]
+    operation: "Initialize the residual output projection and divide its weights by the square root of the total number of residual branches."
+    condition: "This rule applies to freshly initialized weights. The portable insertion proposal preserves the existing trained branches and initializes the newly inserted mixer differently."
+    evidence: "C1 mixer_seq_simple.py, _init_weights, scales selected residual projections. The report explains the distinction when adding depth."
+    section: "5-initialization-objective-and-complete-updates"
+  - id: tied-vocabulary-head
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "When can one learned matrix both encode discrete inputs and score the possible next outputs?"
+    purpose: "Spend one set of weights on input representation and vocabulary scoring."
+    keywords: ["share embedding weights","next-token prediction","output vocabulary"]
+    source_terms: ["weight tying","mixer_seq_simple.py"]
+    operation: "Use the learned token embedding matrix as the final projection from normalized hidden features to token logits."
+    condition: "Requires matching token identities and a compatible hidden width. The source provides no isolated performance result for tying Mamba-2 weights."
+    evidence: "Pinned C1 mixer_seq_simple.py, tie_weights, and the initialization section of the report."
+    section: "5-initialization-objective-and-complete-updates"
+report_notes:
+  - id: pack-independent
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could independent streams safely share a batch of sequence chunks?"
+    purpose: "Prevent one example's history or training target from entering the next."
+    keywords: ["packed streams", "independent documents", "reset sequence state", "padding"]
+    source_terms: ["identity transition", "convolution halo"]
+    operation: "Split at each true boundary before convolution and state passing. For padding leave state and history unchanged and omit the output and loss."
+    condition: "The identity padding rule is proposed. An execution chunk inside a continuing sequence must instead carry its state."
+    evidence: "Report's packing and partial-chunk construction in Sections 3 and A."
+    section: "a-change-chunk-size-length-or-packing-without-changing-the-operator"
+  - id: widen-state
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Can a pretrained sequence model gain storage for extra associations without changing its initial outputs?"
+    purpose: "Introduce new writable memory coordinates with initially zero readout."
+    keywords: ["widen pretrained model", "memory capacity", "preserve predictions"]
+    source_terms: ["extended state width", "zero read rows"]
+    operation: "Keep old projections, add nonzero write features and zero read features with nonzero independent filters. Replay the prefix and train the new read branch."
+    condition: "No normalization may mix old and added state coordinates. New write components obtain read-path gradients only once reads change."
+    evidence: "Report's Section B conversion and gradient argument."
+    section: "b-enlarge-state-width-or-split-sharing-groups"
+  - id: split-address-groups
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could a pretrained model let head groups learn different addresses while preserving the current mapping at conversion?"
+    purpose: "Separate address sharing from the grouping used for normalization."
+    keywords: ["separate head groups", "preserve predictions", "shared memory addresses"]
+    source_terms: ["cloned B and C groups", "grouped RMSNorm"]
+    operation: "Clone the existing group projections and local filters into new groups. Keep the old normalization groups and head assignments during conversion."
+    condition: "Stock code couples the two grouping choices. Changing both together can change the mapping immediately."
+    evidence: "Report's Section B, split-group construction."
+    section: "b-enlarge-state-width-or-split-sharing-groups"
+  - id: residual-insertion
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could extra sequence layers be added to a trained model without moving its initial predictions?"
+    purpose: "Introduce a new trainable residual branch in an existing stack."
+    keywords: ["add depth", "preserve predictions", "residual insertion"]
+    source_terms: ["zero final projection", "prefix replay"]
+    operation: "Zero only the final projection of a newly initialized residual mixer and replay its prefix before serving or training."
+    condition: "Internal features must remain nonzero for that projection to receive an initial gradient. No result in this report tests the adaptation."
+    evidence: "Report's Section C."
+    section: "c-add-depth-without-disturbing-a-trained-model-immediately"
+  - id: attention-insertion
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could a trained fixed-memory model regain direct access to a chosen span of history?"
+    purpose: "Add a retrieval path while preserving the initial predictor."
+    keywords: ["retrieve earlier association", "local window", "full prefix", "grow pretrained model"]
+    source_terms: ["residual attention insertion", "zero output projection"]
+    operation: "Insert a new causal attention block with a zero final projection. Train its output first and then its upstream projections. Use a declared full prefix or finite window and rebuild caches."
+    condition: "A finite window cannot directly access older observations. This proposal differs from the paper's parameter-matched replacement comparisons."
+    evidence: "Report's Section D, contrasted with Tables 2–3."
+    section: "d-add-a-retrieval-path-or-form-an-attention-hybrid"
+  - id: corrective-conversion
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could a scalar-decay model correct a stale value tied to one key?"
+    purpose: "Test a directed error-based write by training a fresh model with the baseline wrapper."
+    keywords: ["overwrite a stored value", "key-specific correction", "conflicting writes"]
+    source_terms: ["corrective update", "normalized additive control"]
+    operation: "Use a normalized key to read the current prediction after scalar decay, then write the gated error. Compare with adding the gated value itself under the same key/query normalization, step-scaled value and wrapper."
+    condition: "Fresh training is proposed. The matrix transition changes the parallel algorithm and the gate order differs from the published Gated DeltaNet block."
+    evidence: "Section on scalar decay distinguishes the reported later rule from the author's proposed wrapper."
+    section: "specific-limits-and-candidate-improvements"
+  - id: sensor-forecast
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could a sequence model predict missing or asynchronous measurement channels?"
+    purpose: "Adapt its input and output to forecasts with real observation times."
+    keywords: ["sensor forecasting", "elapsed time", "missing measurements"]
+    source_terms: ["masked squared error", "elapsed-time features"]
+    operation: "Project observed inputs, missingness and timing information; predict the next observation vector and score observed targets."
+    condition: "The learned recurrence step is not a measured time interval. Current task evidence is needed to select features and sampling intervals."
+    evidence: "Report's transfer table and guidance on new input and output projections."
+    section: "match-the-information-contract-first"
+  - id: offline-class
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could a causal encoder give one label for an entire observed sequence?"
+    purpose: "Use the final valid state to train a sequence-level classifier."
+    keywords: ["whole sequence classification", "sequence readout", "last valid position"]
+    source_terms: ["offline sequence classification"]
+    operation: "Attach a classification head to the last valid hidden vector and train with sequence labels after observing the full input."
+    condition: "The compressed state may lose needed details. Accuracy for a new task is untested."
+    evidence: "Report's transfer table, offline classification row."
+    section: "match-the-information-contract-first"
+  - id: memory-load-diagnostic
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "How could a test separate forgetting with distance from interference between stored associations?"
+    purpose: "Change the number of facts independently of their distance to the query."
+    keywords: ["fixed memory capacity", "distractors", "associative recall", "conflicting writes"]
+    source_terms: ["capacity versus distance"]
+    operation: "Hold item distance constant while varying unrelated facts, then fix their count and vary distance. Separate repeated from conflicting writes."
+    condition: "The suggested tests diagnose hypotheses. The later Gated DeltaNet comparisons used different training conditions."
+    evidence: "Report's fixed-memory limit and comparison with R4."
+    section: "specific-limits-and-candidate-improvements"
+  - id: transactional-cache
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could a serving system retry a partially failed recurrent step without corrupting a prefix?"
+    purpose: "Commit all layers' cache states at a common token boundary."
+    keywords: ["retry decoding", "failed inference", "stream state recovery"]
+    source_terms: ["candidate caches", "whole-model transaction"]
+    operation: "Stage both cache families for every layer and compute final vocabulary logits. Commit the candidate caches and token count only after the logits and intermediate values pass the checks."
+    condition: "Needs temporary storage or rollback and is additional to the release's in-place updates."
+    evidence: "Section 6 explicitly identifies the transaction as tutorial behavior."
+    section: "6-prefill-decoding-and-resource-accounting"
+  - id: addition-only-end-factors
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How could chunk boundaries remain numerically stable when long prefixes have large cumulative log decay?"
+    purpose: "Avoid subtracting similar prefix totals in the outgoing-state calculation as well as in the local mask."
+    keywords: ["numerical cancellation","stable accumulation","long sequences","chunk boundaries"]
+    source_terms: ["reverse exclusive sum","addition-only log segments"]
+    operation: "Compute outgoing-state decay factors by reverse exclusive addition of local log decays and compute the incoming read factors by forward addition. Compare recurrent, dense and chunked outputs and gradients under the same precision."
+    condition: "P1 Listing 1 subtracts cumulative sums. The C1 local segment helper improves the mask, but its end-state factors still use subtraction. The fully addition-only version is the report’s reference."
+    evidence: "Section 3 compares the compact listing, the pinned implementation and the portable recurrence."
+    section: "3-derive-the-chunk-algorithm"
+  - id: head-value-width
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Can the model obtain more independent forgetting rates by dividing the same total width among more heads?"
+    purpose: "Separate value width per head from the number of address coordinates."
+    keywords: ["independent decay rates","head width","fixed feature width","cache layout"]
+    source_terms: ["head width P","E = HP"]
+    operation: "At fixed expanded width, reducing per-head value width increases the number of independently decaying heads. Reconfigure affected projections and caches and train or distill the variant."
+    condition: "Changing head layout is not a reshape-only conversion of arbitrary pretrained weights. Increasing state width N alone adds no independent decays within a head."
+    evidence: "Section B distinguishes changes to value width, state width and coefficient sharing."
+    section: "b-enlarge-state-width-or-split-sharing-groups"
+  - id: training-span-versus-chunk
+    origin: "report-analysis"
+    pass: "full-report"
+    problem: "Which changes to sequence length alter what a recurrent model can learn?"
+    purpose: "Separate execution partitioning from longer training examples and longer inference prefixes."
+    keywords: ["long context","chunk size","tokens per update","preserve gradients"]
+    source_terms: ["computational Q","training context","partial chunks"]
+    operation: "Change chunk width at fixed examples and carry both state and raw convolution history. For longer training examples, record the changed data distribution, tokens per update and successful-update schedule."
+    condition: "At fixed inputs the chunked operator agrees in exact arithmetic. Floating-point reductions can differ. A fixed decoding cache does not show that longer prefixes will be remembered."
+    evidence: "Section A separates the three cases and gives equivalent-reference checks."
+    section: "a-change-chunk-size-length-or-packing-without-changing-the-operator"
+  - id: matched-additive-write
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "Does a model benefit from correcting an old stored value or merely from the new gating and normalized keys?"
+    purpose: "Isolate the value-error subtraction under matched normalization and value scaling."
+    keywords: ["overwrite a stored value","additive write control","normalized keys","conflicting writes"]
+    source_terms: ["normalized additive control","Gated DeltaNet-inspired proposal"]
+    operation: "Use the target value in the outer-product write instead of subtracting the prediction already stored for that key. Keep the write gate, normalized keys and queries, step-scaled values and block unchanged."
+    condition: "Compare both arms first under unchanged settings and then with equal retuning. The later Gated DeltaNet experiments did not test this exact paired wrapper."
+    evidence: "The report specifies the matched additive control in its scalar-decay and corrective-write discussion."
+    section: "specific-limits-and-candidate-improvements"

@@ -1,0 +1,610 @@
+report: ../diagnosing-relearning-2024-balanced-multimodal-learning.md
+choices:
+  - id: ordinary-joint-training
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I train a multi-input classifier without diagnostic resets?"
+    purpose: "Keep the ordinary jointly supervised model as a separate baseline."
+    keywords: ["no reset baseline", "ordinary joint classification", "shared target", "multimodal training"]
+    source_terms: ["joint training", "Table 1", "CREMA-D 67.47"]
+    operation: "Encode aligned modalities, fuse their representations and train the encoders and shared classifier with one supervised classification loss. Deploy that joint model with all expected inputs."
+    condition: "The main CREMA-D Table 1 baseline is 67.47% versus DR 75.13%. The public baseline and DR scripts differ in data and augmentation and select on test accuracy, so their apparent difference is not an isolated reset effect."
+    evidence: "Method coverage joint-model row, Table 1 result and Reconcile source discrepancy table."
+    section: what-the-diagrams-and-results-establish
+  - id: independent-split-feature-diagnosis
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I compare the class structure of an encoder's training and held-out representations without fitting auxiliary heads?"
+    purpose: "Construct the representation diagnostic used by the reset controller."
+    keywords: ["train validation feature clusters", "representation diagnostic", "no auxiliary classifier", "cluster purity gap"]
+    source_terms: ["Diagnosing", "get_feature", "Figure 2"]
+    operation: "Extract each modality encoder's features on labeled training and validation sets in evaluation mode, cluster each modality/split table independently into the class count, calculate each table's purity, and compare the two purities."
+    condition: "The diagnostic uses validation labels but no supervised backward pass. It requires meaningful modality-specific feature taps and categorical shared labels, not additive fusion logits. It does not measure intrinsic information content or a classifier trained on one split and tested on the other."
+    evidence: "Figure 2 interpretation, diagnosis coverage row and purity definition; release get_feature behavior."
+    section: implement-the-diagnostic-and-intervention
+  - id: split-local-feature-scaling
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which feature geometry does the released clustering diagnostic use?"
+    purpose: "Retain independent range scaling for every modality and split."
+    keywords: ["independent min-max scaling", "per-split geometry", "feature coordinate range", "clustering preprocessing"]
+    source_terms: ["MinMaxScaler(-1,1)", "reinit_score"]
+    operation: "Fit a separate coordinatewise min-max scaler from minus one to one to each modality's training table and each modality's validation table before their independent k-means fits."
+    condition: "Do not reuse training centers or scaling as though this were ordinary held-out classifier evaluation. Independent scaling removes each table's offsets and ranges and can change interpretation. The tutorial's near-constant tolerance and zero-column value are explicit completions."
+    evidence: "Clustering geometry row and Specific limits discussion of independent scaling."
+    section: reconcile-the-paper-and-official-release
+  - id: random-row-kmeans
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should cluster centers start for the paper's representation diagnostic?"
+    purpose: "Preserve the documented Euclidean clustering initialization."
+    keywords: ["random feature-row centers", "Euclidean k-means", "number of clusters equals classes", "clustering initialization"]
+    source_terms: ["paper k-means", "sampled feature rows", "random_state zero"]
+    operation: "Cluster each feature table by Euclidean k-means with as many centers as classes, initializing centers from sampled feature rows as described by the paper."
+    condition: "The release pins a random seed but leaves library defaults and restart behavior unpinned. Its exact numeric run cannot be recovered from the seed alone. The report's ten restarts, tie handling and empty-cluster policy are separately labeled portable choices."
+    evidence: "Clustering geometry/randomness rows and the changed KMeans-default discussion."
+    section: reconcile-the-paper-and-official-release
+  - id: majority-cluster-purity
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can labeled cluster assignments yield the purity statistic used by the controller?"
+    purpose: "Count cluster-majority agreement without imposing a one-to-one class assignment."
+    keywords: ["cluster purity", "majority labels", "many clusters same class", "sample-weighted cluster score"]
+    source_terms: ["purity_score", "PURITY"]
+    operation: "For each cluster, count its examples by true class and take the largest class count; sum those maxima across clusters and divide by the total example count. Empty clusters contribute zero."
+    condition: "Several clusters can share one majority class. This differs from optimal one-to-one cluster/class assignment and uses labels from each diagnosed split. High purity may reflect class composition or clustering geometry rather than useful generalization."
+    evidence: "Displayed purity definition, explanation immediately below and PURITY pseudocode."
+    section: implement-the-diagnostic-and-intervention
+  - id: absolute-gap-reset-controller
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a difference between training and validation feature purity set a branch's reset strength?"
+    purpose: "Keep the published diagnostic-to-intervention rule explicit."
+    keywords: ["absolute purity gap", "modality-specific reset coefficient", "validation-driven intervention", "tanh controller"]
+    source_terms: ["reinit_score", "Equation 5", "lambda"]
+    operation: >-
+      For each modality compute $g_k=|P_{D,k}-P_{V,k}|$ and
+      $\alpha_k=\tanh(\lambda g_k)$, then pass that coefficient to the
+      detached encoder reset. No gradient passes through clustering or purity.
+    condition: "The paper specifies strength greater than one. Equal low and equal high purities both yield zero, while better validation purity can still trigger a reset. The score is a heuristic, not a calibrated overtraining or information-capacity estimate; selected modalities must share meaningful categorical labels."
+    evidence: "Controller coverage row, main displayed equations and the analytical example with validation purity above training."
+    section: implement-the-diagnostic-and-intervention
+  - id: fixed-initialization-interpolation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a learned encoder be partially returned toward its starting point between training stages?"
+    purpose: "Implement the parameter intervention independently of its diagnostic."
+    keywords: ["interpolate toward initialization", "partial encoder reset", "fixed original anchor", "re-learning"]
+    source_terms: ["reinit", "init_para.pkl", "same original anchor"]
+    operation: >-
+      Save the encoder's initial parameter anchor and, at each reset, assign
+      $\theta_k^+=(1-\alpha_k)\theta_k^-+\alpha_k\theta_k^0$.
+      Continue ordinary joint training from the changed model and reuse the same
+      original anchor at later events.
+    condition: "This is assignment between optimizer steps, not another loss or fresh random noise. The release keeps classifier parameters, running normalization statistics and optimizer state. Even coefficient one does not restore a complete initialized model, and the function is generally not preserved."
+    evidence: "Anchor/state rows, RESET_ENCODERS and the repeated-reset recurrence explanation."
+    section: forward-loss-reset-and-the-next-optimizer-step
+  - id: all-encoder-parameter-reset
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which tensors does the public reset actually change?"
+    purpose: "Preserve encoder-wide reset scope rather than infer it from unused convolution lists."
+    keywords: ["reset all encoder parameters", "normalization affine reset", "exclude buffers", "exclude joint head"]
+    source_terms: ["named_parameters", "unused convolution-only lists"]
+    operation: "Interpolate all encoder parameters, including normalization affine scales and offsets, toward their anchors while excluding normalization buffers and the fusion/classifier parameters."
+    condition: "The release constructs convolution-only name lists but does not use them for reset scope. The portable host makes ownership disjoint and excludes frozen parameters; shared tensors cannot receive two independent modality resets. Restricted last-block reset is a separate proposal."
+    evidence: "Reset tensors row and the default reset-set explanation after RESET_ENCODERS."
+    section: reconcile-the-paper-and-official-release
+  - id: keep-reset-momentum
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should the original reset also erase the optimizer's accumulated direction?"
+    purpose: "Retain the release's optimizer-state behavior as a distinct intervention choice."
+    keywords: ["keep momentum at reset", "optimizer state retention", "next step after interpolation", "reset velocity policy"]
+    source_terms: ["KEEP", "optimizer moments retained"]
+    operation: "After interpolating selected encoder parameters, preserve their existing optimizer momentum and resume the original rate schedule. The next update combines fresh gradients at the post-reset model with the retained velocity and post-reset weight decay."
+    condition: "This is the released default, not a guarantee of optimizer consistency. Clearing or scaling velocity changes the algorithm even if the reset parameters are identical; the report's scalar example yields 0.63 with retention versus 0.9 with clearing."
+    evidence: "State row and the post-reset scalar trace in Forward loss, reset, and the next optimizer step."
+    section: forward-loss-reset-and-the-next-optimizer-step
+  - id: paper-epoch-zero-schedule
+    origin: paper-or-release
+    pass: full-report
+    problem: "What reset timing is specified by the paper's literal algorithm?"
+    purpose: "Keep the published timing distinct from the later bounded script."
+    keywords: ["epoch-zero reset", "literal paper timing", "uncapped periodic resets", "train before diagnosis"]
+    source_terms: ["Algorithm 1", "zero-based condition"]
+    operation: "Train an epoch before diagnosis and reset; the paper's literal zero-based interval condition includes epoch zero and specifies no reset-count cap."
+    condition: "This differs from the released script, which excludes zero and limits events. It also differs from the report's final-epoch guard. Preserve which schedule is implemented rather than combine these as one historical procedure."
+    evidence: "Algorithm 1 interpretation and the Timing discrepancy row."
+    section: what-the-diagrams-and-results-establish
+  - id: release-bounded-reset-schedule
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can resets be limited to selected intermediate epochs?"
+    purpose: "Retain the release's bounded periodic intervention schedule."
+    keywords: ["periodic reset interval", "maximum reset count", "exclude epoch zero", "reset timing"]
+    source_terms: ["90 epochs", "interval 20", "epochs 20 40 60", "three resets"]
+    operation: "In the release's ninety-epoch run, skip epoch zero and reset after zero-based epochs twenty, forty and sixty, using interval twenty and a maximum of three events."
+    condition: "These are the historical schedule and cap, not universal settings. The report adds a no-final-reset guard so every event has subsequent learning; that guard leaves the ninety-epoch schedule unchanged but changes short runs."
+    evidence: "Timing row and Training caller's explanation of epoch twenty and the twenty-one-epoch boundary."
+    section: reconcile-the-paper-and-official-release
+  - id: diagnostic-strength-variation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How sensitive is the reset amplitude to the diagnostic-strength parameter?"
+    purpose: "Retain strength as a tunable choice separate from reset timing."
+    keywords: ["reset strength sensitivity", "lambda tuning", "purity-gap amplification", "controller hyperparameter"]
+    source_terms: ["Figure 5", "lambda 3 7 8"]
+    operation: "Vary the hyperbolic-tangent strength parameter and evaluate the resulting training outcome, as the paper's Figure 5 sensitivity study does. Published task settings include three for CREMA-D, seven for Kinetics Sounds/UCF-101 and eight for MOSI."
+    condition: "The plotted study covers its displayed values on two datasets without visible uncertainty intervals. Strength does not identify overtraining, and these task values are not tuning-free defaults. The paper domain is greater than one; accepting lower positive values is a portable relaxation."
+    evidence: "Figure 5 reading and Use, adaptation, and learning settings recipe paragraph."
+    section: what-the-diagrams-and-results-establish
+  - id: reset-interval-variation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How often should the model be diagnosed and reset?"
+    purpose: "Treat the recovery interval as independently selectable from reset amplitude."
+    keywords: ["reset interval sensitivity", "diagnosis frequency", "time to recover", "periodic intervention budget"]
+    source_terms: ["Figure 5", "H", "MOSI interval 5"]
+    operation: "Vary the number of training epochs between reset events and evaluate the outcome. The release uses interval twenty for its CREMA-D example, while the paper's MOSI recipe uses five."
+    condition: "The source supports sensitivity over the displayed range, not a universal frequency. More frequent events add extraction/clustering work and can leave less recovery before the next event; a schedule change needs its own budget accounting."
+    evidence: "Figure 5 interpretation and published recipe paragraph in Use, adaptation, and learning settings."
+    section: what-the-diagrams-and-results-establish
+  - id: auxiliary-loss-combination
+    origin: paper-or-release
+    pass: full-report
+    problem: "Does adding separate unimodal supervision help beyond encoder resetting alone?"
+    purpose: "Keep the paper's combined objective variant distinct from the base reset method."
+    keywords: ["extra unimodal losses", "reset plus auxiliary supervision", "combined intervention", "Ours dagger"]
+    source_terms: ["Ours†", "Table 2", "79.30"]
+    operation: "Add unimodal modules and objectives alongside DR's diagnosis/reset procedure and joint supervised training, as the paper's Ours-dagger comparison does."
+    condition: "CREMA-D reaches 79.30% for the combination versus DR 75.13% in Table 1. This is not resetting alone. Exact additional-head/objective details remain partial, and the release's allocated but unused audio/video heads do not implement this variant."
+    evidence: "Method coverage extra-loss row and paragraph following the main result table."
+    section: what-the-diagrams-and-results-establish
+  - id: pretrained-anchor-transfer
+    origin: paper-or-release
+    pass: full-report
+    problem: "What should the reset anchor mean when encoders start from pretrained representations?"
+    purpose: "Preserve loaded weights as the starting point rather than inject unrelated scratch initialization."
+    keywords: ["pretrained reset anchor", "RGB optical flow", "ImageNet initialization", "retain transferred features"]
+    source_terms: ["UCF-101", "80.41 to 82.11"]
+    operation: "Load the pretrained RGB and optical-flow encoders before saving the original anchor, then diagnose their feature tables and interpolate selected encoder parameters toward those loaded values during joint training."
+    condition: "The paper's UCF-101 comparison uses ImageNet-pretrained encoders and reports 80.41% to 82.11%, not scratch initialization. Exact parameter ownership and preprocessing still need to match the host; the report's restricted-block and rate modifications are separate proposals."
+    evidence: "UCF-101 result row and pretrained RGB/flow mapping in Use, adaptation, and learning settings."
+    section: use-adaptation-and-learning-settings
+  - id: three-modality-classification
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the diagnostic controller operate on more than two independently owned input branches?"
+    purpose: "Extend per-branch resets without pairwise score normalization."
+    keywords: ["three modalities", "per-encoder purity", "multiple input branches", "sentiment classification"]
+    source_terms: ["CMU-MOSI", "76.96 to 77.99", "Transformer-based setup"]
+    operation: "Extract and diagnose each of three modality representations separately, compute each train/validation purity gap and reset its owned encoder parameters before continuing shared classification training."
+    condition: "The published MOSI result is classification, not sentiment regression, and reports 76.96% to 77.99%. Every diagnostic needs paired labeled data and independent ownership. Full non-CREMA preprocessing and the complete released route were not recovered."
+    evidence: "MOSI result row and Three modalities mapping row."
+    section: use-adaptation-and-learning-settings
+  - id: bottleneck-fusion-transfer
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can encoder resetting work with cross-modal fusion that cannot be split into additive logits?"
+    purpose: "Preserve the published bottleneck-Transformer transfer at its supported interface."
+    keywords: ["nonlinear fusion", "bottleneck transformer", "pre-mixing feature taps", "no additive decomposition"]
+    source_terms: ["Multimodal Bottleneck Transformer", "68.55 to 71.64"]
+    operation: "Apply the diagnosis/reset idea to accessible modality-specific representations before cross-modal mixing and reset their exclusively owned encoder parameters while the fusion model continues supervised training."
+    condition: "The CREMA-D bottleneck-Transformer comparison reports 68.55% to 71.64%. The published example does not supply a complete ownership mapping for every nonlinear host; shared tensors or already mixed feature taps require a new explicit rule."
+    evidence: "Transformer result row and nonlinear/bottleneck versus shared-backbone mapping rows."
+    section: use-adaptation-and-learning-settings
+  - id: noisy-audio-comparison
+    origin: paper-or-release
+    pass: full-report
+    problem: "Does the reset procedure still help when one input source is corrupted?"
+    purpose: "Retain input corruption as a separate experimental condition."
+    keywords: ["corrupted modality", "white Gaussian audio noise", "noisy sensor", "robustness comparison"]
+    source_terms: ["CREMA-D noisy audio", "65.86 to 69.49"]
+    operation: "Add white Gaussian noise to the audio input in the CREMA-D comparison and evaluate ordinary joint training versus DR."
+    condition: "The reported accuracy changes from 65.86% to 69.49%, but the exact noise strength and protocol are not recovered. This is not a noise-only modality or label-noise experiment and does not establish an intrinsic capacity estimator."
+    evidence: "Noisy-audio result row and Specific limits discussion of absent task information."
+    section: what-the-diagrams-and-results-establish
+  - id: fitted-unimodal-readout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can individual branch prediction quality be assessed after joint training?"
+    purpose: "Separate a newly fitted branch readout from the cluster-purity diagnostic."
+    keywords: ["unimodal assessment", "new classifier on encoder", "branch quality probe", "representation evaluation"]
+    source_terms: ["Figure 1", "bubble plot", "trained encoder"]
+    operation: "Fit a new classifier using each trained encoder and evaluate modality-specific accuracy alongside joint performance, as the Figure 1 assessment does."
+    condition: "The accessible text does not settle every freezing or tuning detail. Do not call this a fully specified frozen linear probe, equate it with purity, or read bubble sizes and two-dimensional projections as intrinsic information capacity."
+    evidence: "Figure 1 and Figure 3 interpretation paragraph."
+    section: what-the-diagrams-and-results-establish
+  - id: random-visual-training-augmentation
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which input variation is present in the released baseline's visual training route?"
+    purpose: "Retain random augmentation as a separately identifiable comparison ingredient."
+    keywords: ["random crop", "horizontal flip", "random frame choice", "augmentation confound"]
+    source_terms: ["train dataset mode", "baseline.py", "av_dataset.py"]
+    operation: "The release's train dataset mode applies random crop, flip and random frame choice to visual training inputs before ordinary fitting."
+    condition: "The DR script instead uses my_train with deterministic processing and different training IDs. This record identifies actual source behavior, not a controlled augmentation ablation or evidence that random augmentation is inferior. Match it across reset comparisons before causal attribution."
+    evidence: "Data processing row and following dataset implementation paragraph."
+    section: reconcile-the-paper-and-official-release
+  - id: deterministic-middle-frame-input
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which visual input path does the released reset method actually train and diagnose?"
+    purpose: "Keep the deterministic method route distinct from the baseline's random augmentation."
+    keywords: ["deterministic resize", "middle frame", "fixed input processing", "training data confound"]
+    source_terms: ["my_train", "av_dataset.py", "ours.py"]
+    operation: "The DR script's my_train dataset mode uses deterministic resize and the middle-frame path, including during feature extraction."
+    condition: "Its loader can still consume shuffle/worker random state, so deterministic visual processing does not make diagnosis observationally free. This differs from the baseline's random visual training and selected IDs; no isolated benefit is established."
+    evidence: "Data processing row and first paragraph after the discrepancy table."
+    section: reconcile-the-paper-and-official-release
+  - id: release-host-initialization
+    origin: paper-or-release
+    pass: full-report
+    problem: "What initial parameter distribution underlies the public scratch reset anchor?"
+    purpose: "Preserve the host initialization whose saved values are reused later."
+    keywords: ["scratch anchor initialization", "He fan-out", "normalization scale randomness", "ResNet-18 initialization"]
+    source_terms: ["backbone.py", "mean 1 standard deviation 0.02"]
+    operation: "Initialize the released convolution weights with He normal fan-out and normalization affine scales from a normal distribution with mean one and standard deviation 0.02, then save the initial parameters for later resets."
+    condition: "The CREMA-D route loads no pretrained encoder. The tutorial declares further constructor details and omits unused heads, so identical seed values do not imply identical release random streams. Initializer choice is not an isolated demonstrated source of DR's gain."
+    evidence: "Model/backbone paragraph under Reconcile the paper and official release; Input initialization contract states stream differences."
+    section: reconcile-the-paper-and-official-release
+  - id: constant-momentum-training
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which optimizer schedule does the public reset example continue across interventions?"
+    purpose: "Keep rate and optimizer state distinct from the reset controller."
+    keywords: ["constant learning rate", "momentum SGD", "no implicit scheduler restart", "post-reset training"]
+    source_terms: ["release 0.002", "paper 0.001", "momentum 0.9", "decay 0.0001"]
+    operation: "The release uses constant-rate momentum SGD with rate 0.002, momentum 0.9 and weight decay 0.0001; reset assignments do not restart the training clock. Parsed decay arguments do not change its actual schedule."
+    condition: "Paper §4.2 instead states initial rate 0.001, so the report treats it as a separately identified recipe rather than silently reconciling the values. These scalar settings describe the CREMA-D example and do not establish universal optimizer choices."
+    evidence: "Optimization discrepancy row and scratch starting-recipe paragraph in Use, adaptation, and learning settings."
+    section: reconcile-the-paper-and-official-release
+  - id: shrink-and-perturb-predecessor
+    origin: other-publication
+    pass: full-report
+    problem: "How can a previously fitted model be warm-started after the training dataset grows?"
+    purpose: "Use shrinkage plus fresh random perturbation rather than a diagnostic-specific reset."
+    keywords: ["warm start enlarged dataset", "shrink trained parameters", "random initialization perturbation", "parameter restart"]
+    source_terms: ["Ash and Adams", "shrink-and-perturb"]
+    operation: "Ash and Adams multiply trained parameters by a shrinkage coefficient and add a small newly drawn random initialization term when warm-starting on an enlarged dataset."
+    condition: "Its data regime and separate coefficients differ from DR's modality-specific validation control and sum-one interpolation. Repeated fresh draws also differ from repeatedly returning toward one original anchor, even if one isolated intervention can look algebraically similar."
+    evidence: "First predecessor paragraph in Method coverage and development, Ash and Adams §§4–4.2."
+    section: method-coverage-and-development
+  - id: periodic-fresh-reinitialization
+    origin: other-publication
+    pass: full-report
+    problem: "Can staged reinitialization on a fixed dataset act as a regularizer?"
+    purpose: "Retain the predecessor's fresh-anchor process and matched-budget evidence."
+    keywords: ["periodic reinitialization", "fresh anchor each stage", "stationary dataset", "label noise"]
+    source_terms: ["Zaidi et al.", "When Does Re-initialization Work?", "Algorithm 1"]
+    operation: "Zaidi and colleagues draw a fresh initialization between training stages on stationary datasets and compare reinitialization under controlled augmentation, decay, schedules and gradient-step budgets."
+    condition: "Their tuned no-label-noise conditions show little extra benefit, while label-noise settings improve. This does not refute DR's multimodal results or transfer label-noise findings to corrupted input modalities. Its fresh-draw process differs from the fixed original anchor."
+    evidence: "Second predecessor paragraph citing §§2–5 and Appendices C–D."
+    section: method-coverage-and-development
+  - id: previous-epoch-distance-penalty
+    origin: other-publication
+    pass: full-report
+    problem: "Can representation acquisition be restrained through a loss during an early window instead of discrete resets?"
+    purpose: "Compare an update penalty with interpolation toward original initialization."
+    keywords: ["parameter distance penalty", "previous epoch snapshot", "early training window", "gradient-based restraint"]
+    source_terms: ["Information Acquisition Regulation", "Huang et al. CVPR 2025"]
+    operation: "Information Acquisition Regulation adds a parameter-distance penalty to a previous-epoch snapshot during a selected early training window, changing gradients rather than assigning a discrete reset toward original initialization."
+    condition: "The derivation uses an approximate cross-batch gradient orthogonality argument. Its main tables do not directly ablate DR and do not validate purity as intrinsic information. The saved report identifies the operation but not a complete drop-in replacement recipe."
+    evidence: "Final Method coverage and development paragraph, later study §3.3 and Tables 2–3."
+    section: method-coverage-and-development
+  - id: held-out-loss-blending
+    origin: other-publication
+    pass: full-report
+    problem: "Could weighting supervision paths address imbalance without resetting parameters?"
+    purpose: "Retain the loss-weighting alternative at its supported scope."
+    keywords: ["overfitting generalization probes", "loss weights", "auxiliary supervision", "reset alternative"]
+    source_terms: ["Gradient Blending"]
+    operation: "Use isolated held-out overfitting/generalization estimates to weight unimodal and joint losses for aligned inputs sharing one label target, then deploy the fitted joint head with those inputs available."
+    condition: "This report reuses the reviewed Gradient-Blending mechanism rather than presenting a new matched performance comparison. It changes supervision contributions through training, whereas DR intermittently changes parameters and uses cluster purity."
+    evidence: "Comparative paragraph linking the accepted Gradient-Blending report."
+    section: method-coverage-and-development
+  - id: current-batch-gradient-modulation
+    origin: other-publication
+    pass: full-report
+    problem: "Could a branch-score controller replace full feature-table diagnostics?"
+    purpose: "Distinguish current-batch gradient editing from intermittent parameter reset."
+    keywords: ["current batch confidence", "gradient attenuation", "no full diagnostic pass", "reset alternative"]
+    source_terms: ["On-the-fly Gradient Modulation", "OGM"]
+    operation: "For an aligned same-class additive-scoring model, use current-batch branch prediction scores to attenuate encoder gradients after backward rather than compute train/validation cluster purities and interpolate parameters."
+    condition: "This report reuses the OGM comparison within its earlier reviewed scope and gives no new controlled benefit ranking. DR needs accessible modality features but does not require this additive logit decomposition."
+    evidence: "Comparative paragraph linking the accepted OGM-GE report."
+    section: method-coverage-and-development
+  - id: fixed-teacher-feature-supervision
+    origin: other-publication
+    pass: full-report
+    problem: "Can independently learned modality features guide joint training instead of resetting encoders?"
+    purpose: "Keep teacher-target supervision separate from the diagnostic controller."
+    keywords: ["fixed unimodal teachers", "feature matching loss", "teacher training cost", "reset alternative"]
+    source_terms: ["Uni-Modal Teacher", "UMT"]
+    operation: "Train separate same-task modality teachers, freeze their representations, and match joint student encoder features to them alongside the shared classification loss; deploy the student joint predictor with complete aligned inputs."
+    condition: "The comparison reuses the accepted UMT mechanism, without a new local matched result. It adds target directions and teacher costs; DR's base route needs neither teachers nor matching losses."
+    evidence: "Comparative paragraph linking the accepted UMT report."
+    section: method-coverage-and-development
+report_notes:
+  - id: explicit-clustering-policy
+    origin: report-proposal
+    pass: full-report
+    problem: "How can clustering be reproducible when the source leaves library defaults unpinned?"
+    purpose: "Specify every restart, tie and empty-cluster transition used by the diagnostic."
+    keywords: ["deterministic clustering restarts", "inertia selection", "empty clusters", "pin k-means behavior"]
+    source_terms: ["KMEANS_EXPLICIT", "ten restarts", "300 iterations"]
+    operation: "Use deterministic independent random-row starts, assign to nearest centers with first-index ties, retain centers of empty clusters, recompute final assignments, and select the earliest minimum-inertia restart. The tutorial defaults to ten restarts and a three-hundred-iteration ceiling."
+    condition: "Select by inertia, never by label purity. The source did not pin these defaults, so this is a complete portable policy rather than exact numeric reproduction. Duplicate features can leave empty clusters even with enough rows; record occupied-cluster counts."
+    evidence: "KMEANS_EXPLICIT and explanation of duplicate features and seed selection."
+    section: input-and-primitive-definitions
+  - id: fixed-diagnostic-table-contract
+    origin: report-proposal
+    pass: full-report
+    problem: "How can repeat diagnoses observe the same objects without changing training state?"
+    purpose: "Make feature extraction, labels and table eligibility explicit."
+    keywords: ["fixed diagnostic views", "object identity", "separate diagnostic random stream", "invalid diagnostic skip"]
+    source_terms: ["EXTRACT_TABLES", "Ddiag", "Vd", "INVALID"]
+    operation: "Extract fixed-view features in evaluation mode by unique object ID, average an object's views before clustering, preserve its label, and require every class plus at least the class count of objects in each table. Use local diagnostic randomness and skip invalid events without changing model state."
+    condition: "The every-class/row-count guard is a portable restriction, not a source requirement or adequate sample-size guarantee. Training diagnostic rows are not an independent generalization set. Invalid scheduled attempts still count toward the finite event budget in the disclosed driver."
+    evidence: "Input data contract, EXTRACT_TABLES/DIAGNOSE and FIT event-history logic."
+    section: input-and-primitive-definitions
+  - id: separate-diagnosis-selection-data
+    origin: report-proposal
+    pass: full-report
+    problem: "How can reset decisions and model selection avoid repeatedly using the final test labels?"
+    purpose: "Separate adaptive diagnostic and selection uses while retaining a final evaluation boundary."
+    keywords: ["diagnostic validation", "selection validation", "untouched test", "adaptive validation labels"]
+    source_terms: ["Vd", "Vs", "Xtest"]
+    operation: "Use separate diagnostic and model-selection validation sets, with object-disjoint fitting and final test data. Let diagnostic labels choose reset coefficients, select recipes and checkpoints only on selection validation, and evaluate the exported winner once on the final test."
+    condition: "This repairs the release's repeated test selection. Separating validation uses costs data and can increase variance; reusing one set makes both uses adaptive and does not remove the need for a fresh test. No statistical guarantee follows from naming the splits."
+    evidence: "Input split contract and Specific limits paragraph on validation participation."
+    section: input-and-primitive-definitions
+  - id: last-block-reset
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a pretrained encoder keep its early features while only later blocks are reset?"
+    purpose: "Change reset location independently of the forward architecture and training scope."
+    keywords: ["last block reset", "restricted reset scope", "protect pretrained features", "all blocks still train"]
+    source_terms: ["DECLARED_BLOCKS", "reset_blocks", "REGISTER_PARAMETERS"]
+    operation: "Load compatible pretrained encoders before saving anchors, resolve a predeclared set of last-block descendant module keys, and interpolate only those trainable encoder parameters while all encoder blocks continue ordinary learning."
+    condition: "Changing reset scope alone preserves the same constructed host's predictions before any event, not after reset. Loading encoders preserves their features but not a new joint head's full predictions. Shared or empty ownership sets are rejected; earlier-block gradients can change after later-block resets."
+    evidence: "Pretrained adaptation paragraph and REGISTER_PARAMETERS declared-block branch."
+    section: use-adaptation-and-learning-settings
+  - id: clear-reset-velocity
+    origin: report-proposal
+    pass: full-report
+    problem: "Should selected parameters discard pre-reset momentum before relearning?"
+    purpose: "Test optimizer memory separately from interpolation and reset scope."
+    keywords: ["zero momentum after reset", "clear optimizer velocity", "state intervention", "reset recovery"]
+    source_terms: ["ZERO", "RESET_ENCODERS"]
+    operation: "When a selected modality coefficient is positive, interpolate its chosen parameters and set their velocity tensors to zero; retain head, buffers, rate table and other state."
+    condition: "This is a report proposal, not the released default. It can discard useful momentum. Keep reset scope, coefficients and rates fixed when comparing it with KEEP; coefficient zero leaves velocity unchanged in the disclosed helper."
+    evidence: "RESET_ENCODERS ZERO branch, scalar next-step trace and optimizer-consistency limitation."
+    section: forward-loss-reset-and-the-next-optimizer-step
+  - id: scale-reset-velocity
+    origin: report-proposal
+    pass: full-report
+    problem: "Can optimizer memory be reduced in proportion to the retained parameter contribution?"
+    purpose: "Expose partial momentum retention as a separate policy."
+    keywords: ["scale momentum at reset", "partial velocity retention", "reset coefficient coupling", "optimizer state comparison"]
+    source_terms: ["SCALE", "one minus alpha"]
+    operation: >-
+      For selected parameters with a positive reset coefficient, multiply
+      velocity by $1-\alpha_k$ after interpolation; retain all other state
+      and the original rate table.
+    condition: "This is a report-proposed alternative to KEEP and ZERO, without a general probabilistic justification. It adds linear work in selected parameters and must be compared through immediate loss jump, recovery updates and held-out quality."
+    evidence: "RESET_ENCODERS SCALE branch and Parameter interpolation does not preserve function or optimizer consistency."
+    section: forward-loss-reset-and-the-next-optimizer-step
+  - id: signed-gap-margin
+    origin: report-proposal
+    pass: full-report
+    problem: "Can resets ignore cases where validation purity exceeds training purity?"
+    purpose: "Change the diagnostic direction independently of its data subsampling."
+    keywords: ["signed purity gap", "overfitting margin", "no reset for validation superiority", "directional diagnostic"]
+    source_terms: ["SIGNED_MARGIN", "margin 0 0.02 0.05"]
+    operation: >-
+      Replace the absolute gap with $\max(0,P_D-P_V-\tau)$ before the
+      hyperbolic-tangent controller. Choose a nonnegative margin on selection
+      validation, with proposed trials zero, 0.02 and 0.05.
+    condition: "This prevents a reset solely due to validation superiority, but does not solve geometry, label noise or class-composition effects. Keep matched-class sampling as an independent intervention; the supplied selection caller's combined variant must be split before causal attribution."
+    evidence: "DIAGNOSE SIGNED_MARGIN branch and Specific limits purity paragraph."
+    section: specific-limits-and-candidate-improvements
+  - id: matched-class-diagnostic-subsets
+    origin: report-proposal
+    pass: full-report
+    problem: "Can train and validation diagnoses use comparable class and sample counts?"
+    purpose: "Reduce composition differences without changing the reset formula by default."
+    keywords: ["matched class counts", "fixed diagnostic subsets", "stratified sampling", "equal sample count"]
+    source_terms: ["MATCHED_CLASSES", "CHOOSE_DIAGNOSTIC_OBJECTS", "50 per class"]
+    operation: "Choose the same per-class count from training and diagnostic validation, limited by the smaller available count, using independent fixed-ID samples and local seeds. Require at least two examples per class; fifty per class is a proposed start."
+    condition: "This changes the measured population and is independently selectable from signed-gap control. Two per class prevents one singleton degeneracy but is not enough evidence of stable purity. Sampling never consumes the training generator."
+    evidence: "CHOOSE_DIAGNOSTIC_OBJECTS and Specific limits subset discussion."
+    section: use-adaptation-and-learning-settings
+  - id: reset-amplitude-cap
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a diagnostic gap be allowed to trigger a reset without moving too far toward the anchor?"
+    purpose: "Limit intervention amplitude independently of gap direction or sample selection."
+    keywords: ["cap reset strength", "maximum interpolation fraction", "weaker perturbation", "recovery protection"]
+    source_terms: ["alpha_cap", "proposed cap 0.5"]
+    operation: "Take the minimum of the controller's hyperbolic-tangent output and a declared cap; the report suggests 0.5 as one bounded candidate while the base rule uses one."
+    condition: "This is not a paper default or measured improvement. A cap can suppress useful resets as well as protect recovery; compare at fixed controller, data and rate schedule, including zero reset."
+    evidence: "DIAGNOSE alpha assignment and the signed-margin/cap paragraph in Specific limits."
+    section: specific-limits-and-candidate-improvements
+  - id: fixed-coefficient-reset-control
+    origin: report-proposal
+    pass: full-report
+    problem: "Does the purity controller help beyond applying a generic reset of fixed strength?"
+    purpose: "Test the diagnostic-dependent coefficients rather than resetting as a whole."
+    keywords: ["fixed reset coefficient", "controller ablation", "generic perturbation control", "reset strength baseline"]
+    source_terms: ["fixed-coefficient resets"]
+    operation: "Use predeclared fixed reset coefficients with the same anchor, ownership, event schedule and optimizer policy, then compare recovery and held-out outcomes with purity-derived coefficients."
+    condition: "This is a proposed causal control, not an original measured ablation. Match training conditions and tuning effort; the report does not supply a universal fixed coefficient or infer that every observed gain comes from the diagnostic."
+    evidence: "Paragraph after the reported-results table lists fixed-coefficient controls and required matched conditions."
+    section: what-the-diagrams-and-results-establish
+  - id: shuffled-modality-coefficients
+    origin: report-proposal
+    pass: full-report
+    problem: "Does assigning each diagnosed coefficient to its own modality matter?"
+    purpose: "Separate modality-specific diagnosis from the overall distribution of perturbation sizes."
+    keywords: ["shuffle modality coefficients", "diagnostic assignment control", "branch-specific reset", "controller attribution"]
+    source_terms: ["shuffled modality coefficients"]
+    operation: "Compute the usual modality coefficients but shuffle their assignment across modality encoders before the scheduled reset, keeping other recipe choices fixed."
+    condition: "This is a report-proposed control requiring a declared permutation policy. It is distinct from fixed-amplitude resets and from changing which inputs the model receives. No benefit or safety guarantee is claimed."
+    evidence: "Last paragraph of What the diagrams and results establish."
+    section: what-the-diagrams-and-results-establish
+  - id: no-reset-matched-updates
+    origin: report-proposal
+    pass: full-report
+    problem: "Does resetting help when ordinary fitting receives the same number of optimizer updates?"
+    purpose: "Hold the main training horizon fixed while removing the intervention."
+    keywords: ["same update count", "no-reset adaptation control", "matched fitting budget", "zero reset"]
+    source_terms: ["max_resets zero", "COMPARE_ADAPTATIONS"]
+    operation: "Set the maximum reset count to zero while preserving training IDs, augmentation, initialization, rate table and update budget, and include that candidate in development selection."
+    condition: "This equalizes main fitting updates but spends less diagnostic work. It does not by itself establish equal total computation; a matched no-op diagnostic control is separately specified."
+    evidence: "COMPARE_ADAPTATIONS no-reset insertion and the following accounting paragraph."
+    section: use-adaptation-and-learning-settings
+  - id: no-op-diagnostic-control
+    origin: report-proposal
+    pass: full-report
+    problem: "Could extra feature passes or random-number consumption explain a reset comparison?"
+    purpose: "Match diagnostic work without changing parameters."
+    keywords: ["no-op diagnostic passes", "same extraction work", "random stream control", "equal total compute"]
+    source_terms: ["same diagnostic passes", "shuffled training loader"]
+    operation: "Run matched diagnosis/extraction passes in a no-reset candidate without applying parameter interpolation, and account for the same scheduling and random-state effects when testing the controller."
+    condition: "The release's shuffled feature loader can consume randomness even with deterministic visual processing. The portable diagnostic uses separate generators, which removes that particular coupling. Equal raw pass counts still need measured cost accounting before claiming equal compute."
+    evidence: "Results-table comparison paragraph, release loader explanation and adaptation accounting paragraph."
+    section: use-adaptation-and-learning-settings
+  - id: final-reset-guard
+    origin: report-proposal
+    pass: full-report
+    problem: "Should the final training epoch be followed by an unevaluated reset with no chance to relearn?"
+    purpose: "Ensure every intervention has a subsequent learning interval."
+    keywords: ["no reset after final epoch", "recovery interval", "avoid transient export", "training endpoint"]
+    source_terms: ["e less than T minus one", "T equals 21"]
+    operation: "Suppress a scheduled reset after the final epoch, select the evaluated checkpoint before resetting at other events, and export the selected model rather than an unevaluated transient reset state."
+    condition: "This changes the paper's literal timing and short release runs, but leaves the ninety-epoch release events unchanged. A twenty-one-epoch run therefore does not reset after epoch twenty."
+    evidence: "FIT event condition and post-driver explanation of T=21."
+    section: training-caller-checkpoint-choice-resume-and-final-prediction
+  - id: post-reset-rate-segment
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a late reset fail because the remaining learning rates are too small?"
+    purpose: "Test a disclosed recovery schedule instead of blaming the representation immediately."
+    keywords: ["post-reset learning rate", "recovery schedule", "late reset undertraining", "matched no-reset schedule"]
+    source_terms: ["predeclared post-reset rate segment", "complete rate table"]
+    operation: "Predeclare a post-reset rate segment and compare it with the unchanged schedule, giving a no-reset control that same segment. Record peak, warmup, decay shape and total updates in the complete rate table."
+    condition: "A reset never implicitly restarts the schedule. Finish any initial warmup before the first reset. This proposal must be distinguished from changing reset amplitude or adding more recovery updates, and failed retuning alone does not identify the cause."
+    evidence: "Last paragraph of Use, adaptation, and learning settings."
+    section: use-adaptation-and-learning-settings
+  - id: longer-recovery-control
+    origin: report-proposal
+    pass: full-report
+    problem: "Did a perturbation fail because the model had too few updates to recover?"
+    purpose: "Test recovery duration independently of rate shape and reset strength."
+    keywords: ["more recovery updates", "longer interval after reset", "reset recovery budget", "undertraining control"]
+    source_terms: ["longer recovery interval"]
+    operation: "Compare a longer interval of ordinary learning after reset while keeping the proposed rate and amplitude changes identifiable, and give both reset and no-reset candidates matched additional fitting or disclosed total budgets."
+    condition: "This is a report proposal. A recovery failure under tiny decayed rates or too few steps is not evidence by itself that the features or controller were wrong. Changing duration can also change total cost, which must be reported."
+    evidence: "Recovery alternatives in the final learning-settings paragraph."
+    section: use-adaptation-and-learning-settings
+  - id: pretrained-rate-groups
+    origin: report-proposal
+    pass: full-report
+    problem: "How should pretrained encoders and a new joint head share the fitting rate?"
+    purpose: "Use an explicit adaptation rate comparison without changing reset timing implicitly."
+    keywords: ["pretrained encoder learning rate", "head rate", "parameter groups", "fixed trial budget"]
+    source_terms: ["one tenth of head rate", "rates table"]
+    operation: "Use one tenth of the head rate as a conditional encoder-rate starting candidate, select both rates on validation within a fixed trial budget, and copy the resulting complete per-group update table into every candidate run."
+    condition: "This is a proposed pretrained starting point, not the paper's scratch rate. The new head trains immediately and its outputs are not preserved by merely loading encoder checkpoints. Reset scope, momentum and schedule remain separately declared interventions."
+    evidence: "Scratch/pretrained starting-recipe paragraph in Use, adaptation, and learning settings."
+    section: use-adaptation-and-learning-settings
+  - id: same-checkpoint-subset-comparison
+    origin: report-proposal
+    pass: full-report
+    problem: "Can smaller diagnostic tables reduce event cost without changing important reset decisions?"
+    purpose: "Compare estimator changes before attributing training gains to cheaper diagnosis."
+    keywords: ["full versus subset diagnosis", "same saved model", "diagnostic cost", "matched total budget"]
+    source_terms: ["fixed matched subset", "completed training comparison"]
+    operation: "First compute full and subset diagnostics on the same saved model; then compare completed training runs at matched total budgets rather than assuming one-checkpoint agreement proves interchangeability."
+    condition: "Subsampling changes the estimator and often the population. It reduces forward and clustering work but does not guarantee stable coefficients. Keep this staged comparison distinct from choosing signed-gap or capped resets."
+    evidence: "Final Specific limits paragraph on large datasets."
+    section: specific-limits-and-candidate-improvements
+  - id: noise-only-sensor-control
+    origin: report-proposal
+    pass: full-report
+    problem: "Can the controller create useful task information in an input that contains only noise?"
+    purpose: "Distinguish information acquisition from generic regularization or reliance on another branch."
+    keywords: ["noise-only modality", "uninformative sensor", "information absence", "capacity claim control"]
+    source_terms: ["noise-only sensor control"]
+    operation: "Include a task condition with a noise-only sensor and compare reset behavior and prediction with matched baselines, tracking whether another modality substitutes for that source."
+    condition: "This is a proposed control, distinct from the paper's corrupted-audio experiment where some useful information can remain. No parameter intervention can manufacture absent label information, and changed input information sets are not equivalent tasks."
+    evidence: "Specific limits paragraph beginning The method has no mechanism for producing absent task information."
+    section: specific-limits-and-candidate-improvements
+  - id: remove-modality-at-evaluation
+    origin: report-proposal
+    pass: full-report
+    problem: "Did apparent branch improvement actually come from the classifier relying on another modality?"
+    purpose: "Use an input-removal diagnostic without claiming missing-input deployment support."
+    keywords: ["modality removal evaluation", "input substitution", "branch reliance", "changed information set"]
+    source_terms: ["modality removal at evaluation"]
+    operation: "Evaluate a declared modality-removal condition alongside the complete-input result to test reliance on the remaining inputs and interpret it with separate unimodal comparisons."
+    condition: "This report proposes the diagnostic but does not define a universal missing-input fill rule. Removing an input changes the task information and possibly its distribution; it is not an equivalent task or a validated fallback route."
+    evidence: "Absent-information limitation paragraph and mapping table's missing-sensor exclusion."
+    section: specific-limits-and-candidate-improvements
+  - id: matched-unimodal-baselines
+    origin: report-proposal
+    pass: full-report
+    problem: "Would an independently trained input model already explain the measured joint improvement?"
+    purpose: "Compare branch learning without letting joint reset costs or budgets disappear."
+    keywords: ["matched unimodal baseline", "separate input model", "branch information test", "training budget control"]
+    source_terms: ["unimodal baselines with matched training budgets"]
+    operation: "Train and evaluate separate unimodal classifiers under matched disclosed training budgets and compare their outcomes with the full-input reset model and its branch diagnostics."
+    condition: "This is a report-proposed information-control design. A different input set changes the prediction problem, so it cannot be called identical task performance; use it to distinguish representation changes from recalibration or modality substitution."
+    evidence: "Absent-information limitation paragraph."
+    section: specific-limits-and-candidate-improvements
+  - id: resumable-anchor-state
+    origin: report-proposal
+    pass: full-report
+    problem: "How can reset training resume without changing its anchor or replaying an intervention?"
+    purpose: "Persist every state item that determines the next learning or reset transition."
+    keywords: ["resume original anchor", "reset count history", "checkpoint parameter rebinding", "epoch-boundary recovery"]
+    source_terms: ["VALIDATE_STATE", "FIT", "data fingerprints"]
+    operation: "Save the model/buffers, original reset anchor, velocities, stable parameter/module keys, rate groups, counters, reset history, generators, prediction contract and data content fingerprints. Rebind logical keys to the loaded live tensors and validate expected event history before continuing at the next epoch."
+    condition: "A rejected checkpoint is not a usable continuation state. An interrupted epoch replays from the last durable boundary; the report does not claim mid-epoch replay. Changed payloads under the same IDs must alter fingerprints, and loading must not reinitialize anchors or the scheduler clock."
+    evidence: "VALIDATE_STATE through FIT and the epoch-twenty resume example."
+    section: training-caller-checkpoint-choice-resume-and-final-prediction
+  - id: recipe-selection-failure-policy
+    origin: report-proposal
+    pass: full-report
+    problem: "Can one invalid diagnostic recipe prevent other valid candidates from being selected?"
+    purpose: "Keep per-recipe failures separate from whole-study input failures."
+    keywords: ["failed candidate ineligible", "continue valid recipes", "no failed model export", "selection state"]
+    source_terms: ["SELECT_AND_EXPORT", "FAILED_SELECTION"]
+    operation: "Validate global contracts first, then record setup or fitting failure for each candidate as ineligible and continue later recipes. Select the first strict-best successful validation result and export only its evaluated model; if none succeeds, return failures without test evaluation."
+    condition: "This is a portable study policy. A diagnostic invalidity can skip its scheduled reset without altering the model, while a failed training/reset/checkpoint operation discards the uncommitted epoch. These failure categories must not be conflated."
+    evidence: "Input failure semantics and SELECT_AND_EXPORT with its following sampling-failure examples."
+    section: training-caller-checkpoint-choice-resume-and-final-prediction
+  - id: per-object-logit-view-average
+    origin: report-proposal
+    pass: full-report
+    problem: "How can several aligned views provide one final prediction from the selected reset-trained model?"
+    purpose: "Declare the aggregation space and remove training-only diagnostic state from inference."
+    keywords: ["average view logits", "one prediction per object", "label-free inference", "discard clusters and anchor"]
+    source_terms: ["PREDICT", "mean_logits"]
+    operation: "For every requested object, compute joint logits on its fixed aligned views, average logits, then return softmax probabilities and a first-index class tie choice under the original object ID. Export only the selected model and its input/view contract."
+    condition: "Multiple-view logit averaging is a portable extension; one fixed clip corresponds to the bounded release route. It differs from averaging hard labels or per-view probabilities. No anchor, clusters, validation labels or optimizer state is needed at inference, but all expected modalities are."
+    evidence: "PREDICT and the two-view logits example after the training caller."
+    section: training-caller-checkpoint-choice-resume-and-final-prediction
+  - id: global-feature-extraction
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a distributed port retain the meaning of a single feature-table diagnosis?"
+    purpose: "Prevent worker-local clusters or padded duplicates from changing the controller."
+    keywords: ["distributed feature gathering", "deduplicate object IDs", "global clustering", "synchronized reset"]
+    source_terms: ["sampler padding", "per-rank clustering"]
+    operation: "Gather every object's feature and label once, remove sampler padding duplicates by ID, and perform the intended global table clustering before a synchronized reset. Define logical-update and unscaling semantics before adding accumulation or mixed precision."
+    condition: "The supplied pseudocode is single-process full-precision. Per-rank clustering gives a different controller, and this note does not implement transport or guarantee a distributed equivalent."
+    evidence: "Final Specific limits paragraph."
+    section: specific-limits-and-candidate-improvements

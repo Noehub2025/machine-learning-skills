@@ -1,0 +1,256 @@
+report: ../fixmatch-2020-confidence-consistency.md
+choices:
+  - id: scheduled-pseudo-label
+    origin: other-publication
+    pass: full-report
+    problem: "Can current predictions supply unlabeled training targets without a second model?"
+    purpose: "Tune when self-generated hard labels begin to influence fitting."
+    keywords: ["few labels", "unlabeled examples", "scheduled loss weight"]
+    source_terms: ["Pseudo-Label", "Lee"]
+    operation: "Use the classifier's argmax as a hard target and schedule the weight of the unlabeled loss over training."
+    condition: "This predecessor schedules the coefficient. FixMatch also restricts which examples qualify and gives the two views different roles."
+    evidence: "Lee's Pseudo-Label construction in the predecessor table."
+    section: which-parts-are-inherited
+  - id: same-model-consistency
+    origin: other-publication
+    pass: full-report
+    problem: "Can I use unlabeled examples without creating hard class labels?"
+    purpose: "Make two predictions for the same example agree under perturbation."
+    keywords: ["unlabeled examples", "few labels", "consistency training"]
+    source_terms: ["Pi-model", "transformation consistency"]
+    operation: "Apply two stochastic perturbations and penalize disagreement between the predictions from the shared classifier."
+    condition: "The perturbations must preserve the desired target. This basic construction supplies no confidence filter of its own."
+    evidence: "Transformation consistency and the Pi-model summarized in the predecessor table."
+    section: which-parts-are-inherited
+  - id: training-clock
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should I compare training budgets when a step contains both labeled and unlabeled examples?"
+    purpose: "Link the rate schedule to the correct population and number of updates."
+    keywords: ["labeled epochs", "unlabeled ratio", "training time"]
+    source_terms: ["ImageNet trainer", "image clock"]
+    operation: "For the ImageNet experiment, the paper measures epochs by unlabeled observations. The released training command uses labeled epochs. Convert either to updates using its own count and batch size."
+    condition: "The small-image release uses a supervised image clock. A shared epoch label across these versions does not establish equal exposures or matching schedules."
+    evidence: "Appendix C and the pinned ImageNet commands and epoch definition. These versions also differ in other training settings."
+    section: how-much-do-the-comparisons-identify
+  - id: weak-to-strong
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier use unlabeled examples when only a few labels are available?"
+    purpose: "Generate training targets with the current classifier on each visit."
+    keywords: ["few labels", "few labeled examples", "unlabeled examples", "unlabeled images", "no separate teacher", "temporary ID"]
+    source_terms: ["FixMatch", "pseudo-label", "consistency regularization"]
+    operation: "Take the most probable class on a weak view, stop its target gradient and train the strong view of the same example against it when confidence clears the threshold. Add supervised loss on labeled examples."
+    condition: "The two views must preserve the class and belong to the same example on this visit. Later visits can use a different identifier. An incorrect target can still pass the confidence threshold."
+    evidence: "Figure 1 and equations 3–4 define the branches. The view ablations in the report compare weak and strong assignments on one labeled split."
+    section: the-training-objective-and-its-denominator
+  - id: labeled-only-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "With few labeled examples, how much does adding unlabeled training improve on the labels alone?"
+    purpose: "Measure what the complete semi-supervised training recipe adds over supervised training with the same augmentation policy."
+    keywords: ["labeled-only baseline", "supervised-only baseline", "only human labels", "same augmentation", "unlabeled images"]
+    source_terms: ["Supervised (CTA)", "FixMatch (CTA)", "CTAugment"]
+    operation: "Train a classifier on the labeled fold using CTAugment. Compare with FixMatch using CTAugment and the same labeled fold plus unlabeled examples."
+    condition: "Removing the unlabeled examples also removes them from batch normalization. To isolate the unlabeled loss while keeping all views in the forward pass, the report proposes a separate control."
+    evidence: "Table 10 of the supplied preprint reports CIFAR-10 error over five folds with 250 labels: 41.92% for supervised CTAugment and 5.07% for FixMatch with CTAugment. These are results for the complete recipes. The normalization distinction follows from the training forward pass."
+    section: how-much-do-the-comparisons-identify
+  - id: loss-denominator
+    origin: paper-or-release
+    pass: full-report
+    problem: "How much influence should a batch of mostly uncertain unlabeled examples have?"
+    purpose: "Let the accepted fraction control the effective weight of their training targets."
+    keywords: ["few confident predictions", "effective loss weight", "rejected examples"]
+    source_terms: ["confidence mask", "unlabeled batch denominator"]
+    operation: "Zero each rejected example's loss and divide the sum by all offered unlabeled examples, including rejected ones."
+    condition: "With no acceptances the direct unlabeled loss is zero. An accepted-only mean changes the weighting, and shared normalization can still couple examples."
+    evidence: "Equation 4 and the training graph specify the denominator. The report derives the accepted fraction multiplier."
+    section: the-training-objective-and-its-denominator
+  - id: soft-target-or-filter
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should softer training targets change which examples pass a confidence gate?"
+    purpose: "Adjust target uncertainty separately from coverage."
+    keywords: ["soft labels", "confidence filter", "same accepted examples"]
+    source_terms: ["temperature sharpening", "conditional-consistency ablation"]
+    operation: "In one release ablation, form the mask from the original weak probabilities and train on a detached tempered distribution. Another tempers the probabilities used to filter while retaining a hard class target."
+    condition: "Track which distribution supplies the gate. Changing both alters the training population as well as the target."
+    evidence: "Release ablations linked after Figure 3. The supplied report describes limited gains from tuned soft targets under high-confidence filtering."
+    section: how-much-do-the-comparisons-identify
+  - id: strong-policy
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I generate strong views without learning an augmentation policy?"
+    purpose: "Vary transformation type and strength during training."
+    keywords: ["strong augmentation", "random magnitude", "hide part of input"]
+    source_terms: ["RandAugment", "Cutout", "RAMC"]
+    operation: "The small-image release samples operations and magnitudes, then applies Cutout. The weak view has its own independently drawn mild transformations."
+    condition: "The transformations must preserve the class. Magnitude mappings, fill values and the order of Cutout depend on the release path."
+    evidence: "The RAMC entry documents the order. Table 7 compares removing policy components in the tested recipe."
+    section: generate-weak-strong-and-labeled-probe-views
+  - id: adaptive-policy
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can augmentation strength adapt to what the classifier can still recognize?"
+    purpose: "Use labeled probes to estimate which transformation strengths preserve recognizable inputs."
+    keywords: ["learn augmentation strength", "labeled probe", "strong augmentation"]
+    source_terms: ["CTAugment", "proximity score"]
+    operation: "Sample transformations and magnitudes on a labeled probe. Update the visited magnitude bins with the probability assigned to the true class. Sample training magnitudes from bins whose relative scores clear the policy threshold."
+    condition: "Requires labeled probes. The policy threshold selects augmentations, while the pseudo-label threshold selects examples for the loss."
+    evidence: "Appendix D and the policy and probe trainer. The trainer overrides the policy constructor's default threshold."
+    section: generate-weak-strong-and-labeled-probe-views
+  - id: normalization-participants
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I put labeled and unlabeled views through separate training passes?"
+    purpose: "Recover which samples jointly determine normalized features and target confidence."
+    keywords: ["shared batch statistics", "separate forwards", "rejected examples"]
+    source_terms: ["interleaving", "batch normalization"]
+    operation: "The small-image release concatenates and interleaves the three streams before device partitioning, then restores their order to compute losses."
+    condition: "Changing who shares local moments can change predictions even with the same masks and losses. Weak-view stop-gradient acts on the target."
+    evidence: "Pinned small-image training graph. The report traces the shared normalization path."
+    section: train-validate-and-return-a-classifier
+  - id: averaged-evaluation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier use averaged weights for prediction while the live model generates its training targets?"
+    purpose: "Use a smoothed classifier at evaluation while keeping online training targets."
+    keywords: ["averaged model", "prediction weights", "teacher for evaluation", "average weights for prediction"]
+    source_terms: ["exponential moving average", "EMA"]
+    operation: "Generate training targets with the live model and evaluate with averaged weights. The small-image implementation uses its normalization state; the ImageNet trainer also averages nontrainable model variables."
+    condition: "Match the saved normalization state to the specific trainer. Averaged prediction weights do not imply an averaged teacher generated training targets."
+    evidence: "Small-image graph and ImageNet trainer and EMA helper in the report."
+    section: train-validate-and-return-a-classifier
+  - id: unlabeled-ratio
+    origin: paper-or-release
+    pass: full-report
+    problem: "How many unlabeled examples should accompany each labeled batch?"
+    purpose: "Trade additional views per update against pseudo-label coverage and training cost."
+    keywords: ["unlabeled batch size", "few labels", "learning rate scaling"]
+    source_terms: ["unlabeled ratio", "mu"]
+    operation: "Vary the number of unlabeled examples per labeled example and compare learning-rate scaling while retaining the loss denominator."
+    condition: "Larger ratios add forward passes. A comparison at a fixed update count need not use the same training time."
+    evidence: "Figure 3a compares ratios and learning rates on one CIFAR-10 split."
+    section: how-much-do-the-comparisons-identify
+  - id: readout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a classifier pool local features into one class prediction for a new input?"
+    purpose: "Convert the residual feature map into class logits."
+    keywords: ["whole sample prediction", "one label per input", "pool local features"]
+    source_terms: ["wide residual network", "global average pooling"]
+    operation: "The small-image release averages the final normalized and activated spatial map and applies a linear classifier."
+    condition: "Its output rows use the labeled vocabulary. The model assumes mutually exclusive classes."
+    evidence: "Author residual encoder and training graph. The architecture is inherited."
+    section: train-validate-and-return-a-classifier
+  - id: label-selection
+    origin: paper-or-release
+    pass: full-report
+    problem: "How much does the choice of a single labeled example per class affect learning?"
+    purpose: "Assess sensitivity to typical versus atypical labeled examples."
+    keywords: ["few labels", "representative labeled examples", "label selection"]
+    source_terms: ["prototypicality", "one label per class"]
+    operation: "Compare random labeled sets and sets constructed from different prototypicality ranks within each class."
+    condition: "The ranks relied on fully supervised models. That evidence cannot supply a label-free acquisition policy."
+    evidence: "Section 4.4 and Appendix B.3. The random splits and ranked experiments use different summaries."
+    section: how-much-do-the-comparisons-identify
+  - id: averaged-teacher
+    origin: other-publication
+    pass: full-report
+    problem: "Can unlabeled examples receive training targets from a more stable predictor?"
+    purpose: "Use an averaged teacher to produce a soft supervision signal."
+    keywords: ["unlabeled examples", "separate model", "stable training targets", "average weights for training targets"]
+    source_terms: ["Mean Teacher", "weight averaging"]
+    operation: "Update teacher weights from a moving average of student weights and train the student for consistency with teacher predictions."
+    condition: "Requires teacher state during training. FixMatch uses its live network for that role."
+    evidence: "Mean Teacher cited in the predecessor table. FixMatch did not isolate this alternative in its reported base result."
+    section: which-parts-are-inherited
+  - id: target-alternatives
+    origin: other-publication
+    pass: full-report
+    problem: "Can two perturbed views of an unlabeled example train each other without committing to a hard class?"
+    purpose: "Retain uncertainty in a consistency target."
+    keywords: ["unlabeled examples", "soft targets", "weak and strong views"]
+    source_terms: ["Unsupervised Data Augmentation", "UDA"]
+    operation: "Gate a consistency loss using confidence on the original or mild view and use its soft, potentially sharpened target on the strong view."
+    condition: "The views must preserve the label. The UDA training recipe can also change supervised training-signal annealing."
+    evidence: "UDA and the comparison with FixMatch in the report's predecessor table."
+    section: which-parts-are-inherited
+  - id: mixed-guesses
+    origin: other-publication
+    pass: full-report
+    problem: "How can a classifier train on blended inputs when some examples have labels and others have only predicted targets?"
+    purpose: "Teach a mixture using guessed and labeled target distributions."
+    keywords: ["unlabeled examples", "mix examples", "soft training targets", "interpolate training examples", "labels for mixed inputs"]
+    source_terms: ["MixMatch", "ReMixMatch", "Mixup"]
+    operation: "Form soft class guesses, sharpen them, then mix examples and their targets in training."
+    condition: "Input interpolation and mixed targets must make sense for the task. ReMixMatch adds further changes."
+    evidence: "MixMatch and ReMixMatch papers cited in the predecessor table. Their bundled results do not isolate mixing."
+    section: which-parts-are-inherited
+  - id: prior-adjustment
+    origin: other-publication
+    pass: full-report
+    problem: "Can the expected class proportions help correct biased training targets?"
+    purpose: "Adjust weak predictions for a discrepancy in the class marginal."
+    keywords: ["rare classes", "class imbalance", "prior class proportions", "class proportions without sample identifiers"]
+    source_terms: ["ReMixMatch", "distribution alignment"]
+    operation: "Reweight each predicted class by its target marginal divided by an estimated prediction marginal and renormalize."
+    condition: "Batch averages can be accumulated without identifying examples across visits. The target class proportions still need support. A uniform prior for a naturally imbalanced population can bias guesses."
+    evidence: "ReMixMatch and the FixMatch CIFAR-100 comparison support the alignment mechanism. The report specifies a candidate update order for applying it."
+    section: change-the-method-only-where-the-premise-changes
+  - id: per-class-gate
+    origin: other-publication
+    pass: full-report
+    problem: "What can I do when a fixed confidence threshold rarely admits examples of some classes?"
+    purpose: "Give underrepresented predicted classes a different acceptance threshold."
+    keywords: ["rare classes", "few confident predictions", "persistent ID", "temporary ID", "sample identity across visits", "no stable identifiers"]
+    source_terms: ["FlexMatch", "curriculum pseudo-labeling"]
+    operation: "Maintain a last high-confidence assignment per unlabeled example and use class counts to set class-specific thresholds."
+    condition: "Requires stable example identifiers for this rule. Lowering a gate can also admit wrong labels."
+    evidence: "FlexMatch warm-up construction and contrasting CIFAR-100 and SVHN results as cited in the report."
+    section: change-the-method-only-where-the-premise-changes
+  - id: dense-targets
+    origin: other-publication
+    pass: full-report
+    problem: "Can an unlabeled image supervise a prediction at each location after a different crop?"
+    purpose: "Match pixel-level targets between geometric views."
+    keywords: ["pixel labels", "unlabeled examples", "align two views"]
+    source_terms: ["Dense FixMatch", "Mean Teacher"]
+    operation: "Transport weak-view targets to the corresponding strong-view locations and apply consistency to matched predictions. The published extension also uses a teacher and averages the loss per image."
+    condition: "Requires known spatial correspondence. Unequal valid areas make per-image and pooled-pixel averages different objectives."
+    evidence: "Dense FixMatch equations 2–5 and segmentation experiments. The report proposes a different pooled reduction."
+    section: change-the-method-only-where-the-premise-changes
+report_notes:
+  - id: new-head
+    origin: report-proposal
+    pass: full-report
+    problem: "When should pseudo-label training resume after adding classes?"
+    purpose: "Avoid using arbitrary new class rows as a reliable teacher."
+    keywords: ["new classes", "head warmup"]
+    source_terms: ["class-row transfer"]
+    operation: "Copy rows with matching semantics, fit new rows on labeled data and monitor accepted predictions before enabling the unlabeled objective."
+    condition: "Requires compatible features and a permitted diagnostic set for the proposed trigger."
+    evidence: "Report transfer proposal. The source paper supplies no tested trigger."
+    section: change-the-method-only-where-the-premise-changes
+  - id: pooled-pixels
+    origin: report-proposal
+    pass: full-report
+    problem: "How should unlabeled views with different valid overlap areas share the loss?"
+    purpose: "Weight each eligible position equally across images."
+    keywords: ["occlusion", "valid overlap", "pooled pixels"]
+    source_terms: ["pooled denominator"]
+    operation: "Exclude unknown or occluded correspondences and divide by all eligible overlapping positions before confidence filtering."
+    condition: "Images with larger overlaps contribute more. Dense FixMatch averages per image."
+    evidence: "Report adaptation following the Dense FixMatch citation."
+    section: change-the-method-only-where-the-premise-changes
+  - id: joint-control
+    origin: report-analysis
+    pass: full-report
+    problem: "How can I isolate the effect of the unlabeled loss when normalization mixes all views?"
+    purpose: "Hold batch statistics participants fixed during the comparison."
+    keywords: ["supervised control", "shared batch statistics"]
+    source_terms: ["zero unlabeled coefficient"]
+    operation: "Retain both unlabeled views in the joint forward and set their loss coefficient to zero."
+    condition: "This tests a different control from removing the unlabeled stream entirely."
+    evidence: "Report analysis of the release graph."
+    section: train-validate-and-return-a-classifier

@@ -1,0 +1,1001 @@
+report: ../dynamic-corpora-2025-generative-retrieval.md
+choices:
+- id: random-corpus-additions
+  pass: full-report
+  problem: How can I evaluate retrieval when new documents enter a deployed index?
+  purpose: Separate initial training from evaluation after controlled corpus additions.
+  keywords:
+  - random corpus split
+  - incremental corpus evaluation
+  - unseen documents
+  source_terms:
+  - D0–D5
+  - cumulative index
+  - Zhang et al. §§2–3
+  operation: Randomly assign half the documents to initial training/indexing and split the remainder into five additions.
+    Evaluate old held-out and arriving queries against the cumulative index while keeping trained parameters fixed.
+  condition: This tests random membership changes under a shared source distribution. The complete historical query split
+    and treatment of multi-positive queries are not recovered.
+  origin: paper-or-release
+  evidence: Construction opening and evaluation metrics, Zhang et al. §§2–3.
+  section: construction-and-development
+- id: multiple-chunk-codes
+  pass: full-report
+  problem: How can a document retain several independently retrievable semantic handles?
+  purpose: Use quantitative chunk codes with a many-to-many document index.
+  keywords:
+  - multi-code document
+  - chunk identifiers
+  - shared postings
+  - product quantization
+  source_terms:
+  - MDGR
+  - multi-docid
+  - Table 6
+  operation: Encode overlapping chunks with frozen BERT-base, quantize each chunk and keep a distinct code set per document.
+    For every complete code keep the set of original documents that contain it.
+  condition: The reported instance uses token windows 256, stride 128, four subspaces and 1024 centroids each. Repeated
+    chunks with identical tuples give no extra code vote. Table 6 compares a combined multi-code recipe against a one-code
+    variant.
+  origin: paper-or-release
+  evidence: Construction and Table 6 recap, read with Algorithm 2 for the report postings reconstruction.
+  section: construction-and-development
+- id: one-code-per-document
+  pass: full-report
+  problem: Can one whole-document code replace its set of chunk codes?
+  purpose: Test whether a single identifier per document provides enough supervision and coverage.
+  keywords:
+  - one code per document
+  - remove multiple codes
+  - single identifier
+  - granularity control
+  source_terms:
+  - Table 6
+  - without Multi-Docid
+  operation: Train and index with a single numeric code per document rather than several chunk-level codes. Compare retrieval
+    across arrival cohorts.
+  condition: Reported new-cohort Hit@10 ranges from 0.523 to 0.473 over five additions. Using one code changes both information
+    and supervision. The exact whole-document pooling/truncation recipe is not recovered here.
+  origin: paper-or-release
+  evidence: Table 6 paragraph and one-code adaptation row.
+  section: evidence-and-possible-causes
+- id: frozen-initial-product-quantization
+  pass: full-report
+  problem: How can I build a short discrete identifier from a continuous embedding?
+  purpose: Reuse a frozen quantizer to give the retrieval decoder stable subspace symbols.
+  keywords:
+  - product quantization
+  - centroid indices
+  - fixed codebook
+  - embedding to discrete code
+  source_terms:
+  - PQ
+  - Ultron inheritance
+  - MDGR
+  operation: Split each initial chunk vector into disjoint subvectors. Fit centroids per subspace, assign the closest centroid
+    in each and concatenate the indices. Freeze the centroids after fitting.
+  condition: Knowing every centroid does not make all complete combinations initial codes. Changed embeddings or refit centroids
+    can change code meanings.
+  origin: paper-or-release
+  evidence: Construction PQ formula and Algorithm 2. Ultron inheritance is identified in Zhang et al. §6.
+  section: construction-and-development
+- id: reuse-observed-complete-codes
+  pass: full-report
+  problem: How can I index arriving documents using only discrete codes already observed in training?
+  purpose: Increase external index coverage while preserving complete-code support and learned parameters.
+  keywords:
+  - index-only update
+  - frozen retriever
+  - existing identifiers
+  - old complete codes
+  source_terms:
+  - S0
+  - constrained expansion
+  - MDGR
+  operation: Assign each new chunk to some complete tuple observed in the initial corpus and extend postings for its original
+    document key. Retain the original tuple set, BERT encoder, quantizer and text-to-code retriever.
+  condition: This restriction is over complete tuples, not separately familiar symbols. Exact assignment distance and ties
+    are not stated. New postings can make an item retrievable without learning its semantics into the decoder.
+  origin: paper-or-release
+  evidence: Construction and initial versus new-index discussion, Zhang et al. §§6.1–6.3.
+  section: construction-and-development
+- id: unconstrained-code-expansion
+  pass: full-report
+  problem: What happens if arriving items can use newly formed combinations of previously learned symbols?
+  purpose: Compare removing the complete-code restriction independently of the number of codes per document.
+  keywords:
+  - free code assignment
+  - new code tuples
+  - remove constrained expansion
+  - frozen retriever
+  source_terms:
+  - Table 6
+  - unconstrained expansion
+  - FREE
+  operation: Permit ordinary independent subspace assignment for added chunks and allow new complete codes in the index.
+    Test against old-code-only expansion.
+  condition: Table 6 reports 0.447 to 0.356 new-cohort Hit@10 across five additions. The report's full fixed-weight FREE
+    caller and tie policy are explicit reconstructions.
+  origin: paper-or-release
+  evidence: Table 6, Ultron PQ baseline row and Use and adapt the method's unconstrained control.
+  section: evidence-and-possible-causes
+- id: coordinate-code-symbols
+  pass: full-report
+  problem: How can a shared output table keep centroid indices from different subspaces distinct?
+  purpose: Use position-specific token ranges for product-quantized identifiers.
+  keywords:
+  - numeric token offset
+  - disjoint code ranges
+  - position-specific symbol
+  - discrete decoder output
+  source_terms:
+  - Ultron get_docids.py
+  - pretraining
+  - Vbase
+  operation: Reserve separate output symbol ranges for each subspace and offset each centroid index into its range. Feed
+    the resulting fixed-length targets to the text-to-code model.
+  condition: The release hardcodes stride 256 with default length 24. Increasing only cluster count to 1024 can overlap
+    the ranges. The report uses an explicit stride equal to the configured alphabet width.
+  origin: paper-or-release
+  evidence: Ultron implementation table and INITIALIZE_RETRIEVER report counterpart.
+  section: what-the-official-release-actually-supplies
+- id: chunk-context-supervision
+  pass: full-report
+  problem: How can a generator learn an identifier from the text of the segment it represents?
+  purpose: Provide segment-to-code supervision before downstream retrieval.
+  keywords:
+  - chunk context target
+  - text-to-code pretraining
+  - segment code
+  source_terms:
+  - CONTEXT
+  - context task
+  - MDGR
+  operation: Use an initial chunk's text as the encoder input and its fixed numeric tuple as the causal decoder target under
+    teacher forcing.
+  condition: This task supplies an aligned chunk code and does not update centroids. Relative task weights and sampling
+    exposure are unspecified in the paper.
+  origin: paper-or-release
+  evidence: MDGR training tasks and SAMPLE_TARGET CONTEXT.
+  section: 3-form-supervision-initialize-numeric-symbols-and-train-the-retriever
+- id: synthetic-query-supervision
+  pass: full-report
+  problem: How can a generator learn identifiers when labeled queries are scarce?
+  purpose: Supply a query-like training input produced from initial corpus content.
+  keywords:
+  - pseudo-query
+  - synthetic query
+  - identifier supervision
+  - synthetic retrieval examples
+  source_terms:
+  - SYNTHETIC
+  - pseudo-query records
+  - MDGR
+  operation: Generate or supply pseudo-queries for the initial corpus and train the decoder to predict their indexed codes.
+    Keep the numeric targets fixed while updating the text-to-code model.
+  condition: The original generator, mixture and selection between several candidate chunk codes are not specified. The
+    report caller's optional generating-chunk mapping is a reconstruction.
+  origin: paper-or-release
+  evidence: Training task paragraph and SAMPLE_TARGET SYNTHETIC.
+  section: 3-form-supervision-initialize-numeric-symbols-and-train-the-retriever
+- id: real-query-supervision
+  pass: full-report
+  problem: How can labeled relevance queries train a generator to emit useful document handles?
+  purpose: Use initial real-query relevance as a supervision source distinct from document text or pseudo-queries.
+  keywords:
+  - real relevance labels
+  - query-to-code
+  - initial corpus
+  - supervised retrieval
+  source_terms:
+  - REAL
+  - MDGR
+  - initial queries
+  operation: Train the causal generator on real initial-cohort queries with codes associated with their positive documents.
+    Update generator parameters using the sequence loss.
+  condition: The original distribution over positives, chunks and task mixture is unresolved. No arriving-query training
+    occurs in the main fixed-parameter comparison.
+  origin: paper-or-release
+  evidence: Training task paragraph and SAMPLE_TARGET real-query branch.
+  section: 3-form-supervision-initialize-numeric-symbols-and-train-the-retriever
+- id: ultron-replace-output-head
+  pass: full-report
+  problem: Can a pretrained text backbone start numeric identifier prediction with a replacement output head?
+  purpose: Keep the baseline release's head replacement available separately from preserving and extending the tied table.
+  keywords:
+  - replace output head
+  - identifier vocabulary
+  - initialize decoder head
+  source_terms:
+  - Ultron release
+  - head replacement
+  operation: Keep the pretrained text backbone and use the release's option to replace the output head for numeric generation.
+  condition: The inspected Ultron release is distinct from the reported MDGR configuration. The report retains and extends
+    a tied output table in its own reconstruction.
+  origin: paper-or-release
+  evidence: Paragraph after TRAIN_INITIAL_SYSTEM identifying the release option.
+  section: 3-form-supervision-initialize-numeric-symbols-and-train-the-retriever
+- id: coverage-plus-reciprocal-rank
+  pass: full-report
+  problem: How can I rank documents represented by several generated handles?
+  purpose: Combine evidence across a document's generated code matches.
+  keywords:
+  - document aggregation
+  - reciprocal rank
+  - many-to-many lookup
+  - code coverage
+  source_terms:
+  - MDGR Eq. 8
+  - code postings
+  - beta
+  operation: Expand generated complete codes into unioned postings. Give each candidate a coverage term plus a weighted
+    sum of inverse ranks of its distinct matched codes. Return original document keys sorted by total score.
+  condition: Paper wording leaves the coverage set ambiguous and beta unreported. Ranking should not silently count duplicate
+    code occurrences or replace the rank sum with only the best match.
+  origin: paper-or-release
+  evidence: Construction and Eq. 8, with Algorithm 4 labeling the report's coverage branches.
+  section: construction-and-development
+- id: mdgr-smaller-alphabet
+  pass: full-report
+  problem: Can reducing the symbol alphabet improve exposure per learned code?
+  purpose: Keep the smaller-alphabet MDGR comparison separate from other ablations.
+  keywords:
+  - small alphabet
+  - centroid count
+  - codebook width
+  - MDGR ablation
+  source_terms:
+  - Table 6
+  - smaller vocabulary
+  operation: Train and compare the MDGR variant with a smaller alphabet than the main recipe.
+  condition: This is a Table 6 design comparison. It changes the code assignment and decoder targets and does not identify
+    a universal optimum. The exact variant width is not stated in the report.
+  origin: paper-or-release
+  evidence: Table 6 summary and adaptation row on changing k or m.
+  section: evidence-and-possible-causes
+- id: mdgr-oversized-alphabet
+  pass: full-report
+  problem: Can a bigger symbol alphabet preserve more distinctions in dynamic retrieval?
+  purpose: Check a larger-alphabet MDGR recipe independently of the smaller-alphabet and relationship controls.
+  keywords:
+  - large alphabet
+  - centroid count
+  - rare symbol exposure
+  - MDGR ablation
+  source_terms:
+  - Table 6
+  - oversized alphabet
+  operation: Train and compare the MDGR variant with a larger alphabet than the main recipe.
+  condition: Existing centroid numbers do not preserve their meaning after refitting. The exact variant width is not stated
+    in the report. Keep this comparison separate from Ultron's Figure 3 curve.
+  origin: paper-or-release
+  evidence: Table 6 summary and adaptation row on changing k or m.
+  section: evidence-and-possible-causes
+- id: ultron-alphabet-sweep
+  pass: full-report
+  problem: How can I vary the number of choices per code position without varying code length?
+  purpose: Compare per-position alphabet sizes at fixed code length.
+  keywords:
+  - alphabet sweep
+  - fixed tuple length
+  - codebook size
+  - numeric identifier capacity
+  source_terms:
+  - Figure 3
+  - Ultron-PQ
+  - 64–8192
+  operation: At fixed four-subspace length, run Ultron-PQ with alphabets 64, 256, 1024, 4096 and 8192 and compare arrival-cohort
+    Hit@10.
+  condition: The curve peaks around 1024 in this experiment. It is nonmonotonic and is not the MDGR Table 6 comparison.
+  origin: paper-or-release
+  evidence: Figure 3 interpretation and numerical claims discussion.
+  section: what-the-diagrams-establish
+- id: ngram-identifiers
+  pass: full-report
+  problem: Can short lexical segments serve as several identifiers for one document?
+  purpose: Compare fine-grained textual handles in dynamic retrieval.
+  keywords:
+  - n-gram identifiers
+  - lexical subsegments
+  - substring index
+  - granularity comparison
+  source_terms:
+  - Figure 2
+  - Table 5
+  - n-grams
+  operation: Use n-gram text pieces as identifiers and evaluate their associated retrieval procedure on new-document queries.
+  condition: Figure 2 changes retrieval procedure along with identifier granularity. Corpus word inventory is not decoder
+    vocabulary size or proof of granularity-only benefit.
+  origin: paper-or-release
+  evidence: Figure 2 and Table 5 discussion.
+  section: what-the-diagrams-establish
+- id: sentence-identifiers
+  pass: full-report
+  problem: Can sentence-length text supply handles with more context than short lexical pieces?
+  purpose: Compare a sentence-level identifier design on new-document retrieval.
+  keywords:
+  - sentence identifiers
+  - text segmentation
+  - identifier granularity
+  source_terms:
+  - Figure 2
+  - sentences
+  operation: Use sentences as document identifiers and measure new-document retrieval with the associated procedure.
+  condition: The comparison does not hold code count and all other implementation decisions fixed. The report does not recover
+    the complete baseline recipe.
+  origin: paper-or-release
+  evidence: Figure 2 sentence row.
+  section: what-the-diagrams-establish
+- id: paragraph-identifiers
+  pass: full-report
+  problem: Can longer passages serve as identifiers without requiring one handle for an entire document?
+  purpose: Compare paragraph-level text identifiers with sentence and n-gram alternatives.
+  keywords:
+  - paragraph identifiers
+  - passage text
+  - identifier granularity
+  source_terms:
+  - Figure 2
+  - paragraphs
+  operation: Use paragraphs as document identifiers and measure new-document retrieval with the associated procedure.
+  condition: This is a representation-plus-retrieval comparison. The report does not supply the full paragraph model and
+    training recipe.
+  origin: paper-or-release
+  evidence: Figure 2 paragraph row.
+  section: what-the-diagrams-establish
+- id: title-identifiers
+  pass: full-report
+  problem: Can existing titles provide usable identifiers for a changing corpus?
+  purpose: Retain title-based identifiers separately from titles as descriptive text used inside another baseline.
+  keywords:
+  - title identifiers
+  - textual metadata
+  - granularity comparison
+  - document title
+  source_terms:
+  - Figures 1–2
+  - Table 5
+  - title
+  operation: Use document titles as identifier strings in a generative retrieval configuration. Compare new-document hit
+    rate and old-document output bias in their reported settings.
+  condition: Titles can collide or be absent. The paper's figure does not hold the rest of the pipeline fixed, and title
+    bias is not uniformly below numeric-code bias.
+  origin: paper-or-release
+  evidence: Figures 1–2 and Table 5's title words.
+  section: what-the-diagrams-establish
+- id: url-identifiers
+  pass: full-report
+  problem: Can an existing metadata string supply a document identifier without training a numeric tokenizer?
+  purpose: Keep URL-based indexing available independently of title and numeric-code designs.
+  keywords:
+  - URL identifiers
+  - metadata string
+  - text code
+  - Ultron URL
+  source_terms:
+  - Figure 1
+  - Table 5
+  - Ultron-URL
+  operation: Use document URLs as text identifiers. Track initial-document bias across additions for old and new query cohorts.
+  condition: The Figure 1 comparison does not entail a complete URL model recipe or establish uniformly lower bias. Textual
+    metadata can also be present for nontext items.
+  origin: paper-or-release
+  evidence: Figure 1, Table 5 and adaptation row on other collections.
+  section: what-the-diagrams-establish
+- id: old-query-clipped-degradation
+  pass: full-report
+  problem: How can I measure loss of initial-query retrieval as a frozen index expands?
+  purpose: Capture degradation under growing candidate competition.
+  keywords:
+  - old query degradation
+  - initial cohort
+  - clipped forgetting score
+  - fixed retriever
+  source_terms:
+  - F_n
+  - Hit@10
+  - §§2.2–2.3
+  operation: For every addition compare original-query Hit@10 with the initial score. Clip negative degradation at zero
+    and average across additions.
+  condition: Improvements never cancel declines. With frozen weights this result cannot identify parameter forgetting.
+  origin: paper-or-release
+  evidence: F_n formula and the two-addition trace.
+  section: interpret-the-evaluation-metrics-correctly
+- id: arrival-cohort-generalization
+  pass: full-report
+  problem: How can I measure how well a system serves each new cohort at the moment it enters the corpus?
+  purpose: Give each arrival cohort equal weight at its own arrival.
+  keywords:
+  - generalization average
+  - equal cohort weight
+  - first arrival
+  - new queries
+  source_terms:
+  - GA_n
+  - P_oo
+  - §§2.2–2.3
+  operation: Measure held-out new-cohort Hit@10 against the index at that cohort's arrival and average each cohort once.
+  condition: This metric uses neither all new queries against the final corpus nor weights by query count. Results from
+    those alternatives answer different questions.
+  origin: paper-or-release
+  evidence: GA_n formula and the two-addition trace.
+  section: interpret-the-evaluation-metrics-correctly
+- id: initial-document-bias
+  pass: full-report
+  problem: How can I compare a ranked list's old-document share with the old share of the index?
+  purpose: Quantify output composition relative to a uniform-corpus reference.
+  keywords:
+  - old document bias
+  - expected old fraction
+  - top K composition
+  source_terms:
+  - IDBI
+  - Eq. 7
+  - Figure 1
+  operation: Subtract the expected number of old items from the observed count in a complete top-K list. Divide by the maximum
+    possible excess above that reference.
+  condition: A negative result is possible, and the denominator vanishes at the initial-only index. The composition statistic
+    does not measure pretrained identifier likelihood or establish undesired bias on old-target queries.
+  origin: paper-or-release
+  evidence: Eq. 7 discussion, Figure 1 and Algorithm 5's handling of undefined cases.
+  section: interpret-the-evaluation-metrics-correctly
+- id: hit-at-cutoff
+  pass: full-report
+  problem: How can I score whether a retrieval list contains at least one relevant result?
+  purpose: Use the study's binary query success definition.
+  keywords:
+  - hit at K
+  - any positive retrieved
+  - binary query metric
+  source_terms:
+  - evaluate.py recall
+  - R@10
+  - Hit@10
+  operation: For each query mark success if its top-K contains any judged positive and average the indicators.
+  condition: The released name R@10 refers to this hit metric. A method that retrieves one of many positives gets the same
+    query credit as one retrieving all of them.
+  origin: paper-or-release
+  evidence: Evaluation release row and EVALUATE_QUERY_SET.
+  section: what-the-official-release-actually-supplies
+- id: replay-based-incremental-training
+  pass: full-report
+  problem: How can I compare index-only updates against updating the retriever after documents arrive?
+  purpose: Keep a retrained continual-adaptation control distinct from the frozen system.
+  keywords:
+  - replay
+  - incremental training
+  - update model weights
+  - continual retrieval
+  source_terms:
+  - DSI++-inspired control
+  - replay-based continual training
+  operation: Adapt the retrieval model on arriving cohorts with replay from previous data. Compare this training-based route
+    against freezing the initially trained model and updating only the index.
+  condition: The report does not recover replay sampling, capacity, old/new mixture or the exact historical update recipe.
+    This narrow choice does not provide a complete reproduction.
+  origin: paper-or-release
+  evidence: Method coverage replay row and Construction's index-only versus training-based comparison.
+  section: method-coverage
+- id: ultron-random-collision-expansion
+  pass: full-report
+  problem: How can I compare a baseline that emits several documents for a shared generated code?
+  purpose: Preserve the inspected baseline's collision behavior as a distinct ranking variant.
+  keywords:
+  - shared identifier
+  - random collision order
+  - append posting
+  - baseline ranking
+  source_terms:
+  - Ultron evaluate_beamsearch
+  - load_encoded_docid
+  operation: Look up the baseline documents sharing each selected code, randomly shuffle a collision list and append it
+    in beam order. The inspected missing-code path inserts a sentinel.
+  condition: This behavior describes the pinned baseline. It does not use MDGR's coverage and reciprocal-rank scoring or
+    establish correct handling of an invalid identifier map.
+  origin: paper-or-release
+  evidence: Ultron collision and missing-code discrepancy row.
+  section: what-the-official-release-actually-supplies
+- id: substring-inverted-lookup
+  pass: full-report
+  problem: Can a generated text substring retrieve all documents that contain it?
+  purpose: Use an inherited multi-handle lookup and score aggregation for text identifiers.
+  keywords:
+  - substring lookup
+  - text identifiers
+  - compressed index
+  - many-to-many retrieval
+  source_terms:
+  - SEAL
+  - Bevilacqua et al.
+  - FM-index
+  operation: Generate text subsequences as identifiers, find their matching documents in a compressed substring index and
+    aggregate multiple matches for each document.
+  condition: The maintained report uses this predecessor to identify the shared mechanism. Its full internals and training
+    are outside scope. The compared degradation on later ambiguous additions does not quantify MDGR.
+  origin: other-publication
+  evidence: SEAL predecessor paragraph and [S4] source locator.
+  section: construction-and-development
+- id: temporal-arrival-evaluation
+  pass: full-report
+  problem: How can I test retrieval under actual chronology rather than random corpus partitions?
+  purpose: Evaluate time-sensitive relevance and updates on chronological additions.
+  keywords:
+  - chronological update
+  - temporal distribution shift
+  - timestamp bias
+  - dynamic corpus
+  source_terms:
+  - DynamicIR
+  - Kim et al.
+  - StreamingQA
+  operation: Partition the corpus over time, compare index-only and training-based updates, and evaluate timestamp-related
+    retrieval effects.
+  condition: This is a distinct evaluation regime with different relevance conditions. Results cannot be directly substituted
+    for the main random-addition experiment.
+  origin: other-publication
+  evidence: DynamicIR paragraph and [S5] §§3–5.
+  section: construction-and-development
+- id: shared-identifier-negative-control
+  pass: full-report
+  problem: How can I tell whether a code remains valid while new documents compete with the intended result?
+  purpose: Add hard distractors sharing an identifier to probe document disambiguation.
+  keywords:
+  - identifier ambiguity
+  - shared code negatives
+  - distractor injection
+  - posting competition
+  source_terms:
+  - Bracher and Vakulenko
+  - SEAL
+  - MINDER
+  operation: Add documents that share plausible generated identifiers, then compare final ranking under the same retrieval
+    intent and optional decoding changes.
+  condition: The cited study tests SEAL and MINDER. It does not establish the magnitude of the same effect for MDGR.
+  origin: other-publication
+  evidence: Limits opening, Construction predecessor paragraph and [S6] §§6–8.
+  section: specific-limits-and-candidate-improvements
+- id: fixed-weight-index-update
+  pass: full-report
+  problem: Can I serve newly arriving documents without continuing model training?
+  purpose: Select index-only updates independently of evaluation chronology and identifier choice.
+  keywords:
+  - index-only updates
+  - frozen retriever
+  - no gradient updates
+  - dynamic retrieval
+  source_terms:
+  - Zhang et al. main setting
+  - cumulative corpus
+  - D0
+  operation: Fit the retriever on initial-cohort data. With the trained parameters fixed, insert each arriving cohort in
+    the external index and evaluate all eligible query cohorts against the updated index.
+  condition: The paper's random split is one test condition. Complete old-code restriction is a separate MDGR design. Index-only
+    updates still pay encoding, indexing and ranking costs.
+  origin: paper-or-release
+  evidence: Construction opening and replay comparison in Method coverage. Algorithm 5 shows the fixed-parameter caller.
+  section: construction-and-development
+report_notes:
+- id: nearest-observed-tuple
+  pass: full-report
+  problem: How can a new vector choose a code from an existing finite tuple set?
+  purpose: Make restricted assignment deterministic while preserving full-tuple membership.
+  keywords:
+  - nearest allowed tuple
+  - constrained product quantization
+  - squared distance
+  - old code support
+  source_terms:
+  - ASSIGN_OLD_CODE
+  - RESTRICTED
+  - S0
+  operation: For each subspace compute squared distances to centroids. Sum the constituent distances for each allowed complete
+    tuple and pick the lexicographically first minimum.
+  condition: This is the report's choice of distance, not a recovered MDGR detail. It differs from nearest original chunk
+    and greedy trie traversal.
+  origin: report-analysis
+  evidence: Construction cost equation, ASSIGN_OLD_CODE and two-centroid trace.
+  section: 2-build-frozen-chunk-codes-and-the-initial-postings
+- id: free-assignment-with-current-trie
+  pass: full-report
+  problem: How can I test repeatable unrestricted index growth with the same frozen retriever?
+  purpose: Expose the full free-code control from assignment to returned documents.
+  keywords:
+  - free code control
+  - new combinations
+  - fork index
+  - current allowed trie
+  source_terms:
+  - FORK_ASSIGNMENT_CONTROL
+  - ADD_DOCUMENTS
+  - FREE
+  operation: Fork the initial snapshot recursively. Assign every later chunk independently by subspace, extend current allowed
+    tuples and their postings, and build the trie from the extended set for all downstream ranking.
+  condition: The original observed tuple set remains fixed for provenance. Newly supported combinations can be unfamiliar
+    to the fixed trained decoder. Training a new decoder answers another question.
+  origin: report-analysis
+  evidence: Algorithm 2 fork and additions, Algorithm 4 retrieval and adaptation table.
+  section: 2-build-frozen-chunk-codes-and-the-initial-postings
+- id: literal-coverage
+  pass: full-report
+  problem: How can I give candidates credit for all distinct handles in their stored representations?
+  purpose: Reconstruct the literal reading of the paper's coverage wording.
+  keywords:
+  - all codes coverage
+  - candidate length prior
+  - document code set
+  - ALL coverage
+  source_terms:
+  - RANK_DOCUMENTS ALL
+  - Eq. 8
+  operation: For a document with at least one generated code match, add the size of its full deduplicated stored code set
+    to the matched-code reciprocal rank sum weighted by beta.
+  condition: The same candidates can rank differently under MATCHED. This is one possible interpretation rather than an
+    independently verified historical scoring choice.
+  origin: report-analysis
+  evidence: Eq. 8 ambiguity and Algorithm 4 A-versus-B trace.
+  section: 4-generate-complete-codes-and-return-ranked-documents
+- id: matched-coverage
+  pass: full-report
+  problem: How can I reward a candidate only for distinct codes returned for this query?
+  purpose: Reconstruct a query-matched version of the ambiguous coverage term.
+  keywords:
+  - matched codes coverage
+  - generated handle overlap
+  - query-dependent coverage
+  source_terms:
+  - RANK_DOCUMENTS MATCHED
+  - Eq. 8
+  operation: Count only the document codes in the generated list and add the beta-weighted inverse ranks of those distinct
+    matches.
+  condition: The same document may benefit from ALL even with one generated-code match. This branch does not recover the
+    unspecified original behavior.
+  origin: report-analysis
+  evidence: Eq. 8 ambiguity and Algorithm 4 A-versus-B trace.
+  section: 4-generate-complete-codes-and-return-ranked-documents
+- id: document-frequency-rank-discount
+  pass: full-report
+  problem: How can I keep a very common generated code from dominating document scores?
+  purpose: Discount broad postings at the same matched-code candidate set.
+  keywords:
+  - posting frequency
+  - common code penalty
+  - frequency-weighted coverage
+  - rerank shared identifiers
+  source_terms:
+  - RANK_WITH_FREQUENCY
+  - frequency scoring
+  operation: For each generated code, multiply its matched coverage and reciprocal-rank contribution by a smoothed inverse-document-frequency
+    weight from the current index. Recompute after each update and keep the same document-record output schema.
+  condition: This is a report proposal with no learned parameters and no reported gain. It cannot distinguish documents
+    with identical code sets. It requires matched coverage, not the ALL branch.
+  origin: report-proposal
+  evidence: Frequency weighting formula, RANK_WITH_FREQUENCY and RETRIEVE selector.
+  section: specific-limits-and-candidate-improvements
+- id: exposure-preserving-task-mixture
+  pass: full-report
+  problem: How can I vary supervision sources without silently changing document exposure?
+  purpose: Expose task probabilities and within-task sampling separately.
+  keywords:
+  - task mixture
+  - document-uniform sampling
+  - per-chunk targets
+  - supervised exposure
+  source_terms:
+  - SAMPLE_TARGET
+  - pi
+  - CONTEXT
+  operation: Draw the task with configured probabilities. For context, draw a document before one of its chunks. For labeled
+    or synthetic queries draw their declared record and code using the explicit mapping.
+  condition: The paper does not give task weights or targets when a document has several codes. Changing window overlap
+    changes targets even at constant document exposure.
+  origin: report-analysis
+  evidence: Training task reconstruction and window/stride adaptation.
+  section: 3-form-supervision-initialize-numeric-symbols-and-train-the-retriever
+- id: tied-table-extension
+  pass: full-report
+  problem: How can I add newly learned code symbols while retaining a pretrained text model's weights?
+  purpose: Initialize new rows while preserving retained tied parameters and positional identity.
+  keywords:
+  - extend tied embedding
+  - numeric code initialization
+  - output table
+  - symbol symmetry
+  source_terms:
+  - INITIALIZE_RETRIEVER
+  - Vbase
+  - AdamW
+  operation: Append disjoint per-position numeric rows with random scale set by existing embedding root mean square. Keep
+    input and output tables tied and add fresh optimizer state. Train the retriever by full-vocabulary cross entropy on
+    initially fixed codes.
+  condition: Text parameters are reused without promising initial function preservation after vocabulary expansion. Refit
+    codes require new meanings and reset state for changed symbol rows.
+  origin: report-analysis
+  evidence: INITIALIZE_RETRIEVER, TRAIN_RETRIEVER and larger-alphabet adaptation.
+  section: 3-form-supervision-initialize-numeric-symbols-and-train-the-retriever
+- id: versioned-posting-publication
+  pass: full-report
+  problem: How can I publish a corpus update while queries are reading index state?
+  purpose: Keep code admissibility and document postings consistent for each request.
+  keywords:
+  - atomic index publication
+  - snapshot consistency
+  - preserve document identities
+  - versioned postings
+  source_terms:
+  - ADD_DOCUMENTS
+  - candidate snapshot
+  - CODE_TRIE
+  operation: Clone or copy-on-write nested maps, add original document keys to each deduplicated code posting, check membership
+    invariants and publish one immutable version. Carry it through trie construction and document ranking.
+  condition: A frozen retriever does not avoid index, storage or aggregation costs. Update neural cache keys and index cache
+    keys according to their different dependencies.
+  origin: report-analysis
+  evidence: Algorithm 2 atomic publish and Algorithm 4 production cache paragraph.
+  section: 2-build-frozen-chunk-codes-and-the-initial-postings
+- id: final-corpus-weighted-metric
+  pass: full-report
+  problem: How well do queries from all arriving groups work after all later arrivals are indexed?
+  purpose: Evaluate the final-corpus condition directly and weight by observed query counts.
+  keywords:
+  - final corpus
+  - query-weighted average
+  - retrospective new query evaluation
+  source_terms:
+  - final_new
+  - EVALUATE_STREAM
+  operation: Evaluate each arrival cohort against the final snapshot and aggregate its hit counts over all arriving queries,
+    equivalent to weighting each cohort score by query count.
+  condition: This is a report metric. It does not measure each cohort at arrival or follow the paper's equally weighted
+    GA_n definition.
+  origin: report-analysis
+  evidence: EVALUATE_STREAM final_new and final metric trace.
+  section: 5-evaluate-all-additions-with-the-promised-denominators
+- id: split-multipositive-queries
+  pass: full-report
+  problem: How can I avoid transferring the same query from training to unseen-corpus evaluation?
+  purpose: Separate canonical queries with cross-cohort positives from a clean evaluation.
+  keywords:
+  - cross-cohort positives
+  - query leakage
+  - grouped query split
+  - fixed query ownership
+  source_terms:
+  - PREPARE_COHORTS
+  - CROSS_COHORT_POSITIVES
+  operation: Merge duplicate query relevance rows and assign query ownership from all its positive keys. Exclude and count
+    any query spanning several document cohorts before splitting single-cohort initial queries.
+  condition: This is a conservative report policy. Large exclusions call for a separate overlap evaluation, and no language-model
+    pretraining exclusion follows.
+  origin: report-analysis
+  evidence: Algorithm 1 and explanatory aftertext.
+  section: 1-create-document-cohorts-without-silently-sharing-evaluation-queries
+- id: pool-content-only
+  pass: full-report
+  problem: How can I encode short content segments as one comparable quantization vector?
+  purpose: Make the chunk pooling convention explicit.
+  keywords:
+  - content token pooling
+  - remove padding
+  - fixed vector extraction
+  source_terms:
+  - CHUNK_VECTORS
+  - mean pooling
+  - BERT-base
+  operation: Use a frozen encoder in evaluation mode. Average real content-token states so neither padding nor structural
+    tokens change the vector.
+  condition: This pooling is a reconstruction choice. A new encoder or changed pooling invalidates centroids unless embedding
+    semantics are preserved.
+  origin: report-analysis
+  evidence: Contracts and CHUNK_VECTORS.
+  section: contracts-and-implementation-choices
+- id: unchanged-score-code-beam
+  pass: full-report
+  problem: How can I generate supported codes without changing their tokenwise scores?
+  purpose: Keep score normalization and candidate support explicit before document aggregation.
+  keywords:
+  - fixed beam
+  - no local renormalization
+  - global vocabulary
+  - code budget
+  source_terms:
+  - GENERATE_CODES
+  - CODE_TRIE
+  - RETRIEVE
+  operation: Normalize host logits over the full vocabulary, follow only admissible trie edges and prune partial paths by
+    accumulated original log probabilities. Return completed codes to posting scoring.
+  condition: This is a report choice. Beam width, finished-code budget and final document cutoff are distinct constraints.
+    It does not claim that every baseline library implements this choice.
+  origin: report-analysis
+  evidence: Algorithm 4 and score-policy paragraph.
+  section: 4-generate-complete-codes-and-return-ranked-documents
+- id: identical-code-sets-score-tie
+  pass: full-report
+  problem: Can more decoder work separate documents that share every code?
+  purpose: Detect an information bottleneck in code-only ranking.
+  keywords:
+  - identical code sets
+  - score tie
+  - identifier collision
+  - document ambiguity
+  source_terms:
+  - MDGR Eq. 8
+  - MATCHED
+  - ALL
+  operation: Given identical stored sets, compare their coverage and ordered matched code contributions for any generated
+    list. Both coverage modes assign equal scores.
+  condition: Frequency discounts remain code-only and also cannot resolve this. A new document-level signal is required.
+  origin: report-analysis
+  evidence: Opening and frequency paragraph of the limitations section.
+  section: specific-limits-and-candidate-improvements
+- id: deletion-keep-empty-old-codes
+  pass: full-report
+  problem: How can I preserve old decoder candidate scores when removing the last document from a code?
+  purpose: Remove document matches while retaining an immutable admissible code space.
+  keywords:
+  - delete documents
+  - empty postings
+  - keep old codes
+  - preserve trie
+  source_terms:
+  - deletion extension
+  - empty old codes
+  operation: Remove the original document key from all saved code postings, remove its code set, and publish the updated
+    version while leaving the empty code in the trie.
+  condition: Stable candidates preserve scorer behavior but may waste completed-code budget. This extends the addition-only
+    study.
+  origin: report-proposal
+  evidence: Final deletion and replacement paragraph.
+  section: specific-limits-and-candidate-improvements
+- id: deletion-drop-empty-codes
+  pass: full-report
+  problem: Can I avoid generating codes that no longer resolve to any documents?
+  purpose: Change the decoding constraint after removing an empty posting.
+  keywords:
+  - drop empty postings
+  - prune stale code
+  - deletion
+  - code budget
+  source_terms:
+  - deletion extension
+  - remove empty old codes
+  operation: After deleting the document key from all its postings, omit now-empty codes from the serving trie and publish
+    the coordinated version. Preserve immutable S0 for the original assignment support and provenance.
+  condition: This changes serving eligibility and can change results with the same weights. It does not redefine the original
+    assignment support. A later addition that repopulates a code requires updating serving eligibility.
+  origin: report-proposal
+  evidence: Final deletion and replacement paragraph.
+  section: specific-limits-and-candidate-improvements
+- id: separate-candidate-from-final-recall
+  pass: full-report
+  problem: How can I tell whether retrieval changes came from generated candidates or document scoring?
+  purpose: Diagnose code generation and aggregation under changing posting competition.
+  keywords:
+  - candidate recall
+  - final recall
+  - keep weights fixed
+  - beam width
+  source_terms:
+  - code_budget
+  - document_cutoff
+  - beta
+  operation: Vary beam width, emitted-code budget, document cutoff or coverage only as declared, and measure the posting
+    union before scoring separately from final document recall under matched latency accounting.
+  condition: A larger union can degrade the final fixed ranker. No new training is required for these inference controls.
+  origin: report-proposal
+  evidence: Adaptation paragraph on coverage and beam width.
+  section: use-and-adapt-the-method
+- id: rerank-with-document-signal
+  pass: full-report
+  problem: How can I separate documents with the same generated identifier set?
+  purpose: Supply document evidence beyond code-rank statistics.
+  keywords:
+  - document reranker
+  - identical code sets
+  - tie breaking by relevance
+  source_terms:
+  - document-level signal
+  - reranker dependency
+  operation: Expand the generated codes into a document candidate union. Use that union as input to a separately specified
+    document-level ranker.
+  condition: The ranker, its relevance supervision and inference budget are missing dependencies. The report does not supply
+    a complete implementation or measured gain.
+  origin: report-proposal
+  evidence: Frequency extension aftertext on identical code sets.
+  section: specific-limits-and-candidate-improvements
+- id: refit-changed-quantizer
+  pass: full-report
+  problem: How can I change code width or length without assigning old learned weights to different symbols?
+  purpose: Specify what to rebuild and what can be reused after modifying the code space.
+  keywords:
+  - refit quantizer
+  - changed symbol meaning
+  - reset optimizer state
+  - retune warmup
+  source_terms:
+  - k
+  - m
+  - adaptation table
+  operation: Refit initial centroids, reconstruct codes/postings, rebuild symbol IDs and targets, copy compatible backbone
+    weights and initialize changed numeric rows with fresh optimizer slots.
+  condition: Record per-symbol exposure and compare unchanged training against budget-matched retuning. A centroid index
+    does not preserve meaning after refitting.
+  origin: report-proposal
+  evidence: Larger k or different m adaptation row and final training paragraph.
+  section: use-and-adapt-the-method
+- id: change-chunk-window-and-stride
+  pass: full-report
+  problem: How can I change segment overlap without silently changing how often documents supervise code prediction?
+  purpose: Adjust the segment layout and track changes in exposure and targets separately.
+  keywords:
+  - chunk overlap
+  - window stride
+  - target reassignment
+  - document-uniform sampling
+  source_terms:
+  - window
+  - stride
+  - CONTEXT
+  - chunk provenance
+  operation: Retokenize and rebuild chunk provenance, vectors, code sets and postings. If initial documents change, regenerate
+    code targets and retrain or identify the comparison as frozen-checkpoint conversion. Draw documents before their chunks
+    to hold document exposure constant in the context task.
+  condition: Retain frozen encoder and centroids only where compatible. Duplicate-code windows cannot add coverage votes,
+    and flat query or chunk sampling can change exposure.
+  origin: report-proposal
+  evidence: Use and adapt the method window/stride row and Algorithm 3 CONTEXT.
+  section: use-and-adapt-the-method
+- id: prefix-beam-width
+  pass: full-report
+  problem: How much prefix exploration should a code generator retain per token step?
+  purpose: Vary search effort without changing the finished-code or final document cutoffs.
+  keywords:
+  - beam width
+  - prefix budget
+  - fixed output budget
+  - search effort
+  source_terms:
+  - GENERATE_CODES B
+  - retained prefixes
+  operation: At each depth retain at most B partial paths. Compare B at a fixed completed-code limit and fixed final document
+    cutoff.
+  condition: B must be at least the finished-code budget in this caller. Larger B can change code identities even at fixed
+    code count.
+  origin: report-proposal
+  evidence: Algorithm 4 contract, GENERATE_CODES and adaptation discussion.
+  section: 4-generate-complete-codes-and-return-ranked-documents
+- id: finished-code-budget
+  pass: full-report
+  problem: How many generated identifiers should be expanded into document postings?
+  purpose: Vary code-to-document expansion independently of prefix search and final output size.
+  keywords:
+  - completed code limit
+  - postings expansion
+  - candidate budget
+  - code cutoff
+  source_terms:
+  - GENERATE_CODES code_budget
+  - completed codes
+  operation: At fixed adequate beam width keep only the top configured number of completed codes. Expand their postings
+    and compare the resulting union and ranking work.
+  condition: The number of codes and the number of candidate documents can diverge with shared and broad postings.
+  origin: report-proposal
+  evidence: Algorithm 4 contract and GENERATE_CODES return.
+  section: 4-generate-complete-codes-and-return-ranked-documents
+- id: final-document-cutoff
+  pass: full-report
+  problem: How many ranked documents should a retrieval request deliver?
+  purpose: Keep returned list size separate from codes emitted and prefixes explored.
+  keywords:
+  - document cutoff
+  - returned result count
+  - final list length
+  - top K
+  source_terms:
+  - RANK_DOCUMENTS document_cutoff
+  - RETRIEVE
+  operation: After candidate union and scoring, return the top configured number of original document keys without changing
+    the code beam or finished-code budget.
+  condition: The cutoff changes metric coverage and output cost. The report uses Hit@10 for its main comparison.
+  origin: report-proposal
+  evidence: Algorithm 4 ranker return and Algorithm 5 evaluation contract.
+  section: 4-generate-complete-codes-and-return-ranked-documents

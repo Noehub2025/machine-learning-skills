@@ -1,0 +1,619 @@
+report: ../gated-deltanet-2025-corrective-memory.md
+choices:
+  - id: gated-delta-memory
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a fixed-size online memory both forget obsolete context and revise the value associated with a repeated key?"
+    purpose: "Separate context-wide retention from the strength of the local correction."
+    keywords: ["overwriting associations", "repeated keys", "context switch", "corrective write", "bounded streaming cache", "revise stale values", "overwrite a stored value", "fixed memory for streaming prediction", "supersede an outdated value", "forget obsolete context", "context switches"]
+    source_terms: ["Gated DeltaNet","gated delta rule","decay then correct"]
+    operation: "Scale the old matrix by a token-dependent scalar per head. Read the decayed matrix at the current key, subtract that value from the incoming value and add the error times the key transpose scaled by a separate write strength. Read the updated matrix with the query."
+    condition: "Normalized signed keys, read after write and retrieval after decay matter. Correlated keys interfere; a fixed matrix cannot guarantee an unlimited exact register. Training fits the block by the language loss, with no separate key–value regression objective."
+    evidence: "P1 Equation 10, Figure 1 and Appendix A, as reconstructed in the one-head section. At 1.3B/100B Table 3 reports 55.32 for the whole pure model's eight-task mean; Table 2 varies target and distractors."
+    section: implement-one-head-then-the-full-block
+  - id: ungated-delta-memory
+    origin: other-publication
+    pass: full-report
+    problem: "How can repeated observations revise a stored association without erasing unrelated directions when context changes?"
+    purpose: "Use a targeted correction without a separate forget gate as a retention control."
+    keywords: ["no global forgetting", "repeated key", "delta update", "error correction", "preserve unrelated associations", "overwrite a stored value", "fixed memory for streaming prediction", "supersede an outdated value", "keep unrelated associations"]
+    source_terms: ["DeltaNet","Schlag et al.","ungated delta rule"]
+    operation: "In earlier DeltaNet retrieve the old value from the unchanged matrix at the current key and write a strength-weighted outer product of the value error and key. Query the updated state. The Gated Delta Networks paper evaluates a DeltaNet baseline."
+    condition: "A correction at a correlated key affects other reads; unrelated stale directions can survive a context switch. The earlier method and a tested full model need not have identical wrappers."
+    evidence: "The report credits Schlag et al. 2021 for the earlier rule and Yang et al. 2024 for the parallel version. P1 Table 2 gives DeltaNet 98.8% on 8K passkey but 18.6% on 4K numerical needle, versus 91.8%/92.2% for the gated model."
+    section: what-changed-and-why-it-might-matter
+  - id: scalar-decayed-additive-mamba
+    origin: other-publication
+    pass: full-report
+    problem: "How can a streaming head discard an old context together while continuing to add new observations?"
+    purpose: "Use Mamba-2's scalar-decayed additive memory as a baseline or an independent mixer inside a hybrid."
+    keywords: ["whole-context forgetting", "additive memory", "state-space mixer", "no corrective write", "fixed decoding state", "fixed memory for streaming prediction"]
+    source_terms: ["Mamba-2","selective state-space update","scalar decay","skip path"]
+    operation: "From normalized input project a gate, values, write/read vectors and scalar steps. Causally filter the value/write/read paths, scale old memory by exp(step times negative rate), add the step-scaled outer product, read and include a direct value skip before gated normalization/projection."
+    condition: "Mamba-2's weights and histories differ from the gated-delta mixer. Repeated additive writes can accumulate. The number of groups in the report's small H2 example is a tutorial choice."
+    evidence: "The maintained Mamba-2 report supplies the inherited mixer; P1 Figure 1 places it first in H2. P1 Table 2 reports 30.4% at 8K passkey and 56.2% at 4K numerical needle for the standalone Mamba-2 comparison."
+    section: assemble-the-two-hybrids
+  - id: gla-row-additive-predecessor
+    origin: other-publication
+    pass: full-report
+    problem: "Can a streaming associative memory retain different key features for different lengths of time while keeping additive writes?"
+    purpose: "Use input-dependent coordinatewise forgetting as an alternative to correcting an old value."
+    keywords: ["featurewise forgetting","selective retention","different key timescales","row decay","additive writes"]
+    source_terms: ["Gated Linear Attention","GLA"]
+    operation: "GLA scales the old memory along the key coordinates, adds the new key–value outer product and reads with the query. It does not retrieve and subtract the old association at the write key."
+    condition: "This predecessor is a mechanism comparison. Gated DeltaNet's main benchmark results cannot be interpreted as a matched comparison to GLA."
+    evidence: "The opening construction credits the maintained GLA report and contrasts its selective decay with delta writing."
+    section: what-changed-and-why-it-might-matter
+  - id: input-only-retention
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a model compute adaptive forgetting for every time step in parallel before it knows the incoming memory?"
+    purpose: "Parameterize one decay rate per head and token using only the current representation."
+    keywords: ["context forgetting","input-dependent half-life","compute gates in parallel","no state-dependent gate","per-head timescale"]
+    source_terms: ["log retention","softplus","Mamba-style decay","alpha"]
+    operation: "Project the normalized input, add a learned step bias, apply softplus and multiply by a positive learned head rate. Negate this product for log retention, then exponentiate and scale the old matrix before retrieval."
+    condition: "The scalar applies to every direction in the head. It does not set correction strength or directly gate the output. First-step decay has no influence from zero memory."
+    evidence: "P1 Figure 1 and the release parameterization in Step 3 of the one-head construction; the report derives the zero-initial-state consequence."
+    section: implement-one-head-then-the-full-block
+  - id: input-only-write-strength
+    origin: paper-or-release
+    pass: full-report
+    problem: "How strongly should an incoming observation replace the value previously stored for the same key?"
+    purpose: "Set a token-dependent correction step independently of forgetting and output gating."
+    keywords: ["write strength","partially overwrite","learned step size","online update","corrective write gate"]
+    source_terms: ["beta","sigmoid write gate","delta rule"]
+    operation: "Project the normalized input to one write logit per head and apply sigmoid. Multiply the new-value error by that strength before its outer-product write to the decayed state."
+    condition: "For a unit key the prior component along it survives with factor alpha times (1-beta), and orthogonal directions retain alpha. The gate reads input rather than memory and can be computed before the chunk solve."
+    evidence: "P1 Equation 10 and Figure 1 specify the distinct gates; the one-head section derives their action on key-aligned and orthogonal directions."
+    section: implement-one-head-then-the-full-block
+  - id: local-causal-filters
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a sequence mixer incorporate neighboring observations before deciding which associations to write and read?"
+    purpose: "Provide short-range context separately to the query, key and value branches."
+    keywords: ["local context","short history","causal depthwise convolution","neighboring observations","lagged features"]
+    source_terms: ["Short Conv","length-four convolution","SiLU"]
+    operation: "After three separate linear maps, apply a learned causal channelwise filter to each branch over the current and previous three projected inputs. Apply SiLU, then normalize queries and keys only; retain the three histories in streaming inference."
+    condition: "Each history belongs to its own layer, branch and stream and must reset at true boundaries. The report's bias-free filter and identity-tap initialization are tutorial conventions."
+    evidence: "P1 Figure 1 and Appendix B.2 Table S.1: at 400M/15B the baseline gave 27.35 average perplexity and 47.26 average accuracy versus 28.95/46.16 without short convolution."
+    section: implement-one-head-then-the-full-block
+  - id: omit-local-filters
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens if each write and read is formed from the current representation without a short temporal filter?"
+    purpose: "Test whether the recurrent state can supply enough context without caching convolution histories at that mixer."
+    keywords: ["remove short convolution","local mixing ablation","no temporal filter","less streaming history"]
+    source_terms: ["w/o. Short Conv","Table S.1"]
+    operation: "Bypass the short convolutions after the query/key/value projections. Keep the features, normalization, memory update and remaining block paths of the comparison, and train the resulting model."
+    condition: "The model still has a recurrent history. The comparison measures the full ablated 400M model under its language recipe, not all streaming tasks."
+    evidence: "P1 Appendix B.2 Table S.1 gives 28.95/46.16 mean perplexity/accuracy versus 27.35/47.26 for baseline at 15B tokens."
+    section: read-the-figures-before-choosing-a-model
+  - id: signed-unit-keys-queries
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can corrective writing depend on key direction without allowing key magnitude to set the overwrite strength?"
+    purpose: "Control the scale of the old-value retrieval and the corrective outer product."
+    keywords: ["unit keys","signed features","key magnitude","stable overwrite","cosine similarity","normalize keys and queries"]
+    source_terms: ["L2 norm","SiLU","head dimension scaling"]
+    operation: "After filtering and SiLU, divide each nonzero query and key by its Euclidean norm per head with a lower bound for numerical safety. Apply the original reference's query scale once, keep values unnormalized, and use the unit key for retrieval and write."
+    condition: "A zero key suppresses only the write. Different unit keys need not be orthogonal. The report chooses the norm floor; the manuscript absorbs the scale into the query."
+    evidence: "P1 Figure 1 and Appendix B.2 Table S.1 show the L2/SiLU baseline. The original reference and one-head reconstruction specify scale placement. The baseline scores 27.35/47.26 at 400M/15B."
+    section: implement-one-head-then-the-full-block
+  - id: readout-rmsnorm
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the model stabilize the features read from each memory before they enter the residual stream?"
+    purpose: "Normalize the value-width read with shared learned feature scales."
+    keywords: ["readout magnitude","per-head normalization","shared scale across heads","output normalization"]
+    source_terms: ["output norm","RMSNorm","Gated DeltaNet block"]
+    operation: "Compute a root-mean-square normalization of each individual head read across value coordinates; apply the learned length-m scale shared across heads within that layer, then use the input-derived output gate."
+    condition: "Sharing the weights does not pool normalization statistics over heads. Removing this normalization changes the readout, not the stored matrix."
+    evidence: "P1 Figure 1 and Appendix B.2 Table S.1 show the operation and no-norm comparison. The one-head reconstruction identifies the release's scale sharing."
+    section: implement-one-head-then-the-full-block
+  - id: omit-output-norm
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a model pass memory reads through the output gate without normalizing them first?"
+    purpose: "Quantify the value of normalizing readout features separately from output gating."
+    keywords: ["remove output normalization","raw readout","no RMS normalization","output norm ablation"]
+    source_terms: ["w/o. Output Norm","Table S.1"]
+    operation: "Bypass the head's output normalization, keep the elementwise output gate, concatenate/project the resulting reads, and train the remaining block."
+    condition: "This bypass targets the memory read. The pre-normalization in the residual sublayers serves another role."
+    evidence: "P1 Appendix B.2 Table S.1, 400M/15B, reports 27.55/47.07 mean perplexity/accuracy versus 27.35/47.26 with the full block."
+    section: read-the-figures-before-choosing-a-model
+  - id: input-readout-gate
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the current observation suppress features of a retrieved value without modifying the persistent memory?"
+    purpose: "Condition the output passed to the residual stream independently of writing and forgetting."
+    keywords: ["output gating","suppress readout","gate after memory","separate write and read controls"]
+    source_terms: ["output gate","SiLU","Figure 1"]
+    operation: "Project normalized input to a featurewise gate, apply SiLU, and multiply each head's normalized read by the corresponding slice. Concatenate, project back and add to the residual."
+    condition: "Neither the write strength nor the retention gate is replaced by this bypass path. Removing it does not directly change the recurrent update equation."
+    evidence: "P1 Figure 1 and Appendix B.2 Table S.1 compare the full block at 27.35/47.26 to 29.12/45.46 without the gate at 400M/15B."
+    section: implement-one-head-then-the-full-block
+  - id: omit-output-gate
+    origin: paper-or-release
+    pass: full-report
+    problem: "Do normalized memory reads need a separate input-conditioned output gate before projection?"
+    purpose: "Test direct readout while retaining both gates that control persistent memory."
+    keywords: ["remove output gate","ungated readout","no feature modulation","read gate ablation"]
+    source_terms: ["w/o. Output Gate","Table S.1"]
+    operation: "Omit multiplication of the normalized head read by the SiLU output projection. Concatenate/project the normalized reads into the residual and train the ablated model."
+    condition: "The scalar retention and corrective write strength remain active. The results apply to this block and training budget."
+    evidence: "P1 Appendix B.2 Table S.1, 400M/15B, reports 29.12 mean perplexity and 45.46 mean accuracy versus 27.35/47.26 with the output gate."
+    section: read-the-figures-before-choosing-a-model
+  - id: head-width-capacity
+    origin: paper-or-release
+    pass: full-report
+    problem: "How wide should each normalized association key be when state size, cost and predictive quality all matter?"
+    purpose: "Compare per-head width as a capacity and compute choice."
+    keywords: ["state capacity","head dimension","key width","recall versus cost","memory bytes","head geometry"]
+    source_terms: ["Head Dim 64","Head Dim 128","Head Dim 256"]
+    operation: "Build and train blocks with different head dimensions; the reported comparison includes 64, 128 and 256. Recompute head scaling, normalization and state shape for each architecture."
+    condition: "At fixed total width, repartitioning also changes head count and state capacity. The authors favored 128 for efficiency; the largest tested width had slightly better summary metrics."
+    evidence: "Read the figures points to P1 Appendix B.2 Table S.1. At 400M/15B, mean perplexity/accuracy were 28.31/46.35 at 64, 27.35/47.26 at 128 and 27.13/47.38 at 256."
+    section: read-the-figures-before-choosing-a-model
+  - id: features-l1-silu
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does normalizing signed smooth features by their sum of absolute feature values affect corrective memory?"
+    purpose: "Compare a specific query/key feature map and normalization with the signed L2-normalized baseline."
+    keywords: ["signed smooth features","sum of absolute feature values","query key feature map","association geometry","normalization ablation"]
+    source_terms: ["L1 norm","sigmoid-weighted linear unit (SiLU)","Table S.1"]
+    operation: "Use sigmoid-weighted linear unit (SiLU) as the tested feature map with L1 normalization on the query and key paths before the gated delta operation. The value representation does not receive query/key norm normalization."
+    condition: "This is a joint feature-map/normalization setting. To compare the effect of either factor, select rows that hold the other fixed. The main architecture specifies the signed SiLU/L2 baseline."
+    evidence: "P1 Appendix B.2 Table S.1, linked by the report's ablation paragraph, gives 30.18/46.09 mean perplexity/accuracy for this 400M/15B variant and 27.35/47.26 for baseline."
+    section: read-the-figures-before-choosing-a-model
+  - id: features-l1-relu
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does normalizing nonnegative features with exact zeros by their sum of absolute feature values affect corrective memory?"
+    purpose: "Compare a specific query/key feature map and normalization with the signed L2-normalized baseline."
+    keywords: ["nonnegative features with exact zeros","sum of absolute feature values","query key feature map","association geometry","normalization ablation"]
+    source_terms: ["L1 norm","rectified linear unit (ReLU)","Table S.1"]
+    operation: "Use rectified linear unit (ReLU) as the tested feature map with L1 normalization on the query and key paths before the gated delta operation. The value representation does not receive query/key norm normalization."
+    condition: "This is a joint feature-map/normalization setting. To compare the effect of either factor, select rows that hold the other fixed. The main architecture specifies the signed SiLU/L2 baseline."
+    evidence: "P1 Appendix B.2 Table S.1, linked by the report's ablation paragraph, gives 30.79/45.92 mean perplexity/accuracy for this 400M/15B variant and 27.35/47.26 for baseline."
+    section: read-the-figures-before-choosing-a-model
+  - id: features-l1-elu
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does normalizing positive features by their sum of absolute feature values affect corrective memory?"
+    purpose: "Compare a specific query/key feature map and normalization with the signed L2-normalized baseline."
+    keywords: ["positive features","sum of absolute feature values","query key feature map","association geometry","normalization ablation"]
+    source_terms: ["L1 norm","one plus the exponential linear unit (1+ELU)","Table S.1"]
+    operation: "Use one plus the exponential linear unit (1+ELU) as the tested feature map with L1 normalization on the query and key paths before the gated delta operation. The value representation does not receive query/key norm normalization."
+    condition: "This is a joint feature-map/normalization setting. To compare the effect of either factor, select rows that hold the other fixed. The main architecture specifies the signed SiLU/L2 baseline."
+    evidence: "P1 Appendix B.2 Table S.1, linked by the report's ablation paragraph, gives 30.34/46.05 mean perplexity/accuracy for this 400M/15B variant and 27.35/47.26 for baseline."
+    section: read-the-figures-before-choosing-a-model
+  - id: features-l2-relu
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does normalizing nonnegative features with exact zeros by their Euclidean length affect corrective memory?"
+    purpose: "Compare a specific query/key feature map and normalization with the signed L2-normalized baseline."
+    keywords: ["nonnegative features with exact zeros","Euclidean length","query key feature map","association geometry","normalization ablation"]
+    source_terms: ["L2 norm","rectified linear unit (ReLU)","Table S.1"]
+    operation: "Use rectified linear unit (ReLU) as the tested feature map with L2 normalization on the query and key paths before the gated delta operation. The value representation does not receive query/key norm normalization."
+    condition: "This is a joint feature-map/normalization setting. To compare the effect of either factor, select rows that hold the other fixed. The main architecture specifies the signed SiLU/L2 baseline."
+    evidence: "P1 Appendix B.2 Table S.1, linked by the report's ablation paragraph, gives 27.67/46.94 mean perplexity/accuracy for this 400M/15B variant and 27.35/47.26 for baseline."
+    section: read-the-figures-before-choosing-a-model
+  - id: features-l2-elu
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does normalizing positive features by their Euclidean length affect corrective memory?"
+    purpose: "Compare a specific query/key feature map and normalization with the signed L2-normalized baseline."
+    keywords: ["positive features","Euclidean length","query key feature map","association geometry","normalization ablation"]
+    source_terms: ["L2 norm","one plus the exponential linear unit (1+ELU)","Table S.1"]
+    operation: "Use one plus the exponential linear unit (1+ELU) as the tested feature map with L2 normalization on the query and key paths before the gated delta operation. The value representation does not receive query/key norm normalization."
+    condition: "This is a joint feature-map/normalization setting. To compare the effect of either factor, select rows that hold the other fixed. The main architecture specifies the signed SiLU/L2 baseline."
+    evidence: "P1 Appendix B.2 Table S.1, linked by the report's ablation paragraph, gives 27.58/47.17 mean perplexity/accuracy for this 400M/15B variant and 27.35/47.26 for baseline."
+    section: read-the-figures-before-choosing-a-model
+  - id: pure-recurrent-stack
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a causal model process an arbitrarily long stream without retaining an explicit window of past keys and values?"
+    purpose: "Use only bounded recurrent states and short filter histories in the token mixers."
+    keywords: ["bounded decoding","pure recurrence","no attention cache","streaming generation","no rotary position embedding"]
+    source_terms: ["pure Gated DeltaNet","gated feed-forward","tied vocabulary weights"]
+    operation: "Repeat a pre-normalized gated-delta residual mixer and a separately pre-normalized SiLU-gated feed-forward residual layer. Keep distinct matrix/filter states for each layer. Apply final normalization and the vocabulary projection for causal token prediction."
+    condition: "The pure stack uses no rotary positions. The original release's one-token route is incomplete. A bounded state does not provide direct access to every past vector."
+    evidence: "P1 Figure 1 and Tables 3–5 evaluate the pure model. At 1.3B/100B it gives 55.32 eight-task mean accuracy and 30.6 mean 2K-truncated cloze retrieval; these are system results. The one-head section distinguishes released and tutorial dimensions."
+    section: implement-one-head-then-the-full-block
+  - id: tokenwise-ff-after-each-mixer
+    origin: paper-or-release
+    pass: full-report
+    problem: "When a stack alternates different sequence mixers, where should the per-token feature transformation go?"
+    purpose: "Give each recurrent or attention mixer its own feed-forward residual path."
+    keywords: ["after each mixer","interleave feed-forward","successive layers","per-token channel mixing","residual placement"]
+    source_terms: ["Figure 1","MLP","gated feed-forward network"]
+    operation: "For each mixer in the chosen sequence, add its output to the input, normalize this updated residual, then multiply a SiLU-transformed projection by a second projection, down-project and add back. Each depth has its own weights."
+    condition: "The hybrids use serial modules with separate states. Results for their layer order include these feed-forward sublayers; they do not isolate their activation or count."
+    evidence: "P1 Figure 1 and the hybrid assembly identify the inherited feed-forward after every mixer rather than one shared feed-forward at the end of a cycle."
+    section: assemble-the-two-hybrids
+  - id: window-attention-component
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a recurrent stack also consult the actual recent observations while bounding its additional cache?"
+    purpose: "Supply direct local key/value access within a document alongside a compressed recurrent history."
+    keywords: ["recent token retrieval","bounded local attention","window cache","last W events","hybrid model","explicit recent memory"]
+    source_terms: ["sliding window attention","SWA","rotary positions","2K window"]
+    operation: "In an attention layer apply rotary positions to projected queries/keys, include current and at most W-1 earlier same-document keys, normalize scaled dot products over those positions, and combine their values. Keep the last W key/value pairs."
+    condition: "H1 and H2 used W=2048 at 4K training context. The original CUDA window uses W-1 left positions; its unmasked dense fallback can admit older keys. Local vector access gives no guarantee of an exact learned answer."
+    evidence: "P1 Figure 1/Section 4 and the original attention code as inspected in Assemble the two hybrids. The fixed tutorial rotary base and explicit fallback remedy are not historical experiment claims."
+    section: assemble-the-two-hybrids
+  - id: hybrid-delta-window
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a fixed-memory sequence model alternate targeted association updates with direct access to recent tokens?"
+    purpose: "Build the two-mixer hybrid that combines compressed history with a bounded local attention window."
+    keywords: ["hybrid recurrence", "two-layer cycle", "recent retrieval", "alternating attention", "2K window", "streaming cache", "stored tokens", "key/value cache"]
+    source_terms: ["H1","Gated DeltaNet plus SWA","Figure 1"]
+    operation: "Repeat gated delta followed by sliding-window attention, each with its own feed-forward residual path. Keep separate delta matrices/filter histories and a bounded attention cache."
+    condition: "These are successive layers. The main 1.3B/100B FineWeb-Edu run used 4K context and 2K window. The measured model differs from pure recurrence in layer allocation as well as local access."
+    evidence: "P1 Figure 1 and Tables 3–4: H1 gets 56.40 eight-task mean accuracy and 39.0 mean 2K-truncated cloze retrieval versus 55.32 and 30.6 for pure. Figure 3 measures training throughput, not decode speed."
+    section: assemble-the-two-hybrids
+  - id: hybrid-mamba-delta-window
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a stack combine whole-context additive forgetting, targeted memory correction and recent-token attention?"
+    purpose: "Assign the three mechanisms to separate successive layers."
+    keywords: ["hybrid architecture","three mixer cycle","recurrent plus local attention","order of layers","mixed memory","explicit recent retrieval"]
+    source_terms: ["H2","Mamba-2 plus Gated DeltaNet plus SWA","Table S.2"]
+    operation: "Repeat Mamba-2 followed by gated delta then sliding-window attention. Put a separate feed-forward sublayer after each mixer and track each layer's matrix, lag history or recent keys/values."
+    condition: "The paper gives the order and 2K main-run window; the listed release presets do not identify complete 1.3B H2 dimensions. The report's four-cycle example is its own geometry."
+    evidence: "P1 Figure 1, Tables 3–5: 1.3B/100B H2 scores 56.18 eight-task accuracy, 40.1 mean 2K-cloze retrieval and 18.4 LongBench mean. Appendix B.2 separately compares order at 500M/15B (48.73 eight-task mean)."
+    section: assemble-the-two-hybrids
+  - id: parallel-corrective-chunks
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can training group many corrective writes into matrix operations even though each write depends on previously stored values?"
+    purpose: "Preserve sequential error correction while parallelizing chunk-local work."
+    keywords: ["parallel training","corrective memory","triangular solve","chunkwise recurrence","long sequence","matrix products"]
+    source_terms: ["compact WY representation","two unit lower triangular systems","gated delta rule"]
+    operation: "Build a strictly lower matrix of strength-weighted key dot products. Solve an ungated unit-lower system for key factors and a decay-weighted system for value factors. Subtract the prefix-decayed incoming-state term to get write corrections. Use causal interval decays for local reads and suffix decays for outgoing writes."
+    condition: "Two systems serve different paths. The chunk receives the previous matrix and returns outputs and a new matrix; a partial chunk uses its actual endpoint. A plain causal mask omits necessary decay."
+    evidence: "P1 Section 3, Equation 10 and Appendix A, and the pinned original reference support the update. Parallelization repairs the displayed p. 6 mask by checking a two-token example. Figure 3 covers full-model training time on one H100."
+    section: parallelize-without-changing-the-writes
+  - id: ungated-parallel-delta
+    origin: other-publication
+    pass: full-report
+    problem: "How can training batch targeted corrections when there is no separate decay across an entire head?"
+    purpose: "Exploit a compact product of rank-one updates for a parallel ungated DeltaNet baseline."
+    keywords: ["ungated correction","parallel delta rule","rank-one transition product","triangular factors","batched writes"]
+    source_terms: ["Yang et al. 2024","compact WY","parallel DeltaNet"]
+    operation: "For the ungated delta rule use chunked rank-one factors and a unit-lower key-interaction system to account for earlier corrective writes. With all retentions one the decay masks in the gated derivation become one. Carry the boundary state and combine local and past reads."
+    condition: "This predecessor applies to the absence of global decay. The gated model has different key and value systems because local writes decay on their way to later keys."
+    evidence: "Construction credits Yang et al. 2024 Section 3 and Appendix B with the compact-product/ungated parallel procedure. P1 Figure 3 compares the full gated and ungated models' training throughput, about 45–46k tokens/s in the plotted setups."
+    section: what-changed-and-why-it-might-matter
+  - id: alternate-recurrent-short-input
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a released implementation choose different execution paths for short inference requests and for training?"
+    purpose: "Identify an available recurrent inference path and its actual length and training interface."
+    keywords: ["short decode","single token","kernel dispatch","streaming implementation","initial-state interface","short training failure"]
+    source_terms: ["Flash Linear Attention","fused recurrent","chunk mode","64 tokens"]
+    operation: "The later pinned library selects recurrent evaluation for input length at most 64 and masks both log decay and write strength. For longer inputs it can use the chunk path. Its training branch expects chunk mode."
+    condition: "The original release's one-token path is unimplemented; its chunk wrapper detaches input state and cannot return a usable final-state gradient. Check convolution histories and the short-input training assertion before choosing a release."
+    evidence: "The closing paragraph of Implement one head distinguishes the official historical kernel and the later FLA layer at the inspected pins. No performance or working end-to-end cache was validated in the report."
+    section: implement-one-head-then-the-full-block
+  - id: causal-token-training
+    origin: paper-or-release
+    pass: full-report
+    problem: "What training conditions support a comparison among pure recurrence, local attention and hybrid sequence models?"
+    purpose: "Match context, token budget and causal prediction objective across language models."
+    keywords: ["matched training budget","language modeling","tokens per update","learning rate warm-up","causal token prediction"]
+    source_terms: ["FineWeb-Edu","Llama 2 tokenizer","AdamW","cosine decay"]
+    operation: "Train on a causal next-token objective with 4K-token sequences, about 0.5M tokens per update, 1B warm-up tokens then cosine decay over 100B tokens. Use AdamW, peak rate 0.0004, weight decay 0.1 and global clip 1. The trained network predicts token logits."
+    condition: "Main comparison uses 1.3B models, FineWeb-Edu and Llama 2 tokenizer. Small H1 example inputs/peak differ. Specific data order, checkpoint selection and deployment behavior remain unrecovered."
+    evidence: "P1 Section 4 and the optimization paragraph distinguish main recipe, pinned trainer defaults and small released example. Tables 2–5 refer to systems under the reported budgets."
+    section: differentiate-train-and-return-a-usable-model
+  - id: retrieval-by-target-and-distractor
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can evaluation distinguish retaining a simple association from finding a precise value among plausible distractors?"
+    purpose: "Vary what must be recalled and what the surrounding context contains."
+    keywords: ["needle retrieval","exact recall","distractor difficulty","passkey","rare identifier","natural distractors","length extrapolation"]
+    source_terms: ["S-NIAH","RULER","numerical needle","UUID","Table 2"]
+    operation: "Compare simple passkeys, numerical needles in natural text and UUID needles at the reported lengths and score the recovered value. Keep task and length separate when comparing recurrent models."
+    condition: "Changing task can change both target and distractors. These results do not show that every difference is caused by a particular gate. No 8K UUID result appears."
+    evidence: "P1 Table 2: Gated DeltaNet/DeltaNet/Mamba-2 achieve 91.8/98.8/30.4% on the 8K passkey and 92.2/18.6/56.2% on the 4K numerical needle. For the 4K UUID they score 27.6/22.4/4.6%."
+    section: read-the-figures-before-choosing-a-model
+  - id: hybrid-delta-window-mamba
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does placing gated delta, sliding-window attention, then Mamba-2 within each repeated cycle affect a hybrid model?"
+    purpose: "Compare an alternative layer order while keeping all three types of mixer in the stack."
+    keywords: ["mixer order","layer order ablation","hybrid stack","alternating recurrence and attention","which layer comes first"]
+    source_terms: ["gated delta, sliding-window attention, then Mamba-2","Table S.2","hybrid ablation"]
+    operation: "Use successive layers in the order gated delta, sliding-window attention, then Mamba-2, with each mixer's own feed-forward residual sublayer. Repeat the order and train the hybrid on the shared FineWeb-Edu subset."
+    condition: "The ordering experiment used 500M parameters and 15B tokens. Changing the order changes information available at each layer and does not isolate which path determines a task score."
+    evidence: "P1 Appendix B.2 Table S.2 via Read the figures gives 47.88 mean accuracy versus 48.73 for the chosen Mamba-2, gated delta, window order. These are separate from the 1.3B hybrid benchmarks."
+    section: read-the-figures-before-choosing-a-model
+  - id: hybrid-delta-mamba-window
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does placing gated delta, Mamba-2, then sliding-window attention within each repeated cycle affect a hybrid model?"
+    purpose: "Compare an alternative layer order while keeping all three types of mixer in the stack."
+    keywords: ["mixer order","layer order ablation","hybrid stack","alternating recurrence and attention","which layer comes first"]
+    source_terms: ["gated delta, Mamba-2, then sliding-window attention","Table S.2","hybrid ablation"]
+    operation: "Use successive layers in the order gated delta, Mamba-2, then sliding-window attention, with each mixer's own feed-forward residual sublayer. Repeat the order and train the hybrid on the shared FineWeb-Edu subset."
+    condition: "The ordering experiment used 500M parameters and 15B tokens. Changing the order changes information available at each layer and does not isolate which path determines a task score."
+    evidence: "P1 Appendix B.2 Table S.2 via Read the figures gives 47.54 mean accuracy versus 48.73 for the chosen Mamba-2, gated delta, window order. These are separate from the 1.3B hybrid benchmarks."
+    section: read-the-figures-before-choosing-a-model
+  - id: hybrid-mamba-window-delta
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does placing Mamba-2, sliding-window attention, then gated delta within each repeated cycle affect a hybrid model?"
+    purpose: "Compare an alternative layer order while keeping all three types of mixer in the stack."
+    keywords: ["mixer order","layer order ablation","hybrid stack","alternating recurrence and attention","which layer comes first"]
+    source_terms: ["Mamba-2, sliding-window attention, then gated delta","Table S.2","hybrid ablation"]
+    operation: "Use successive layers in the order Mamba-2, sliding-window attention, then gated delta, with each mixer's own feed-forward residual sublayer. Repeat the order and train the hybrid on the shared FineWeb-Edu subset."
+    condition: "The ordering experiment used 500M parameters and 15B tokens. Changing the order changes information available at each layer and does not isolate which path determines a task score."
+    evidence: "P1 Appendix B.2 Table S.2 via Read the figures gives 47.92 mean accuracy versus 48.73 for the chosen Mamba-2, gated delta, window order. These are separate from the 1.3B hybrid benchmarks."
+    section: read-the-figures-before-choosing-a-model
+  - id: channelwise-corrective-memory
+    origin: other-publication
+    pass: full-report
+    problem: "Can targeted memory writes coexist with different forgetting rates for different key coordinates?"
+    purpose: "Replace head-wide decay with channelwise forgetting before a corrective write."
+    keywords: ["channelwise retention", "featurewise decay", "selective forgetting", "corrective writing", "key direction timescales", "overwrite a stored value"]
+    source_terms: ["Kimi Delta Attention","channelwise forget gate","specialized parallel algorithm"]
+    operation: "In later Kimi Delta Attention, give the key channels separate forget rates and use a specialized parallel implementation for the corrective memory. In the report's column convention this means scaling the columns of the prior matrix before retrieving and correcting at the key."
+    condition: "The channel decay and the rank-one correction need not commute. The scalar-mask chunk algorithm cannot simply be reused. Results for Kimi's broader system do not isolate this change in Gated DeltaNet."
+    evidence: "Concrete limits cites the later Kimi Delta Attention report and implementation for the architecture. Its checkpoint initialization and explicit reference solve in this report are separate proposals."
+    section: concrete-limits-and-improvements
+  - id: allow-negative-key-transition
+    origin: other-publication
+    pass: full-report
+    problem: "Can a recurrent update reverse the sign of memory along a selected direction for state tracking?"
+    purpose: "Permit negative transition eigenvalues by expanding corrective write strength beyond one."
+    keywords: ["sign reversal","negative eigenvalue","state tracking","parity","strong overwrite","flip state direction"]
+    source_terms: ["extended delta rule","beta in (0,2)","negative eigenvalue alternatives"]
+    operation: "Keep normalized keys and allow the step strength to take values between zero and two. When strength exceeds one the unit-key multiplier alpha times (1-strength) becomes negative while orthogonal directions retain alpha."
+    condition: "This changes the original bounded-strength transition. A new model's stable behavior, ordinary retrieval quality and training recipe must be tested; the report's particular sigmoid parameterization and conversion are separate."
+    evidence: "P1 p. 3 footnote 2 and p. 10 credit earlier alternatives (Grazzi et al. and Siems et al.). The report derives the aligned multiplier in Concrete limits; it attributes no measured Gated DeltaNet benefit to this mechanism."
+    section: concrete-limits-and-improvements
+  - id: "full-prefix-softmax-control"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What can a causal model recover when all earlier token vectors stay directly accessible instead of being compressed into recurrent state?"
+    purpose: "Compare the causal full-attention baseline with recurrent and bounded-window systems."
+    keywords: ["direct access to old tokens","retain all previous keys","full prefix attention","exact softmax","full-access baseline"]
+    source_terms: ["Transformer++","Table 4","cloze retrieval"]
+    operation: "Apply softmax to each query's scaled scores over all permitted prefix keys and read their values. Train on the common next-token language task; the original comparison uses 4K training sequences and scores 2K-truncated cloze prompts separately."
+    condition: "At 1.3B/100B FineWeb-Edu tokens its cloze retrieval mean was 37.0 vs 30.6 pure Gated DeltaNet and 40.1 H2. Full-prefix access has length-dependent work and does not guarantee identity lookup. Figure 3 measures training throughput, not decoding."
+    evidence: "P1 §4 and Tables 3–4 plus Fig. 3, discussed in the report's main-budget and hardware paragraphs."
+    section: "read-the-figures-before-choosing-a-model"
+  - id: "fixed-decay-retnet-baseline"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I compare a fixed forgetting schedule with learned correction and forgetting at a matched training budget?"
+    purpose: "Compare the trained RetNet baseline with other recurrent architectures on the same language budget."
+    keywords: ["data independent forgetting","predetermined memory retention","fixed decay language model","whole system comparison"]
+    source_terms: ["RetNet","Sun et al.","Table 3"]
+    operation: "Use the RetNet architecture's fixed per-head decay over earlier key/value associations and train the resulting causal model to predict the next token. Its full model is one of the recurrent comparison rows."
+    condition: "In P1's 1.3B/100B FineWeb-Edu comparison it gave 19.08 WikiText perplexity and 52.02 eight-task mean accuracy vs 16.42/55.32 for pure Gated DeltaNet. The comparison does not isolate the effect of a fixed gate alone."
+    evidence: "P1 §4 and Table 3 in the report's main-budget paragraph; P1 credits Sun et al. for the baseline."
+    section: "read-the-figures-before-choosing-a-model"
+  - id: "lower-bounded-hgrn-baseline"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does a trained recurrent model with a floor on its input-dependent retention compare with a corrective memory?"
+    purpose: "Preserve the HGRN2 instance evaluated in the same token training setup."
+    keywords: ["bounded forgetting","lower retention limit","input-dependent memory","recurrent comparator","token prediction"]
+    source_terms: ["HGRN2","Qin et al.","Table 3"]
+    operation: "Use the HGRN2 comparator's featurewise recurrent forgetting with a lower bound on retention and train the full model for next-token prediction. This architecture supplies a distinct recurrent control alongside scalar-decay and corrective models."
+    condition: "At 1.3B/100B its WikiText perplexity/mean eight-task accuracy were 19.10/51.79. These whole-model measures do not isolate the lower bound."
+    evidence: "P1 §4 Table 3 identifies the HGRN2 comparison and credits Qin et al.; the GLA report's cited Table 1 supplies the lower-bounded gate formula. Read the figures locates the shared experiment."
+    section: "read-the-figures-before-choosing-a-model"
+  - id: "selective-mamba-baseline"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can I compare a model that forgets different stored coordinates at different rates with one that corrects a stored value?"
+    purpose: "Keep the original Mamba baseline distinct from Mamba-2 and from H2's Mamba-2 layer."
+    keywords: ["selective state space","per-entry retention","input-dependent time step","first generation Mamba","model comparison"]
+    source_terms: ["Mamba","Gu and Dao","Table 3"]
+    operation: "Use the original Mamba comparator, whose positive input-dependent steps and learned rates set decay across stored coordinates. Train the complete recurrent language model on the shared causal objective."
+    condition: "Table 3 gives 17.92 WikiText perplexity and 53.12 eight-task mean accuracy for Mamba vs 16.56/54.89 for Mamba-2, under 1.3B/100B FineWeb-Edu conditions. These benchmark rows change whole models."
+    evidence: "P1 §4 Table 3 identifies the Mamba comparator; the GLA report's cited Table 1 specifies the distinction in decay. Read the figures locates the shared experiment."
+    section: "read-the-figures-before-choosing-a-model"
+  - id: "samba-window-state-baseline"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How does a hybrid that combines a state-space mixer with recent-token attention compare with a hybrid that adds corrective memory?"
+    purpose: "Compare full hybrid architectures under the same causal language task and window budget."
+    keywords: ["state-space plus local attention","short exact window","recurrent hybrid control","retained recent vectors"]
+    source_terms: ["Samba","Ren et al.","Table 3","Table 4"]
+    operation: "Train the Samba comparator with recurrent state-space processing and sliding-window attention so some layers have direct access to recent token vectors. Under the reported common 4K training context, Samba and the paper's hybrids used 2K attention windows."
+    condition: "At 1.3B/100B Samba gave 54.00 eight-task mean accuracy and 37.3 mean cloze retrieval, compared with 56.18/40.1 for H2. The paper does not isolate layer allocation or a single gate; the report does not reconstruct a separate Samba implementation."
+    evidence: "P1 §§3.2–4 and Tables 3–4 cited in Read the figures; Ren et al. supply the Samba architecture."
+    section: "read-the-figures-before-choosing-a-model"
+  - id: "plain-additive-memory-control"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "What does each new association write into a fixed-size matrix if there is neither a forget gate nor an error correction?"
+    purpose: "Identify the simplest online update in the published mechanism comparison."
+    keywords: ["no forgetting","no overwrite","ungated additive memory","signed key value binding","accumulate repeated writes"]
+    source_terms: ["LA","linear attention","outer-product update","Table 1"]
+    operation: "Add the outer product of the current value and key directly to the previous matrix. Read the accumulated matrix with a query. Repeated writes add regardless of the value previously retrieved at that key."
+    condition: "P1 Table 1 uses this denominator-free update for its online-learning comparison. It is not the trained pure DeltaNet baseline in Table 2. No standalone LA accuracy is attached to the derivation."
+    evidence: "P1 Table 1 LA row cited in the report's one-head paragraph and the visual/source record; the opening section explains outer-product binding."
+    section: "implement-one-head-then-the-full-block"
+  - id: "longhorn-implicit-correction"
+    origin: "other-publication"
+    pass: "full-report"
+    problem: "How can a memory damp its correction for a large-norm write key through a closed-form regression step?"
+    purpose: "Compare an implicit online association update with the explicit delta step."
+    keywords: ["implicit regression", "adaptive effective step", "key norm", "bounded update", "overwrite old association", "overwrite a stored value"]
+    source_terms: ["Longhorn","implicit online learning","Table 1"]
+    operation: "In the scalar simplification of Liu et al.'s Longhorn, compute epsilon=beta/(1+beta times the squared key norm). Read the old matrix at the key and add epsilon times the outer product of the value error and key."
+    condition: "P1 simplifies the original vector strength to a scalar. Its printed negative quadratic is inconsistent with a minimizing regression derivation of this positive-denominator update. No matched accuracy for Longhorn is reported in the mechanism table."
+    evidence: "Liu et al.'s Longhorn as represented by P1 Table 1, footnote 3, and the one-head section's final sentence on the printed sign."
+    section: "implement-one-head-then-the-full-block"
+report_notes:
+  - id: stable-causal-decay-intervals
+    origin: report-analysis
+    pass: full-report
+    problem: "How can individual correction intervals remain accurate after a very large negative log retention?"
+    purpose: "Avoid losing a short interval when two long rounded prefixes are nearly equal."
+    keywords: ["prefix cancellation","underflow","causal interval","stable chunk decay","finite precision"]
+    source_terms: ["direct interval sums","float32 prefix","two-token counterexample"]
+    operation: "Build each causal row by accumulating log gates backward from its diagonal so each pair sees exactly the gates between write and read. Use the last row or a reverse sum for the suffix; use the same rule in backward."
+    condition: "Masks precede exponentiation. Whole-chunk underflow can be correct even when a local interval is meaningful. Faster prefix differences need a justified precision policy."
+    evidence: "Parallelize without changing the writes derives a finite counterexample that changes the second output from exp(-1) to 1. This is the report's numerical safeguard."
+    section: parallelize-without-changing-the-writes
+  - id: complete-state-backward
+    origin: report-analysis
+    pass: full-report
+    problem: "How can a loss on a later or final state train earlier writes and filters through a computational chunk boundary?"
+    purpose: "Differentiate through both uses of the key and preserve all initial and terminal state paths."
+    keywords: ["full backpropagation through time","initial-state gradient","terminal-state loss","differentiable memory","chunk boundary","lag history"]
+    source_terms: ["state adjoint","two key derivatives","transposed triangular solve"]
+    operation: "Reverse the complete recurrent stream from the supplied final derivative, adding read and write derivatives to the state and subtracting the retrieval path before propagating through decay. Return differentiable initial-state gradients and propagate convolution lags across chunks. For chunked training solve transposed triangular systems."
+    condition: "Historical original wrapper detaches the initial state, omits a final-state return and does not accept a final adjoint. Dropping such a path changes the derivative; deliberate truncation is a different training choice."
+    evidence: "The reverse loop, two-token derivative and solve-gradient paragraph give the report's complete construction. Implement one head identifies the original release's boundary limits."
+    section: differentiate-train-and-return-a-usable-model
+  - id: identity-pad-stream-recovery
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a resumed stream skip padding or retry failed inputs without changing any memory or filter history?"
+    purpose: "Keep a stream's full state and generated prefix consistent across all layers."
+    keywords: ["identity padding","atomic cache update","ragged streams","resume generation","convolution history","retry token"]
+    source_terms: ["skip before projection","staged stream","pending token"]
+    operation: "Reset all matrices and three filter histories at a document boundary; skip padded positions before projections, filters, gates, position and loss. Stage candidate state and logits and commit them together only if finite. Branch copies of one prompt for candidate scoring."
+    condition: "An unlabeled real event can advance memory. Hybrid stacks also need their own windows, positions and cursors. This complete contract is a portable construction, not a guarantee of either pinned implementation."
+    evidence: "The one-head consume pseudocode and the evaluation/generation paragraph specify the transaction. The hybrid pseudocode extends it to all mixer types."
+    section: implement-one-head-then-the-full-block
+  - id: lengthen-filter-with-zero-lags
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a trained causal mixer see a longer local history without changing its initial outputs?"
+    purpose: "Add older filter taps that initially contribute zero and can later learn."
+    keywords: ["extend convolution","larger kernel","function-preserving conversion","old lag alignment","cache replay"]
+    source_terms: ["lengthen a short convolution","zero older taps"]
+    operation: "Keep old weights at the same lags, append zero weights for earlier lags and restore the true longer history from saved features or a replay. Train new taps from their gradients on older projected inputs."
+    condition: "Exact when old lags align; once new taps learn, substituting zeros for real old observations changes outputs. Compare with unchanged filters at equal tokens and position distribution."
+    evidence: "The structural-change table's convolution row gives this untested conversion and control."
+    section: choose-changes-by-what-must-still-be-true-after-conversion
+  - id: insert-residual-layer
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a trained recurrent stack gain depth without initially changing its predictions?"
+    purpose: "Insert a new two-sublayer residual block that begins as the identity."
+    keywords: ["add depth","zero output projection","function-preserving insertion","preserve tied weights","first gradients"]
+    source_terms: ["insert complete residual layer","mixer and feed-forward residuals"]
+    operation: "Initialize the mixer's final projection and the feed-forward output projection to zero and initialize their internals normally. Preserve old layers and the tied vocabulary matrix. Train output projections first and rebuild all caches after updates."
+    condition: "Inserting differs from replacing a trained block. Loss gradients into new internal parameters are initially blocked, while applicable decoupled weight decay can still shrink them. Compare equal-cost added capacity and latency."
+    evidence: "The conversion table and its preceding caveat give the construction and training qualifications. No growth experiment is reported."
+    section: choose-changes-by-what-must-still-be-true-after-conversion
+  - id: calibrate-memory-half-life
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a trained head's nominal memory half-life be set independently of how strongly it writes new values?"
+    purpose: "Adjust the retention bias to a target zero-input timescale and test its interaction with correction strength."
+    keywords: ["memory half-life","change timescale","stale associations","write strength","context switch","gate bias"]
+    source_terms: ["inverse softplus","log-step bias","strength bias"]
+    operation: "For a desired half-life h set the zero-input step to log(2)/(h times exp(a)), then choose its inverse-softplus bias. Use a separate strength bias to change correction. Replay caches and compare delay-dependent recall with context-switch performance."
+    condition: "This calibrates a zero-input gate and changes the function. Data-dependent gates need not retain information for h real steps; longer retention also preserves obsolete information."
+    evidence: "The change-timescale row states the calibration and matched comparisons; no tuned half-life was established."
+    section: choose-changes-by-what-must-still-be-true-after-conversion
+  - id: replace-or-insert-window-mixer
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a trained recurrent model acquire a local attention path without discarding its current behavior at insertion?"
+    purpose: "Distinguish adding an initially silent block from replacing an already trained mixer."
+    keywords: ["convert checkpoint","local window","replace mixer","distill layer residuals","preserve starting predictions"]
+    source_terms: ["hybrid fraction/window","zero output projection","teacher layer residuals"]
+    operation: "When inserting, zero the final attention output and any new feed-forward output projection. For a direct replacement, fit the new mixer to the old layer's residuals on calibration prefixes, then train jointly. Rebuild window/position caches when W changes."
+    condition: "The first construction preserves outputs initially; the second only approximates the old mixer and needs its own evaluation. Compare retrieval inside/outside the window and keep tuning budgets equal."
+    evidence: "The final change-table row gives both transfer options. They are untested proposals separate from the published H1/H2 runs."
+    section: choose-changes-by-what-must-still-be-true-after-conversion
+  - id: entity-event-forecast
+    origin: report-proposal
+    pass: full-report
+    problem: "Can interleaved machine events update separate histories for forecasting the next measurement of each entity?"
+    purpose: "Adapt a corrective sequence model to irregular, partly observed numeric events."
+    keywords: ["entity streams","irregular time","interleaved events","next measurement","missing targets","streaming regression"]
+    source_terms: ["online event register","observation mask","next observed-time-step measurement"]
+    operation: "Project entity/event embeddings, training-standardized values, an observation mask and scaled elapsed time. Keep a distinct cache and time per entity. At each event predict the immediately following event's measurement in that entity/split; optimize squared error only when that target is observed."
+    condition: "Split by deployment time. Do not jump across missing events to find an easier target. Unlabeled real events still advance state. Return physical-unit predictions; compare fresh training to compatible text-block reuse. No forecast benefit is established."
+    evidence: "The online event register paragraphs describe the input, timing, masking, scratch control, selection and inverse scaling."
+    section: choose-changes-by-what-must-still-be-true-after-conversion
+  - id: stream-event-labels
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a stateful model classify observed events as they arrive even when some labels are missing?"
+    purpose: "Use a per-event class head while retaining unsupervised observations in the stream history."
+    keywords: ["online classification","streaming labels","missing labels","per-event predictions","causal events"]
+    source_terms: ["streaming labels","class head","observed-label cross-entropy"]
+    operation: "Use the ordered per-entity event representation, replace the scalar forecast head with a class-logit head and train on observed labels with cross-entropy. Select by held-out accuracy and return the highest-scoring known class."
+    condition: "Requires a meaningful order, declared label set and properly partitioned streams. An unlabeled event may still condition later outputs. Evaluation outside text remains untested."
+    evidence: "The end of the event-register adaptation specifies the classification alternative and unordered-set limit."
+    section: choose-changes-by-what-must-still-be-true-after-conversion
+  - id: external-exact-event-log
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a service guarantee exact historical lookup when its learned recurrent state is only a summary?"
+    purpose: "Retrieve verified records by identity independently of the learned prediction path."
+    keywords: ["exact lookup","audit log","lossless storage","event history","deterministic retrieval","keyed register"]
+    source_terms: ["timestamped events","external storage","fetch by key"]
+    operation: "Persist timestamped events outside the learned state and use a deterministic key to fetch the requested record. The recurrent model can still provide bounded-cost forecasts."
+    condition: "Exact retrieval requires retained records, a suitable key and a lookup contract. A bounded learned matrix or local softmax alone cannot guarantee this behavior. No external storage system was evaluated."
+    evidence: "The event-register transfer paragraph and report introduction distinguish exact storage from learned associations."
+    section: choose-changes-by-what-must-still-be-true-after-conversion
+  - id: initialize-channelwise-forgetting
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a trained corrective memory gain per-coordinate forgetting without changing its initial transition?"
+    purpose: "Start a channelwise gated model at its scalar predecessor's function."
+    keywords: ["grow gate granularity","preserve checkpoint","channel-specific timescales","noncommuting transitions","correlated keys"]
+    source_terms: ["zero feature residuals","key-coordinate log gates","channel extension"]
+    operation: "Copy the old scalar gate across key coordinates or add independent zero-initialized per-coordinate residual logits before softplus. Scale columns before corrective retrieval. Use feature-dependent causal intervals and a revised triangular recurrence when batching."
+    condition: "Scalar masks no longer suffice, and reversing decay/correction order changes the operator. At conversion equal gates preserve initial outputs; new gate rows can learn from history. Compare interference and throughput with a scalar control."
+    evidence: "The first improvement credits Kimi Delta Attention for the general channelwise architecture. The zero-residual conversion, explicit reference and comparison are the report's proposal."
+    section: concrete-limits-and-improvements
+  - id: route-independent-banks
+    origin: report-proposal
+    pass: full-report
+    problem: "Can known entity identities prevent unrelated writes from interfering in a fixed-size associative memory?"
+    purpose: "Route reads and writes to the same one of several independent state matrices."
+    keywords: ["key collisions","memory banks","entity isolation","hash routing","correlated keys","interference"]
+    source_terms: ["deterministic ID-to-bank mapping","selected-event clock"]
+    operation: "Map each known ID to a bank without evaluation labels. Correct only the selected bank and leave all others unchanged. Reuse projection weights, initialize fresh bank states and replay the new routing. Compare original versus banked memory at equal total bytes."
+    condition: "IDs in the same bank can still collide. Unselected banks now age in access counts; shared convolution histories or deeper layers can transmit information across identities. Check cross-entity utility and recall by frequency."
+    evidence: "The unit-key limits paragraph in Concrete limits proposes bank routing, clocks and tests. It has no measured benefit in the report."
+    section: concrete-limits-and-improvements
+  - id: bank-wall-clock-decay
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a dormant entity's memory age in real elapsed time even while other entities are being processed?"
+    purpose: "Distinguish physical-time forgetting from decay only on accesses to a bank."
+    keywords: ["continuous elapsed time","aging while inactive","sparse access","physical half-life","bank timescale"]
+    source_terms: ["last real access time","selected-event clock","half-life h"]
+    operation: "Store each bank's last access time. On access after delay delta, scale its prior by exp(-log(2) times delta/h) in addition to the current input gate. Initialize fresh banks to zero and reset them at stream boundaries."
+    condition: "Requires valid time semantics and positive physical half-life. Select h without test data and compare with the selected-event-clock control; latency and prediction effects are unmeasured."
+    evidence: "The bank extension paragraph states this optional decay and comparison separately from deterministic routing."
+    section: concrete-limits-and-improvements
+  - id: extend-strength-range
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a state-tracking experiment test sign flips without giving one model a different initial correction size?"
+    purpose: "Compare bounded and potentially sign-reversing transitions from a common initial write strength."
+    keywords: ["state tracking","sign reversal","matched initial write strength","oscillation","negative multiplier"]
+    source_terms: ["twice sigmoid","beta prime","calibration logits"]
+    operation: "Use twice sigmoid for the write strength with normalized keys. For a fresh baseline at strength 0.5 start the new projection at zero with bias logit(0.25). Fit a new projection on calibration prefixes or train afresh when converting variable trained logits."
+    condition: "The wider sigmoid changes derivatives; a constant shift cannot exactly preserve a general trained gate. Monitor oscillation, near-zero keys and sign flips and test ordinary retrieval as well as state tracking."
+    evidence: "The last improvement distinguishes this proposed initialization and comparison from the earlier negative-eigenvalue methods cited in P1."
+    section: concrete-limits-and-improvements
+  - id: "change-recurrent-head-geometry"
+    origin: "report-proposal"
+    pass: "full-report"
+    problem: "How can I test new memory head dimensions in a trained corrective model without mistaking a change of cache geometry for extra learned capacity?"
+    purpose: "Compare a trained model's regrouped representations under explicit state and cost controls."
+    keywords: ["change head count","regroup channels","match memory bytes","checkpoint transfer","head normalization"]
+    source_terms: ["change head geometry","query width scale","signed normalized keys"]
+    operation: "Rebuild the head layout, copy only projections that keep their meaning, initialize changed head projections, norm and gate weights, and clear per-stream state. Compare old and new configurations at equal parameter and state budgets."
+    condition: "New groups change feature similarities, gate assignment, state size and query scaling. Compare immediate outputs and equally tuned accuracy, recall and throughput. P1's fresh-training width ablation alone does not validate the checkpoint transfer."
+    evidence: "Report's change-head-geometry row, separate from P1 Appendix B.2 Table S.1."
+    section: "choose-changes-by-what-must-still-be-true-after-conversion"

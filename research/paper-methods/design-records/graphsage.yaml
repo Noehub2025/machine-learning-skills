@@ -1,0 +1,399 @@
+report: ../graphsage-2017-inductive-representation-learning.md
+choices:
+  - id: inductive-encoder
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I predict for new nodes or a new graph without fitting a new vector for every identifier?"
+    purpose: "Use the same feature and neighborhood encoder when a node first appears."
+    keywords: ["unseen nodes","unseen graphs","new entities","no per-node training","inductive inference"]
+    source_terms: ["GraphSAGE","sample and aggregate"]
+    operation: "Train layer-specific maps shared by all nodes, using either node labels or random-walk pairs. At prediction, apply the saved maps to available features and neighborhoods and pass each resulting embedding to the trained classifier."
+    condition: "Feature columns and relations must have compatible meanings. The study held out later citation and Reddit nodes and entire protein interaction graphs. Prediction-time availability matters for retrospective Reddit features."
+    evidence: "P1 Algorithms 1–2 and §4. The lookup comparison identifies which parameters transfer. The report’s §§3 and 8.1 specify the splits and label contract."
+    section: 1-coverage-and-what-was-inherited
+  - id: lookup-context
+    origin: other-publication
+    pass: full-report
+    problem: "How can I represent nodes from their connections when each node may own a fitted vector?"
+    purpose: "Encode walk co-occurrences without requiring transferable node attributes."
+    keywords: ["node lookup","topology only","random walks","embedding table","new node optimization"]
+    source_terms: ["DeepWalk","online DeepWalk"]
+    operation: "Learn identifier-specific vectors from node pairs that co-occur on walks. Fit a classifier on training-node vectors. For new nodes on the same graph, the GraphSAGE comparison generated new walks and optimized new vectors with old embeddings fixed."
+    condition: "Prediction for a new identifier costs additional optimization. Independently fitted disjoint graphs can have incompatible coordinates for the same classifier. The study reports this baseline on citation and Reddit only."
+    evidence: "DeepWalk by Perozzi et al., adapted in P1 §4 and Appendix C. The lookup paragraph and report §3 timing paragraph distinguish this baseline from one forward pass."
+    section: 1-coverage-and-what-was-inherited
+  - id: lookup-plus-features
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a node classifier use observed attributes alongside a fitted representation of its position in the graph?"
+    purpose: "Test whether the two sources work better together under the same downstream classifier."
+    keywords: ["node attributes and topology","combine embeddings with raw features","concatenate features","online nodes"]
+    source_terms: ["DeepWalk + features","raw features and DeepWalk embeddings"]
+    operation: "Concatenate each node’s raw feature row and its DeepWalk vector. Train a logistic classifier on labeled training rows and supply both inputs when classifying a new row."
+    condition: "The online walk embedding still has to be fitted for new nodes. The paper reports this comparison on citation and Reddit, with no score for disjoint protein graphs."
+    evidence: "The report’s selected Table 1 rows omit the combined row. P1 §4, Table 1 and Appendix C specify its construction and report micro-F1 of 0.701 and 0.691 on citation and Reddit."
+    section: 3-evidence-conditions-and-competing-explanations
+  - id: feature-only
+    origin: paper-or-release
+    pass: full-report
+    problem: "Do neighbors improve node predictions beyond the available input features?"
+    purpose: "Provide a supervised baseline that can classify a new feature row without running graph propagation."
+    keywords: ["feature-only baseline","ignore edges","no graph at inference","raw attributes","are edges useful", "predict from node features alone"]
+    source_terms: ["Raw features","logistic regression"]
+    operation: "Fit a logistic classifier with training labels on the raw node features and apply it to held-out rows. Use no learned neighborhood representation or walk embedding."
+    condition: "Any graph-derived columns already supplied as raw features still contribute, including citation degree. Gains over this baseline combine propagation, encoder capacity and training differences."
+    evidence: "Report §3, Raw features row. P1 §4 and Appendix C specify logistic training on training nodes. Citation, Reddit and protein micro-F1 were 0.575, 0.585 and 0.422."
+    section: 3-evidence-conditions-and-competing-explanations
+  - id: point-set-max
+    origin: other-publication
+    pass: full-report
+    problem: "How can I summarize an unordered set of points without committing to a member order?"
+    purpose: "Keep the strongest response to each learned feature over the set."
+    keywords: ["unordered collection","permutation invariant","presence of a feature","point set", "pool local features"]
+    source_terms: ["PointNet","symmetric function","max pooling"]
+    operation: "Apply the same learned feature map to every point and take a coordinatewise maximum. The resulting vector can be used by the later prediction network."
+    condition: "This predecessor acts on a set of points. Repeating an identical point cannot increase the maximum. It does not use GraphSAGE’s sampled graph or center branch."
+    evidence: "PointNet (Qi et al.), §4.2 and Equation 1, cited under 'Against set processing'. P1 §3.3 reuses the operation on neighborhoods."
+    section: 1-coverage-and-what-was-inherited
+  - id: uniform-fanout
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I limit how many neighbors a minibatch must visit at each layer?"
+    purpose: "Build just the dependencies of the prediction roots under a fixed neighbor budget."
+    keywords: ["neighbor sampling", "fixed fanout", "large neighborhood", "sampling budget", "without full graph", "bounded work", "neighbor records per node", "neighbor fetch limit", "bounded neighbor reads"]
+    source_terms: ["Algorithm 2","uniform neighborhood sampling","sample size"]
+    operation: "Starting at the roots, sample a fixed number of eligible neighbors per node and layer, expand backward, then compute states forward. Keep the centers’ own dependencies and count repeated sampled occurrences in their summaries. Use replacement when degree is too small."
+    condition: "Paper Algorithm 2 shares needed states by node and layer. Ten two-layer root neighbors followed by 25 per inner layer describe the historical setting. Figure 2B varied equal fanouts at both layers, on preprocessed adjacency. Cost changes with depth and overlap."
+    evidence: "P1 Algorithm 2, Appendix C and Figure 2B. Section 5.2 gives the list-versus-computation-set distinction. Its explicit empty-list convention is a tutorial choice."
+    section: 52-fix-the-sampled-computation-before-evaluating-it
+  - id: capped-graph
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I limit the graph kept for training before the minibatch sampler runs?"
+    purpose: "Separate the cost and information lost in graph preprocessing from per-layer sampling."
+    keywords: ["cap maximum degree","thin a dense graph","preprocessing budget","neighbor truncation"]
+    source_terms: ["degree cap","edge downsampling","Reddit"]
+    operation: "Downsample the stored neighborhood to cap degree before model construction. The paper also thinned Reddit’s especially dense original graph before applying the per-layer fanouts."
+    condition: "The historical cap was 128. Increasing the per-layer sample size cannot restore edges already discarded. A permanent preprocessing cap differs from drawing fresh samples on the complete graph."
+    evidence: "P1 Appendix C and §3 of this report, paragraphs on historical fanouts and the neighborhood cap."
+    section: 3-evidence-conditions-and-competing-explanations
+  - id: adjacency-reservoir
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a minibatch draw a fixed-width neighborhood quickly from a stored table?"
+    purpose: "Reuse prebuilt adjacency rows and make their effect on coverage explicit."
+    keywords: ["fixed neighborhood table","sampling reservoir","low-degree omissions","sampled duplicates","fast neighbor lookup"]
+    source_terms: ["UniformNeighborSampler","fixed-width adjacency reservoir"]
+    operation: "Store a fixed-width row for every training node. Truncate large neighborhoods by sampling. For small nonempty neighborhoods fill the whole row by sampling with replacement. Shuffle shared column positions and slice the row for a minibatch."
+    condition: "A real low-degree neighbor can be absent for the lifetime of the table. Shared column permutations correlate batch samples. The release uses sentinel rows and excludes zero-training-degree supervised roots."
+    evidence: "Pinned author release a0fdef9, minibatch.py and neigh_samplers.py. See the neighborhood and empty-neighborhood rows and the two-neighbor example in §4."
+    section: 4-reconcile-the-paper-and-the-pinned-release
+  - id: raw-neighbor-mean
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a node use its neighbors’ average features while keeping its own features distinct?"
+    purpose: "Give the center and the average of the sampled neighbors different learned weights."
+    keywords: ["neighbor mean","separate self from neighbors","center role","relative frequencies","unordered neighbors", "average sampled neighbor features"]
+    source_terms: ["GraphSAGE-mean","mean aggregator"]
+    operation: "Average the previous states of sampled neighbors, counting repeats, concatenate the result with the center state, and apply the paper’s shared layer transform. Train the encoder with a classifier or walk-context loss."
+    condition: "The mean preserves proportions and loses uniform replication. A separate self block lets the transform distinguish changing the center from changing the mean. Mean appears in Table 1 under both training objectives."
+    evidence: "P1 §3.3, Algorithm 1 and Table 1. Section 5.3, Mean, gives the two input blocks and gradients. Section 4 records the different branch combination in the release."
+    section: 53-aggregators-initialization-and-gradients
+  - id: self-inclusive-mean
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the center be treated as one additional neighbor in a simple graph update?"
+    purpose: "Share the same transform across the center and all sampled senders."
+    keywords: ["uniform weights","self-inclusive mean","equal neighbor weights","simple neighborhood baseline","unordered neighbors", "average sampled neighbor features"]
+    source_terms: ["GraphSAGE-GCN","convolutional aggregator"]
+    operation: "Average the center’s previous state together with one value per sampled neighbor occurrence, apply one learned transform, then the layer activation and normalization of the paper algorithm."
+    condition: "The center gets weight 1/(1 + sampled length). There is no independently learned center block. On irregular graphs its coefficients differ from symmetric degree normalization."
+    evidence: "P1 Equation 2 and Table 1. Section 5.3, Convolutional comparator, follows the equation and resolves P1’s conflicting prose."
+    section: 53-aggregators-initialization-and-gradients
+  - id: symmetric-degree-propagation
+    origin: other-publication
+    pass: full-report
+    problem: "How can I weight an edge using the numbers of neighbors at both ends?"
+    purpose: "Compare degree-based propagation with a uniform neighborhood average."
+    keywords: ["degree normalization","hub neighbors","both endpoint degrees","fixed edge weights", "weight neighbors by both endpoint degrees"]
+    source_terms: ["graph convolutional network","symmetric degree normalization"]
+    operation: "Add self-connections. Scale each sender contribution by the inverse square root of the product of the self-inclusive sender and receiver degrees and combine it with a shared learned feature transform."
+    condition: "Requires compatible degrees from the permitted graph. GraphSAGE-GCN instead uses a uniform sampled self-inclusive mean. Table 1’s GraphSAGE-GCN row does not evaluate the original symmetric rule."
+    evidence: "Kipf and Welling, graph convolutional network, linked in 'Against graph convolution'. P1 §3.3 specifies the different GraphSAGE comparator."
+    section: 1-coverage-and-what-was-inherited
+  - id: max-pool
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which learned features occur anywhere among the sampled neighbors, even if few neighbors have them?"
+    purpose: "Retain the strongest transformed neighbor response in each coordinate."
+    keywords: ["neighbor presence","strongest feature","unordered neighbors","rare neighbor","coordinatewise maximum", "largest feature among sampled neighbors"]
+    source_terms: ["GraphSAGE-pool","max-pooling aggregator"]
+    operation: "Transform each sampled neighbor with the same learned affine map and rectifier. Take the maximum in each output coordinate, combine with the center state, and train the encoder by the chosen task loss."
+    condition: "Only coordinate winners transmit the maximum’s gradient apart from ties. Duplicating an identical neighbor cannot change the maximum, and a neighbor never sampled cannot contribute. Table 1 has no universal winner."
+    evidence: "P1 §3.3, Equation 3 and Table 1. Section 5.3, Pooling, recovers the transform and reduction. Equal tie gradients in the tutorial are a declared convention."
+    section: 53-aggregators-initialization-and-gradients
+  - id: transformed-mean-pool
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can all sampled neighbors contribute to a learned nonlinear summary rather than only its strongest responders?"
+    purpose: "Expose the average of learned per-neighbor features to the center."
+    keywords: ["mean after transform","every neighbor contributes","nonlinear neighbor mean","relative frequency","pooling alternative", "average sampled neighbor features"]
+    source_terms: ["mean-pooling","MeanPoolingAggregator"]
+    operation: "Apply the same affine feature map and rectifier to each sampled neighbor and average those transformed rows. Supply the pooled vector and the center’s earlier state to the layer update."
+    condition: "Differs from averaging raw states before a transform. Every sampled occurrence contributes to the mean. P1 describes a development comparison and uses maximum pooling for its main results."
+    evidence: "P1 §3.3, pooling paragraph, and pinned release aggregators.py, MeanPoolingAggregator. See §5.3 Pooling and §7 Mean versus pooling."
+    section: 53-aggregators-initialization-and-gradients
+  - id: recurrent-summary
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can an unordered neighborhood be encoded by a recurrent model that learns interactions along a sequence?"
+    purpose: "Turn a sampled neighbor sequence into one summary while retaining the center separately."
+    keywords: ["random neighbor order","sequence aggregation","order sensitivity","neighbor interactions"]
+    source_terms: ["GraphSAGE-LSTM","long short-term memory","SeqAggregator"]
+    operation: "Randomly permute sampled neighbor states, reset recurrent state for each center, consume the sequence with the shared long short-term memory network and combine the final hidden state with the center. Train its recurrent parameters along with the encoder."
+    condition: "Individual evaluations depend on order. A real zero-valued feature is a valid neighbor. The release infers lengths from nonzero rows, which can truncate such sequences. The tutorial supplies explicit lengths."
+    evidence: "P1 §3.3 and Table 1. Sections 5.3, Long short-term memory, and 4, Recurrent sequence lengths, distinguish the construction from the pinned SeqAggregator."
+    section: 53-aggregators-initialization-and-gradients
+  - id: combine-projections
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should the self and neighbor signals occupy separate output channels or mix immediately?"
+    purpose: "Control both layer width and where the two branches first add together."
+    keywords: ["concatenate outputs","separate center and neighbor channels","add projected branches","output width"]
+    source_terms: ["concat","from_self","from_neighs"]
+    operation: "Project the center and the aggregate separately. The release normally concatenates the outputs, doubling the per-branch width. With concatenation disabled, add the projected branches, which gives the paper’s linear map of concatenated inputs under matching parameters."
+    condition: "Applies to separate-branch aggregators. Outside nonlinearities and normalization must also match for equivalence. The self-inclusive comparator uses only one shared projection."
+    evidence: "P1 Algorithm 1 and release aggregators.py, as contrasted in the Combining self and neighbor row."
+    section: 4-reconcile-the-paper-and-the-pinned-release
+  - id: layer-normalization-placement
+    origin: paper-or-release
+    pass: full-report
+    problem: "At which depths should graph embeddings have fixed length, and may the final representation be signed?"
+    purpose: "Decide which activation and normalization each later layer or similarity loss receives."
+    keywords: ["unit length","signed embeddings","negative affinity","final activation","intermediate scale"]
+    source_terms: ["Algorithm 1","final identity activation","L2 normalization"]
+    operation: "Paper Algorithm 1 rectifies and unit-normalizes each layer. The release leaves the final transform linear and unit-normalizes only the final embeddings. Use the resulting vectors for class scores or dot-product affinities."
+    condition: "The two encoders differ even when tensor widths and weights match. The report deduces that a final rectifier restricts normalized dot products to nonnegative values. No isolated accuracy gain was measured."
+    evidence: "Section 4, Layer activation/normalization, and §7 Final activation or normalization. P1 Algorithm 1 and pinned models.py."
+    section: 4-reconcile-the-paper-and-the-pinned-release
+  - id: identity-features
+    origin: paper-or-release
+    pass: full-report
+    problem: "When can a graph model give each known node its own trainable input?"
+    purpose: "Supply identifier-specific information on a static graph."
+    keywords: ["node identity features","fixed nodes","no attributes","trainable node IDs","embedding table"]
+    source_terms: ["identity_dim","per-node identity features"]
+    operation: "Allocate a learned input vector for each indexed node and supply it to the neighborhood encoder, optionally together with measured features. Update participating rows with the network during training."
+    condition: "Suitable for a persistent identifier space. Untrained rows of new identifiers lack learned meaning. This release option cannot establish the paper’s feature-based induction claim on unseen graphs."
+    evidence: "Section 4, Inductive inputs. Author release README and models.py at a0fdef9 document the optional inputs."
+    section: 4-reconcile-the-paper-and-the-pinned-release
+  - id: graph-context-loss
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can I learn transferable node features before node labels are available?"
+    purpose: "Train a shared node encoder on proximity in the training graph."
+    keywords: ["unlabeled nodes","self-supervised graph embeddings","no node labels","random walk positives","negative sampling"]
+    source_terms: ["unsupervised GraphSAGE","graph-based loss","negative sampling"]
+    operation: "Encode starting nodes, nearby walk contexts and sampled noise nodes with the shared encoder. Increase the dot product for the walk pair and decrease it for negatives using a sum of binary logistic terms. Gradients reach every participating role. Export the learned encoder and embeddings."
+    condition: "Walks and degree-based sampling require a training-visible graph with usable edges. Proximity must matter for the eventual task. Historical classification of these embeddings also used labels in a separately fitted classifier."
+    evidence: "P1 Equation 1, Appendix C, and Table 1. Section 6.1 explains the binary objective, distribution, gradients and downstream use."
+    section: 61-unsupervised-graph-context-learning
+  - id: walk-pair-generation
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which co-occurrences should count as positive examples when learning from an unlabeled graph?"
+    purpose: "Define the relationship between a walk and the supervised pairs supplied to the encoder."
+    keywords: ["positive pairs","walk context","walk positions","repeated co-occurrences","isolated nodes"]
+    source_terms: ["run_random_walks","context pairs"]
+    operation: "In the pinned walk routine start 50 walks at each nonisolated training node and take five uniform transitions per walk. Emit the start paired with positions one through four that differ from the start and retain repeated pairs."
+    condition: "This release convention uses a fixed start anchor. It supplies no positive pair for an isolated root. A sliding context window or retaining the last transition defines a different positive distribution."
+    evidence: "Section 6.1, first paragraph and walk pseudocode. Pinned utils.py supplies the precise emitted positions."
+    section: 61-unsupervised-graph-context-learning
+  - id: release-negative-sampling
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a batch of walk pairs share negative examples while preserving the published loss scaling?"
+    purpose: "Reduce the number of negative embeddings and define exactly what the optimizer sums."
+    keywords: ["shared negatives","noise distribution","batch negatives","degree smoothing","binary pair loss"]
+    source_terms: ["BipartiteEdgePredLayer","fixed_unigram_candidate_sampler","context distribution smoothing"]
+    operation: "Draw one shared list of negative identifiers with replacement from probabilities proportional to training degree raised to 0.75. Compare each starting embedding with the list. Sum positive and negative logistic terms and divide by the number of positive pairs."
+    condition: "The historical choice used 20 negatives. Changing batch sharing changes correlations. Removing collisions, dividing once more by the negative count or dividing twice by batch size changes the procedure."
+    evidence: "P1 Equation 1 and Appendix C. Section 4, Unsupervised roots and negatives, and §6.1 identify the release’s sampler and normalization."
+    section: 4-reconcile-the-paper-and-the-pinned-release
+  - id: role-specific-samples
+    origin: paper-or-release
+    pass: full-report
+    problem: "If the same node appears on both sides of a training objective, must it have the same sampled representation?"
+    purpose: "Choose whether objective roles share a sampled computation as well as parameters."
+    keywords: ["shared encoder","stochastic views","negative collision","separate neighborhood samples"]
+    source_terms: ["SampleAndAggregate","objective roles","sampled state reuse"]
+    operation: "The release samples and encodes first endpoints, second endpoints and negative roots in separate calls with shared weights. P1 Appendix A defines one sampled state per node and layer within each expanded computation."
+    condition: "Different calls may yield different representations for a repeated identifier. The tutorial instead shares a computation across all roles. Its identical normalized self-dot-product example shows why the two joint objectives can differ."
+    evidence: "Section 4, Stochastic encoder reuse, and §6.1’s collision example. The former is release behavior, the latter a report deduction."
+    section: 4-reconcile-the-paper-and-the-pinned-release
+  - id: frozen-node-classifier
+    origin: paper-or-release
+    pass: full-report
+    problem: "How do I evaluate whether frozen node embeddings carry label information?"
+    purpose: "Fit a classifier with labels after learning the representation without them."
+    keywords: ["frozen encoder","linear probe","labeled downstream task","unlabeled pretraining", "linear classifier on frozen features"]
+    source_terms: ["logistic classifier","unsupervised GraphSAGE"]
+    operation: "Fit the graph-context encoder without labels, freeze it, produce embeddings for labeled training nodes and fit a logistic classifier on those embeddings. At prediction, use the encoder and classifier on new nodes."
+    condition: "Training labels are required for the second stage. The classification comparison is label-supervised even though representation learning was unsupervised. Node features, edge visibility and class meanings must transfer."
+    evidence: "Section 6.1, downstream classification paragraph. P1 §4, Appendix C and Table 1’s unsupervised columns."
+    section: 61-unsupervised-graph-context-learning
+  - id: node-label-training
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can task labels train both a neighborhood encoder and its node classifier?"
+    purpose: "Use labeled nodes to determine what neighbor information is retained for classification."
+    keywords: ["end-to-end node classification","exclusive classes","multilabel nodes","overlapping functions","unseen graph"]
+    source_terms: ["supervised GraphSAGE","softmax cross-entropy","sigmoid cross-entropy"]
+    operation: "Attach a classifier to each final embedding. For one class per node, train encoder and head together with softmax cross-entropy. For overlapping protein functions, use independent sigmoid outputs with binary cross-entropy. Apply the learned maps to each eligible node at prediction."
+    condition: "Requires training labels and feature-compatible graphs. Historical protein assessment averages micro-F1 over the two held-out graphs. Partial entry masks and inclusive threshold ties described here are tutorial choices."
+    evidence: "P1 §4, Table 1 supervised columns and linked supervised_models.py. Sections 6.2 and 8.1 distinguish the joint updates and outputs from the frozen-classifier route."
+    section: 62-single-label-and-multilabel-supervision
+  - id: coordinate-clipping
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I bound individual gradient coordinates during sampled graph training?"
+    purpose: "Limit extreme coordinates entering the optimizer in the released training path."
+    keywords: ["gradient clipping","clip each coordinate","unstable updates"]
+    source_terms: ["clip_by_value","coordinate clipping"]
+    operation: "Clip each gradient coordinate to the interval from minus five to five before applying the optimizer update. Use the resulting encoder weights normally at inference."
+    condition: "This modifies the gradient by coordinate, not by one rescaling of its global norm. It is a release setting with no isolated quality comparison here."
+    evidence: "Section 4, Unsupervised roots and negatives, and §6.3, clipping paragraph. Pinned models.py documents the release operation."
+    section: 4-reconcile-the-paper-and-the-pinned-release
+  - id: historical-activations
+    origin: other-publication
+    pass: full-report
+    problem: "Can a sampled graph network reduce training noise by reusing representations from earlier updates?"
+    purpose: "Use previously computed node activations as a reference for neighbor estimates."
+    keywords: ["reduce sampling variance","historical node states","stored activations","control variate"]
+    source_terms: ["Chen, Zhu and Song","variance reduction","historical activations"]
+    operation: "Retain historical node activations across updates and use them as a control variate for sampled neighbor aggregation. This is a training procedure with persistent graph-wide state and refresh rules."
+    condition: "The report supports this choice at the level of the stored reference and its purpose. It does not reconstruct the full refresh algorithm. The later experiments also changed width, dropout and normalization. An unbiased linear estimate does not establish an unbiased network gradient."
+    evidence: "Chen, Zhu and Song, Stochastic Training of Graph Convolutional Networks with Variance Reduction, §2.3, discussed in §9.2’s last paragraph and the comparison in report §3."
+    section: 92-reduce-wasted-sampling-without-claiming-an-unbiased-complete-network
+  - id: "replace-node-features-with-noise"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much of node classification depends on informative features when links remain available?"
+    purpose: "Test sensitivity to degrading the observed attributes while keeping graph structure."
+    keywords: ["corrupt node features","attributes unreliable","replace features with noise","structural information"]
+    source_terms: ["Gaussian noise","Figure 3"]
+    operation: "Replace an increasing fraction of the citation feature matrix with random Gaussian noise and compare micro-F1 for pooling and graph-convolution aggregators."
+    condition: "The comparison varies the feature signal on the citation task. It does not validate training solely on arbitrary identities or generalization to a new graph."
+    evidence: "Hamilton et al., Appendix E, Figure 3; the report's Figure 3 row identifies the intervention and limits."
+    section: "2-what-the-figures-and-algorithms-establish"
+  - id: "anchor-new-lookup-rows"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How can newly fitted node embeddings stay in the coordinate system used by a trained classifier?"
+    purpose: "Use known nodes to anchor the learned lookup vectors of newly arrived nodes."
+    keywords: ["growing graph","embedding alignment","frozen earlier embeddings","new node context"]
+    source_terms: ["online DeepWalk","context nodes","orthogonal invariance"]
+    operation: "Freeze embeddings of existing nodes when fitting new ones. Compare allowing the sampled context to contain new nodes with restricting it to nodes already fitted."
+    condition: "The restricted variant needs reachable previously fitted nodes. Unrestricted fitting can run on a disconnected new component, whose coordinate system has no guaranteed alignment to the trained classifier. The authors report the better variant rather than separate results that establish which restriction is preferable."
+    evidence: "The report's online DeepWalk paragraph identifies additional walks and optimization. Hamilton et al., Appendices C and D, specify the context restriction, frozen rows and best-of-two reporting."
+    section: "3-evidence-conditions-and-competing-explanations"
+report_notes:
+  - id: masked-recurrent-inputs
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a recurrent neighbor encoder keep real nodes whose features are all zero?"
+    purpose: "Distinguish actual neighbors from padding without consulting feature magnitude."
+    keywords: ["all-zero nodes","padding mask","sequence lengths"]
+    source_terms: ["explicit real lengths"]
+    operation: "Pass recorded list lengths or membership masks to the recurrent layer, run every real occurrence including zero rows, and read the last real state. Return a zero summary for an empty list."
+    condition: "Requires a sampler that preserves list membership. The release’s nonzero-row heuristic can remove a real protein. The historical data contain real all-zero rows."
+    evidence: "Tutorial rule in §5.3, Long short-term memory, with a distinguishing example in §5.4 and a release comparison in §4."
+    section: 53-aggregators-initialization-and-gradients
+  - id: sampled-inference
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I stabilize predictions that depend on a random sample of neighbors?"
+    purpose: "Make graph inference repeatable and test variation across sample plans."
+    keywords: ["inference variance","seeded samples","ensemble probabilities","repeatable node predictions"]
+    source_terms: ["inference sampling policy"]
+    operation: "Save a fixed node/layer sampling plan per snapshot. For multiple plans, run the classifier for each seed and average probabilities before thresholding or taking the largest class score."
+    condition: "Keep node IDs, class order and graph version aligned. Recurrent inference also needs sequence permutations. Validation must justify the extra computation."
+    evidence: "Section 6.4, first two paragraphs. These are the report’s specified deployment policies."
+    section: 64-inference-and-reproducibility
+  - id: full-neighbor-inference
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I remove random draws at prediction time after training with sampled neighbors?"
+    purpose: "Compute a deterministic mean or pooling encoder on the permitted graph."
+    keywords: ["all neighbors at test","deterministic inference","full receptive field"]
+    source_terms: ["full-neighborhood inference"]
+    operation: "For each layer compute all required previous states, aggregate over all eligible neighbors, and only then expose the next states."
+    condition: "Check validation for the training-to-inference change and budget intermediate storage. Mean or maximum remains well-defined without assigning a sequence order."
+    evidence: "Section 6.4, third paragraph, and §10’s full-neighborhood cost discussion."
+    section: 64-inference-and-reproducibility
+  - id: directed-channels
+    origin: report-proposal
+    pass: full-report
+    problem: "Should relations entering and leaving a device have different effects on its prediction?"
+    purpose: "Preserve direction when borrowing information from neighbors."
+    keywords: ["incoming and outgoing links","directional effects","separate relations","device prediction"]
+    source_terms: ["directed mean channels"]
+    operation: "Sample incoming and outgoing neighbors separately. Concatenate the center and both means, transform them and train on node labels. To extend an incoming-only model copy its input blocks and initialize the new outgoing block to zero."
+    condition: "The inputs must respect the prediction cutoff and the direction of influence. Exact initial preservation requires unchanged incoming samples. Test the effect on new devices or times."
+    evidence: "Proposed transfer to directed operational graphs in §8.2."
+    section: 82-directed-operational-networks-with-node-level-classification
+  - id: degree-logits
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a classifier use the number of neighbors even if identical neighbors have identical embeddings?"
+    purpose: "Expose absolute degree directly at the node prediction head."
+    keywords: ["absolute counts","neighbor count","degree channel","identical neighbors"]
+    source_terms: ["degree-logit adapter"]
+    operation: "Add one learned class coefficient times log(1 + visible degree) to each classifier logit. Start the coefficients at zero and fit them with existing evidence from labels."
+    condition: "Initial predictions are preserved. Only the head gains access to counts. Compare by degree and held-out graph to test whether the relationship transfers."
+    evidence: "Report §9.1, node-classification extension. The preceding repetition counterexamples are also discussed in Xu et al. §5."
+    section: 91-multiplicity-and-rare-neighbor-information-can-disappear
+  - id: sum-in-encoder
+    origin: report-proposal
+    pass: full-report
+    problem: "Can counts affect a node embedding itself instead of only its class scores?"
+    purpose: "Replace the relative-frequency summary with a size-sensitive neighborhood sum."
+    keywords: ["absolute counts","neighbor multiplicity","export embedding","repeated neighbors"]
+    source_terms: ["full-neighbor sum","degree times sampled mean"]
+    operation: "Sum all neighbor states before the center update, or estimate that sum by multiplying a uniform sampled mean by the full visible degree. Retrain the encoder under the new scales."
+    condition: "The estimate is unbiased only for the linear sum conditional on fixed states. Later normalization can still erase a pure scale difference. No general injectivity guarantee follows."
+    evidence: "Report §9.1, last paragraph, proposes these replacements for the existing mean encoder."
+    section: 91-multiplicity-and-rare-neighbor-information-can-disappear
+  - id: importance-mean
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I sample promising neighbors more often while keeping the intended linear mean?"
+    purpose: "Correct nonuniform sampling for a fixed set of neighbor states."
+    keywords: ["importance sampling","rare neighbors","biased sampling","inverse probability weighting"]
+    source_terms: ["feature-informed sampling","importance-weighted mean"]
+    operation: "Mix a uniform distribution with positive probabilities based on transformed feature norms, draw with replacement, and average each sampled state divided by degree times its recorded draw probability."
+    condition: "Use only for the mean, keep every occurrence and use strictly positive probabilities. No guarantee extends through later nonlinearities. Compare equal fanouts and include table rebuild cost."
+    evidence: "Report §9.2 gives the formula and calculation. Its importance sampler is separate from the historical-activation algorithm cited there."
+    section: 92-reduce-wasted-sampling-without-claiming-an-unbiased-complete-network
+  - id: relation-branch
+    origin: report-proposal
+    pass: full-report
+    problem: "Can an existing model start using a new relation type while preserving its initial predictions?"
+    purpose: "Introduce an additional route without suppressing existing neighbors."
+    keywords: ["edge type","new relation","preserve predictions","gated branch"]
+    source_terms: ["gated relation channel"]
+    operation: "Extend dependency sampling to include the extra relation. Project its mean with a nonzero initialized matrix, scale it with a zero-initialized scalar, and add to the old preactivation. Fit the new gate and then its matrix as gradients become available."
+    condition: "Existing graph routes, normalization and draws must be retained at conversion. Compare the additional relation against a comparable increase in the old sampling budget."
+    evidence: "Report’s proposed extension and gradient argument in §9.3."
+    section: 93-add-a-relation-specific-route-without-disturbing-the-old-predictor-initially
+  - id: triangle-channel
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a node classifier use local triangle counts when repeated neighbor features hide them?"
+    purpose: "Supply an explicit structural quantity at prediction time."
+    keywords: ["local cycles","triangle counts","clustering coefficient","identical features"]
+    source_terms: ["enumerate neighbor pairs","triangle count adapter"]
+    operation: "Enumerate unordered pairs of permitted neighbors and test whether each pair is joined. Add log(1 + triangle count) to a node classifier through a zero-initialized class coefficient."
+    condition: "Needs permitted connectivity at prediction and up to quadratic work in each degree. The paper’s existence argument does not establish that a finite sampled encoder learns triangle counts."
+    evidence: "Report §9.4, triangle calculation and final paragraph. The count channel is a report proposal."
+    section: 94-do-not-overread-the-structural-theorem

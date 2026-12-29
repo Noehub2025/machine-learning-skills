@@ -1,0 +1,521 @@
+report: ../swad-2021-domain-generalization.md
+choices:
+- id: swa-fixed-interval
+  pass: full-report
+  problem: How can I average weights from a fixed late portion of one training run without choosing the interval from validation
+    loss?
+  purpose: Replace a collection of checkpoints with one deployed model.
+  keywords:
+  - fixed tail
+  - sparse checkpoint average
+  - same trajectory
+  - constant learning rate
+  - domain generalization
+  source_terms:
+  - stochastic weight averaging
+  - Table 5
+  operation: Run the live optimizer at a constant rate and take an arithmetic mean of matching parameter tensors at fixed
+    late intervals. Deploy the averaged classifier.
+  condition: Use aligned parameters from one trajectory. Table 5 fixes updates 4000–5000 and samples every 100 updates,
+    as in the matched cyclic arm. The comparison uses labeled source domains and the same source-to-target split.
+  origin: paper-or-release
+  evidence: Cha et al., Section 4.3 Table 5, reports 81.6% mean out-of-domain accuracy on PACS and VLCS for this constant-rate
+    arm. The matched cyclic arm scores 81.2% and is also the cyclic SWA baseline in Table 3.
+  section: evidence-and-competing-explanations
+- id: dense-fixed-tail
+  pass: full-report
+  problem: What if I weight every successful update equally in a fixed averaging tail instead of taking periodic snapshots?
+  purpose: Choose the sampling density independently of interval selection.
+  keywords:
+  - dense averaging
+  - fixed tail
+  - every optimizer step
+  - stochastic weight averaging
+  - uniform weights
+  source_terms:
+  - dense fixed tail
+  - Table 5
+  operation: Keep the live optimizer unchanged and average its post-update weights at every step in a fixed late interval.
+    Deploy the resulting classifier.
+  condition: The comparison fixes the constant learning rate and interval policy. The interval uses a preset schedule.
+  origin: paper-or-release
+  evidence: Table 5 reports 81.7% mean for the dense fixed tail and 81.6% for the sparse fixed tail across PACS and VLCS.
+  section: evidence-and-competing-explanations
+- id: sparse-selected-interval
+  pass: full-report
+  problem: Can I use source validation to choose a checkpoint averaging interval while storing only sparse samples?
+  purpose: Retain data-driven start and stop boundaries with less frequent weight sampling.
+  keywords:
+  - sparse average
+  - choose averaging interval
+  - source validation
+  - target-blind model selection
+  source_terms:
+  - sparse selected interval
+  - Table 5
+  - SWAD
+  operation: Use labeled source validation to choose the averaging interval on one constant-rate trajectory. Within that
+    interval average only periodic parameter snapshots and deploy one model.
+  condition: Requires labeled source validation and aligned checkpoints. The target is held out. This comparison changes
+    density with the selected interval policy held fixed.
+  origin: paper-or-release
+  evidence: Table 5 reports 82.2% mean for sparse sampling and 83.0% for dense sampling with a selected interval across
+    PACS and VLCS.
+  section: evidence-and-competing-explanations
+- id: selected-start-fixed-end
+  pass: full-report
+  problem: Can validation decide when to start averaging while training proceeds to a fixed end?
+  purpose: Compare convergence-triggered averaging with and without a validation-selected end.
+  keywords:
+  - start averaging after convergence
+  - average to final update
+  - no loss-based stop
+  - early stopping control
+  source_terms:
+  - selected start
+  - Table 5
+  - dense averaging
+  operation: Detect the start from source validation, then average every post-update weight through the final prescribed
+    iteration and ship the average.
+  condition: Uses a constant-rate trajectory and labeled source validation. Late weights still contribute even if validation
+    loss rises.
+  origin: paper-or-release
+  evidence: Table 5 reports 82.4% mean with the selected start and fixed end versus 83.0% with a selected end across PACS
+    and VLCS. The two PACS means are both 87.1%.
+  section: evidence-and-competing-explanations
+- id: release-dense-segments
+  pass: full-report
+  problem: How can I average every update while running validation only at widely spaced checkpoints?
+  purpose: Preserve dense within-segment sampling without validating each weight.
+  keywords:
+  - dense weight averaging
+  - periodic validation
+  - segment average
+  - live endpoint loss
+  - source macro average
+  source_terms:
+  - SWAD
+  - LossValley
+  - PUT
+  operation: After each successful update add the live parameters to a detached segment mean. At a check evaluate the live
+    endpoint, average example losses within each source, and give each source mean equal weight. Send the segment mean and
+    endpoint loss together to the release selector.
+  condition: Labeled source holdouts share a class mapping. The first zero-indexed segment represents one update. Later
+    segments normally represent one full validation stride. The release selector gives each accepted segment commit equal
+    weight.
+  origin: paper-or-release
+  evidence: The pinned training caller, validation code, and stride-two trace distinguish scoring the endpoint from scoring
+    the segment mean and equal-source loss from pooled loss.
+  section: 1-update-the-live-network-and-form-dense-segments
+- id: release-loss-valley
+  pass: full-report
+  problem: How do I select the low-loss portion of one trajectory using labeled source holdouts and periodic validation?
+  purpose: Exclude a sustained rise while retaining one averaged model for an unseen domain.
+  keywords:
+  - labeled source validation split
+  - choose averaging interval
+  - loss valley
+  - source validation
+  - target-blind model selection
+  - overfit tail
+  - patience
+  source_terms:
+  - LossValley
+  - SWAD
+  - FINISH
+  operation: Open after the first lowest loss in a complete convergence window occurs at its oldest position. Set the threshold
+    to a multiple of that window mean. Use delayed queue commits and stop before committing a window whose minimum strictly
+    exceeds the threshold. Finish with the stored average, drain eligible pending segments when still open, or return the
+    latest segment mean if no valley opened.
+  condition: Use the author release's segment means and endpoint losses. Treat a committed segment as one outer observation,
+    even when represented update counts differ. The initial seed is a copy with zero outer count. Finish once and reuse
+    the chosen model.
+  origin: paper-or-release
+  evidence: The pinned selector and average constructor support these boundaries. The worked sequence exports weight 3 versus
+    appendix weight 2 for the same representative weights and losses.
+  section: 2-select-the-interval-in-the-author-release
+- id: appendix-per-update-valley
+  pass: full-report
+  problem: How can I use validation to select an exactly uniform mean over individual updates?
+  purpose: Reproduce the appendix interval policy when validation is available for each update.
+  keywords:
+  - choose averaging interval
+  - loss valley
+  - equal update weights
+  - every-update validation
+  - end before overfitting
+  source_terms:
+  - SWAD
+  - Supplement Algorithm 1
+  - APPENDIX_PREDICT
+  operation: Start at the oldest minimum of a complete convergence window and set the threshold to a multiple of its mean.
+    End immediately before a complete window with every loss strictly above threshold. Average the individual weights in
+    the inclusive interval and deploy.
+  condition: Needs a finite live validation loss per update, aligned parameters and fixed buffers. If no start is detected,
+    the printed fallback also includes initialization.
+  origin: paper-or-release
+  evidence: Supplement Algorithm 1 and the scalar trace support the inclusive average and mean threshold. The segmented
+    release can export a different weight.
+  section: 3-reconstruct-the-appendix-version-when-exact-per-update-weights-matter
+- id: main-text-loss-boundary
+  pass: full-report
+  problem: Which reference loss and endpoint does the main-text description use for validation-driven averaging?
+  purpose: Identify the published boundary rule that uses the start loss.
+  keywords:
+  - loss threshold reference
+  - start loss
+  - averaging end boundary
+  - paper and release difference
+  source_terms:
+  - SWAD §3.2
+  - tolerance ratio
+  operation: Use the detected start's validation loss as the basis for the tolerance multiplier. The main text describes
+    the first failing index as the end.
+  condition: The description supplies these boundary decisions. The appendix supplies different boundaries and the release
+    commits segments with a queue. The report does not attribute a separate result to the main-text variant.
+  origin: paper-or-release
+  evidence: The main-text §3.2 and appendix comparison distinguishes thresholds of 1.2 and 1.44 in the worked start-window
+    example.
+  section: 3-reconstruct-the-appendix-version-when-exact-per-update-weights-matter
+- id: balanced-source-erm
+  pass: full-report
+  problem: How can I give each labeled source domain equal training influence per optimizer update?
+  purpose: Create a source-balanced empirical risk minimization trajectory for a held-out-domain classifier.
+  keywords:
+  - equal source weighting
+  - labeled domains
+  - balanced minibatch
+  - pooled classifier
+  - source risk
+  source_terms:
+  - ERM
+  - CE
+  - ResNet-50
+  operation: Draw the same number of examples per source, concatenate images and matched labels, and update the shared pretrained
+    encoder and classifier on mean cross-entropy.
+  condition: Use disjoint source holdouts and one shared label mapping. Equal counts make domain contributions equally weighted
+    within a step. Any average is maintained outside the gradient path.
+  origin: paper-or-release
+  evidence: Block 1 documents the updates. The adoption section identifies the pretrained residual network, linear head
+    and frozen running statistics used in the domain-generalization recipe.
+  section: 1-update-the-live-network-and-form-dense-segments
+- id: frozen-normalization
+  pass: full-report
+  problem: How can I deploy averaged weights with a consistent batch normalization state without another data pass?
+  purpose: Keep running statistics fixed as affine parameters change and are averaged.
+  keywords:
+  - batch normalization
+  - frozen running statistics
+  - weight averaging
+  - no calibration pass
+  source_terms:
+  - SWAD frozen backbone
+  - running mean
+  - running variance
+  operation: Keep pretrained normalization means and variances fixed during fine-tuning. Average the trainable parameters,
+    including applicable normalization affine parameters, and deploy the selected model with the same buffers.
+  condition: Requires a host configured with frozen statistics and matching buffer values. Fixed statistics leave scale
+    and offset trainable in this recipe.
+  origin: paper-or-release
+  evidence: The published domain-generalization runs and pinned backbone freeze the statistics. The adaptation section distinguishes
+    the trainable affine parameters.
+  section: 4-finish-normalization-and-measure-local-flatness
+- id: recalibrate-normalization
+  pass: full-report
+  problem: How do I align batch normalization buffers with weights averaged from an unfrozen training run?
+  purpose: Refresh statistics for the exported weights before evaluation.
+  keywords:
+  - batch normalization
+  - recalibration
+  - averaged weights
+  - stale running statistics
+  source_terms:
+  - RECALIBRATE
+  - reset counters
+  - cumulative batch averages
+  operation: Reset running means, variances and counters. Use cumulative updates during a gradient-free pass on balanced
+    source training batches while holding the selected parameters fixed. Restore normal momentum and deploy in evaluation
+    mode.
+  condition: Apply when statistics changed during training and the model carries running buffers. Requires representative
+    source inputs. The release uses 500 batches, or 10 in debug mode.
+  origin: paper-or-release
+  evidence: Block 4 and the pinned normalization utility explain why the same averaged parameters with stale buffers can
+    predict differently.
+  section: 4-finish-normalization-and-measure-local-flatness
+- id: random-direction-loss
+  pass: full-report
+  problem: How can I estimate how sensitive a fitted model's loss is to parameter perturbations across several radii and
+    data splits?
+  purpose: Compare average loss along matched random rays in parameter space.
+  keywords:
+  - flatness probe
+  - random directions
+  - paired perturbation
+  - source and target loss
+  - local sharpness
+  source_terms:
+  - SWAD Figure 3
+  - local_flatness_test
+  operation: Draw a normalized Gaussian direction for each repeat. Reuse it across all radii and splits, measure each loss
+    change from the unperturbed model, and average across repeats.
+  condition: Freeze evaluation buffers and use matched examples, parameter scales and radii. The target split is used retrospectively.
+    Random-direction mean estimates typical sampled changes rather than a worst-case loss.
+  origin: paper-or-release
+  evidence: Block 4, Figure 3 and the pinned diagnostic loop document 100 directions and show how redrawing within a repeat
+    breaks the pairing.
+  section: 4-finish-normalization-and-measure-local-flatness
+- id: trajectory-loss-plane
+  pass: full-report
+  problem: How can I compare loss regions around three checkpoints and the mean of their weights?
+  purpose: Plot source and target contours on a shared plane tied to one trajectory.
+  keywords:
+  - loss contour
+  - three checkpoints
+  - weight centroid
+  - source target geometry
+  source_terms:
+  - SWAD Figure 4
+  - Gram–Schmidt
+  - centroid
+  operation: Form an orthonormal plane from two independent checkpoint differences. Evaluate each split on the same parameter
+    grid and plot the three checkpoints and their arithmetic centroid on the contours.
+  condition: Requires three noncollinear aligned checkpoints. Keep buffers fixed, keep split scales interpretable, and treat
+    the target as retrospective evidence. The centroid describes those three checkpoints.
+  origin: paper-or-release
+  evidence: The diagnostic block and Figure 4 distinguish the display centroid from the full dense trajectory and document
+    the degenerate-plane case.
+  section: 4-finish-normalization-and-measure-local-flatness
+- id: coral-with-swad
+  pass: full-report
+  problem: Can I retain a domain alignment objective while averaging its weights using source validation?
+  purpose: Add a detached averaging wrapper to an objective that aligns sources.
+  keywords:
+  - domain alignment
+  - correlation alignment
+  - loss-based weight averaging
+  - unseen domain
+  source_terms:
+  - CORAL+SWAD
+  - Table 4
+  operation: Train the live classifier with the correlation alignment objective, monitor source validation, and export the
+    selected arithmetic average of that trajectory for one classifier pass.
+  condition: Keep the host's loss and optimizer steps. Requires labeled source holdouts and shared parameter identities.
+    Published rows did not give every baseline the same tuning allowance.
+  origin: paper-or-release
+  evidence: Table 4 reports 67.3% mean held-out accuracy for correlation alignment plus SWAD in the five-dataset study.
+  section: evidence-and-competing-explanations
+- id: sam-with-swad
+  pass: full-report
+  problem: Can I average weights after an optimizer update that already targets local sharpness?
+  purpose: Combine weight perturbation during training and checkpoint averaging for export.
+  keywords:
+  - sharpness-aware optimizer
+  - loss-based weight averaging
+  - optimizer wrapper
+  - unseen domain
+  source_terms:
+  - SAM+SWAD
+  - Table 4
+  operation: Run the live sharpness-aware optimizer and collect the weights after its completed update. Use labeled source
+    validation to select a mean of the trajectory and export one classifier.
+  condition: Preserve the host optimizer and use complete nontransient weights. Both mechanisms act on the same run. Tuning
+    allowances differ between rows.
+  origin: paper-or-release
+  evidence: Table 4 reports 65.5% for sharpness-aware minimization plus SWAD and 66.9% for empirical risk minimization plus
+    SWAD over five datasets.
+  section: evidence-and-competing-explanations
+- id: imagenet-fixed-dense-tail
+  pass: full-report
+  problem: Can I use dense tail averaging for corruption and rendition robustness without a validation-loss trigger?
+  purpose: Export a single averaged model following a fixed late training phase.
+  keywords:
+  - corruption robustness
+  - dense weight averaging
+  - fixed 80 percent start
+  - constant learning rate tail
+  source_terms:
+  - SWAD Table 6
+  - ImageNet-C
+  - ImageNet-R
+  - Supplement B.6
+  operation: Warm up, then decay the rate to one twentieth of its scaled value by epoch 72 of 90. Hold that rate constant
+    and average every subsequent update for the deployed classifier.
+  condition: The published large-batch ImageNet recipe uses a fixed switch at 80% of training. Its result jointly reflects
+    this trajectory and the average.
+  origin: paper-or-release
+  evidence: Supplement B.6 details the schedule. Table 6 gives 55.7 mean corruption error and 38.8% ImageNet-R accuracy
+    for the dense variant.
+  section: use-adaptation-and-operational-limits
+- id: ensemble-averaged-runs
+  pass: full-report
+  problem: When can I combine several independently trained models whose weights are each smoothed over time?
+  purpose: Compare a multi-model prediction ensemble with a single averaged predictor.
+  keywords:
+  - independent runs
+  - time-smoothed checkpoints
+  - prediction ensemble
+  - domain generalization
+  source_terms:
+  - Arpit et al. 2022
+  - moving average
+  - ensemble of averages
+  operation: Smooth weights within each independent run. Keep the resulting predictors separate and combine their predictions
+    for unseen-domain evaluation.
+  condition: Uses multiple training trajectories and inference passes. Within-run smoothing presumes aligned coordinates.
+    The report gives the design distinction without specifying a fusion formula.
+  origin: other-publication
+  evidence: The prior-work paragraph attributes simple moving averages and an ensemble of independently trained averaged
+    models to Arpit et al. (2022).
+  section: where-the-change-enters-the-training-process
+- id: cutmix-pacs-comparison
+  pass: full-report
+  problem: Can I improve a held-out-domain classifier by mixing labeled image regions during training instead of changing
+    checkpoint selection?
+  purpose: Compare a region-replacement augmentation with weight averaging on the same classification task.
+  keywords:
+  - CutMix
+  - region replacement
+  - area-weighted labels
+  - held-out domain
+  - augmentation baseline
+  source_terms:
+  - Yun et al. CutMix
+  - SWAD Table 3
+  - PACS
+  operation: Replace a rectangular patch of one training image with the corresponding patch of another and mix their class
+    targets according to replaced area. Fit and deploy the image classifier under the task's evaluation protocol.
+  condition: This is the published CutMix comparator, not the averaging algorithm. The SWAD report does not recover its
+    alpha or exact implementation. Table 3 uses a separate 60/20/20 source train/validation/test protocol.
+  origin: other-publication
+  evidence: The operation comes from Yun et al. The SWAD report's Table 3 gives 83.8% held-out and 97.6% source-domain accuracy
+    for CutMix, versus 87.1% and 97.7% for SWAD on PACS.
+  section: evidence-and-competing-explanations
+- id: validation-accuracy-window-search
+  pass: full-report
+  problem: Can I select both averaging endpoints by the predictive accuracy of the averaged model?
+  purpose: Compare direct source-validation selection with the overfit-aware loss rule.
+  keywords:
+  - fit on validation
+  - validation accuracy window
+  - search both endpoints
+  - dense checkpoint averaging
+  source_terms:
+  - SWADfit-on-val
+  - Table 5
+  - Val Val
+  operation: Train the same live trajectory at a constant rate, form dense averages over candidate start and end positions,
+    and select the window with the best accuracy on labeled source validation data.
+  condition: Keep target data out of selection. This selector reuses source validation to search both endpoints and may
+    overfit it. The paper does not specify an exact candidate-grid implementation.
+  origin: paper-or-release
+  evidence: Cha et al., Table 5, SWADfit-on-val row. Its dense constant-rate PACS/VLCS mean out-of-domain accuracy is 82.4%;
+    the proposed loss-boundary dense constant-rate row reaches 83.0%.
+  section: evidence-and-competing-explanations
+- id: swa-cyclic-fixed-interval
+  pass: full-report
+  problem: Can I use a cyclic learning rate while holding the sparse averaging interval fixed?
+  purpose: Test schedule shape at the same late capture positions.
+  keywords:
+  - cyclic fixed tail
+  - fixed capture interval
+  - sparse SWA
+  - period reset
+  source_terms:
+  - SWAw/ cyclic
+  - Table 5
+  - SWA Table 3
+  operation: Continue the live trajectory with the cyclic SWA rate schedule and average the checkpoints every 100 updates
+    in the fixed 4000–5000 interval.
+  condition: Use the same source validation and untouched out-of-domain evaluation protocol as the constant-rate sparse
+    row. This schedule arm uses no learned averaging boundaries.
+  origin: paper-or-release
+  evidence: Cha et al., §4.3 Table 5 cyclic row, also used in Table 3. The PACS/VLCS mean out-of-domain accuracy is 81.2%
+    in this configuration.
+  section: evidence-and-competing-explanations
+report_notes:
+- id: matched-flatness-controls
+  pass: full-report
+  problem: How can I separate checkpoint noise, removal of overfit weights and measured flatness on the same trajectory?
+  purpose: Compare results under controls that share the live optimization trajectory.
+  keywords:
+  - mechanism test
+  - remove overfit tail
+  - checkpoint smoothing
+  - matched comparison
+  - parameter rescaling
+  source_terms:
+  - SWAD Tables 3–5
+  - Euclidean sharpness
+  - Dinh et al.
+  operation: Compare the endpoint, sparse and dense fixed-tail means, validation-selected means and a prediction ensemble
+    from the same iterates. Evaluate an equivalent parameter rescaling separately to test diagnostic dependence on coordinates.
+  condition: Hold initialization, update budget, source split, validation cadence, buffers and tuning allowance fixed. Use
+    the target for held-out assessment only. This comparison is proposed in the report.
+  origin: report-analysis
+  evidence: The paragraph after the comparison table gives the controlled experiment. It attributes equivalent rectified-network
+    rescaling to Dinh et al.
+  section: evidence-and-competing-explanations
+- id: update-weighted-segments
+  pass: full-report
+  problem: How can I weight accepted segments by the number of optimizer updates they represent without changing which segments
+    were selected?
+  purpose: Compare equal-update and equal-segment exports from the same commit log.
+  keywords:
+  - unequal segment lengths
+  - count-weighted average
+  - every-update weighting
+  - exact replay
+  source_terms:
+  - EXPORT_BY_UPDATE
+  - outer PUT
+  - SWAD
+  operation: Store each accepted segment mean and its count. Replay one occurrence per outer commit and combine means weighted
+    by each represented update count. Use the original result if no commit occurred and reuse its buffers.
+  condition: Preserve the original selection order and any repeated commits. Use positive counts and finite aligned means.
+    This changes weighting only and needs a held-out transfer comparison.
+  origin: report-proposal
+  evidence: The worked one-update and three-update example yields weight 5 with count weighting and 4 with equal segment
+    weighting.
+  section: a-bounded-change-for-unequal-segment-lengths
+- id: average-changing-adapters
+  pass: full-report
+  problem: Can I store only the small trainable part of a model when averaging its weights for deployment?
+  purpose: Reduce averaging state for adapter-only training across one trajectory.
+  keywords:
+  - adapter-only averaging
+  - frozen base
+  - average trainable tensors
+  - storage saving
+  source_terms:
+  - SWAD retrofit
+  - parameter identity
+  - frozen buffers
+  operation: Average only the changing adapter tensors and restore them into the same frozen base for prediction.
+  condition: Requires an identical base, identical untracked buffers across the accepted interval and the same parameterization.
+    Recalibrate changing statistics separately if needed. The storage saving is a proposed adaptation.
+  origin: report-proposal
+  evidence: The retrofit paragraph states the conditions for omitting frozen tensors and warns against averages across independently
+    initialized networks or mismatched class rows.
+  section: use-adaptation-and-operational-limits
+- id: recovery-state
+  pass: full-report
+  problem: Which state must I keep to resume validation-selected weight averaging without changing the export?
+  purpose: Resume the live optimizer and delayed selector on the same update clock.
+  keywords:
+  - resume training
+  - weight averaging state
+  - selector queues
+  - skipped optimizer steps
+  source_terms:
+  - SWAD recovery
+  - LossValley
+  - segment count
+  operation: Save the live model, optimizer, scheduler, random and data positions, buffers, current accumulator, both queues,
+    threshold, flags, final accumulator and validation cadence together. Advance the selector only on completed optimizer
+    updates.
+  condition: The release's optional model snapshot alone cannot supply the full state. Recovery equivalence has not been
+    executed. Skipped mixed-precision steps must not advance counts.
+  origin: report-proposal
+  evidence: The resource and recovery paragraph specifies the complete state and proposes validation before publishing a
+    checkpoint.
+  section: use-adaptation-and-operational-limits

@@ -1,0 +1,476 @@
+report: ../fsq-2024-finite-scalar-quantization.md
+choices:
+  - id: fixed-scalar-grid
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can each local representation become a discrete symbol without learning or searching a dictionary of vectors?"
+    purpose: "Quantize a few projected coordinates independently and use their product as the vocabulary."
+    keywords: ["discrete representation", "fixed grid", "tokenizer", "no learned codebook", "quantize continuous features", "one symbol per position", "choose a discrete representation"]
+    source_terms: ["finite scalar quantization", "FSQ", "implicit codebook"]
+    operation: "Project each encoder position to d real coordinates. For each ordered level count L, bound the coordinate by a shifted and scaled tanh, round to the nearest integer with nearest-even ties, and divide by floor(L/2) for the signed decoder input. Pass it through the decoder-side projection. No learned grid or codebook loss is used."
+    condition: "The supplement and notebook implement tan(offset/scale) for even levels and an asymmetric signed range. The learned projections and host reconstruction objective remain. The encoder can still use only a few grid points."
+    evidence: "FSQ §§3–4, supplement A.1, author notebook FSQ and round_ste at 2ae5194e. The linked encode block and even-channel example show the exact mapping."
+    section: encode-number-and-invert-a-grid-point
+  - id: straight-through-rounding
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a reconstruction loss train an encoder through a hard discretization step?"
+    purpose: "Return rounded values to the decoder while passing a surrogate derivative through the rounding operation."
+    keywords: ["hard discretization", "rounding gradient", "discrete bottleneck", "straight-through gradient", "train quantizer"]
+    source_terms: ["straight-through estimator", "round_ste"]
+    operation: "Use u+stop(round(u)-u) for each bounded coordinate and normalize it for the decoder. Differentiate the host's reconstruction or generator loss through that path to both learned projections and trunks. Stop the integer labels. At stage II freeze these parameters and decode predicted IDs."
+    condition: "Only rounding has unit surrogate derivative. The tanh derivative and decoder scale remain; saturation can weaken gradients. Packing and unpacking integers during tokenizer training removes the gradient even when forward values match."
+    evidence: "FSQ supplement A.1, original VQ-VAE predecessor and released round_ste. The linked surrogate-gradient paragraph distinguishes the inherited estimator from the report's hand derivative."
+    section: train-the-tokenizer-then-learn-to-predict-its-ids
+  - id: mixed-radix-index
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can several bounded discrete coordinates be stored and inverted as a single vocabulary item?"
+    purpose: "Give every ordered grid point one integer and reconstruct the decoder coordinates without searching a table."
+    keywords: ["one symbol per position", "pack discrete coordinates", "reversible code ID", "vocabulary mapping"]
+    source_terms: ["mixed-radix basis", "codes_to_indexes", "indexes_to_codes"]
+    operation: "Shift each rounded coordinate to a nonnegative digit. Multiply by the product of all preceding level counts and sum, making the first digit fastest. Invert using integer division and remainder, subtract the channel offset and normalize for the decoder. Store positions in the agreed order."
+    condition: "The actual vocabulary size is the product of the ordered levels. Labels, decoder and prior must use the same grid/checkpoint and position ordering. Reserved symbols are outside the image vocabulary."
+    evidence: "FSQ §3.1 and notebook lines 71–134; linked encode and unpack blocks distinguish the zero-based release convention from paper prose and the report's checked-integer port."
+    section: encode-number-and-invert-a-grid-point
+  - id: grid-level-budget
+    origin: paper-or-release
+    pass: full-report
+    problem: "How many levels and coordinates can a discrete bottleneck afford before the downstream predictor becomes the limiting cost?"
+    purpose: "Choose the actual joint vocabulary and its factorization while comparing reconstruction and prior-driven output quality."
+    keywords: ["token budget", "vocabulary size", "number of levels", "reconstruction versus generation", "discrete bottleneck capacity"]
+    source_terms: ["levels per channel", "codebook size sweep", "compression cost"]
+    operation: "Select an ordered tuple of levels whose product is near the intended vocabulary, retrain the tokenizer and its prior, then compare held-out reconstruction, sampling, code occupancy and conditional coding cost. UViM uses [7,5,5,5,5] for a nominal 4,096 target, yielding 4,375 IDs."
+    condition: "In the ImageNet-128 MaskGIT sweep larger grids improved reconstruction while sampling gains flattened near 4,096 and estimated coding cost rose. Figure 13 varies multiple factors; it cannot isolate a universal minimum level count."
+    evidence: "FSQ Table 1, Figs. 3 and 13, supplement A.4.1/A.4.4. The linked passage resolves the conflicting shorter appendix tuple."
+    section: choosing-the-grid-and-interpreting-the-evidence
+  - id: learned-nearest-row
+    origin: other-publication
+    pass: full-report
+    problem: "How can a discrete tokenizer learn the vectors available at each position?"
+    purpose: "Use a dictionary whose rows move toward assigned encoder outputs."
+    keywords: ["learned codebook", "nearest neighbor quantization", "discrete representation", "tokenizer alternatives", "assignment gradient", "choose a discrete representation"]
+    source_terms: ["vector-quantized variational autoencoder", "VQ-VAE", "codebook and commitment losses"]
+    operation: "Choose the learned row nearest each encoder vector in squared Euclidean distance and feed that row to the decoder. Pass reconstruction gradients to the encoder through a straight-through assignment. Update the selected row toward the detached encoder and penalize deviations of encoder outputs from detached selected rows."
+    condition: "This is the VQ-VAE predecessor. FSQ's MaskGIT comparison also used a utilization penalty and its UViM baseline used its own update/recovery scheme. Those recipes must be identified before comparing with a fixed grid."
+    evidence: "Van den Oord et al., VQ-VAE §§3.1–3.2 Eq. 3, and FSQ §§2–3, first paragraph of the linked heading."
+    section: what-changed
+  - id: moving-average-codebook
+    origin: other-publication
+    pass: full-report
+    problem: "How can a learned dictionary track assigned vectors without fitting its rows by a separate gradient loss?"
+    purpose: "Replace direct row-loss updates with discounted statistics of assigned encodings."
+    keywords: ["moving average", "update codebook rows", "running centroid", "assignment counts"]
+    source_terms: ["VQ-VAE moving-average update", "exponential moving average"]
+    operation: "Maintain a running count and sum of encoder vectors assigned to each row, and use their ratio to update its centroid. Keep nearest-row assignments and the reconstruction path to the encoder. Freeze the resulting dictionary for predicting and decoding IDs."
+    condition: "Needs a policy for sparse or empty assignments. These statistics define dictionary values during tokenizer training; they are distinct from averaging model weights for deployment or targets."
+    evidence: "Van den Oord et al., §§3.1–3.2 and appendix moving-average alternative, named in the linked first paragraph. The linked UViM code in the training section supplies an inherited discounted-count implementation."
+    section: what-changed
+  - id: entropy-regularized-codebook
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a tokenizer encourage a learned vocabulary to use more rows during training?"
+    purpose: "Encourage diverse aggregate assignments while retaining confident choices for each token."
+    keywords: ["codebook utilization", "unused tokens", "entropy penalty", "assignment diversity"]
+    source_terms: ["MaskGIT entropy loss", "VQ baseline"]
+    operation: "Add the host's entropy penalty to tokenizer training for learned vector quantization. The MaskGIT loss compares average per-position assignment entropy with the entropy of the aggregate assignment distribution. Keep the learned dictionary, decoder and second-stage masked predictor."
+    condition: "FSQ used this baseline in its ImageNet MaskGIT sweeps. VQ still lost active codes at large vocabularies there. The paper did not isolate the entropy penalty by switching it off in those rows."
+    evidence: "FSQ §4.2 and the first comparison row. The MaskGIT release at d7c8ec0, libml/losses.py entropy_loss, defines the inherited penalty."
+    section: choosing-the-grid-and-interpreting-the-evidence
+  - id: split-unused-codebook-rows
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a learned dictionary replace codes that almost never receive assignments?"
+    purpose: "Split a frequent row to repopulate a low-use row during tokenizer training."
+    keywords: ["dead codes", "unused tokens", "codebook utilization", "recover unused rows"]
+    source_terms: ["UViM", "codebook splitting"]
+    operation: "Use running assignment counts, split a frequently selected code into the location of a little-used one with a small perturbation, and divide its accumulated statistics across the pair. Keep the VQ tokenizer, image-conditioned prior and frozen decoder for later prediction."
+    condition: "Applies to learned dictionary rows. The depth comparison retained the remaining UViM pipeline. Its VQ baseline achieved 99% usage and 0.468 root mean squared error versus 0.78% and 0.490 without splitting."
+    evidence: "FSQ Table 2, NYU Depth v2 row and Fig. 6. The linked UViM release vit.py, split_the_most_frequent_embedding, specifies the inherited split."
+    section: choosing-the-grid-and-interpreting-the-evidence
+  - id: keep-unsplit-codebook
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens if a learned tokenizer updates assigned rows but spends no work replacing unused ones?"
+    purpose: "Keep the same learned dictionary and downstream dense prediction task while omitting code splitting."
+    keywords: ["no code splitting", "no dead-code recovery", "no row reseeding", "unused tokens", "learned codebook baseline"]
+    source_terms: ["UViM VQ without splitting", "NYU Depth v2"]
+    operation: "Train the usual UViM nearest-row VQ tokenizer and retain its row updates, while disabling replacement by splitting. Freeze it, train the image-conditioned predictor on its target tokens, and decode predicted IDs."
+    condition: "FSQ Table 2 reports 0.78% code usage and 0.490 depth root mean squared error without splitting, versus 99% and 0.468 with splitting. This control concerns the NYU depth setting, not all learned dictionaries."
+    evidence: "FSQ §5.3 Table 2 and Fig. 6; linked UViM host supplies the remaining row-update and prediction paths."
+    section: choosing-the-grid-and-interpreting-the-evidence
+  - id: scalar-entropy-compression
+    origin: other-publication
+    pass: full-report
+    problem: "How can a learned representation trade reconstruction error for the number of bits required to transmit it?"
+    purpose: "Combine bounded discrete scalar codes with a probability model of their coded length."
+    keywords: ["rate distortion", "entropy coding", "bounded scalar centers", "compress representations"]
+    source_terms: ["conditional probability model", "Mentzer et al. 2018", "scalar quantization"]
+    operation: "Quantize the encoded representation to finite scalar centers and train a conditional probability model for those symbols. Penalize coded length together with reconstruction distortion so the representation and entropy model can trade the two."
+    condition: "Requires a decoder and a synchronized coding model if producing a bitstream. This earlier compression objective differs from FSQ training a tokenizer and then fitting a task prior."
+    evidence: "Mentzer et al. (2018), §§3.1–3.5, named in the linked second paragraph. FSQ §4.2 separately estimates bits for learned priors."
+    section: what-changed
+  - id: freeze-tokenizer-train-prior
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a second model learn to predict discrete representations after a tokenizer has learned to reconstruct targets?"
+    purpose: "Turn a trained encoder into a fixed source of labels and keep its decoder available for prediction."
+    keywords: ["two-stage training", "frozen tokenizer", "learn discrete targets", "fixed token labels", "predict structured output"]
+    source_terms: ["stage I", "stage II", "MaskGIT", "UViM"]
+    operation: "Train the encoder, projections and decoder on the host reconstruction objective with differentiable rounded coordinates, retaining adversarial updates when the host uses them. Freeze all four. Encode training targets to integer labels, fit only the prior, then decode its predicted IDs with the frozen decoder."
+    condition: "Keep preprocessing, grid layout, ID meanings and required decoder context fixed. UViM's true dense labels enter label generation during training; only the task image and allowed context are available when predicting."
+    evidence: "FSQ §§4.1–4.4, inherited two-stage use of discretized representations; tokenizer_step, labels and render in the linked heading."
+    section: train-the-tokenizer-then-learn-to-predict-its-ids
+  - id: causal-dense-prior
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a model predict a structured target when the target is available for training and only the conditioning input is available at prediction?"
+    purpose: "Predict frozen tokenizer IDs one position at a time and reconstruct the dense output."
+    keywords: ["structured output", "autoregressive tokens", "predict dense labels", "previous token history", "image conditioning"]
+    source_terms: ["UViM", "autoregressive prior", "shifted token history"]
+    operation: "Train a causal prior with the task image, a start symbol and shifted true target tokens. Minimize next-ID cross-entropy, updating only the prior. At prediction draw IDs successively from the same order and previously generated history, then render them with the frozen tokenizer decoder and permitted context."
+    condition: "The target encoder is used for training labels only. Depth, segmentation and colorization use task-specific weights and metrics. An autoregressive path has a sequential generation cost even when code lookup is cheap."
+    evidence: "FSQ §§4.1–5, UViM Fig. 1 and §3, and the linked train_causal_prior and predict_dense blocks."
+    section: train-the-tokenizer-then-learn-to-predict-its-ids
+  - id: tokenizer-with-side-information
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a discrete representation use a side observation that will also be available when the target is decoded?"
+    purpose: "Condition the target tokenizer on the task image and allow the decoder to recover image-dependent detail."
+    keywords: ["side information", "condition decoder", "image context", "conditional generation", "structured output"]
+    source_terms: ["UViM tokenizer context", "panoptic quality"]
+    operation: "Train the tokenizer encoder on target labels and the corresponding image and give the same image to the tokenizer decoder. The second-stage predictor also receives the image. At prediction decode the predicted IDs with their image context."
+    condition: "In panoptic segmentation the with-context scores were 43.2 for FSQ and 43.4 for VQ, versus 40.2 and 39.0 without context. The image must remain available to a decoder trained with it."
+    evidence: "FSQ §4.1 and §5.3 Table 2 (COCO), UViM Fig. 1 and linked comparison row."
+    section: choosing-the-grid-and-interpreting-the-evidence
+  - id: tokenizer-without-side-information
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a decoder reconstruct a structured output from predicted symbols alone when only the predictor can see the conditioning input?"
+    purpose: "Learn a target tokenizer and decoder that reconstruct solely from the target representation while the predicting model can still use the image."
+    keywords: ["no decoder context", "no side information", "tokens alone", "image unavailable to decoder", "context-free tokenizer"]
+    source_terms: ["UViM without context", "FSQ without context", "VQ without context"]
+    operation: "Remove the image from both tokenizer encoder and decoder. During training encode the dense target alone, fit an image-conditioned predictor to its frozen IDs, and decode predicted IDs alone at test time. The second-stage predictor retains its task image."
+    condition: "FSQ Table 2 reports 40.2 panoptic quality for FSQ and 39.0 for VQ in this control. Removing image context from a trained conditional decoder without retraining is a different operation."
+    evidence: "FSQ §5.3 Table 2, comparison row and paper's description of removing RGB input from both VAE components. UViM's second-stage conditioning remains."
+    section: choosing-the-grid-and-interpreting-the-evidence
+  - id: drop-site-codes
+    origin: other-publication
+    pass: full-report
+    problem: "How can a tokenizer train its decoder to reconstruct with some local codes missing without changing the labels used by the next model?"
+    purpose: "Mask entire site vectors during tokenizer training and restore the full grid for label generation and decoding."
+    keywords: ["code dropout", "missing tokens", "mask latent sites", "decoder robustness", "unchanged labels"]
+    source_terms: ["UViM random code dropout", "decoder mask before projection"]
+    operation: "For each training example draw a threshold, determine how many position vectors to keep with the host rule, permute the keep mask across sites, and zero the rest before decoder projection. Optimize the reconstruction with this input. At stage II encode original IDs without dropout."
+    condition: "Documented in the pre-FSQ UViM depth and panoptic configs. The missing full FSQ experiment trainer limits claims about exactly which host preprocessing it retained. Dropped positions have zero decoder-to-encoder gradient on that step."
+    evidence: "UViM vit.py lines 275–295 and the two host configurations cited after tokenizer_step. The report explains the two-position example."
+    section: train-the-tokenizer-then-learn-to-predict-its-ids
+  - id: masked-token-prediction
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a model learn to recover missing symbols using visible context on both sides of each hidden position?"
+    purpose: "Fit a bidirectional prior on masked frozen tokenizer IDs."
+    keywords: ["predict hidden tokens", "bidirectional context", "mask training positions", "masked prediction", "parallel token generation"]
+    source_terms: ["MaskGIT", "masked image generation", "minimum masking ratio"]
+    operation: "Freeze the image tokenizer, sample missing positions in each image, replace them with MASK, and train a class-conditioned bidirectional prior to predict only the missing IDs. FSQ raises the minimum masked fraction to about 45%. In the host loss average over masked sites within each example and then average examples."
+    condition: "Tokenizer reconstruction uses the unmasked image. The released host smooths targets over the actual training classes. FSQ did not publish the connecting training program; the report's portable K-class loss is one realization."
+    evidence: "FSQ §4.3 and supplement A.4.2–3, MaskGIT configuration and weighted loss implementation cited in the masked-generation paragraph."
+    section: train-the-tokenizer-then-learn-to-predict-its-ids
+  - id: masked-loss-smoothing
+    origin: other-publication
+    pass: full-report
+    problem: "How can cross-entropy for a varying number of missing tokens reduce confidence in each one-hot target without favoring more heavily masked examples?"
+    purpose: "Smooth token targets and normalize the contribution from each example's masked sites."
+    keywords: ["label smoothing", "masked-token loss", "per-example weighting", "variable mask size"]
+    source_terms: ["weighted_sequence_cross_entropy_loss", "MaskGIT"]
+    operation: "In the inherited MaskGIT training loss mix the target class with a uniform distribution at smoothing 0.1. Average loss over the masked positions of one example, then average across examples when updating the prior on frozen IDs."
+    condition: "Use the number of classes actually supplied to the training loss. The inference slice of K image logits does not establish the training class count. The report's K-only reconstruction is explicitly scoped."
+    evidence: "MaskGIT class_cond config and losses.py lines 258–280, identified in the linked masked-generation paragraph. The full FSQ trainer was unavailable."
+    section: train-the-tokenizer-then-learn-to-predict-its-ids
+  - id: parallel-confidence-remasking
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a generator fill a token grid in parallel while letting uncertain predictions be revised?"
+    purpose: "Keep high-confidence samples and resample uncertain positions over several passes."
+    keywords: ["parallel token generation", "iterative refinement", "confidence remasking", "generate discrete tokens", "fixed inference steps", "generate images"]
+    source_terms: ["MaskGIT parallel decoding", "cosine schedule", "Gumbel confidence"]
+    operation: "Start with all image sites masked. Draw candidates for unknown sites, rank them using sampled-token log probability plus annealed Gumbel noise, and remask a decreasing number of low-confidence sites. Keep fixed sites, remove the class prefix, and decode the last full proposal. FSQ used 12 passes for its main result."
+    condition: "Only valid image IDs reach the decoder. Host strict confidence threshold and the report's deterministic tie handling can differ. The sampler requires repeated prior passes and is distinct from a deterministic coding order."
+    evidence: "FSQ §§4.3–4.4 apply the inherited MaskGIT decoder. The linked sample_image block and original decode lines 123–170 separate release and portable behavior."
+    section: train-the-tokenizer-then-learn-to-predict-its-ids
+  - id: conditional-logit-guidance
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the user change the strength of a generation condition at sampling time with a discrete-token predictor?"
+    purpose: "Combine conditional and unconditional predictions for each unknown position before drawing a code."
+    keywords: ["guidance strength", "conditional generation", "user-adjustable guidance", "unconditional prediction", "two predictions per step"]
+    source_terms: ["classifier-free guidance", "MaskGIT", "guidance weight alpha"]
+    operation: "Train the class-conditional masked prior with a missing-class branch by replacing 10% of class labels. At sampling combine image logits as conditional plus alpha times the difference between conditional and unconditional logits, normalize over legitimate image IDs, then sample and remask. Keep the tokenizer fixed."
+    condition: "Positive alpha amplifies the conditional difference. The two evaluations per iteration cost extra; the 256-pixel best reported FIDs used alpha 0.2 for FSQ and 0.1 for VQ, without displayed uncertainty."
+    evidence: "FSQ §§4.3–4.4 Eq. and Fig. 4. Linked sample_image implements the equation; the paper's accompanying verbal direction conflicts with its sign."
+    section: train-the-tokenizer-then-learn-to-predict-its-ids
+  - id: deterministic-group-coding
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a bidirectional masked predictor supply reproducible probabilities for coding a symbol sequence?"
+    purpose: "Use a reveal order both encoder and decoder can determine from already decoded symbols."
+    keywords: ["entropy coding", "deterministic reveal order", "grouped token prediction", "bits per symbol", "masked prior"]
+    source_terms: ["Masking Transformers Twice", "M2T", "compression cost"]
+    operation: "Follow a deterministic schedule to select the next group based on already decoded groups. Compute probabilities for every symbol in the group before revealing any member. Sum negative base-two log probabilities to estimate ideal conditional coding length."
+    condition: "FSQ uses this inherited M2T schedule for its masked-prior cost. A real bitstream additionally needs a synchronized coder, order and format. Random draw-and-remask generation cannot supply the same coding protocol."
+    evidence: "FSQ §4.2, citing Mentzer et al., M2T §4 Fig. 5; linked paragraph following the comparison table."
+    section: choosing-the-grid-and-interpreting-the-evidence
+  - id: code-coverage
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a developer measure how much of an available vocabulary a tokenizer actually uses?"
+    purpose: "Count distinct assigned codes on held-out data and compare that count with the actual vocabulary."
+    keywords: ["unused codes", "vocabulary coverage", "codebook utilization", "count active codes"]
+    source_terms: ["codebook usage", "Fig. 3c"]
+    operation: "Encode held-out examples, count the distinct assigned joint IDs and divide by the actual vocabulary size when reporting percentage coverage. Keep the encoder frozen and use the same data when comparing tokenizer variants."
+    condition: "A code counts once regardless of frequency. The MaskGIT sweep plots the number of used codes, and reported coverage percentages normalize by the actual product or dictionary size. Neither measure gives balance, coding length or prior accuracy."
+    evidence: "FSQ Figs. 3–4 and Table 2; linked usage discussion and comparison table."
+    section: choosing-the-grid-and-interpreting-the-evidence
+  - id: reconstruction-and-sampling-fid
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a generative system distinguish errors in its tokenizer reconstructions from errors when its prior generates codes?"
+    purpose: "Measure reconstruction and generated-image distributions separately against a specified reference."
+    keywords: ["reconstruction quality", "generation quality", "feature distribution", "evaluate tokenizer and prior"]
+    source_terms: ["reconstruction FID", "sampling FID", "ImageNet"]
+    operation: "Reconstruct 50,000 validation images through the tokenizer and decoder and compare their features with training-set statistics. Separately generate images from the prior and decode them for sampling Fréchet Inception Distance."
+    condition: "Figures 3a–b show diverging trends as vocabulary grows. The metrics compare feature distributions; the reconstruction score is not an individual image error and neither score quantifies coding length."
+    evidence: "FSQ §4.2, Fig. 3, linked metric definitions below the comparison table."
+    section: choosing-the-grid-and-interpreting-the-evidence
+  - id: causal-video-tokenizer
+    origin: other-publication
+    pass: full-report
+    problem: "How can video be mapped to discrete tokens when a token must respect a causal observation window?"
+    purpose: "Combine a space-time encoder and decoder with a discrete scalar grid."
+    keywords: ["video tokenizer", "causal compression", "temporal order", "streaming tokens"]
+    source_terms: ["Cosmos Tokenizer", "causal spatiotemporal encoder", "FSQ"]
+    operation: "Use a causal spatiotemporal encoder to compress video into a space-time grid, quantize each position with finite scalar quantization, and reconstruct through the corresponding causal decoder."
+    condition: "Token availability depends on the encoder receptive field and temporal ordering. The measured system includes the video architecture and codec; image checkpoint quality and a quantizer-only speed claim do not follow."
+    evidence: "NVIDIA Cosmos Tokenizer architecture, cited in the linked video-transfer bullet and in What changed."
+    section: where-it-transfers-and-what-it-costs
+  - id: independent-subcode-heads
+    origin: other-publication
+    pass: full-report
+    problem: "Can one hidden state predict several components of a token in parallel without modeling dependence between their draws?"
+    purpose: "Use separate output classifiers so all within-position component predictions can be made together."
+    keywords: ["independent prediction heads", "factorized tokens", "parallel subcode prediction", "within-position dependence", "smaller vocabulary head"]
+    source_terms: ["FQGAN", "independent linear heads", "FAR-Large"]
+    operation: "In Bai et al.'s factorized tokenizer, use separate linear classifiers to predict learned subcode indices from the available hidden state with no dependency on earlier subcodes at that position. Pass their outputs through the learned tokenizer's synthesis path."
+    condition: "The FQGAN comparison uses learned component codebooks. With FAR-Large, guidance 1.75 and top-4,096 sampling, independent heads gave FID 5.19 versus 4.37 for sequential heads. It does not establish the performance of a frozen-FSQ head conversion."
+    evidence: "Bai et al. §3 and Table 4, first linked paragraph. Top-8,192 sampling gave 6.90 and 3.74 in the same order."
+    section: a-smaller-prediction-head-for-a-frozen-fsq-tokenizer
+  - id: sequential-subcode-head
+    origin: other-publication
+    pass: full-report
+    problem: "How can a model predict the components of one token when later components depend on earlier choices at the same position?"
+    purpose: "Factor the conditional distribution across components and explicitly condition on previous subcodes."
+    keywords: ["sequential subcodes", "within-position dependence", "conditional digit head", "factorized tokens", "autoregressive head"]
+    source_terms: ["FQGAN", "autoregressive subcode head", "FAR-Large"]
+    operation: "For learned component codebooks, predict the first subcode from its context, feed earlier subcodes to the within-position autoregressive head, then predict the remaining subcodes in order. Decode their joint selection."
+    condition: "This adds sequential work inside a single position. Bai et al.'s FAR-Large comparison kept its tokenizer and compared heads at a given sampling cutoff; it does not isolate the same design on a fixed FSQ grid."
+    evidence: "Bai et al. §3 and Table 4, summarized in the first linked paragraph. At guidance 1.75, sequential vs independent FID was 4.37 vs 5.19 at top-4,096 or 3.74 vs 6.90 at top-8,192."
+    section: a-smaller-prediction-head-for-a-frozen-fsq-tokenizer
+  - id: local-token-edits
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a developer inspect whether local codes have a stable meaning in different decoded contexts?"
+    purpose: "Change one scalar channel at selected sites and inspect how the same decoder renders the edited region."
+    keywords: ["token meaning", "local texture edits", "edit one coordinate", "latent intervention", "context-dependent code"]
+    source_terms: ["FSQ supplementary visualizations", "local channel edits", "edit mask", "Figure 11"]
+    operation: "Encode a reference image using the four-channel FSQ tokenizer. Add a selected coordinate vector, such as [1,0,0,0], to the representation at sites in an edit mask and decode the result. Compare the texture and apparent semantic content with the original reconstruction."
+    condition: "These interventions probe the depicted contexts. Qualitative examples cannot establish a universal semantic identity or frequency of a failure."
+    evidence: "FSQ supplement A.3 Figure 11, summarized under the linked heading and in the visual inspection record. Figure 8's two-image splice and Figure 9's synthetic grids are different interventions."
+    section: evidence-and-review
+  - id: "uncapped-mask-sampling"
+    pass: "full-report"
+    problem: "How can a masked predictor see a full range of context sizes, including almost completely visible examples?"
+    purpose: "Draw the masking fraction from the original schedule without imposing a minimum count beyond its rounding rule."
+    keywords: ["training mask ratio","variable masking","original masking schedule","almost all tokens visible","no masking floor"]
+    source_terms: ["MaskGIT","cosine masking schedule","uniform ratio","A.4.2"]
+    operation: "In the original MaskGIT host draw a uniform number per example, mask a ceiling-rounded cosine-derived number of randomly selected sites and train the bidirectional predictor on the masked target IDs. Small draws can leave just one predicted token."
+    condition: "This is the predecessor schedule. The FSQ authors report instability in their stage-II experiments at very low mask counts and use a floor for their reported runs. The schedule is separate from iterative confidence remasking during generation."
+    origin: "other-publication"
+    evidence: "MaskGIT host schedule described explicitly in FSQ supplement A.4.2, linked from the report's masked image generation paragraph."
+    section: "train-the-tokenizer-then-learn-to-predict-its-ids"
+  - id: "minimum-mask-count"
+    pass: "full-report"
+    problem: "How can training avoid examples that contribute only one or a few masked prediction targets?"
+    purpose: "Lower-bound the number of missing positions per example while retaining the rest of the masked-prior objective."
+    keywords: ["training mask ratio","minimum masking fraction","too few targets","stabilize masked training","masking floor"]
+    source_terms: ["MaskGIT","minimum masking ratio","A.4.2","0.45"]
+    operation: "Clamp the uniform schedule input at one minus twice arccos(0.45) over pi. Apply the host cosine mapping and ceiling to get the number of masked sites, sample those sites and update only the prior from their ID losses. The tokenizer remains frozen."
+    condition: "The published floor is about 45% of positions. The authors report other floors above 0.2 helped stability in their exploration; no universal threshold or guarantee follows. This changes training, not decoding rounds."
+    origin: "paper-or-release"
+    evidence: "FSQ supplement A.4.2 and A.4.3 and report's train_masked_prior block. The unfloored host rule is the control."
+    section: "train-the-tokenizer-then-learn-to-predict-its-ids"
+  - id: "drop-class-condition"
+    pass: "full-report"
+    problem: "How can one masked-token predictor learn both conditional and unconditional predictions from the same task?"
+    purpose: "Train a known null-condition input on the same masked target labels alongside normal class conditioning."
+    keywords: ["condition dropout","null condition training","learn unconditional branch","shared conditional model","discrete tokens"]
+    source_terms: ["classifier-free guidance","missing class","MASK class","10 percent"]
+    operation: "During second-stage training randomly replace 10% of the class labels with the missing-class symbol. Keep the masked image-token task and frozen tokenizer, and update the same prior. At inference its null logits can be compared with logits under a requested class."
+    condition: "Masking class identity is a separate operation from masking spatial target IDs. The null branch can use the same partially generated grid as the conditional branch; only legal image IDs are decoded."
+    origin: "paper-or-release"
+    evidence: "FSQ §4.3 and the report's train_masked_prior block. This is a discrete-token instance of training a conditional and null path and uses the probability reported in the paper."
+    section: "train-the-tokenizer-then-learn-to-predict-its-ids"
+  - id: "single-conditional-logits"
+    pass: "full-report"
+    problem: "How can a conditional token generator run with one prediction at each decoding iteration?"
+    purpose: "Use class-conditioned logits directly with no amplification by a null prediction."
+    keywords: ["conditional sampling","single prediction per step","no guidance","discrete token generation","wider coverage"]
+    source_terms: ["alpha zero","classifier-free guidance","MaskGIT","Figure 4"]
+    operation: "At each iteration obtain the masked prior's class-conditioned image logits, normalize over valid IDs, sample candidates and apply the same confidence-based revision schedule. In the paper's mixing equation alpha zero yields exactly the conditional logits, so a null forward is unnecessary for this calculation."
+    condition: "This is an unguided conditional baseline, distinct from requesting the missing class. It can be applied to the same trained predictor. The paper's best guided FSQ and VQ scores use different strengths."
+    origin: "paper-or-release"
+    evidence: "FSQ §4.3 equation and Figure 4 guidance sweep, and the report's sampling and comparison passages. The one-pass reduction follows algebraically at alpha zero."
+    section: "train-the-tokenizer-then-learn-to-predict-its-ids"
+  - id: "marginal-code-sampling"
+    pass: "full-report"
+    problem: "What spatial structure can a frozen decoder produce from the frequencies of individual tokens alone?"
+    purpose: "Break spatial dependence while preserving the measured marginal distribution of code identities."
+    keywords: ["independent token sampling","token marginals","prior-free generation","spatial dependence","tokenizer diagnostic"]
+    source_terms: ["FSQ and VQ","marginal histogram","Figure 9","soup of patches"]
+    operation: "Encode ImageNet validation images to estimate each tokenizer's marginal histogram. Draw codes independently into a 16-by-16 grid using that histogram and decode with the matching FSQ or VQ decoder. Compare the resulting patch-like images with reconstructions of real code grids."
+    condition: "This intervention uses frozen weights and does not fit or sample the learned masked prior. A qualitative patch pattern does not by itself identify code semantics or explain a downstream score."
+    origin: "paper-or-release"
+    evidence: "FSQ supplement A.3 Figure 9 left, named in Evidence and review and the saved visual-inspection record."
+    section: "evidence-and-review"
+  - id: "tile-single-code"
+    pass: "full-report"
+    problem: "What can a decoder reconstruct when every spatial position receives the same discrete code?"
+    purpose: "Inspect a frequent code's appearance without the usual neighboring code identities."
+    keywords: ["repeat a single token","decoder behavior","uniform code grid","token meaning","spatial context"]
+    source_terms: ["FSQ and VQ","tiled single codes","marginal histogram","Figure 9"]
+    operation: "Use the empirical histogram of a frozen tokenizer to select a frequent code, fill every grid location with that same code, and decode with its corresponding decoder. The supplement illustrates three frequent codes for each tokenizer."
+    condition: "This is a diagnostic with synthetic grids, separate from independent draws at each position and the model's usual prior. Decoded patterns do not give a context-independent definition for a code."
+    origin: "paper-or-release"
+    evidence: "FSQ supplement A.3 Figure 9 right, via Evidence and review and the source-inspection visual table."
+    section: "evidence-and-review"
+  - id: "stitch-representation-halves"
+    pass: "full-report"
+    problem: "How can two encoded observations be combined spatially and compared with splicing them in output space?"
+    purpose: "Replace a selected spatial part of one representation with the matching region of another before decoding."
+    keywords: ["spatial token splicing","blend two observations","latent interpolation","spatial blend","preserve encoder features"]
+    source_terms: ["FSQ-GAN","VQ-GAN","latent stitching","Figure 8"]
+    operation: "Encode two images using the same tokenizer, combine the top half of one representation with the bottom half of the other and decode the composite grid. Compare the seam with a direct pixel-space splice using the same two image halves."
+    condition: "This is a hard spatial splice of code grids, not an arithmetic interpolation of token identifiers or a mixture of latent-noise values. The images in the supplement illustrate smoothing at a boundary, not guaranteed semantic consistency."
+    origin: "paper-or-release"
+    evidence: "FSQ supplement A.3 Figure 8, cited by the mixed spatial codes paragraph in Evidence and review."
+    section: "evidence-and-review"
+  - id: "class-code-histograms"
+    pass: "full-report"
+    problem: "How can a tokenizer be checked for code identities that are specific to image categories?"
+    purpose: "Compare class-conditional frequency histograms while keeping the tokenizer fixed."
+    keywords: ["class-specific codes","token meaning","class-conditioned occupancy","compare representation distributions"]
+    source_terms: ["FSQ and VQ","class histograms","shark and jay","Figure 10"]
+    operation: "Encode the pictured study's examples from two ImageNet labels with the same tokenizer and compare the per-class frequencies for each code identity. Repeat for the learned-vector and fixed-grid tokenizers."
+    condition: "The two illustrated category histograms overlap strongly. This small class comparison measures association of identities with labels in those examples, not a universal semantic meaning or the full codebook's coverage."
+    origin: "paper-or-release"
+    evidence: "FSQ supplement A.3 Figure 10, through the report's Evidence and review source-inspection table."
+    section: "evidence-and-review"
+  - id: "adversarial-tokenizer-reconstruction"
+    pass: "full-report"
+    problem: "How can a discrete image compressor learn to return realistic-looking reconstructions while its grid stays fixed?"
+    purpose: "Train the tokenizer against a discriminator as well as a reconstruction signal, then discard the discriminator for decoding."
+    keywords: ["adversarial reconstruction","learned training signal","non-saturating generator loss","critic rejects fake","real and reconstructed images","frozen tokenizer"]
+    source_terms: ["MaskGIT stage I","FSQ-GAN","VQ-GAN","non-saturating adversarial loss"]
+    operation: "Supply the discriminator with real images and images reconstructed from quantized encoder features. In the selected MaskGIT host criterion the discriminator fits real/fake logistic labels and the autoencoder seeks real labels for reconstructed images; differentiate through the critic input, decoder and straight-through quantizer to the trainable tokenizer. Freeze the tokenizer for stage-II ID prediction."
+    condition: "FSQ has no trainable grid or row losses. Host reconstruction/perceptual terms and discriminator updates remain. This critic trains an autoencoder with paired reconstruction targets, unlike an unconditional generator mapping independent noise directly to an observation."
+    origin: "paper-or-release"
+    evidence: "FSQ §4.1, supplement A.4.1/A.4.3 and the report's tokenizer_step host_loss. Pinned MaskGIT maskgit/configs/vqgan_config.py at d7c8ec0 selects non-saturating loss; libml/losses.py defines its gradients. The complete FSQ host integration was not released."
+    section: "train-the-tokenizer-then-learn-to-predict-its-ids"
+  - id: "host-critic-real-gradient"
+    pass: "full-report"
+    problem: "How can an adversarial tokenizer's discriminator be regularized near the actual training images?"
+    purpose: "Limit the sensitivity of its real-image logit during first-stage reconstruction training."
+    keywords: ["regularize discriminator","input gradient penalty","real data","unstable adversarial updates","zero centered"]
+    source_terms: ["MaskGIT","R1","r1_gradient_penalty","grad_penalty_cost"]
+    operation: "The inherited MaskGIT configuration selects an R1 penalty. Its loss helper computes input gradients of discriminator output on examples, sums squared coordinates per example and averages with the configured cost. Train the discriminator with this term alongside its real/fake loss. The later discrete predictor uses the frozen tokenizer and no discriminator."
+    condition: "The helper used here assumes a pointwise discriminator without batch normalization or dropout. Match its coefficient convention. The host config is documented separately from the unavailable full FSQ trainer and FSQ did not isolate this penalty's effect."
+    origin: "other-publication"
+    evidence: "MaskGIT maskgit/configs/vqgan_config.py and libml/losses.py r1_gradient_penalty at d7c8ec0; report tokenizer_step retains the host's GAN updates and FSQ supplement A.4.1/A.4.3 identifies the reused config."
+    section: "train-the-tokenizer-then-learn-to-predict-its-ids"
+  - id: "extra-bottleneck-projections"
+    pass: "full-report"
+    problem: "Can extra trainable layers compensate for the parameter reduction from replacing a learned dictionary with a narrow fixed grid?"
+    purpose: "Place additional dense transformations next to the tokenizer bottleneck and compare with the simpler projected grid."
+    keywords: ["bottleneck capacity","extra dense layers","narrow latent","parameter compensation","tokenizer projection"]
+    source_terms: ["FSQ Section 3.3","parameter count","extra dense layers"]
+    operation: "The FSQ authors tried additional dense layers at the end of the autoencoder encoder or the start of its decoder to compensate for fewer learned parameters. The underlying fixed-grid quantizer and two-stage training remain in place."
+    condition: "The paper reports no further gains and uses the simpler, lower-parameter FSQ configurations. It does not provide a complete architecture or quantified isolated result for the expanded variants."
+    origin: "paper-or-release"
+    evidence: "FSQ §3.3, cited under Choosing the grid and interpreting the evidence. Its parameter-count paragraph specifies the tested layer placement and reported outcome; the report also identifies projection count as a comparison difference."
+    section: "choosing-the-grid-and-interpreting-the-evidence"
+report_notes:
+  - id: round-trip-and-gradient
+    origin: report-analysis
+    pass: full-report
+    problem: "Why can a tokenizer reconstruct exactly from integers yet fail to train its encoder if that same path is used for backpropagation?"
+    purpose: "Check forward equivalence and gradient ownership independently."
+    keywords: ["integer bottleneck", "broken gradient", "decode from IDs", "rounding saturation"]
+    source_terms: ["bounded-channel derivative", "straight-through gradient"]
+    operation: "Compare decoding rounded signed coordinates with decoding their packed IDs. For training trace g times (bound scale / decoder scale) times one minus tanh squared to the encoder. Packing integer labels cuts this derivative. Check saturation separately."
+    condition: "This is a derivative of the published straight-through convention with fixed grid order and parameters. Matching a reconstructed value alone tests only the forward path."
+    evidence: "Report's hand example and encoder-output derivative after the UViM dropout discussion; supplement A.1 gives the source operations."
+    section: train-the-tokenizer-then-learn-to-predict-its-ids
+  - id: compare-matched-quantizers
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a comparison test whether fixed grid geometry or weak dictionary training explains a tokenizer difference?"
+    purpose: "Compare a tuned low-dimensional learned codebook under the same surrounding model and budget."
+    keywords: ["quantizer comparison", "matched latent width", "grid geometry", "unused codes", "ablation"]
+    source_terms: ["low-dimensional VQ", "entropy-regularized VQ", "split VQ"]
+    operation: "Add a low-dimensional learned dictionary with matched trunks, positions, token budget, prior and training budget. Retain the original learned-codebook control and FSQ. Measure marginal and joint use, saturation, held-out reconstruction, prior loss and downstream task outcomes."
+    condition: "Differences in projection parameters, losses and actual vocabulary size matter. Existing depth and MaskGIT comparisons vary several choices and did not execute this proposed control."
+    evidence: "Report's final paragraph under the linked heading and the main sweep comparison."
+    section: choosing-the-grid-and-interpreting-the-evidence
+  - id: retokenize-after-conversion
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a prior trained on one tokenizer keep using its output numbers after the tokenizer changes?"
+    purpose: "Reuse compatible trunks cautiously and rebuild labels under the new dictionary or grid."
+    keywords: ["replace tokenizer", "cached IDs", "vocabulary migration", "retrain prior", "reuse checkpoint"]
+    source_terms: ["VQ-to-FSQ conversion", "bottleneck projections"]
+    operation: "Keep compatible trunk weights as an initialization if desired, resize both bottleneck projections, discard VQ row state, retrain the tokenizer, and re-encode the training targets. Retrain the prior unless a verified mapping preserves token meaning."
+    condition: "Equal vocabulary sizes do not ensure token correspondence. Decoder context, spatial ordering, preprocessing and training data must match any intended use of cached codes."
+    evidence: "Report's reconstruct-or-generate transfer bullet and earlier storage conditions. No conversion or measurement was executed."
+    section: where-it-transfers-and-what-it-costs
+  - id: convert-flat-head-to-digits
+    origin: report-proposal
+    pass: full-report
+    problem: "How can an existing flat token predictor be made smaller while retaining its frozen tokenizer and old ID mapping?"
+    purpose: "Replace a costly vocabulary projection with one smaller classifier per digit of the same grid."
+    keywords: ["smaller vocabulary head", "fixed tokenizer", "factorized tokens", "independent digit heads", "convert pretrained output layer"]
+    source_terms: ["FSQ mixed radix", "centered affine logits", "factorized output heads"]
+    operation: "Average complete old affine rows, including bias, for each digit value and subtract the global row mean. Fit only the resulting digit heads from frozen hidden states and shifted original IDs. Sum digit log losses per position. At prediction sample digits independently, repack the same ID and feed it back before decoding."
+    condition: "Requires a frozen tokenizer and affine prior head. It preserves the old distribution at conversion only for additive logits up to a common constant. Residual dependence can change generated IDs immediately. Tied input weights still occupy memory."
+    evidence: "Report's convert_head, train_digits and predict_digits blocks. The cited FQGAN comparisons use learned subcodebooks and do not validate this conversion."
+    section: a-smaller-prediction-head-for-a-frozen-fsq-tokenizer
+  - id: flat-head-refit-control
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a comparison distinguish a smaller factorized head's effects from simply refitting the original head?"
+    purpose: "Train a separate flat copy and the digit heads on the same frozen inputs and targets."
+    keywords: ["flat head baseline", "matched refit", "output head ablation", "frozen trunk", "tied embeddings"]
+    source_terms: ["flat_refit_control", "joint bits per ID"]
+    operation: "Make an independent trainable copy of the original flat weights and biases, even when the original output was tied to input embeddings. Freeze the original embeddings, tokenizer, decoder, normalization and trunk. Use fresh optimizer state for both refits and match data, schedule and budget. Compare with the original deployed model as well."
+    condition: "A tied original still requires its input weights in deployment. Count unique memory, full generation latency, joint bits per ID and downstream quality. A failed rate sweep alone cannot identify dependence as the cause."
+    evidence: "Report's flat_refit_control and the final comparison paragraph. No head conversion or trial was run."
+    section: a-smaller-prediction-head-for-a-frozen-fsq-tokenizer
+  - id: distinguish-token-storage
+    origin: report-analysis
+    pass: full-report
+    problem: "Can nominal vocabulary size or the count of active codes predict the actual cost of storing tokens?"
+    purpose: "Distinguish raw storage, fixed-width packing, conditional coding and full-system compute."
+    keywords: ["token storage cost", "bits per token", "actual vocabulary size", "coding cost"]
+    source_terms: ["ceil(log2 K)", "conditional code length", "UViM nominal 4096"]
+    operation: "Compute ceil(log2(actual vocabulary size)) for fixed-width packing. For the paper's UViM grids this gives 13 bits for 4,375 entries versus 12 for 4,096. Compare separately with prior-conditioned code length and a real coder when transmission is required."
+    condition: "The fixed-width count is a mathematical bound for this packing. It omits a bitstream format and says nothing about model quality or sampler latency."
+    evidence: "Report's cost paragraph immediately below the comparison table; FSQ Table 1 and A.4.4 establish actual grid sizes."
+    section: choosing-the-grid-and-interpreting-the-evidence

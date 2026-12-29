@@ -1,0 +1,829 @@
+report: ../derf-2026-stronger-normalization-free-transformers.md
+choices:
+  - id: shifted-erf
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a Transformer suppress large activations without computing statistics across channels?"
+    purpose: "Train a smooth point-wise replacement that can move its sensitive region away from zero."
+    keywords: ["normalization-free transformer", "no token statistics", "smooth saturation", "learnable input shift", "normalizer replacement"]
+    source_terms: ["Dynamic erf", "Derf", "erf", "learned scalar shift"]
+    operation: "For each selected site learn one input scale a, one inner shift s and channel gains g and biases b. Apply g[c]*erf(a*x[c]+s)+b[c] at training and prediction. The task loss updates the new parameters and the host weights."
+    condition: "Start a fresh ordinary vision site with a=0.5, s=0, gains one and biases zero. Conditional diffusion uses a bare site and external modulation. The learned scalar response cannot reproduce a trained token-dependent normalizer on arbitrary inputs."
+    evidence: "Derf Eqs. 8–10 and release ViT/dynamic_erf.py. Table 7 gives 82.8% ImageNet top-1 for the base Vision Transformer and Fréchet Inception Distance (FID) 63.23 and 43.94 for the base and large diffusion Transformers."
+    section: what-the-new-layer-learns
+  - id: layer-normalization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I center and scale channels at each position using only their current values?"
+    purpose: "Keep the dependence on the other channels when their joint statistics carry information."
+    keywords: ["token centering", "channel mean", "channel variance", "normalization baseline", "normalize each token", "keep the same predictions", "checkpoint equivalence", "normalize channels at each position"]
+    source_terms: ["LayerNorm", "LN"]
+    operation: "Center each token across its channels and divide by its stabilized standard deviation. Apply the host's learned affine parameters where present, or leave the affine map to external conditioning."
+    condition: "Uses current token statistics during training and prediction. Matching a trained centered normalizer for all inputs requires preserving its dependence on the other channels, its epsilon and its affine or external parameters. The diffusion baseline also uses a different initialization from the point-wise models."
+    evidence: "Derf Fig. 1, Tables 7–13 and linked DiT initialization. The base image classifier scored 82.3% top-1 and the 124-million-parameter language model reached validation loss 2.94."
+    section: what-the-new-layer-learns
+  - id: root-mean-square-normalization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I use the magnitudes of channels at one position to scale them without subtracting their mean?"
+    purpose: "Retain dependence on all channels' magnitudes without subtracting their mean."
+    keywords: ["token RMS", "scale without centering", "sequence normalization baseline", "root mean square", "normalize channels at each position"]
+    source_terms: ["RMSNorm", "Caduceus", "root mean square normalization"]
+    operation: "Divide a token's channel values by their stabilized root mean square and apply the host gain. Recompute the statistic for each token at prediction."
+    condition: "Adding the same offset to every channel can still alter the normalized vector. Caduceus starts with this operation. Its replacement has a learned channel bias as well as a gain. Hyena starts with layer normalization. For speech the comparison keeps the two waveform frontend normalizers and replaces encoder sites. The image classifier and language model compare RMS scaling at the corresponding token sites."
+    evidence: "Derf Table 11 and conference supplement Appendix D. The supplemental score tables are also available as [ViT](https://arxiv.org/html/2512.10938v2#A4.T22), [speech](https://arxiv.org/html/2512.10938v2#A4.T24), [sequence classification](https://arxiv.org/html/2512.10938v2#A4.T25) and [GPT-2](https://arxiv.org/html/2512.10938v2#A4.T26) in arXiv v2. RMSNorm scores include 82.4%/83.0% top-1 on ViT-B/L, 1.95/1.93 wav2vec Base/Large validation loss, 2.95 GPT-2 loss and 85.2%/86.9% mean Hyena/Caduceus accuracy. Source inspection identifies the imprecise LN label on the summary figure."
+    section: what-the-new-layer-learns
+  - id: conditional-rms-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a conditional image generator keep token-dependent feature scaling without subtracting the channel mean?"
+    purpose: "Compare centered and uncentered token scaling at the model size intended for generation."
+    keywords: ["class-conditioned image generator", "scale internal features", "normalize without centering", "largest model", "diffusion normalization", "normalize channels at each position"]
+    source_terms: ["RMSNorm", "DiT", "Appendix D"]
+    operation: "Use root mean square scaling for the token features in the diffusion model. Keep the existing time and class conditioning. Compare samples generated by each trained model under the same evaluation protocol."
+    condition: "A channel value still depends on the other channels through the root mean square. The supplement reports model-level results and does not isolate initialization or prove equivalence to an existing checkpoint."
+    evidence: "For the operation, see the report section on conditioning. The scored RMS arm is in conference supplement Appendix D, Table 24, also printed in [arXiv v2 Table 23](https://arxiv.org/html/2512.10938v2#A4.T23). RMSNorm FIDs for B/4, L/4 and XL/2 were 65.08, 45.02 and 20.76. The corresponding LN results were 64.93, 45.91 and 19.94."
+    section: conditional-use-in-a-diffusion-transformer
+    comparison: what-the-search-and-comparisons-establish
+  - id: centered-sequence-classifier-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should a sequence classifier that usually scales by magnitude also subtract the mean of each token?"
+    purpose: "Measure the effect of centering within the same classifier and downstream evaluation."
+    keywords: ["centering token features", "sequence classifier baseline", "channel mean", "remove the token offset", "normalize channels at each position"]
+    source_terms: ["Caduceus", "LayerNorm", "RMSNorm", "GenomicBenchmarks"]
+    operation: "Train a Caduceus variant with layer normalization at the sites that normally use root mean square normalization. Evaluate the mean downstream classification accuracy under the same protocol as the native control."
+    condition: "In the Derf comparison the native Caduceus control uses root mean square normalization. These averages do not give a per-task ranking or identify the exact replacement in the earlier DyT paper."
+    evidence: "The report discusses the native model. The additional centered arm is in conference supplement Appendix D, Table 26, also printed in [arXiv v2 Table 25](https://arxiv.org/html/2512.10938v2#A4.T25). LN scored 87.0%, RMSNorm 86.9% and Derf 87.3% mean accuracy."
+    section: what-the-search-and-comparisons-establish
+  - id: group-normalization-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can groups of channels in one example supply their own statistics when comparing normalization methods?"
+    purpose: "Compare a statistics-based group normalizer with point-wise replacements and whole-token normalization."
+    keywords: ["grouped channel statistics", "image transformer normalization baseline", "group normalization", "normalize groups of channels"]
+    source_terms: ["GroupNorm", "GN", "ViT"]
+    operation: "Partition the feature channels into groups, center and rescale within each group per example, and train the image classifier with this normalizer. Group statistics are still computed at prediction."
+    condition: "The additional vision comparison uses the study's supervised ImageNet recipe. The comparison does not identify a generally optimal group count or a grouping policy for another tensor layout."
+    evidence: "Conference supplement Appendix D, vision comparison, linked after the host results. Group normalization reached 82.5% and 83.1% top-1 for base and large Vision Transformers."
+    section: what-the-search-and-comparisons-establish
+  - id: unshifted-dyt
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a trainable point-wise layer suppress extremes while keeping its transition centered at zero?"
+    purpose: "Use the predecessor's unshifted hyperbolic tangent as a complete normalization-free baseline."
+    keywords: ["normalization-free transformer", "tanh activation", "no learned inner shift", "zero-centered saturation", "unshifted baseline"]
+    source_terms: ["Dynamic Tanh", "DyT", "tanh"]
+    operation: "Replace each ordinary normalization site by g[c]*tanh(a*x[c])+b[c]. Train its site-specific scalar scale and outer channel parameters with the image classifier and reuse them at prediction."
+    condition: "No trainable input shift. The from-scratch ImageNet comparison includes both branch sites and the final site after pooling. The released dyt flag selects this operation. The shifted tanh search candidate is a different layer."
+    evidence: "Zhu et al., Transformers without Normalization, §§2–4, introduced DyT. Derf Tables 8 and 14 test it here and give 82.5% base top-1 versus 82.6% for shifted tanh. Release ViT/dynamic_tanh.py."
+    section: what-the-new-layer-learns
+  - id: unshifted-erf
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the error function replace normalization when the center must stay fixed?"
+    purpose: "Isolate the change in response shape while allowing the slope and the host weights to learn."
+    keywords: ["normalization-free transformer", "fixed center", "no inner shift", "error function control", "shape ablation"]
+    source_terms: ["erf without s", "unshifted erf", "Table 14"]
+    operation: "Fix the inner shift to zero throughout training and inference. Learn a site scale and apply erf(a*x) to each element, followed by the image site's learned channel gain and bias or diffusion's external modulation."
+    condition: "Retrain the entire host. This control keeps the erf curve when comparing with scalar-shifted erf, and keeps the zero-shift policy when comparing with unshifted tanh."
+    evidence: "Derf Table 14, erf row. ViT-Base top-1 82.6% and DiT-B/4 FID 63.39 without shift, versus 82.8% and 63.23 with shift."
+    section: what-the-search-and-comparisons-establish
+  - id: channelwise-inner-shift
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the responsive input range move independently in each channel?"
+    purpose: "Allow channels with different offsets to learn different centers of saturation."
+    keywords: ["channel-specific saturation", "per-channel bias inside activation", "vector shift", "channel recentering"]
+    source_terms: ["vector s", "scalar vs. vector", "Table 15"]
+    operation: "Replace the scalar inside f(a*x+s) by a learned vector s[c]. Share each coordinate over examples and positions and keep the site scale and outer channel affine. Train the complete classifier."
+    condition: "Table 15 compares scalar and vector shifts in from-scratch ViT-Base training for erf, arctan and clipped asinh. The table does not test adapting a frozen checkpoint."
+    evidence: "Derf §7.1, Table 15. Vector/scalar top-1 was 82.8/82.8% for erf, 82.5/82.4% for arctan and 82.5/82.5% for clipped asinh."
+    section: reuse-limits-and-a-testable-adaptation
+  - id: scaled-tanh-erf-approximation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a model approximate the error function using a hyperbolic tangent kernel?"
+    purpose: "Choose the fixed input multiplier by matching the two full curves."
+    keywords: ["erf approximation", "no native erf", "tanh kernel", "fit scalar response", "normalization-free transformer"]
+    source_terms: ["tanh(epsilon*x)", "integrated absolute error", "1.205"]
+    operation: "Choose k to minimize the integral of |tanh(k*u)-erf(u)| over the real line. The authors obtain k approximately 1.205. Replace the shifted inner curve by tanh(k*(a*x+s)) and retrain with the same vision classifier and outer affine map."
+    condition: "The coefficient is fixed inside tanh. Its effect includes the initialization and parameterization. The experiments measure model quality and do not establish a speed advantage on another backend."
+    evidence: "Derf §7.2, Eq. 11, Table 16. ViT-Base reached 82.7% versus 82.6% for shifted tanh and 82.8% for erf. On ViT-Large the corresponding scores were 83.7%, 83.6% and 83.8%. Table 16 tests image classifiers."
+    section: reuse-limits-and-a-testable-adaptation
+  - id: vision-sites-and-pooling
+    origin: paper-or-release
+    pass: full-report
+    problem: "Where should the classifier transform local features when it averages them to predict one label for the sample?"
+    purpose: "Preserve the branch inputs and make the classifier transform the pooled patch representation."
+    keywords: ["normalization placement", "pre-attention", "pre-feed-forward", "mean pooling", "exclude class token", "post-pool head", "image classifier", "pool local features", "vision transformer residual branches"]
+    source_terms: ["fresh_vit", "global_pool_nlc", "forward_head", "fc_norm"]
+    operation: "Start a fresh classifier with independent affine sites before attention and feed-forward branches. Keep the residual paths. Average the final patch features without the class prefix, apply a separate learned site to that vector, then use the existing head."
+    condition: "The released base/large Vision Transformers use average pooling, a single prefix and fixed-size images. Each patch can already reflect the prefix through attention. Averaging transformed patches would give a different head input."
+    evidence: "Released ViT/main.py, ViT/dynamic_erf.py and timm v1.0.15 Block.forward, global_pool_nlc and VisionTransformer.forward_head, traced in the report's logits procedure."
+    section: put-it-in-a-working-model
+  - id: vision-optimizer-groups
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should weight decay treat the parameters inside a point-wise normalizer?"
+    purpose: "Keep scale, shift, channel gain and bias free from decoupled weight decay while fitting the classifier."
+    keywords: ["weight decay exclusion", "optimizer parameter groups", "bias decay", "pointwise scale learning"]
+    source_terms: ["AdamW", "get_parameter_groups", "one-dimensional parameters"]
+    operation: "Train on classification cross-entropy with Adam with decoupled weight decay (AdamW). Assign eligible weights decay 0.05 and exclude one-dimensional parameters. The released site stores its scalars as length-one arrays, so all four site parameters fall in the excluded group."
+    condition: "The reported recipe used effective batch 4,096, peak rate 0.004, 20 warmup epochs, cosine decay and 300 epochs. These settings describe the evaluated vision classifier. No isolated decay ablation is reported."
+    evidence: "Conference supplement Table 18 and release ViT/optim_factory.py:get_parameter_groups. The training loop updates the site and host together."
+    section: put-it-in-a-working-model
+  - id: vision-averaged-weights
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I smooth the weights from successive training updates and evaluate the resulting classifier?"
+    purpose: "Average the full model across optimizer updates and assess the averaged classifier with the same inference path."
+    keywords: ["weight averaging", "evaluation checkpoint", "exponential moving average", "smoothed classifier", "prediction weights", "average weights for prediction", "vision classifier evaluation"]
+    source_terms: ["EMA", "model_ema", "train_one_epoch"]
+    operation: "Initialize an exponential moving average (EMA) from the training model. At an update boundary use average=0.9999*average+0.0001*current for each parameter. Validate the current and the averaged model separately and retain their separate best checkpoints."
+    condition: "Supervised gradients update the current model. The average supplies an evaluation model. The release uses fixed-size accumulated batches and calls EMA at the boundary even when its mixed-precision scaler skips an optimizer step."
+    evidence: "Derf supplement Table 18, ViT/engine.py and source inspection on separate best checkpoints. Quality tables evaluate full configurations and do not isolate averaging."
+    section: put-it-in-a-working-model
+  - id: vision-accumulation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I use more examples per weight update than fit in memory at once?"
+    purpose: "Accumulate the supervised gradients before one optimizer step and one model-average update."
+    keywords: ["effective batch size", "gradient accumulation", "microbatch", "training memory", "accumulate gradients across small batches", "larger effective batch", "classifier training"]
+    source_terms: ["accumulation count", "drop_last", "ViT/engine.py"]
+    operation: "Divide each fixed-size training minibatch's mean classification loss by the number of minibatches per optimizer step. Accumulate gradients of the host and its point-wise sites. Step the optimizer and update the model average at the boundary."
+    condition: "Requires equal-size minibatches in a complete accumulation window for equivalence to the per-example mean. The report gives a separate extension for unequal sizes. No change to prediction is needed."
+    evidence: "ViT/engine.py training loop and supplement Table 18. The report's vit_update is a generalized reconstruction of the fixed-size release."
+    section: put-it-in-a-working-model
+  - id: vit-fitting-diagnostic
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can training-set fit be compared after regularized image classifiers finish training?"
+    purpose: "Measure attained cross-entropy with real labels and consistent test-time preprocessing."
+    keywords: ["training loss", "fitting capacity", "training-set fit", "disable augmentation", "evaluation mode", "raw hard labels"]
+    source_terms: ["Appendix E", "evaluation-mode training loss", "Table 13"]
+    operation: "Switch the trained classifier to evaluation mode, disable stochastic depth and training augmentation including mixup, cutmix and smoothing, center-crop and normalize, then average hard-label cross-entropy per image over the entire training set."
+    condition: "Use held-out ImageNet top-1 separately to judge classification. A post-training loss measures attained fit under this recipe and cannot identify maximum capacity or the cause of generalization."
+    evidence: "Derf Table 13 and conference supplement Appendix E. ViT-Base normalized, Derf, DyT training losses are 0.2623, 0.2681, 0.2714."
+    section: put-it-in-a-working-model
+  - id: dit-conditional-bare-sites
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a diffusion denoiser replace normalization without losing time or class conditioning?"
+    purpose: "Keep the learned response to each latent element separate from the external shift, scale and residual gates."
+    keywords: ["conditional diffusion", "no channel statistics", "time and class conditioning", "external modulation", "no affine parameters", "gated residual", "denoiser", "class-conditioned generator", "image generation", "feature scaling"]
+    source_terms: ["DiT", "bare Derf", "adaptive modulation", "FinalLayer"]
+    operation: "Use independent bare erf(a*x+s) sites before attention and feed-forward branches and in the final layer. From time and class predict per-example channel shifts and scales and a residual gate per branch. Broadcast over patches, apply (1+scale)*site+shift before the branch, and gate the residual update. The final modulation has no residual gate."
+    condition: "Train the denoiser jointly on noisy image latents. No learned fixed channel affine is added at the sites. Both conditioning signals also enter prediction. The release initializes a=0.5 for base/large and 1 for extra-large. Gate/head initialization varies by size and layer choice."
+    evidence: "Release DiT/dynamic_erf.py, models.py, train.py and Table 9. The full Derf XL/2 configuration reached FID 18.92, versus 19.94 for layer normalization."
+    section: conditional-use-in-a-diffusion-transformer
+  - id: dit-initialization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a conditional residual block start as an identity, and when can its head learn on the first step?"
+    purpose: "Choose the initial modulation and output weights that govern early gradient flow."
+    keywords: ["zero initialization", "identity residual branch", "closed gates", "first-step gradients", "conditional output projection"]
+    source_terms: ["adaLN-Zero", "DiT.initialize_weights", "base variant", "final modulation"]
+    operation: "After ordinary linear initialization, zero the last linear map of every block's modulation network for layer-normalized models of every size and for all base-size variants. Zero the separate output head's modulation and projection only for the layer-normalized variant. Larger Derf variants keep the initialized block and head weights."
+    condition: "In base Derf, branch gates start at zero but the final projection can relay gradients. Large and extra-large Derf gates can start open. Initialization changes with normalization, so the reported FID cannot be assigned to the point-wise curve alone."
+    evidence: "Release DiT/models.py:DiT.initialize_weights and the report's size-dependent qualification of conference supplement Appendix C."
+    section: conditional-use-in-a-diffusion-transformer
+  - id: dit-latent-codec
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an image generator train its denoiser on lower-resolution latent features and return images?"
+    purpose: "Use the same fixed image codec and scale in training and decoding."
+    keywords: ["latent diffusion input", "pretrained encoder", "scaled latents", "decoder", "image denoising"]
+    source_terms: ["DiT/train.py", "0.18215", "latent codec", "unpatchify"]
+    operation: "Sample a clean latent from the pretrained image encoder and multiply by 0.18215 before adding diffusion noise. Patchify for the denoiser and restore the spatial channel layout at its output. After reverse diffusion divide the final latent by 0.18215 and pass it to the decoder."
+    condition: "This inherited codec and scale belong to the released class-conditional image model. Generation starts from noise and does not require the training image encoder. The curve experiment did not compare codecs."
+    evidence: "Released DiT/train.py, models.py and sample_ddp.py. See diffusion_update and the decoder call in generate."
+    section: conditional-use-in-a-diffusion-transformer
+  - id: dit-learned-variance
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a diffusion model learn both the noise estimate and reverse-step variance without the variance loss changing the predicted noise directly?"
+    purpose: "Separate the two prediction paths while allowing them to train the same trunk."
+    keywords: ["learned variance", "noise prediction", "stop gradient", "two outputs", "packed channels", "variational loss"]
+    source_terms: ["learned-range", "training_losses", "p_mean_variance", "DiT"]
+    operation: "For each scaled latent sample a time index and noise. Feed the noisy latent, time and class to the denoiser. Split its single 2D-channel output into D predicted-noise channels and D variance channels. Fit noise by squared error. For the variational term detach only the noise prediction, build the reverse mean, and interpolate log-variance from the second half with (v+1)/2."
+    condition: "The interpolation weight is unclamped in this release. The variance term uses Gaussian divergence above step zero and discretized decoder likelihood at zero, in bits. The shared trunk can receive gradients from both losses. At sampling both predictions are used."
+    evidence: "Inherited DiT diffusion/gaussian_diffusion.py:training_losses,p_mean_variance and the report's read_prediction. The Table 9 quality comparisons use the combined objective."
+    section: conditional-use-in-a-diffusion-transformer
+  - id: dit-averaged-sampling
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I generate samples with a smoothed denoiser while using its predicted variance at each reverse step?"
+    purpose: "Apply the averaged denoiser at each reverse step and give the decoder a clean latent."
+    keywords: ["weight averaging", "diffusion sampling", "reverse process", "EMA denoiser", "no guidance", "generative inference", "last-step noise", "average weights for prediction", "conditional image generation"]
+    source_terms: ["p_sample", "sample_ddp", "EMA", "model_time"]
+    operation: "Average the current denoiser's weights after each training update with decay 0.9999. Sample an initial normal latent, then repeatedly predict reverse mean and variance with the averaged model, requested class and model time. Add sampled noise above step zero, take the mean at zero and decode the rescaled latent."
+    condition: "The released sampling example uses guidance scale 1 and defaults to 50,000 samples. A respaced chain uses its own coefficients and maps steps back to the original model clock. The release reads the EMA entry when available."
+    evidence: "Release DiT/train.py, sample_ddp.py, download.py and p_sample. Derf Table 9 evaluates image quality of the complete configuration."
+    section: conditional-use-in-a-diffusion-transformer
+  - id: dit-rate-selection
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can normalization alternatives in a diffusion model receive the same learning-rate search budget?"
+    purpose: "Compare the best image-generation quality from a common grid for every candidate and baseline."
+    keywords: ["learning rate search", "fair tuning budget", "diffusion training", "constant rate", "model selection", "generator size comparison", "FID", "image generation quality"]
+    source_terms: ["DiT", "FID", "Table 19"]
+    operation: "Train a fresh denoiser for each of the three constant rates 0.0001, 0.0002 and 0.0004. Use batch 256, 80 epochs and the host training and generation pipeline. Select the best FID per candidate, including the normalizer baselines."
+    condition: "A lower FID is better. Selected validation results reuse the same metric across trials. Each winning rate, seed dispersion and generalization to a new host are unavailable from the main scores."
+    evidence: "Derf Tables 7 and 9, conference supplement Table 19 and report paragraph following search_readout."
+    section: what-the-search-and-comparisons-establish
+  - id: dit-fitting-diagnostic
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can attained fit be compared for diffusion models without running a generation-quality evaluation?"
+    purpose: "Measure just the predicted-noise error on a fixed extent of training data."
+    keywords: ["training-set fit", "diffusion training loss", "noise prediction error", "evaluation mode", "100 batches"]
+    source_terms: ["DiT MSE", "Appendix E", "Table 13"]
+    operation: "Use evaluation mode on the first 100 training batches. Apply the study's preprocessing, including random horizontal flips. Measure mean squared error between the predicted and sampled noise. Omit the learned-variance term from this diagnostic."
+    condition: "The resulting statistic covers a training subset and retains stochastic inputs. Compare final generation separately using FID. It cannot establish fit on the whole training set."
+    evidence: "Derf Table 13, conference supplement Appendix E and report paragraph below the task results."
+    section: what-the-search-and-comparisons-establish
+  - id: shifted-tanh
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a hyperbolic tangent learn where it responds most strongly without channel statistics?"
+    purpose: "Let a shared input offset move the sensitive region of tanh."
+    keywords: ["shifted tanh", "learnable input shift", "adaptive center", "normalization-free transformer"]
+    source_terms: ["tanh", "shifted tanh"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return tanh(u) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "Table 7's tanh has the learned shift. The release's dyt flag selects unshifted tanh instead."
+    evidence: "Derf §4, Eq. 8 and Table 7, tanh with scalar shift row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 82.6%, 63.71, 45.48. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: saturated-sine
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a sinusoidal response saturate without oscillating on large inputs?"
+    purpose: "Clip the argument to the monotone part of sine and keep flat outer tails."
+    keywords: ["clipped input", "bounded sine", "non-oscillating sine", "saturation"]
+    source_terms: ["satursin", "saturated sine"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return sin(clip(u,-pi/2,pi/2)) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "Table 14 separately compares this shifted candidate with its unshifted form."
+    evidence: "Derf §4, Eq. 8 and Table 7, satursin row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 82.6%, 63.90, 44.83. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: clipped-asinh
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a slowly growing inverse hyperbolic sine give exactly constant outer responses?"
+    purpose: "Cap the output magnitude after computing the inverse hyperbolic sine."
+    keywords: ["output clipping", "bounded inverse hyperbolic sine", "hard saturation", "clipped asinh"]
+    source_terms: ["arcsinh_clip", "asinhclip"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return clip(asinh(u),-1,1) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "Table 7 and supplementary Fig. 11 support asinh. Supplementary Table 17 and the release list clipped smoothsign instead. There is no named clipped-asinh release switch."
+    evidence: "Derf §4, Eq. 8 and Table 7, clipped inverse hyperbolic sine row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 82.5%, 64.72, 45.48. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: scaled-arctangent
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a smooth inverse trigonometric response compress extreme values without a hard clip?"
+    purpose: "Use a bounded arctangent whose slope declines as the input magnitude grows."
+    keywords: ["arctangent", "bounded smooth activation", "soft saturation", "slow tails"]
+    source_terms: ["arctan", "atan"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return (2/pi)*atan(u) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "The main table labels the function arctan. The reconstruction uses the unit-range scaling of the released arctan module. Table 14 also tests the no-shift control."
+    evidence: "Derf §4, Eq. 8 and Table 7, arctan row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 82.4%, 67.07, 46.62. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: smoothsign
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a rational function bound each activation without an exponential or square root?"
+    purpose: "Use one absolute value and a division for a smooth transition toward unit magnitude."
+    keywords: ["rational saturation", "softsign", "bounded activation", "absolute value"]
+    source_terms: ["smoothsign", "x/(1+abs(x))"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return u/(1+abs(u)) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "Its finite real outputs already have magnitude below one. The additionally clipped release choice has a separate identifier."
+    evidence: "Derf §4, Eq. 8 and Table 7, smoothsign row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 82.4%, 68.84, 47.29. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: signed-exponential-root
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a bounded response use the square root of magnitude to change sensitivity around zero?"
+    purpose: "Compress signed magnitudes with a square root and an exponential."
+    keywords: ["bounded exponential", "square root magnitude", "sharp center", "saturation"]
+    source_terms: ["exproot", "exponential root"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return sign(u)*(1-exp(-sqrt(abs(u)))) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "The report identifies no universal derivative convention at nonsmooth or singular inputs."
+    evidence: "Derf §4, Eq. 8 and Table 7, exproot row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 82.4%, 65.20, 46.91. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: clipped-signed-log
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a signed logarithmic response become exactly flat beyond a finite magnitude?"
+    purpose: "Compress magnitude with a logarithm and cap its output."
+    keywords: ["signed logarithm", "hard saturation", "clipped log", "bounded tails"]
+    source_terms: ["logsign_clip", "logsignclip"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return clip(sign(u)*log(1+abs(u)),-1,1) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "The separate property study also compares the unbounded signed logarithm with several clipping radii, with no learned inner shift."
+    evidence: "Derf §4, Eq. 8 and Table 7, logsign_clip row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 82.4%, 65.59, 46.34. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: relative-sign
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a bounded rational response use a square root while retaining a gradual transition near zero?"
+    purpose: "Use a denominator with a square root and a unit offset."
+    keywords: ["rational saturation", "square root", "bounded tails", "relative sign"]
+    source_terms: ["relsign"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return u/(sqrt(u*u+1)+1) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "The added one in the denominator distinguishes this candidate from the inverse square root unit."
+    evidence: "Derf §4, Eq. 8 and Table 7, relsign row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 82.3%, 68.42, 48.33. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: inverse-square-root-unit
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an element-wise response resemble unit scaling at large magnitudes without token-wide statistics?"
+    purpose: "Rescale each value using its own square plus a constant."
+    keywords: ["inverse square root", "element-wise scaling", "smooth saturation", "no channel reduction"]
+    source_terms: ["ISRU", "inverse square root unit", "isru"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return u/sqrt(u*u+1) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "The denominator is computed per element. Table 14 also compares removing the inner shift."
+    evidence: "Derf §4, Eq. 8 and Table 7, isru row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 82.3%, 65.72, 45.93. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: clipped-linear
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a site preserve a linear center and enforce hard limits on both tails?"
+    purpose: "Keep the central input unchanged and clip only outside the unit interval."
+    keywords: ["clipped identity", "hard tanh", "piecewise linear activation", "flat tails", "bounded linear"]
+    source_terms: ["linear_clip", "linearclip"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return clip(u,-1,1) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "The separate no-shift experiment compares several clipping radii with unbounded identity."
+    evidence: "Derf §4, Eq. 8 and Table 7, linear_clip row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 82.3%, 66.08, 45.49. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: signed-exponential
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a bounded scalar response approach its two limits exponentially?"
+    purpose: "Transform the magnitude with an exponential and restore its original sign."
+    keywords: ["exponential saturation", "signed magnitude", "bounded activation"]
+    source_terms: ["expsign"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return sign(u)*(1-exp(-abs(u))) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "This candidate uses the absolute magnitude directly, unlike exproot."
+    evidence: "Derf §4, Eq. 8 and Table 7, expsign row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 82.2%, 64.85, 45.82. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: clipped-log-quadratic
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a bounded log response react weakly to small inputs and plateau for large ones?"
+    purpose: "Take the signed logarithm of one plus the squared input and clip its result."
+    keywords: ["squared activation", "bounded logarithm", "flat tails", "weak near zero"]
+    source_terms: ["logquad_clip", "logquadclip"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return clip(sign(u)*log(1+u*u),-1,1) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "The unbounded log-quadratic response belongs to the separate growth-rate study."
+    evidence: "Derf §4, Eq. 8 and Table 7, logquad_clip row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 82.2%, 65.92, 47.12. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: clipped-two-thirds-power
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a fractional-power response retain the sign of its input and cap its output?"
+    purpose: "Use a signed two-thirds power with a hard output bound."
+    keywords: ["fractional power", "signed power", "hard saturation", "two thirds"]
+    source_terms: ["power23_clip", "power23clip"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return clip(sign(u)*abs(u)^(2/3),-1,1) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "The zero-shift unbounded power control failed to train under the ViT property-study recipe."
+    evidence: "Derf §4, Eq. 8 and Table 7, power23_clip row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 82.1%, 66.11, 46.47. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: saturating-log-ratio
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a signed logarithm approach a bound without a hard clipping threshold?"
+    purpose: "Use the ratio of the log magnitude to one plus that magnitude's log."
+    keywords: ["log saturation", "soft logarithmic compression", "bounded ratio"]
+    source_terms: ["saturlog"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return sign(u)*log(1+abs(u))/(1+log(1+abs(u))) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "The output approaches its bounds gradually, unlike the hard-clipped log candidate."
+    evidence: "Derf §4, Eq. 8 and Table 7, saturlog row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 81.8%, 68.23, 47.44. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: cubic-sign
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a saturating response remain smooth while having zero slope at the origin?"
+    purpose: "Use a signed cubic ratio that changes little near zero."
+    keywords: ["cubic response", "low center sensitivity", "smooth bounded ratio", "saturation"]
+    source_terms: ["cubsign"]
+    operation: "For each scalar input x, learn site scale a and shift s, form u=a*x+s, and return u^3/(1+abs(u)^3) before the outer gain and bias in a Vision Transformer or the external shift and scale in a diffusion Transformer. Train all selected sites and the host on its own task."
+    condition: "This curve has no finite-width dead zone. The paper separately inserts exact flat intervals to probe center sensitivity."
+    evidence: "Derf §4, Eq. 8 and Table 7, cubsign row. ImageNet top-1 for ViT-Base and FID for DiT-B/4 and L/4 respectively: 81.4%, 70.22, 49.16. The report's curve procedure provides the operation."
+    section: what-the-search-and-comparisons-establish
+  - id: release-clipped-smoothsign
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which release option applies a clip to softsign when reconstructing the candidate search?"
+    purpose: "Identify the actual mathematical operation behind the released clipped-smoothsign option."
+    keywords: ["release mismatch", "clipped softsign", "hard clip", "reproduce curve search", "clipped asinh discrepancy"]
+    source_terms: ["smoothsign_clip", "supplement Table 17", "Figure 11"]
+    operation: "Compute u/(1+abs(u)), then clip that value to [-1,1], in the release's point-wise module. For finite real inputs the outer clip leaves smoothsign unchanged."
+    condition: "The authors' release lists this for vision and diffusion. Main Table 7 and supplementary Fig. 11 give clipped asinh in its place. Its Table 7 score cannot be attributed to this release option."
+    evidence: "Supplementary Table 17, release ViT/other_functions/smoothsign_clip.py, ViT/main.py and the linked source inspection, Release and predecessors."
+    section: what-the-search-and-comparisons-establish
+  - id: unshifted-saturated-sine
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does the saturated-sine response work when its center must stay fixed?"
+    purpose: "Keep the saturated-sine curve and the learned scale while removing the inner offset."
+    keywords: ["fixed center", "no inner shift", "shape ablation", "saturated-sine"]
+    source_terms: ["satursin", "without s", "Table 14"]
+    operation: "Form u=a*x with a trainable site scale and an inner shift fixed at zero. Apply sin(clip(u,-pi/2,pi/2)), followed by the image classifier's channel affine or diffusion's external modulation. Fit the full host and keep the same operation at inference."
+    condition: "The controlled difference within this row is the inner shift. A fixed zero shift does not rule out a trainable outer bias or an external conditional shift."
+    evidence: "Derf Table 14, satursin row. ViT-Base top-1 / DiT-B/4 FID are 82.4% / 65.28 without the shift and 82.6% / 63.90 with it. The report's configure_candidate distinguishes fixing and learning s."
+    section: what-the-search-and-comparisons-establish
+  - id: unshifted-inverse-square-root
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does the inverse-square-root response work when its center must stay fixed?"
+    purpose: "Keep the inverse-square-root curve and the learned scale while removing the inner offset."
+    keywords: ["fixed center", "no inner shift", "shape ablation", "inverse-square-root"]
+    source_terms: ["isru", "without s", "Table 14"]
+    operation: "Form u=a*x with a trainable site scale and an inner shift fixed at zero. Apply u/sqrt(u*u+1), followed by the image classifier's channel affine or diffusion's external modulation. Fit the full host and keep the same operation at inference."
+    condition: "The controlled difference within this row is the inner shift. A fixed zero shift does not rule out a trainable outer bias or an external conditional shift."
+    evidence: "Derf Table 14, isru row. ViT-Base top-1 / DiT-B/4 FID are 82.2% / 66.14 without the shift and 82.3% / 65.72 with it. The report's configure_candidate distinguishes fixing and learning s."
+    section: what-the-search-and-comparisons-establish
+  - id: unshifted-arctangent
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does the arctangent response work when its center must stay fixed?"
+    purpose: "Keep the arctangent curve and the learned scale while removing the inner offset."
+    keywords: ["fixed center", "no inner shift", "shape ablation", "arctangent"]
+    source_terms: ["arctan", "without s", "Table 14"]
+    operation: "Form u=a*x with a trainable site scale and an inner shift fixed at zero. Apply (2/pi)*atan(u) in the released unit-range convention, followed by the image classifier's channel affine or diffusion's external modulation. Fit the full host and keep the same operation at inference."
+    condition: "The controlled difference within this row is the inner shift. A fixed zero shift does not rule out a trainable outer bias or an external conditional shift."
+    evidence: "Derf Table 14, arctan row. ViT-Base top-1 / DiT-B/4 FID are 82.3% / 67.41 without the shift and 82.4% / 67.07 with it. The report's configure_candidate distinguishes fixing and learning s."
+    section: what-the-search-and-comparisons-establish
+  - id: unshifted-clipped-asinh
+    origin: paper-or-release
+    pass: full-report
+    problem: "How does the clipped inverse hyperbolic sine response work when its center must stay fixed?"
+    purpose: "Keep the clipped inverse hyperbolic sine curve and the learned scale while removing the inner offset."
+    keywords: ["fixed center", "no inner shift", "shape ablation", "clipped inverse hyperbolic sine"]
+    source_terms: ["arcsinh_clip", "without s", "Table 14"]
+    operation: "Form u=a*x with a trainable site scale and an inner shift fixed at zero. Apply clip(asinh(u),-1,1), followed by the image classifier's channel affine or diffusion's external modulation. Fit the full host and keep the same operation at inference."
+    condition: "The controlled difference within this row is the inner shift. A fixed zero shift does not rule out a trainable outer bias or an external conditional shift."
+    evidence: "Derf Table 14, arcsinh_clip row. ViT-Base top-1 / DiT-B/4 FID are 82.4% / 65.19 without the shift and 82.5% / 64.72 with it. The report's configure_candidate distinguishes fixing and learning s."
+    section: what-the-search-and-comparisons-establish
+  - id: fixed-horizontal-shift
+    origin: paper-or-release
+    pass: full-report
+    problem: "How sensitive is normalization-free training to a displaced responsive region?"
+    purpose: "Vary a fixed horizontal displacement while preserving the base curve's range."
+    keywords: ["fixed inner shift", "horizontal offset", "zero centeredness", "center of sensitivity"]
+    source_terms: ["f_horiz", "horizontal shift", "zero-centeredness"]
+    operation: "At each site form u=a*x, then use f(u+d) for a fixed signed offset d inside erf, tanh or arctan. Keep the outer affine and train a fresh classifier for each offset."
+    condition: "Do not enable the learned inner shift of the later search. At d=0 use the original curve. A trainable outer bias still exists."
+    evidence: "Derf §3.1, Eq. 5, Table 1 and inner_shift in response. Both signs at magnitude 2 failed for all three curves. Small offsets could train."
+    section: what-the-search-and-comparisons-establish
+  - id: fixed-vertical-shift
+    origin: paper-or-release
+    pass: full-report
+    problem: "How sensitive is normalization-free training to a fixed offset in a curve's output?"
+    purpose: "Change the output level while keeping the responsive input range fixed."
+    keywords: ["vertical offset", "fixed output shift", "zero centeredness", "outer displacement"]
+    source_terms: ["f_vert", "vertical shift", "zero-centeredness"]
+    operation: "At each site use f(a*x)+d as the inner response before the channel gain and bias. Fix the signed offset d and train the same vision classifier for each setting."
+    condition: "No learned inner shift. The offset precedes the learned outer affine and is distinct from moving the input. The d=0 control uses the same base function."
+    evidence: "Derf §3.1, Eq. 5, Table 1 and outer_shift in response. For erf, vertical shifts ±2 failed and zero shift reached 82.6% top-1."
+    section: what-the-search-and-comparisons-establish
+  - id: output-clipping-radius
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a hard bound on output magnitude stabilize an otherwise unbounded replacement?"
+    purpose: "Vary how soon an unbounded linear or logarithmic response reaches a hard limit."
+    keywords: ["clip output", "bound activations", "hard saturation", "stabilize training", "clipping threshold"]
+    source_terms: ["boundedness", "clip_output", "lambda_u"]
+    operation: "Use clip(f(a*x),-r,r) before the site affine, with f chosen from identity, asinh and signed log. Compare unshifted ViT-Base classifiers with hard output bounds against the unclipped functions. Section 3.2 lists six finite radii from 0.5 to 5."
+    condition: "The varied quantity is the hard output bound. This is an unshifted single-host control. The shifted Table 7 candidates have a different wrapper."
+    evidence: "Derf §3.2, Eq. 6 and Table 2. Unbounded identity failed. The five printed finite radii (0.5, 0.8, 1, 2, 3) gave 82.1–82.2% top-1 for the linear function. The table omits the result for radius 5."
+    section: what-the-search-and-comparisons-establish
+  - id: bounded-linear-mixture
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens if very large activations must continue growing beyond a saturating response?"
+    purpose: "Introduce a controlled linear tail while keeping a bounded base as the reference."
+    keywords: ["unbounded tails", "linear mixture", "leaky saturation", "growth rate", "boundedness control"]
+    source_terms: ["linear_mix", "lambda_b", "boundedness"]
+    operation: "At each site replace f(u) by (1-lambda)*f(u)+lambda*u, where u=a*x. Compare lambda=0 with 0.01, 0.1 and 0.5 for erf, tanh, arctan and the inverse square root unit, followed by the learned channel affine."
+    condition: "No learned inner shift in this ViT-Base experiment. Each positive lambda leaves an unbounded linear tail. The same lambda may produce different behavior in another architecture."
+    evidence: "Derf §3.2, Eq. 7 and Table 3. All four curves failed at 0.5, while all trained at the two smaller mixtures."
+    section: what-the-search-and-comparisons-establish
+  - id: center-dead-zone
+    origin: paper-or-release
+    pass: full-report
+    problem: "Does a point-wise replacement have to distinguish small activations around zero?"
+    purpose: "Vary the width of an exactly flat central region without opening a discontinuity at its edge."
+    keywords: ["center sensitivity", "small activations", "dead zone", "flat center", "threshold near zero"]
+    source_terms: ["flat_center", "lambda", "center sensitivity"]
+    operation: "Replace u=a*x by sign(u)*max(abs(u)-r,0) before erf, tanh or arctan. Train a fresh ViT-Base with the learned channel affine and fixed radius r. At radius zero this restores the original response."
+    condition: "No learned inner shift. The entire interval [-r,r] maps to zero inside the affine. The property study does not specify one derivative convention for every kink."
+    evidence: "Derf §3.3, Table 5, supplementary Fig. 7 and flat_center in response. Top-1 dropped markedly by radius 2, and all three curves failed at radius 3."
+    section: what-the-search-and-comparisons-establish
+  - id: decreasing-monotone-response
+    origin: paper-or-release
+    pass: full-report
+    problem: "Must a point-wise replacement increase with its input, or can it reverse the ordering consistently?"
+    purpose: "Test the direction of a monotone curve independently of its range and center."
+    keywords: ["decreasing monotone", "reverse input order", "sign flip", "monotonicity", "negative saturation"]
+    source_terms: ["f_neg", "negerf", "negate"]
+    operation: "At u=a*x, negate erf, tanh or arctan before applying the learned channel gain and bias. Train the full unshifted classifier for each base curve and its negation."
+    condition: "Compares opposite orientations of the same monotone shape on ViT-Base. The learned gain can itself change sign. This experiment does not require monotonically increasing output during training."
+    evidence: "Derf §3.4, Fig. 5 and Table 6a. Increasing/decreasing top-1 was 82.6/82.5% for erf, 82.5/82.5% for tanh, 82.3/82.2% for arctan."
+    section: what-the-search-and-comparisons-establish
+  - id: property-guided-function-search
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a designer search for a point-wise normalizer replacement across classification and generation?"
+    purpose: "Screen a family of shapes and compare the selected mapping in two different model types."
+    keywords: ["search activation functions", "normalization-free transformer", "select scalar curve", "classification and generation", "activation function search"]
+    source_terms: ["four properties", "function search", "Eq. 8", "Table 7"]
+    operation: "Screen natural and transformed functions for approximate centering, boundedness, monotonicity and response near zero. Fit candidates in a common learned input-scale/shift wrapper using each host's outer affine or conditioning. Measure ViT top-1 and DiT FID separately."
+    condition: "The property probes in Tables 1–6 used no learned inner shift. Table 7 used one for each of 16 functions and also included layer normalization. A few unbounded functions trained in the property studies. These shapes are search criteria, not proven prerequisites."
+    evidence: "Derf §§3–4 and Table 7. Shifted erf led all three columns. The report's exact tie and missing-score readout is a reconstruction."
+    section: what-the-search-and-comparisons-establish
+  - id: single-layer-kernel-timing
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can the cost of a point-wise replacement be compared over hidden widths?"
+    purpose: "Measure forward and backward separately for comparably fused implementations."
+    keywords: ["kernel fusion", "single-layer latency", "backward timing", "hidden width", "microbenchmark", "normalizer runtime"]
+    source_terms: ["Triton", "Appendix F", "Figure 13"]
+    operation: "Benchmark custom fused Derf, DyT and layer-normalization kernels with matching batch and sequence sizes, precision and comparable memory-access patterns. Vary hidden width and time forward and backward separately."
+    condition: "The published figure covers a single layer. Exact device, tensor dimensions beyond width, precision format and run dispersion are unavailable there. It does not measure complete model throughput."
+    evidence: "arXiv v2 Appendix F, Fig. 13 and Table 27, absent from the conference supplement. At width 15,000 all forward times were 0.42 ms. Backward times were 0.73, 0.73 and 0.74 ms for Derf, DyT and layer normalization."
+    section: reuse-limits-and-a-testable-adaptation
+  - id: unbounded-asinh
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens when a normalization-free classifier uses a slowly growing inverse hyperbolic response?"
+    purpose: "Compare an unmodified inverse hyperbolic sine with bounded or more slowly growing alternatives."
+    keywords: ["unbounded activation", "tail growth", "no clipping", "inverse hyperbolic sine"]
+    source_terms: ["asinh", "arcsinh"]
+    operation: "Apply asinh(u) element by element to u=a*x before the learned channel gain and bias. Train a Vision Transformer from scratch with the inner shift fixed to zero."
+    condition: "No output clipping or linear mixture. This is the raw growth-rate control, distinct from the shifted bounded search."
+    evidence: "Derf §3, Table 4, inverse hyperbolic sine control in ViT-Base on ImageNet: 82.2% top-1. The report's curve procedure specifies the function."
+    section: what-the-search-and-comparisons-establish
+  - id: unbounded-signed-log
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens when a normalization-free classifier uses signed logarithmic growth at large magnitudes?"
+    purpose: "Compare an unmodified signed logarithm with bounded or more slowly growing alternatives."
+    keywords: ["unbounded activation", "tail growth", "no clipping", "signed logarithm"]
+    source_terms: ["signed log", "logsign"]
+    operation: "Apply sign(u)*log(1+abs(u)) element by element to u=a*x before the learned channel gain and bias. Train a Vision Transformer from scratch with the inner shift fixed to zero."
+    condition: "No output clipping or linear mixture. This is the raw growth-rate control, distinct from the shifted bounded search."
+    evidence: "Derf §3, Table 4, signed logarithm control in ViT-Base on ImageNet: 82.2% top-1. The report's curve procedure specifies the function."
+    section: what-the-search-and-comparisons-establish
+  - id: unbounded-log-quadratic
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens when a normalization-free classifier uses an unbounded response with a shallow center and logarithmic tail?"
+    purpose: "Compare an unmodified signed log of a quadratic with bounded or more slowly growing alternatives."
+    keywords: ["unbounded activation", "tail growth", "no clipping", "signed log of a quadratic"]
+    source_terms: ["logquad", "log-quadratic"]
+    operation: "Apply sign(u)*log(1+u*u) element by element to u=a*x before the learned channel gain and bias. Train a Vision Transformer from scratch with the inner shift fixed to zero."
+    condition: "No output clipping or linear mixture. This is the raw growth-rate control, distinct from the shifted bounded search."
+    evidence: "Derf §3, Table 4, signed log of a quadratic control in ViT-Base on ImageNet: 82.1% top-1. The report's curve procedure specifies the function."
+    section: what-the-search-and-comparisons-establish
+  - id: unbounded-fractional-power
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens when a normalization-free classifier uses an unbounded fractional-power response?"
+    purpose: "Compare an unmodified two-thirds power with bounded or more slowly growing alternatives."
+    keywords: ["unbounded activation", "tail growth", "no clipping", "two-thirds power"]
+    source_terms: ["power23", "signed power"]
+    operation: "Apply sign(u)*abs(u)^(2/3) element by element to u=a*x before the learned channel gain and bias. Train a Vision Transformer from scratch with the inner shift fixed to zero."
+    condition: "No output clipping or linear mixture. This is the raw growth-rate control, distinct from the shifted bounded search."
+    evidence: "Derf §3, Table 4, two-thirds power control in ViT-Base on ImageNet: training failure. The report's curve procedure specifies the function."
+    section: what-the-search-and-comparisons-establish
+  - id: unbounded-identity
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens when a normalization-free classifier uses a directly scaled linear response with no saturation?"
+    purpose: "Compare an unmodified identity with bounded or more slowly growing alternatives."
+    keywords: ["unbounded activation", "tail growth", "no clipping", "identity"]
+    source_terms: ["linear", "identity"]
+    operation: "Apply u element by element to u=a*x before the learned channel gain and bias. Train a Vision Transformer from scratch with the inner shift fixed to zero."
+    condition: "No output clipping or linear mixture. This is the raw growth-rate control, distinct from the shifted bounded search."
+    evidence: "Derf §3, Table 4, identity control in ViT-Base on ImageNet: training failure. The report's curve procedure specifies the function."
+    section: what-the-search-and-comparisons-establish
+  - id: unclipped-sine
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens when a normalization-free classifier uses a bounded response that repeatedly reverses the order of inputs?"
+    purpose: "Compare an unmodified oscillating sine with monotone alternatives of comparable range."
+    keywords: ["nonmonotone activation", "reorder large inputs", "oscillating sine"]
+    source_terms: ["sin", "oscillatory"]
+    operation: "Apply sin(u) element by element to u=a*x before the learned channel gain and bias. Train a Vision Transformer from scratch with the inner shift fixed to zero."
+    condition: "Keep the unmodified curve throughout training and prediction. The comparison used curves with comparable range and distinct monotonicity."
+    evidence: "Derf §3, Table 6b, oscillating sine control in ViT-Base on ImageNet: 81.6% top-1. The report's curve procedure specifies the function."
+    section: what-the-search-and-comparisons-establish
+  - id: rational-hump
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens when a normalization-free classifier uses large activations that decay back toward zero on either side?"
+    purpose: "Compare an unmodified rational hump with monotone alternatives of comparable range."
+    keywords: ["nonmonotone activation", "reorder large inputs", "rational hump"]
+    source_terms: ["dampx", "hump-shaped"]
+    operation: "Apply 2*u/(1+u*u) element by element to u=a*x before the learned channel gain and bias. Train a Vision Transformer from scratch with the inner shift fixed to zero."
+    condition: "Keep the unmodified curve throughout training and prediction. The comparison used curves with comparable range and distinct monotonicity."
+    evidence: "Derf §3, Table 6b, rational hump control in ViT-Base on ImageNet: 80.7% top-1. The report's curve procedure specifies the function."
+    section: what-the-search-and-comparisons-establish
+  - id: exponential-hump
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens when a normalization-free classifier uses a signed response whose magnitude eventually decays exponentially?"
+    purpose: "Compare an unmodified exponential hump with monotone alternatives of comparable range."
+    keywords: ["nonmonotone activation", "reorder large inputs", "exponential hump"]
+    source_terms: ["dampexp", "hump-shaped"]
+    operation: "Apply 2.72*u*exp(-abs(u)) element by element to u=a*x before the learned channel gain and bias. Train a Vision Transformer from scratch with the inner shift fixed to zero."
+    condition: "Keep the unmodified curve throughout training and prediction. The comparison used curves with comparable range and distinct monotonicity."
+    evidence: "Derf §3, Table 6b, exponential hump control in ViT-Base on ImageNet: 81.2% top-1. The report's curve procedure specifies the function."
+    section: what-the-search-and-comparisons-establish
+  - id: speech-frontend-and-encoder
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a speech model remove normalization inside the encoder while still normalizing raw audio features?"
+    purpose: "Keep the input calibration stages and replace internal Transformer normalization during speech pretraining."
+    keywords: ["speech pretraining", "raw waveform", "retain frontend normalization", "unnormalized input", "encoder replacement", "full precision"]
+    source_terms: ["wav2vec 2.0", "LibriSpeech", "GroupNorm", "layer_norm_first"]
+    operation: "Keep the first group normalizer and the layer normalizer after the convolutional feature extractor. Replace the selected encoder and Transformer layer normalizers with trainable element-wise erf layers. Fit the wav2vec representation objective on speech and evaluate its validation loss."
+    condition: "The authors report full precision in the normalized and point-wise runs. The release sets the base model to pre-normalization. The frontend statistics remain in use during inference. The experiment does not measure recognition error."
+    evidence: "Derf Table 10, conference supplement Appendix C, speech patch and source inspection. Normalized/DyT/Derf losses were 1.95/1.95/1.93 for base and 1.92/1.91/1.90 for large."
+    section: what-the-search-and-comparisons-establish
+  - id: hyena-sequence-sites
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a long-sequence classifier replace its token-centering layers with point-wise responses?"
+    purpose: "Apply the replacement in a host whose native layer centers and rescales each token."
+    keywords: ["sequence classifier", "replace layer normalization", "long sequences", "genome classification", "mean accuracy"]
+    source_terms: ["HyenaDNA", "LayerNorm", "GenomicBenchmarks"]
+    operation: "In HyenaDNA select the native layer-normalization sites. Replace each with a learned site scale and inner shift, erf, channel gain and channel bias. Pretrain on the human reference genome and evaluate mean classification accuracy across GenomicBenchmarks tasks."
+    condition: "Hyena uses a different host and native normalizer from Caduceus. The metric aggregates subtasks. It does not establish a gain for every sequence task."
+    evidence: "Derf Table 11, conference supplement Appendices C–D and release DNA model/dynamic_erf.patch. Native layer normalization 85.2%, unshifted DyT 85.2%, Derf 85.7%."
+    section: what-the-search-and-comparisons-establish
+  - id: caduceus-sequence-sites
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a sequence model replace normalization by token root mean square with a learned scalar response?"
+    purpose: "Adapt the replacement to the magnitude-only normalizer and retain the release's channel bias."
+    keywords: ["sequence classifier", "replace RMSNorm", "long sequences", "genome classification", "no token-wide statistics"]
+    source_terms: ["Caduceus", "RMSNorm", "GenomicBenchmarks"]
+    operation: "In Caduceus select native root mean square normalization sites. Replace each with g[c]*erf(a*x[c]+s)+b[c], pretrain on the human reference genome, and evaluate mean classification accuracy across GenomicBenchmarks tasks."
+    condition: "Each new site has a trainable bias and gain. Native Caduceus uses root mean square normalization, despite the generic layer-normalization label in the paper's summary figure. The average does not reveal per-task effects."
+    evidence: "Derf Table 11, conference supplement Appendices C–D and DNA model/dynamic_erf.py and patch. Native RMSNorm 86.9%, unshifted DyT 86.9%, Derf 87.3%."
+    section: what-the-search-and-comparisons-establish
+  - id: language-site-scale-search
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a causal language model select the starting scales for several point-wise replacements?"
+    purpose: "Tune the initial response width by site role and compare the best held-out token loss."
+    keywords: ["language pretraining", "site-specific input scale", "pre-attention scale", "final decoder norm", "initialization search", "causal decoder"]
+    source_terms: ["GPT-2", "nanoGPT", "attention alpha", "FFN alpha", "OpenWebText"]
+    operation: "Install affine Derf or unshifted DyT before attention and feed-forward branches and before output projection. Train the 124-million-parameter next-token model repeatedly with different initial site scales. Compare the best OpenWebText validation loss. Retain the learned site parameters at prediction."
+    condition: "The paper groups attention and other sites. The release exposes three separate settings, adds an input embedding multiplier on both point-wise paths, and allocates channel bias even when ordinary layer bias is disabled. No unique winning settings or untuned equivalence are established. The released constructor also needs repair before running the supplied training patch."
+    evidence: "Derf Table 12 and conference supplement Appendix C. The attention grid is 0.5, 1, 2, 4 and the other grid 0.1, 0.3, 0.5, 1. Best losses were 2.94 for layer normalization, 2.97 for DyT and 2.94 for Derf. See language model/model_derf.patch and source inspection."
+    section: what-the-search-and-comparisons-establish
+  - id: language-embedding-multiplier
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a decoder learn the magnitude of token and position embeddings before its first block?"
+    purpose: "Give the entire input stream one adjustable gain when removing token normalization."
+    keywords: ["token embeddings", "position embeddings", "embedding scale", "learned input multiplier", "language model"]
+    source_terms: ["shared_scale", "sqrt(n_embd)", "model_derf.patch"]
+    operation: "Sum token and position embeddings, multiply by one trainable scalar initialized to the square root of embedding width, then apply the host's dropout and Transformer blocks. Train the scalar with the decoder and use the learned multiplier at prediction."
+    condition: "Both point-wise language paths use the multiplier. The layer-normalized path omits the multiplication. The validation comparison varies normalization and this companion together and does not measure the multiplier's separate effect."
+    evidence: "Release language model/model_derf.patch, model construction and forward call. Derf Table 12 gives aggregate losses for whole configurations."
+    section: what-the-search-and-comparisons-establish
+  - id: pretrained-language-calibrated-removal
+    origin: other-publication
+    pass: full-report
+    problem: "How can a pretrained language model give up token-dependent normalization while reusing its weights?"
+    purpose: "Replace data-dependent scales gradually and allow the existing network to recover during continued training."
+    keywords: ["pretrained weights", "remove LayerNorm", "checkpoint conversion", "continued training", "fixed activation scale", "preserve language model capability"]
+    source_terms: ["Heimersheim", "GPT2-small", "freezing normalization scale", "end-of-text"]
+    operation: "In Heimersheim's GPT-2 Small procedure estimate fixed scale divisors from prompts. Disable normalization in stages with language-model fine-tuning between removals. Separate attention query/key from value inputs. Initially keep special scale constants for the first position and, where needed, end-of-text tokens, then remove those exceptions."
+    condition: "Requires adaptation data and model updates. The replacement is a fixed calibrated divisor, not an erf layer. Recovery of aggregate performance after training does not imply identical outputs for every original token."
+    evidence: "Heimersheim, You can remove GPT2's LayerNorm by fine-tuning, §2 and Table 1, linked in the first reuse paragraph. The cited work gives the step schedule and the exceptions."
+    section: reuse-limits-and-a-testable-adaptation
+  - id: other-host-fitting-diagnostic
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can attained training fit be measured in a speech, genomic or text model after stochastic regularization is removed?"
+    purpose: "Use each task's own loss on all training examples under evaluation settings."
+    keywords: ["training-set fit", "training loss", "full training set", "disable dropout", "speech loss", "language loss", "sequence loss"]
+    source_terms: ["Appendix E", "Table 13", "wav2vec 2.0", "HyenaDNA", "Caduceus", "GPT-2"]
+    operation: "Apply the normal test-time preprocessing to the entire training set of each host, turn off dropout or stochastic depth where present, and average the training loss. Compare otherwise equivalent evaluation runs of the trained normalizer variants."
+    condition: "The losses have different meanings across tasks and cannot be pooled numerically. The diffusion subset diagnostic and the image classifier's hard-label procedure are separate."
+    evidence: "Derf Table 13 and conference supplement Appendix E, other models. Native normalization had the smallest attained training loss, followed by Derf then DyT in each task reported."
+    section: what-the-search-and-comparisons-establish
+  - id: dit-respaced-schedule
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a diffusion sampler use fewer reverse steps while keeping the denoiser's original time inputs?"
+    purpose: "Separate the sampling chain's coefficients from the time label that conditions the trained model."
+    keywords: ["shorter sampling schedule", "respacing", "diffusion steps", "map timestep", "sampling cost"]
+    source_terms: ["model_time", "SpacedDiffusion", "sample_ddp"]
+    operation: "Construct the shorter diffusion schedule and its posterior coefficients. During reverse sampling pass the corresponding original time label to the trained denoiser but form the reverse mean and variance using the shorter chain's own coefficients. Use its final mean at step zero."
+    condition: "Inherits the host schedule and prediction conventions. The sampler needs the map from indices to original model times, starting noise and a decoder. The report describes the contract and does not compare quality across step counts."
+    evidence: "Report paragraph after generate and release DiT sampling/diffusion routines. Table 9 reports model comparisons, not a step-count ablation."
+    section: conditional-use-in-a-diffusion-transformer
+  - id: speech-comparison-precision
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a comparison of speech-encoder normalizers avoid changing precision between models?"
+    purpose: "Give the baseline and point-wise models the same numeric precision throughout the comparison."
+    keywords: ["speech pretraining", "full precision", "numeric precision control", "speech encoder stability"]
+    source_terms: ["wav2vec 2.0", "fp32", "fp16: false"]
+    operation: "Train the normalized and point-wise wav2vec 2.0 models in full 32-bit floating point, while retaining the first group normalizer and post-extractor layer normalizer. Compare held-out representation losses."
+    condition: "The change from the default precision applies to both families. The release also sets the base encoder to pre-normalization. These runs do not isolate a performance benefit for full precision."
+    evidence: "Conference supplement Appendix C, speech comparison, and source inspection of the speech patch and configuration. Table 10 reports the full setups."
+    section: what-the-search-and-comparisons-establish
+  - id: language-dyt-companion
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a causal decoder use an unshifted bounded tanh instead of token-wide normalization?"
+    purpose: "Retain each decoder role while learning the tanh slope and the initial embedding gain."
+    keywords: ["causal decoder", "language model", "no inner shift", "tanh normalization replacement", "embedding scale"]
+    source_terms: ["GPT-2", "DyT", "attn_alpha_init_value", "shared_scale"]
+    operation: "In the released 124-million-parameter GPT-2, put a separate g[c]*tanh(a*x[c])+b[c] before attention, before the feed-forward branch and before output projection. Scale summed token and position embeddings by a learned multiplier initialized to sqrt(width). Fit current weights to next-token targets and use all learned scales at prediction."
+    condition: "The compared baseline uses layer normalization and no embedding multiplication. The release allocates channel bias on the point-wise path and exposes separate initial scales for all three roles. Its training patch's norm_type constructor keyword is incompatible with the unchanged dataclass initializer."
+    evidence: "Derf Table 12 and the language patch cited in the language-pretraining row. The best validation loss on OpenWebText was 2.97 with unshifted DyT versus 2.94 for layer normalization and Derf."
+    section: what-the-search-and-comparisons-establish
+  - id: dit-dyt-companion
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a denoiser use an unshifted tanh without duplicating its conditional scale and shift?"
+    purpose: "Use the predecessor's bare response inside the same time- and class-modulated diffusion host."
+    keywords: ["conditional diffusion", "no fixed channel affine", "unshifted tanh", "external conditioning", "gated residual", "class-conditioned generator"]
+    source_terms: ["DiT", "DyT", "dynamic_tanh.py", "adaptive modulation"]
+    operation: "Use a site-specific learned scale and tanh(a*x) before each attention and feed-forward branch and at the final site. Retain the host's time/class-dependent shift and scale outside each bare response and residual gates on the two branches. Train on noisy latents with the noise and learned-variance objectives."
+    condition: "The point-wise variant shares the size-dependent block initialization policy and unzeroed output head described for Derf, and receives the same rate grid. The final site has no residual gate. Prediction uses the denoiser at successive model times."
+    evidence: "Derf Table 9, release DiT/dynamic_tanh.py, models.py and train.py. XL/2 FID was 20.83 for DyT, 19.94 for layer normalization and 18.92 for Derf."
+    section: conditional-use-in-a-diffusion-transformer
+report_notes:
+  - id: trained-normalizer-non-equivalence
+    origin: report-analysis
+    pass: full-report
+    problem: "Can a point-wise site preserve an arbitrary normalized checkpoint exactly?"
+    purpose: "Identify a dependency that a scalar curve cannot reproduce."
+    keywords: ["checkpoint conversion", "exact prediction preservation", "cross-channel dependence"]
+    source_terms: ["two-token counterexample", "LayerNorm", "fixed Derf"]
+    operation: "Compare tokens (1,1) and (1,3). Their first input coordinate is identical. With unit gain and zero bias, normalization yields zero for the first token's first coordinate and a negative value for the second, while any fixed point-wise response gives the same output there."
+    condition: "This refutes universal site-output equivalence. It does not determine how much a particular classifier's predictions change after fitting."
+    evidence: "Report's first reuse paragraph derives the counterexample. Heimersheim's cited procedure evaluates a different intervention involving training."
+    section: reuse-limits-and-a-testable-adaptation
+  - id: checkpoint-channel-shift-adaptation
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a trained point-wise classifier recover sensitivity in a few channels while keeping its initial predictions?"
+    purpose: "Expand selected inner shifts without changing their starting values and adapt only those shifts."
+    keywords: ["frozen checkpoint", "channel-specific saturation", "selective adaptation", "preserve predictions initially", "shift only"]
+    source_terms: ["try_channel_shifts", "scalar-shift control"]
+    operation: "Copy each selected learned scalar to every channel. Keep aliases shared, freeze the rest of the classifier, and train selected shifts on labeled examples. Compare against scalar-shift-only tuning using identical data, rates, steps and held-out evaluation. Keep the original on a tie or failed trial."
+    condition: "Requires an already trained affine Derf classifier, finite baseline outputs, representative labeled adaptation data and disjoint selection data. Function equality is an initialization property in real arithmetic. The method's later accuracy is untested."
+    evidence: "Report's try_channel_shifts proposal and gradient example. Published Table 15 studied full training, not this restricted adaptation."
+    section: reuse-limits-and-a-testable-adaptation
+  - id: compare-shape-shift-and-initialization
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a comparison distinguish an activation-shape effect from a learned shift, initialization or optimization effect?"
+    purpose: "Cross controls, compare tuning budgets and inspect gradients at the actual failing site."
+    keywords: ["matched training loss", "fair tuning budget", "shape ablation", "saturation diagnosis", "initialization confound"]
+    source_terms: ["fixed-recipe and tuned results", "Table 13", "Table 14", "DiT initialization"]
+    operation: "Train a layer-normalized reference and all four erf/tanh by shift/no-shift combinations under a fixed recipe. Then give each equal rate, warmup and starting-scale trials. Cross diffusion initialization policies where applicable, inspect arguments and gradients, and compare held-out results at matched attained loss and cost over seeds."
+    condition: "Large arguments with weak local gradients suggest testing a smaller initial scale. Excessive optimizer steps at ordinary arguments suggest a rate or warmup control. Published score differences alone cannot identify the cause."
+    evidence: "Report's final vision-recipe paragraph, DiT initialization discussion and paragraph below Table 13. The matched-loss, matched-cost, multi-seed comparisons are proposed."
+    section: what-the-search-and-comparisons-establish
+  - id: cross-task-search-readout
+    origin: report-analysis
+    pass: full-report
+    problem: "How can a curve search preserve ties and failures across incompatible metrics?"
+    purpose: "Identify common winning candidates without averaging accuracy and generation distance."
+    keywords: ["compare metrics", "tie handling", "missing scores", "cross-task selection"]
+    source_terms: ["search_readout", "finite aggregate cells", "intersection"]
+    operation: "For each candidate and task select the best finite result in the metric's own direction. Keep ties, flag missing scores, and intersect each task's winners. An empty intersection records that no candidate won every task."
+    condition: "Requires completed records with comparable budgets. Published aggregate cells permit this readout but do not reconstruct the trial history or establish performance on fresh tasks."
+    evidence: "Report reconstruction after configure_candidate, using the published Table 7 cells."
+    section: what-the-search-and-comparisons-establish
+  - id: unequal-batch-and-skipped-update
+    origin: report-proposal
+    pass: full-report
+    problem: "How can an implementation carry the training procedure to unequal microbatches or rejected mixed-precision steps?"
+    purpose: "Keep the intended per-example weighting and align the model average with accepted updates."
+    keywords: ["unequal microbatches", "skipped optimizer update", "sample weighting", "resume training"]
+    source_terms: ["vit_update", "EMA", "precision scaler"]
+    operation: "Sum per-example losses across the accumulation window and divide by its total image count. When a nonfinite step is rejected, advance neither the weights, their average nor an accepted-step schedule. For exact resume also preserve the corresponding optimizer, scaler, data and random states."
+    condition: "The release uses fixed-size batches and an iteration-indexed schedule. It updates its average at the boundary without inspecting the scaler result. The alternative describes a port with a different step policy."
+    evidence: "Report's training-loop commentary after fit_loss distinguishes the release from this proposed implementation."
+    section: put-it-in-a-working-model
+  - id: site-gradients-and-cost
+    origin: report-analysis
+    pass: full-report
+    problem: "How do saturation, parameter sharing and conditional gates affect what a point-wise site can learn?"
+    purpose: "Locate the parameters that receive a task gradient and account for site storage."
+    keywords: ["saturated gradients", "zero gradient", "shared shift", "channel gain", "parameter storage", "erf derivative"]
+    source_terms: ["r_i", "2C+2", "closed gate", "erf argument"]
+    operation: "Differentiate the response at u=a*x+s. Sum scale and shift gradients across all elements and uses of the site, and sum outer affine gradients per channel. A large absolute u suppresses the inner derivative. An upstream closed gate can remove the branch signal independently of saturation."
+    condition: "The derivation assumes finite arguments and distinguishes affine sites with 2C+2 learned values from bare sites with two. Conditional or outer gains can rescale outputs. Kernel timing does not determine full-model latency."
+    evidence: "Report's derivative paragraph after vision logits, conditional gate discussion and final cost paragraph."
+    section: put-it-in-a-working-model

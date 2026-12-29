@@ -1,0 +1,575 @@
+report: ../mace-2022-higher-order-equivariant-messages.md
+choices:
+  - id: density-product-predecessor
+    origin: other-publication
+    pass: full-report
+    problem: "How can local many-body descriptors be evaluated without enumerating distinct triples and quadruples?"
+    purpose: "Use products of neighbor-density projections as a fixed geometric basis."
+    keywords: ["atomic environment", "many-body descriptor", "neighbor density", "efficient polynomial basis"]
+    source_terms: ["Atomic Cluster Expansion", "ACE", "density trick"]
+    operation: "Project the neighbor density centered on an atom onto radial and angular basis functions. Multiply the resulting sums and couple them to the required symmetry, then learn a linear combination for a local quantity."
+    condition: "The products include repeated neighbor indices. Completeness relies on the basis and limit in the cited work; a truncated or compressed force model is not thereby complete. No learned propagation between atoms is needed in this predecessor."
+    evidence: "Drautz/ACE lineage as discussed by Dusson et al., Atomic cluster expansion: Completeness, efficiency and stability (R1), §§3–4 and 8.2. P1 §4 Eqs. 7–11 builds learned messages on this construction."
+    section: 1-coverage-and-development
+  - id: species-compression
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a many-body potential cover multiple elements without a separate feature for every species tuple?"
+    purpose: "Share chemical channels across neighbor products while retaining receiver-specific coefficients."
+    keywords: ["chemical species scaling", "many elements", "species tuples", "channelwise products"]
+    source_terms: ["continuous species embedding", "uncoupled channels", "receiver species"]
+    operation: "Map each atom type to a learned scalar-channel vector. Mix channels before the product, multiply angular components within a single channel, and learn product weights indexed by receiver species, channel and coupling path."
+    condition: "This avoids an element-tuple axis that grows like species count to the correlation order. Embedding rows and receiver-indexed weights still grow with the number of elements. The main runs used 256 channels."
+    evidence: "P1 Eqs. 8–11 and §5.2 Chemical Elements, Appendix A.5.1; C1 modules/blocks.py LinearNodeEmbeddingBlock and modules/symmetric_contraction.py."
+    section: 43-construct-the-higher-order-basis-explicitly
+  - id: smooth-distance-filter
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an atom crossing the neighbor cutoff leave energy and forces smooth?"
+    purpose: "Encode distance with a radial basis that vanishes smoothly before edge aggregation."
+    keywords: ["smooth cutoff", "force continuity", "radial filters", "distance encoding", "short-range potential"]
+    source_terms: ["Bessel basis", "polynomial envelope", "SiLU"]
+    operation: "Evaluate eight sine-over-distance Bessel functions inside 5 Å, multiply by a polynomial cutoff of order five and pass the result through the learned radial network to get edge path weights. Its three width-64 hidden layers use the sigmoid linear unit."
+    condition: "The envelope and its first two derivatives vanish at the cutoff; the zero-input radial network must preserve the zero for this guarantee. P1's 1024 output size belongs to its path layout. Unit directions are undefined at coincident atoms."
+    evidence: "P1 Eq. 8 and Appendix A.5.1; C1 modules/radial.py BesselBasis/PolynomialCutoff and modules/blocks.py radial interaction network. Report §4.1 gives the polynomial."
+    section: 41-radial-functions-and-initial-states
+  - id: angular-pair-pooling
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a neighborhood summary retain directions and still be independent of neighbor ordering?"
+    purpose: "Build a directional one-particle basis for each receiver."
+    keywords: ["spherical harmonics", "directional neighbor sum", "rotation-equivariant features", "fixed geometry"]
+    source_terms: ["A-features", "one-particle basis", "Clebsch–Gordan"]
+    operation: "Multiply sender features by learned radial weights and spherical harmonics of the edge direction, couple angular components using fixed Clebsch–Gordan coefficients, then sum contributions over neighbors before forming any higher-order product."
+    condition: "Use compatible harmonic and coupling conventions, selecting degrees and parities that can couple. First-layer scalar species features simplify the edge product. A pure scalar output may still use nonscalar local basis functions."
+    evidence: "P1 Eqs. 8–9, A.3.1 and A.4; C1 modules/models.py and modules/blocks.py. Report §3 notes the reversed displacement convention in its tutorial and the checkpoint consequence."
+    section: 42-pair-aggregation
+  - id: channel-mixing
+    origin: paper-or-release
+    pass: full-report
+    problem: "Where should channel mixing occur around a distance-dependent tensor filter?"
+    purpose: "Let sender information and pooled geometry enter learned channel combinations."
+    keywords: ["channel mixing", "pre-product mix", "directional features", "feature channels"]
+    source_terms: ["sender embedding W", "A-features", "linear_up", "linear"]
+    operation: "Mix sender channels within each representation, use the distance-dependent weights in the equivariant edge operation, then mix the pooled channels before using them as product factors. Share channel maps across magnetic components."
+    condition: "These maps occupy different positions relative to the channel-dependent filter and cannot generally be folded into one. The report uses one common pre-product mix across factors, as in the released block."
+    evidence: "P1 Eqs. 8–10; C1 modules/blocks.py RealAgnosticInteractionBlock and RealAgnosticResidualInteractionBlock. Report §4.2 reconciles the maps."
+    section: 42-pair-aggregation
+  - id: average-neighbor-scale
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I control the scale of a neighbor sum while preserving differences in neighborhood size?"
+    purpose: "Use one fixed neighbor-count scale throughout each interaction."
+    keywords: ["neighbor normalization", "density dependence", "isolated atoms", "average degree"]
+    source_terms: ["avg_num_neighbors", "scatter_sum"]
+    operation: "Use a stored typical number of directed neighbors to divide the pooled interaction features. The released estimator averages counts for receivers present in the edge list, excluding zero-degree atoms."
+    condition: "P1's displayed equation omits the divisor. A per-receiver mean suppresses density changes differently, and changing the saved constant affects every product order. The tutorial's all-atom mean with a floor is separate."
+    evidence: "C1 modules/utils.py compute_avg_num_neighbors and modules/blocks.py interaction classes; compare P1 Eq. 8 and report §4.2."
+    section: 42-pair-aggregation
+  - id: coupled-density-products
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can several neighbors interact within one layer while the message transforms as a chosen tensor?"
+    purpose: "Construct an explicit local many-body message before any additional graph hop."
+    keywords: ["many-body interaction", "angular correlations", "multi-neighbor message", "higher body order", "repeated neighbors"]
+    source_terms: ["generalized Clebsch–Gordan coefficients", "B-features", "correlation order"]
+    operation: "Take products of the pooled angular features within each channel, couple the factors along allowed angular paths to the output degree and parity, and sum all retained orders with learned receiver-species weights shared across output components."
+    condition: "Neighbor repetition is intentional: a quadratic term includes both squared single-neighbor and cross-neighbor contributions. Order three covers up to three neighbor states and the receiver per message; propagated states and readouts can depend on more positions."
+    evidence: "P1 Eqs. 7–11, A.3.2 and A.4; C1 tools/cg.py and modules/symmetric_contraction.py. Report §4.3 explains the a-plus-b example."
+    section: 43-construct-the-higher-order-basis-explicitly
+  - id: descending-contraction
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can I evaluate a many-body equivariant polynomial without constructing every neighbor tuple or product feature?"
+    purpose: "Move higher-order computation from edges and neighbor tuples to contractions on receiving atoms."
+    keywords: ["memory", "avoid triplets", "efficient tensor contraction", "sparse coupling", "node computation"]
+    source_terms: ["Algorithm 1", "looped tensor contraction", "symmetric contraction"]
+    operation: "Start with the highest-order weights contracted with their fixed coupling tensors. Contract one angular axis with the pooled feature; add the next lower-order coefficient tensor and contract again, repeating through order one. Retain the output magnetic components."
+    condition: "Only the coupling tensors and plan are fixed. Weighted coefficients must remain differentiable. Memory can still grow rapidly with angular basis size and order; omitting lower-order additions changes the polynomial."
+    evidence: "P1 Appendix A.3.3 Algorithm 1 and A.4 shape table; C1 modules/symmetric_contraction.py Contraction. Timing in P1 Table 2 covers complete models, not this optimization alone."
+    section: 44-evaluate-all-orders-without-materializing-neighbor-tuples
+  - id: correlation-order-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "Does increasing local body order help a model learn from fewer molecular configurations at the same depth?"
+    purpose: "Choose how many neighbor factors interact in a message independently of its spatial radius."
+    keywords: ["sample efficiency", "local body order", "learning curve slope", "fixed receptive field", "scarce force labels"]
+    source_terms: ["correlation order ν", "aspirin", "Figure 2"]
+    operation: "Train two-layer aspirin models with invariant propagated messages, fixing L=0, and vary the highest retained product order from one to two to three. Read force mean absolute error versus training set size."
+    condition: "Figure 2 reports fitted log–log slopes about -0.33, -0.51 and -0.64. Higher orders add paths/capacity and may affect optimization. These slopes apply to these data and plotted budgets."
+    evidence: "P1 §5.1, Fig. 2 left panel. Report §2 distinguishes this sweep from the angular-degree sweeps and the depth study."
+    section: 2-what-the-diagrams-and-results-establish
+  - id: pair-only-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "What remains if a local many-body force model passes only pairwise information?"
+    purpose: "Use the lowest correlation order as a usable baseline under a fixed number of graph hops."
+    keywords: ["pairwise invariant model", "two-body baseline", "remove products", "low-order messages"]
+    source_terms: ["ν=1", "L=0", "SchNet-like"]
+    operation: "Keep only the single-factor term in each message, propagate invariant scalar states for two layers and predict energy and derivative forces. Directional inputs cannot give a scalar angular correlation through a single factor between scalar states."
+    condition: "On aspirin this model had the shallowest invariant-order learning curve reported (-0.33). P1 likens it to SchNet; this is an ablated MACE implementation, not an external SchNet run."
+    evidence: "P1 §5.1 and Fig. 2 left/right; Eqs. 8–11 define the retained order-one path. Report §2 discusses the two-layer bottleneck."
+    section: 2-what-the-diagrams-and-results-establish
+  - id: angular-pair-correlation
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can an invariant model use angles between neighbors without propagating vector states?"
+    purpose: "Retain quadratic angular correlations within each receiving neighborhood."
+    keywords: ["invariant angular messages", "three-body energy", "bond angle", "scalar-only propagation"]
+    source_terms: ["ν=2", "L=0", "three-body messages"]
+    operation: "Keep linear and quadratic products of angular neighbor sums and couple each to a scalar; pass only scalar node features to the next layer. Fit the same two-layer energy and force model used in the aspirin order sweep."
+    condition: "Increasing order from one to two changed the fitted slope from -0.33 to -0.51 in Fig. 2. P1 likens the available angular information to DimeNet; MACE computes products after pooling and retains repeated neighbors."
+    evidence: "P1 §5.1 Fig. 2 left, Eq. 7 repeated-index distinction and Eqs. 10–11. Report §§2 and 4.3 explain the contrast."
+    section: 2-what-the-diagrams-and-results-establish
+  - id: propagated-angular-degree
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should local angles be collapsed to scalars or carried between neighborhoods as vectors and tensors?"
+    purpose: "Choose what directional information later layers can receive independently of local body order."
+    keywords: ["invariant vs equivariant messages", "directional propagation", "tensor degree", "latency vs force error"]
+    source_terms: ["symmetry order L", "l_max", "L=0,1,2"]
+    operation: "Hold local correlation order fixed and change the maximum degree of the node states from zero to one or two. Keep the local angular basis so that scalar messages may still contain angular correlations. Fit the two-layer force field at each setting."
+    condition: "Aspirin slopes at order three were -0.64, -0.63 and -0.64; at order one they were -0.33, -0.44 and -0.45. For 3BPA Table 2 gives 10.5, 17.5 and 24.3 ms force latencies across L, with differing errors. This is not a universal accuracy/cost law."
+    evidence: "P1 Fig. 2 middle/right, §5.2 and Table 2; Appendix A.5.1 fixes the local basis l_max=3 for main runs. Report §§2–3 distinguish the two angular truncations."
+    section: 2-what-the-diagrams-and-results-establish
+  - id: depth-and-receptive-field
+    origin: paper-or-release
+    pass: full-report
+    problem: "How many neighborhood exchanges are needed after a single message already contains many-body interactions?"
+    purpose: "Select message-passing depth against molecular size, interaction range and communication cost."
+    keywords: ["receptive field", "graph hops", "two layers", "communication distance", "molecular diameter"]
+    source_terms: ["3BPA", "number of layers", "5 Å cutoff"]
+    operation: "Vary the number of message layers from one to five and fit energy/force models, holding MACE's local cutoff at 5 Å and comparing higher-order MACE with pair-message models. Subsequent MACE benchmarks used two layers."
+    condition: "MACE largely saturated at two layers on a roughly 9 Å molecule across the tested temperatures. The NequIP comparison used different cutoff/channel settings. Local order cannot carry information across missing hops."
+    evidence: "P1 §5.1 Fig. 1, §5.2 Receptive Field and A.5.1–A.5.2; report §2 qualifies both the size explanation and comparator differences."
+    section: 2-what-the-diagrams-and-results-establish
+  - id: linear-state-update
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can tensor node states be updated without losing their transformation law or mixing body orders through arbitrary nonlinearities?"
+    purpose: "Keep the state update linear while nonlinear many-body interactions enter through the messages."
+    keywords: ["linear update", "species residual", "tensor equivariance", "skip connection"]
+    source_terms: ["Eq. 12", "residual connection", "irreducible representations"]
+    operation: "Linearly mix message channels within matching angular representations and add a species-conditioned linear map of compatible incoming states. Reuse the channel mixing coefficients across all rotating components."
+    condition: "C1's first nonresidual interaction option omits a first-layer skip; later blocks use it. Componentwise nonlinearities on a vector/tensor would change the representation. The final scalar readout can be nonlinear."
+    evidence: "P1 Eq. 12; C1 modules/blocks.py RealAgnosticInteractionBlock, RealAgnosticResidualInteractionBlock and EquivariantProductBasisBlock, modules/models.py. Report §4.5 states the first-layer convention."
+    section: 45-update-read-out-and-differentiate
+  - id: layerwise-energy-readout
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can both shallow and deep atomic environments contribute to the same additive energy?"
+    purpose: "Read site energies at every layer and keep body ordering in the intermediate contributions."
+    keywords: ["layerwise readout", "extensive energy", "atomic site energy", "multi-depth prediction", "pool local features"]
+    source_terms: ["hierarchical decomposition", "linear readout", "final nonlinear readout"]
+    operation: "At each intermediate layer map invariant scalar channels linearly to a site contribution. At the final layer use a scalar network with one hidden layer of width 16. Sum over layers and atoms along with the fixed species reference."
+    condition: "The energy-only final layer can output scalars while receiving tensor features. Fit graph energies and their derivative forces; individual site energies are not uniquely observed. Do not average over atoms."
+    evidence: "P1 Eq. 13 and A.5.1, C1 modules/models.py MACE, modules/blocks.py LinearReadoutBlock and NonLinearReadoutBlock."
+    section: 45-update-read-out-and-differentiate
+  - id: conservative-force
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a local equivariant force field give conservative forces and a size-additive energy?"
+    purpose: "Train and evaluate forces as derivatives of one energy on fixed physical coordinates."
+    keywords: ["conservative forces", "energy gradient", "mixed derivatives", "force matching", "fixed atoms", "scalar potential", "forces from a potential", "derive forces from energy"]
+    source_terms: ["negative coordinate gradient", "energy and forces", "Eq. 15"]
+    operation: "Sum invariant site energies, then take the negative derivative of the total with respect to each atom's position, including its contribution as a sender to all sites. Backpropagate force residuals through this derivative during training; return energy and/or forces in prediction."
+    condition: "Requires differentiable distance/angular paths. Force inference needs coordinate gradients but no parameter update or second-derivative graph. A smooth potential alone gives no stability or extrapolation guarantee."
+    evidence: "P1 A.5.1 Eq. 15 and Eqs. 12–13, C1 modules/utils.py compute_forces and modules/models.py. Report §4.5 details training versus inference."
+    section: 45-update-read-out-and-differentiate
+  - id: species-reference-energy
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can composition-dependent reference energies be supplied when total molecular energies have large offsets?"
+    purpose: "Separate fixed species baselines from learned interaction energies."
+    keywords: ["atomic reference energy", "isolated atom", "composition baseline", "least squares", "energy offset"]
+    source_terms: ["E0s", "AtomicEnergiesBlock", "atomic energy"]
+    operation: "Supply one consistent isolated-atom reference per species or use the release's least-squares fit from training composition counts to total energies. Add its species baseline once per atom before summing the model energy."
+    condition: "Use training data only and a consistent electronic reference. Counts without enough independent compositions do not uniquely determine atomic energies; fixed offsets have zero position derivatives."
+    evidence: "P1 Eq. 13 and C1 scripts/run_train.py E0s/average selection and modules/blocks.py AtomicEnergiesBlock. The report specifies a minimum-norm convention for a deficient fit."
+    section: 45-update-read-out-and-differentiate
+  - id: energy-output-scale
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should an energy model learn on a convenient numerical scale while returning physical energies and forces?"
+    purpose: "Set the site-energy shift and scale from training structures."
+    keywords: ["target scale", "force RMS", "per-atom shift", "residual energy", "training normalization"]
+    source_terms: ["per-atom scale and shift", "ScaleShiftMACE"]
+    operation: "Use the training mean residual energy per atom as a site shift and the root mean square of training force components as the learned-energy multiplier; apply them before summing sites. Keep the reference energies separate."
+    condition: "In the pinned command, MACE passes zero shift and the selected scale; ScaleShiftMACE passes the computed mean and scale. Scaling options include residual-energy standard deviation. Match the saved branch and units; no single branch is authenticated for every score."
+    evidence: "P1 A.5.1 last paragraph; C1 scripts/run_train.py MACE/ScaleShiftMACE branches and modules/utils.py compute_mean_rms_energy_forces, compute_mean_std_atomic_inter_energy."
+    section: 45-update-read-out-and-differentiate
+  - id: total-energy-force-loss
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should measured molecular energies and atom forces jointly supervise one potential?"
+    purpose: "Balance graph-level and atom-component errors with explicit denominators."
+    keywords: ["joint supervision", "energy force tradeoff", "unequal molecule size", "force matching"]
+    source_terms: ["energy and force loss", "Eq. 15", "lambda_E", "lambda_F"]
+    operation: "Average squared total-energy residuals across structures and squared force residuals across all atom components. Use the weighted sum to update the same energy parameters through both paths. P1 used numerical weights 1 and 1000."
+    condition: "Weights depend on physical units. Large molecules supply more force components. Averaging per-graph force means or normalizing each energy residual by atom count changes the objective."
+    evidence: "P1 A.5.1 Eq. 15; In C1 modules/loss.py, EnergyForcesLoss multiplies each squared force component by its configuration and force weights before averaging; unit example weights recover this part of Eq. 15. Report §4.6 gives the two-graph denominator trace and §5 states the unit convention."
+    section: 5-initialization-training-selection-and-resource-accounting
+  - id: per-atom-energy-loss
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should errors in total energy or errors per atom determine how mixed-size structures train the potential?"
+    purpose: "Use per-atom energy residuals when size-normalized error is the target."
+    keywords: ["energy normalization", "mixed structure size", "per-atom energy loss", "structure weights"]
+    source_terms: ["WeightedEnergyForcesLoss", "weighted_mean_squared_error_energy"]
+    operation: "Divide each graph's total energy residual by its atom count before squaring. Average the resulting terms with the configured structure and energy weights; combine with a component force loss that uses the configuration and force weights for each atom."
+    condition: "This is a release alternative to P1's total-energy objective. It changes relative emphasis across graph sizes by the inverse squared atom count. Reconsider loss weights, units and validation metric if switching."
+    evidence: "C1 modules/loss.py WeightedEnergyForcesLoss and weighted_mean_squared_error_energy; P1 A.5.1 Eq. 15 specifies the total-energy comparator."
+    section: 5-initialization-training-selection-and-resource-accounting
+  - id: path-initialization
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a product block initialize coefficients for orders with very different numbers of angular paths?"
+    purpose: "Set the initial coefficient scale separately for each order and output representation."
+    keywords: ["weight initialization", "many coupling paths", "product scale", "higher order gradients"]
+    source_terms: ["num_params", "weights_max", "symmetric contraction"]
+    operation: "Independently sample the learned coefficients from a standard normal distribution and divide by the number of coupling paths for that order/output. Leave the fixed coupling tensors untrained."
+    condition: "Use the actual retained paths and effective library normalization. The coefficient rule is visible in C1; the report's complete initialization for all other weights is a teaching convention."
+    evidence: "C1 modules/symmetric_contraction.py Contraction.__init__, highest and lower-order weight initialization; report §5 opening paragraph."
+    section: 5-initialization-training-selection-and-resource-accounting
+  - id: validation-weight-average
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which weights should I validate and deploy when a model changes noticeably from one training update to the next?"
+    purpose: "Smooth successive parameter updates to deliver a final inference model."
+    keywords: ["parameter averaging", "inference checkpoint", "weight smoothing", "validation model", "EMA", "average weights for prediction", "force field evaluation"]
+    source_terms: ["exponential moving average", "EMA", "weight 0.99"]
+    operation: "Train raw parameters on the energy/force objective and maintain an exponential moving average of all model parameters after optimizer steps. Use the averaged parameters for validation and for the final potential."
+    condition: "Decay 0.99 is defined per update and sets a horizon in updates. The averaged model predicts energies and derivative forces. It supplies no training targets and lacks the raw optimizer state needed for exact resume."
+    evidence: "P1 Appendix A.5.1; C1 tools/train.py take_step and average_parameters during validation/checkpointing. Report §5 distinguishes selected model and recovery checkpoint."
+    section: 5-initialization-training-selection-and-resource-accounting
+  - id: plateau-training-recipe
+    origin: paper-or-release
+    pass: full-report
+    problem: "How were numerical precision and learning-rate changes chosen for molecular force-field fitting?"
+    purpose: "Recover the schedule and computational conditions tied to the paper's benchmarks."
+    keywords: ["validation plateau", "learning rate", "force training precision", "optimizer settings"]
+    source_terms: ["AMSGrad", "ReduceLROnPlateau", "float64", "float32"]
+    operation: "Use AMSGrad Adam, initial rate 0.01, batch five, validation loss to trigger multiplication by 0.8 after patience 50, and exponential averaging for evaluation. Use double precision for 3BPA and acetylacetone, single for revised MD17."
+    condition: "These are dataset-specific settings. Training/validation splits were 450/50 for 3BPA and acetylacetone, and 950/50 in the main revised MD17 recipe. The exact stopping budget of each result was not recovered."
+    evidence: "P1 A.5 and A.5.1, C1 scripts/run_train.py optimizer/scheduler configuration. Report §5 distinguishes exact tutorial stopping and scheduler behavior."
+    section: 5-initialization-training-selection-and-resource-accounting
+  - id: selective-weight-decay
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which parts of the force model should be regularized during optimization?"
+    purpose: "Apply parameter decay to selected interactions and product weights."
+    keywords: ["selective regularization", "weight decay", "product coefficients", "optimizer groups"]
+    source_terms: ["AMSGrad", "interactions_decay", "products", "AdamW"]
+    operation: "P1 specifies weight decay 5e-7 on weights associated with Eqs. 10–11. The release groups product parameters and selected interaction parameters for decay and assigns zero decay to embeddings, readouts and remaining interactions."
+    condition: "The release supports Adam or AdamW; their treatment of decay differs. The tutorial's named subset and coupled-gradient convention do not identify exactly what trained every historical model."
+    evidence: "P1 A.5.1 and C1 scripts/run_train.py param_options and optimizer selection. Report §5 explicitly separates its own regularizer."
+    section: 5-initialization-training-selection-and-resource-accounting
+  - id: late-averaging-stage
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a later training stage change energy/force priorities as well as the weight-averaging schedule?"
+    purpose: "Identify a release option distinct from per-update exponential averaging."
+    keywords: ["second training stage", "stochastic weight averaging", "late reweighting", "force energy weights"]
+    source_terms: ["SWA", "SWALR", "start_swa"]
+    operation: "At the configured start (default about three quarters of the budget when enabled), switch to the stage-specific loss weights and averaging schedule, update the averaged-model object and keep separate stage checkpoints."
+    condition: "P1 reports EMA for validation and final prediction. In the pinned training loop the optional SWA accumulator is updated separately; validation and saves read the raw or EMA model via their own branch. The switch is not evidence that an SWA accumulator generated P1's scores."
+    evidence: "C1 scripts/run_train.py start_swa/SWAContainer and tools/train.py train (stage switch, validation, checkpoint); report §5 flags the optional second stage."
+    section: 5-initialization-training-selection-and-resource-accounting
+  - id: nequip-pair-messages
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can repeated pairwise equivariant messages and nonlinear updates replace explicit higher-order local products?"
+    purpose: "Compare a direction-sensitive pairwise force field with higher-order MACE."
+    keywords: ["pairwise tensor messages", "nonlinear update", "graph-depth control", "force accuracy", "matched codebase"]
+    source_terms: ["NequIP", "two-body equivariant MPNN", "3BPA"]
+    operation: "Propagate pairwise equivariant convolutions and nonlinear node updates over multiple neighborhood exchanges, and differentiate the learned energy for forces. P1 reimplemented NequIP in its own code for the depth/timing comparison."
+    condition: "For the depth study the reference uses 4 Å, degree 3 and 64 channels for even and odd parity. The 3BPA timing has its own configuration. Table 2's reimplementation gives 86.4 ± 1.5 meV/Å at 1200 K and 103.5 ms; the external NequIP accuracy row differs."
+    evidence: "P1 §5.1 Fig. 1, Table 2 and A.5.2 distinguish implementations, cutoff and tasks. R2 Batzner et al. is the source of the inherited architecture."
+    section: 2-what-the-diagrams-and-results-establish
+  - id: botnet-linear-control
+    origin: paper-or-release
+    pass: full-report
+    problem: "What happens if a pair-message force field uses a linear update instead of a nonlinear one?"
+    purpose: "Check whether nonlinear node updates alone supply the needed many-body information."
+    keywords: ["remove update nonlinearity", "linear pair message baseline", "body order", "depth sweep"]
+    source_terms: ["BOTNet", "NequIP", "two-body message passing"]
+    operation: "In the BOTNet comparator aggregate equivariant pair messages and update states without a nonlinear node activation. Stack the interactions to grow the receptive field, read energy, and fit energies and forces."
+    condition: "P1 compares BOTNet and NequIP across one to five layers on 3BPA. The authors report only a marginal improvement from nonlinear updates there. The comparison does not match every variable or replace an order-by-depth factorial experiment."
+    evidence: "P1 §5.1 Fig. 1 and Table 2 identify the comparison; C1 modules/models.py BOTNet and its interaction/readout stages."
+    section: 2-what-the-diagrams-and-results-establish
+  - id: allegro-local-pairs
+    origin: other-publication
+    pass: full-report
+    problem: "Can a many-body potential keep one strictly local neighborhood at every depth for distributed evaluation?"
+    purpose: "Use pair-centered features instead of propagating atom states between neighborhoods."
+    keywords: ["strict locality", "parallel molecular dynamics", "pair-centered representation", "force communication"]
+    source_terms: ["Allegro", "local equivariant representation"]
+    operation: "For each directed central atom–neighbor pair, iteratively couple its equivariant features to an embedding of the central atom's neighbor environment. Map final invariant pair features to energies and sum the contributions. Derive forces from the total."
+    condition: "Layers refine features inside the same local environment. P1 includes external Allegro accuracy; Table 2 gives no Allegro latency. The external method's scaling evidence does not establish MACE deployment efficiency."
+    evidence: "Musaelian et al., Allegro (R3), §§II.1–II.3 and II.8; P1 §5.3 Tables 1–2. Report §§1 and 7 discuss locality and workload."
+    section: 1-coverage-and-development
+  - id: periodic-images
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should a local potential construct neighbors across periodic cell boundaries?"
+    purpose: "Preserve nearby images of base-cell atoms when computing local energy and its coordinate derivatives."
+    keywords: ["periodic boundaries", "multiple images", "self image", "minimum image", "bulk material"]
+    source_terms: ["unit_shifts", "get_neighborhood", "periodic neighbor list"]
+    operation: "Enumerate directed cutoff pairs with integer cell shifts along periodic axes. Exclude the same atom at zero shift only; keep eligible nonzero self-images. Sum site energies once per base-cell atom and differentiate shifted pair geometry back to the underlying coordinates."
+    condition: "Multiple images may lie inside the cutoff. Keep the shift/orientation convention consistent. P1's molecular benchmarks do not measure periodic performance or strain accuracy."
+    evidence: "C1 data/neighborhood.py get_neighborhood, modules/models.py and modules/utils.py get_symmetric_displacement. Report §6.5 specifies base-cell counting and valid cells."
+    section: 65-change-cutoff-density-or-periodic-boundaries
+  - id: strain-derivative
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can a periodic energy model also output stress and virial tensors?"
+    purpose: "Differentiate the energy under a consistent distortion of coordinates and the cell."
+    keywords: ["stress tensor", "virial", "cell gradients", "strain", "periodic force field"]
+    source_terms: ["symmetric displacement", "compute_forces_virials"]
+    operation: "Introduce a symmetric strain at zero, transform both positions and cell, recompute Cartesian shifts and differentiate the total energy. Return minus the strain derivative as virial and the strain derivative divided by cell volume as stress."
+    condition: "Use consistent cell orientation, positive volume, tensor ordering and label sign. The release contains the derivative operation; the report separately proposes a full-matrix supervised objective. No molecular P1 result verifies stress."
+    evidence: "C1 modules/utils.py get_symmetric_displacement and compute_forces_virials, and report §6.5. P1 A.5.1 Eq. 15 supervises energies and forces."
+    section: 65-change-cutoff-density-or-periodic-boundaries
+  - id: latent-ewald
+    origin: other-publication
+    pass: full-report
+    problem: "How can a short-range atomic potential model electrostatics between fragments beyond its receptive field?"
+    purpose: "Add a differentiable long-range energy using atomic coefficients predicted by the host."
+    keywords: ["long-range interactions", "electrostatics", "distant fragments", "periodic Ewald", "learned charges"]
+    source_terms: ["Latent Ewald Summation", "LES", "MACELES"]
+    operation: "Predict latent atomic charges from local invariant features. Add the published smoothed Coulomb sum for finite systems or the cell-dependent reciprocal-space Ewald sum for periodic ones. Differentiate the combined energy for forces, and for stress when applicable."
+    condition: "Kim et al. integrate the extension with MACE and other hosts and train on physical labels. A charge assignment need not be unique. Their kernel and periodic convention differ from the report's finite softened-pair proposal."
+    evidence: "Kim et al., A universal augmentation framework for long-range electrostatics (R4), §II Eqs. 1–3 and Fig. 1, §III benchmarks. This later work is not an ingredient of P1's original result."
+    section: locality-excludes-some-physical-interactions
+  - id: moving-coordinate-alternative
+    origin: other-publication
+    pass: full-report
+    problem: "Could updated point positions carry geometry between layers instead of tensor features at fixed positions?"
+    purpose: "Choose the geometric state to update for a position-valued target."
+    keywords: ["moving coordinates", "scalar-and-coordinate state", "future positions", "fixed geometry alternative", "fixed atom coordinates"]
+    source_terms: ["E(n) Equivariant Graph Neural Networks", "EGNN", "relative displacement"]
+    operation: "Satorras et al. compute invariant messages from scalar states, squared distances and edge attributes, scale relative displacement vectors by learned scalars and add their receiver mean to each position. For fixed-horizon forecasting they also scale the same observed velocity at each layer and train the final positions on aligned endpoints."
+    condition: "This is an alternative to propagating MACE tensor features while preserving the observed coordinates for an energy derivative. Moving positions within a differentiable energy would change that potential. Forecast accuracy gives no force-field accuracy or conservation evidence."
+    evidence: "The EGNN paper, Eqs. 3–7, §5.1 Table 2; MACE report §1 links the maintained EGNN report and contrasts the two coordinate contracts."
+    section: 1-coverage-and-development
+  - id: scalar-boundary-layers
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which tensor computations can an energy-only model omit at the entrance and exit while retaining angular information inside?"
+    purpose: "Use the actual species input and scalar energy output to narrow the boundary layers."
+    keywords: ["cheaper first layer", "scalar-only last layer", "edge tensor cost", "energy-only output"]
+    source_terms: ["first layer invariant species", "scalar last interaction", "Eq. 9"]
+    operation: "At the input couple scalar species embeddings directly to the edge harmonics and radial weights. In the energy-only final layer request only even scalar outputs from the incoming geometric features and apply its nonlinear readout."
+    condition: "Angular functions still enter the first local basis and non-scalar states can enter the final interaction. Shortcuts change if nonscalar inputs or a vector readout are required. P1's two-layer systems incur the general edge tensor product only in the second layer."
+    evidence: "P1 Eqs. 8–9 and 13, §5.2 Computational Cost; C1 modules/models.py MACE first interaction and final hidden_irreps_out. Report §§4.2 and 4.5."
+    section: 45-update-read-out-and-differentiate
+  - id: scarce-configuration-comparison
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which molecular force model should I compare when I have only fifty labeled configurations per molecule?"
+    purpose: "Test energy and force accuracy under a much smaller data budget than the standard revised MD17 experiment."
+    keywords: ["50 training configurations", "few labeled geometries", "small data", "sample efficiency", "limited force labels"]
+    source_terms: ["rMD17", "Ntrain = 50", "NequIP", "Table 1"]
+    operation: "Train MACE and NequIP with only 50 revised MD17 configurations and compare separate test energy and force mean absolute errors for each molecule. Read those results alongside the main block, which used 950 for fitting and 50 for validation."
+    condition: "The small-budget NequIP comparison used the original NequIP code. For aspirin, the 50-example force errors were 43.9 (MACE) and 52.0 (NequIP) meV/Å, versus 6.6 and 8.2 in the main block. Molecule and metric matter; the DimeNet/NewtonNet entries use original MD17."
+    evidence: "P1 §5.3.1, Table 1 caption, column groups and aspirin rows; A.5.1–A.5.2 document splits and codebase. The report's §2 table identifies the data-budget and dataset distinctions."
+    section: 2-what-the-diagrams-and-results-establish
+  - id: "release-stress-loss"
+    origin: "paper-or-release"
+    pass: "full-report"
+    problem: "How much should a larger periodic structure contribute when fitting measured stress tensors?"
+    purpose: "Control the relative contribution of configurations with different sizes or stress-label weights."
+    keywords: ["stress training","per-structure weight","stress labels","atom count","virial supervision"]
+    source_terms: ["weighted_mean_squared_stress","weighted_mean_squared_virials"]
+    operation: "The pinned release divides each configuration's stress residual by its atom count, squares componentwise, multiplies by the configuration and stress weights, and averages over all entries. The virial function follows the same pattern with its own weights."
+    condition: "Requires comparable units, tensor conventions and positive atom counts. The paper's original energy and force result did not test either loss. The report's proposed graph-equal stress loss uses a different denominator."
+    evidence: "C1 mace/modules/loss.py at 017b731, weighted_mean_squared_stress and weighted_mean_squared_virials. The report's §6.5 distinguishes the release stress interface from its proposed supervision."
+    section: "65-change-cutoff-density-or-periodic-boundaries"
+report_notes:
+  - id: order-extension
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I add a higher local correlation order without perturbing the starting energy or forces?"
+    purpose: "Extend an existing polynomial while keeping its old terms exactly."
+    keywords: ["function-preserving order increase", "zero new coefficients", "many-body extension", "fine-tuning"]
+    source_terms: ["ν to ν+1", "coupling tensors", "old normalization"]
+    operation: "Keep the existing basis ordering, coefficients and normalization. Append the new permitted paths with zero weights and preserve old optimizer/averaging entries while initializing new ones. Compare gradients and tune the enlarged block's rate separately."
+    condition: "The added coefficient learns immediately if its product and loss sensitivity are nonzero. Removing an order deletes real terms; compare immediate error, fine-tuning or distillation under equal budgets. No adaptation was run."
+    evidence: "Report §6.2 derives initial preservation of energy and coordinate derivatives for a zero coefficient."
+    section: 62-increase-or-reduce-correlation-order
+  - id: angular-basis-change
+    origin: report-proposal
+    pass: full-report
+    problem: "Should I allow more angular detail within one neighborhood or carry higher-degree features to the next layer?"
+    purpose: "Change the part of the representation that actually discards the required direction information."
+    keywords: ["local angular resolution", "propagated angular degree", "tensor truncation", "angular bottleneck"]
+    source_terms: ["l_max versus L", "coupling path lists"]
+    operation: "For local detail change the largest harmonic degree in the pooled angular basis. For between-layer transport change the allowed output degrees in node states. Recompute admissible paths, radial output dimensions and tensors, and train comparable new models."
+    condition: "Retaining higher local degrees can yield angular correlations even when only scalar states propagate. Reusing a checkpoint by reshaping equal numbers of coefficients is unjustified. This fresh matched-budget comparison was proposed, not measured."
+    evidence: "Report §§3 and 6.3 distinguish the controls. P1 §5.1 Fig. 2 varies propagated degree at fixed local basis; it does not test the proposed local-basis sweep."
+    section: 63-change-angular-degree-or-width
+  - id: channel-width-change
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I widen a trained equivariant model without changing old predictions immediately?"
+    purpose: "Add new channels that can receive features without initially affecting established paths."
+    keywords: ["widen checkpoint", "channel expansion", "preserve energy and force", "zero cross-block"]
+    source_terms: ["channelwise products", "semantic channel identity"]
+    operation: "Keep effective old channel maps and readouts intact; initialize new channels independently, allow old-to-new maps, and zero all new-to-old and new-readout connections. Transfer optimizer state by channel identity and start new moments/ages from zero."
+    condition: "The construction depends on channelwise products and unchanged effective normalization. New output couplings need active input features before they can learn. Reducing width needs an explicit channel subset or a smaller student. Verify energy and forces."
+    evidence: "Report §6.3, width expansion/reduction paragraphs. Initial preservation is analytical, recovery quality unmeasured."
+    section: 63-change-angular-degree-or-width
+  - id: residual-energy-layer
+    origin: report-proposal
+    pass: full-report
+    problem: "Can a pretrained local energy model gain another neighborhood hop without changing its current predictions?"
+    purpose: "Start an additional energy correction at zero."
+    keywords: ["deeper force field", "layer insertion", "energy correction", "preserve derivatives"]
+    source_terms: ["residual energy extension", "zero final linear map"]
+    operation: "Keep every old readout, including the final nonlinear one. Append a new interaction layer with a random hidden readout and zero final linear map, then add the new site energies to the original sum. Track new optimizer/averaging entries and correction forces."
+    condition: "The new exit learns before its hidden parameters. An additional hop enlarges the receptive field and reverse-force dependencies. Removing layers and their readouts generally changes energy and requires recovery or retraining."
+    evidence: "Report §6.4; this extension differs from P1 Eq. 13's single-final-nonlinearity arrangement. No transfer run was performed."
+    section: 64-add-or-remove-layers
+  - id: longer-cutoff-branch
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I add a longer finite interaction range without changing a trained short-range energy at insertion?"
+    purpose: "Give additional neighbors a separate zero-start correction branch."
+    keywords: ["extend cutoff", "preserve short-range model", "density shift", "finite range"]
+    source_terms: ["longer-cutoff correction", "zero final readout"]
+    operation: "Keep the old complete potential and add a longer-cutoff branch with no atomic reference, shift or intermediate readouts. Initialize its sole final output map to zero with a nonzero hidden map. Fit against labels containing the longer-range effects."
+    condition: "Changing the old cutoff directly alters neighbor membership and the normalized radial basis at all distances. Recheck training statistics and compare old/new density regimes. This remains finite-range and costs more."
+    evidence: "Report §6.5 opening two paragraphs, including direct cutoff changes and scale controls. No extended-cutoff benchmark was run."
+    section: 65-change-cutoff-density-or-periodic-boundaries
+  - id: all-atom-neighbor-mean
+    origin: report-proposal
+    pass: full-report
+    problem: "Should isolated atoms enter a training-set normalization of neighbor sums?"
+    purpose: "Define the population used for a frozen scale explicitly."
+    keywords: ["isolated atoms", "mean neighbor count", "density normalization", "zero degree"]
+    source_terms: ["training mean directed degree", "frozen scalar c"]
+    operation: "Count every training atom when computing the mean directed degree, including degree zero, and floor the constant at one. Divide pair aggregates by this frozen statistic rather than each site's degree."
+    condition: "This is the tutorial's convention; C1's estimator counts only observed receivers and P1's Eq. 8 has no factor. Check product magnitudes and saved scale when changing data or copying weights."
+    evidence: "Report §4.2 gives c and the contrast with C1 modules/utils.py compute_avg_num_neighbors."
+    section: 42-pair-aggregation
+  - id: stress-supervision
+    origin: report-proposal
+    pass: full-report
+    problem: "How could stress labels be added to a joint periodic-energy and force training objective?"
+    purpose: "Match a differentiable strain-based prediction to full symmetric tensor labels."
+    keywords: ["stress training", "three by three", "mixed derivatives", "Voigt convention"]
+    source_terms: ["stress weight", "symmetric strain", "full-matrix loss"]
+    operation: "Transform positions and cell under the same symmetric strain, differentiate energy and divide by cell volume. Add a fixed positive stress weight times the sum of squared errors over all nine components divided by nine times the graph count. Select using the same globally weighted objective."
+    condition: "Convert six-component storage, units and sign conventions first. Training requires mixed derivatives through cell geometry. The pinned release instead divides each stress residual by the configuration’s atom count and applies configuration and stress weights before averaging."
+    evidence: "Report §6.5 last paragraph; C1 modules/utils.py documents the derivative, whereas P1 A.5.1 Eq. 15 evaluates no stress labels."
+    section: 65-change-cutoff-density-or-periodic-boundaries
+  - id: extend-species
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I add a chemical element without changing the deployed energy of old species during adaptation?"
+    purpose: "Isolate new element rows and preserve the actual inference state."
+    keywords: ["new species", "old species retention", "frozen EMA", "element expansion", "training references"]
+    source_terms: ["species embedding", "receiver product/residual rows"]
+    operation: "Add embedding, receiver product/residual rows and a justified reference for the new species. Freeze all shared maps, old rows, normalization and the old deployed averaged entries. Optimize only new rows on labeled structures containing the new element."
+    condition: "Masking gradients alone can allow momentum/decay or averaging to change frozen values. Joint fine-tuning relinquishes exact retention and needs old-species validation. A related element is only a candidate warm start."
+    evidence: "Report §6.6 first paragraph, including raw versus averaged state and row-wise decay/averaging. This adaptation was not benchmarked."
+    section: 66-change-species-targets-or-training-budget
+  - id: point-classifier
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a local geometric force-field encoder classify whole point clouds?"
+    purpose: "Replace the energy contract with an invariant graph-classification target."
+    keywords: ["point cloud classification", "invariant graph label", "mean pooling", "geometry transfer"]
+    source_terms: ["even scalar features", "affine class head"]
+    operation: "Use points and scalar input measurements, mean-pool final even scalar features over valid points, and train an affine class head with cross entropy. Remove reference energies, energy sum and force loss. Select by validation classification loss."
+    condition: "Reuse an encoder only if coordinate units, measurement meaning and neighborhood rules match. Return class probabilities with a declared tie rule. No point-cloud classification run was reported."
+    evidence: "Report §§6.1 and 6.6 give the transfer contract, training signal and output."
+    section: 66-change-species-targets-or-training-budget
+  - id: vector-readout
+    origin: report-proposal
+    pass: full-report
+    problem: "How can the model predict an oriented molecular property other than an energy-derived force?"
+    purpose: "Keep the vector representation needed by the requested output."
+    keywords: ["vector property", "equivariant head", "tensor output", "intensive versus extensive"]
+    source_terms: ["degree-one odd parity", "shared linear readout"]
+    operation: "Keep final vector channels with the target parity, mix channels with shared weights for the three spatial components and sum or mean over atoms according to the target's size dependence. Train component squared error using the target's units."
+    condition: "A graph vector is generally distinct from per-atom conservative forces. Rebuild the final representation and path layout; use separately weighted supervision if retaining an energy branch. Test transformation and size behavior."
+    evidence: "Report §§6.1 and 6.6, vector target paragraph. This head is a report proposal, not a result from P1's energy/force benchmarks."
+    section: 66-change-species-targets-or-training-budget
+  - id: batch-average-horizon
+    origin: report-proposal
+    pass: full-report
+    problem: "How should exponential parameter averaging change when a batch-size change alters samples per update?"
+    purpose: "Keep a similar smoothing horizon measured in training samples."
+    keywords: ["batch size change", "EMA decay", "sample horizon", "training budget"]
+    source_terms: ["beta_new", "validation patience"]
+    operation: "For constant batch sizes choose the new decay as old decay raised to the ratio of new batch size to old. Convert warmup and plateau patience into the new update/validation units and declare whether scheduler history carries over."
+    condition: "Matching the averaging horizon does not reproduce the old optimization trajectory or data order. Compare validation under the same target and weighting. P1 specifies 0.99 per update, not this transfer rule."
+    evidence: "Report §6.6 training-budget paragraph. Formula derived there; no schedule-transfer experiment was run."
+    section: 66-change-species-targets-or-training-budget
+  - id: finite-charge-correction
+    origin: report-proposal
+    pass: full-report
+    problem: "How can separated fragments interact in a finite-molecule potential with a known total charge?"
+    purpose: "Add a graph-local charge projection and a differentiable softened pair energy."
+    keywords: ["distant fragments", "finite molecule", "charge conservation", "softened electrostatics", "dead charge head"]
+    source_terms: ["charge projection", "gamma gate", "softened pair energy"]
+    operation: "Predict scalar coefficients from invariant atom features, shift their mean per graph to match supplied total charge and sum the resulting charge products over distinct pairs with kernel 1/sqrt(r²+a²). Multiply by a zero-initialized scalar gate and differentiate the whole energy."
+    condition: "Initialize the head independently and check that projected charges give a signal. Equivalent neutral atoms can all project to zero. Compare original, fixed-charge and larger-local controls. Quadratic finite pair work does not specify a periodic solver."
+    evidence: "Report §7, Locality excludes some physical interactions, projection/gate and degeneracy paragraphs. Kim et al. (R4) use a different kernel and periodic construction."
+    section: locality-excludes-some-physical-interactions
+  - id: reduce-coupling-basis
+    origin: report-proposal
+    pass: full-report
+    problem: "Can I remove redundant tensor-product paths without breaking equivariance?"
+    purpose: "Reduce the learned coefficient space while preserving complete rotating output blocks."
+    keywords: ["redundant angular paths", "basis compression", "ill conditioning", "Gram matrix", "tensor components"]
+    source_terms: ["symmetrized coupling tensor", "path Gram matrix"]
+    operation: "Within an order/output representation symmetrize fixed tensors over factor axes, build a path Gram matrix over input and output components, and keep eigendirections above a declared tolerance. Combine whole tensors and project the learned coefficients and their averaged copies."
+    condition: "Exact null directions make no contribution; discarding small nonzero directions changes the polynomial. Reset optimizer moments after a general basis rotation, and compare energies, forces and derivative continuity. Never reduce single magnetic components independently."
+    evidence: "Report §7, Truncated/compressed features can discard geometry or chemistry, gives the construction. R1 §§4 and 8.2 discuss redundancy and conditioning, not this exact tested remedy."
+    section: truncatedcompressed-features-can-discard-geometry-or-chemistry
+  - id: short-range-prior
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a potential discourage close contacts outside the training domain?"
+    purpose: "Fit a residual force field around a fixed pairwise repulsion and restore the prior at prediction."
+    keywords: ["short-range repulsion", "unphysical close contacts", "residual learning", "pair potential", "dynamics stability"]
+    source_terms: ["inverse-power prior", "cutoff envelope", "residual MACE"]
+    operation: "Choose positive symmetric species-pair constants for an inverse-twelfth-power repulsive energy times the smooth cutoff. Subtract both its energy and derivative forces from training labels, fit the residual, and add back the prior before total-error validation or deployment."
+    condition: "Use physical units and independently trusted short-distance information where available. Compare candidate radii/scales with the unmodified model under the same energy/force criterion. A mathematical prior alone establishes neither chemistry nor long-time stability."
+    evidence: "Report §7, Smooth energies do not guarantee reliable dynamics, defines the finite-system prior and residual fitting. P1 did not test it."
+    section: smooth-energies-do-not-guarantee-reliable-dynamics
+  - id: reverse-force-communication
+    origin: report-analysis
+    pass: full-report
+    problem: "How should I estimate distributed memory and communication when energies are local but forces are derivatives?"
+    purpose: "Account for every site's contribution to each coordinate during reverse accumulation."
+    keywords: ["parallel force evaluation", "halo communication", "reverse accumulation", "peak memory", "distributed dynamics"]
+    source_terms: ["site-energy dependencies", "edge tensor product", "force halo"]
+    operation: "Partition neighborhoods with complete forward dependencies, retain or recompute required features, and return force contributions to the owners of all affected coordinates. Compare complete force work, peak memory, training mixed derivatives and communication on the target system."
+    condition: "Node contractions reduce edge work, yet dense angular coefficients can dominate memory and derivative dependencies can extend beyond a site's forward inputs. P1's small-molecule latency is not a measured distributed speedup."
+    evidence: "Reverse force dependencies follow from the site-energy sum. The proposed partition and workload comparison have no distributed measurements in the report. See report §7, Efficiency depends on the complete workload, and §5 resource accounting, informed by P1 §5.2 and Allegro R3 §II.8."
+    section: efficiency-depends-on-the-complete-workload
+  - id: controlled-order-depth-study
+    origin: report-proposal
+    pass: full-report
+    problem: "How can I tell whether force accuracy improved because of many-body order rather than communication distance or model size?"
+    purpose: "Separate local expressiveness, receptive field and training effort in a comparison."
+    keywords: ["matched receptive field", "equal tuning budget", "body order versus depth", "competing explanations"]
+    source_terms: ["factorial comparison", "3BPA", "aspirin learning curves"]
+    operation: "Cross correlation order and depth, separately match spatial receptive field, parameter budget and training effort, then evaluate both unchanged recipes and equal-budget retuning. Track energy and force errors, and compare latency under the same workload."
+    condition: "P1 varied some controls in separate experiments; cutoff, channels, angular path counts and code differ between full systems. Evidence from different temperatures and torsional paths need not transfer to new chemistry."
+    evidence: "Report §2 interprets P1 Figs. 1–4, Tables 1–3 and A.5; this crossed study was not performed."
+    section: 2-what-the-diagrams-and-results-establish
+  - id: global-loss-accumulation
+    origin: report-proposal
+    pass: full-report
+    problem: "How can unequal microbatches reproduce a single energy-and-force training objective?"
+    purpose: "Preserve separate graph and force-component denominators over the intended batch."
+    keywords: ["gradient accumulation", "distributed reduction", "variable-size molecules", "microbatch weights"]
+    source_terms: ["global energy sum", "force component count", "logical batch"]
+    operation: "Accumulate unnormalized energy and force squared-error sums and their respective counts across all logical-batch fragments. Apply gradients with the global denominators, then perform one optimizer and parameter-average update."
+    condition: "Include the final smaller batch if required by this convention; equal means of local losses change variable-size weighting. Account for worker gradient averaging. This is the report's training policy rather than a replay of historical batches."
+    evidence: "Report §5, paragraph on multiple minibatches, and §4.6 two- and five-atom trace. P1 Eq. 15 motivates separate reductions."
+    section: 5-initialization-training-selection-and-resource-accounting

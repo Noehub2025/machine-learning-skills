@@ -1,0 +1,905 @@
+report: ../dora-2024-weight-decomposed-low-rank-adaptation.md
+choices:
+- id: magnitude-direction-decomposition
+  pass: full-report
+  problem: Can a frozen linear projection learn an output-specific gain and a change of direction?
+  purpose: Permit radial and angular changes with small trainable factors.
+  keywords:
+  - magnitude direction decomposition
+  - independent output gain
+  - radial and angular update
+  source_terms:
+  - DoRA
+  - Equation 5
+  - Figure 1
+  operation: Freeze the large weight and bias. Add a scaled factor product to the weight, normalize each effective output
+    row and multiply by its learned scalar. Keep bias outside the gain.
+  condition: A starting row needs finite positive norm. A row gain can make the effective weight difference full rank at
+    small directional rank.
+  origin: paper-or-release
+  evidence: Projection and gradient paragraph; Figure 1 export path.
+  section: implement-a-projection-and-its-caller
+- id: norm-and-zero-product-initialization
+  pass: full-report
+  problem: How can a gain and directional adapter start from the pretrained function?
+  purpose: Preserve the initial projection with active first-step magnitude and up-factor gradients.
+  keywords:
+  - row norm initialization
+  - zero product initialization
+  - first step gradient
+  source_terms:
+  - author initialization
+  - Kaiming
+  - B equals zero
+  operation: Set the scalar vector to the base row norms, initialize the down factor randomly and set the up factor to zero.
+    Freeze the base and optional bias.
+  condition: The released dense layer uses Kaiming uniform for the down factor. Weight decay can move a nonzero factor with
+    zero task gradient.
+  origin: paper-or-release
+  evidence: Attach pseudocode and scalar example.
+  section: implement-a-projection-and-its-caller
+- id: full-norm-gradient
+  pass: full-report
+  problem: Can backpropagation through normalized weight rows remove the radial direction gradient?
+  purpose: Preserve the derivative of row normalization.
+  keywords:
+  - differentiate norm
+  - tangent gradient
+  - exact gradient
+  source_terms:
+  - full DoRA
+  - Table 7
+  - full gradient
+  operation: Let autograd differentiate each row norm in the denominator. Subtract from the upstream derivative its projection
+    along the unit row before applying the gain.
+  condition: Needs a nonzero row norm. Table 7 uses more memory than the detached alternative.
+  origin: paper-or-release
+  evidence: Gradient paragraph and Table 7 stated in comparison section.
+  section: implement-a-projection-and-its-caller
+- id: detached-norm-gradient
+  pass: full-report
+  problem: Can training omit the backward pass through the direction norm?
+  purpose: Reduce saved intermediates while retaining the same evaluated normalized weight.
+  keywords:
+  - stop gradient norm
+  - detached denominator
+  - training memory
+  source_terms:
+  - simple DoRA
+  - Section 4.3
+  - Table 7
+  operation: Compute the norm during forward and stop its gradient at division. Keep magnitude gradients and the direct
+    direction derivative.
+  condition: At LLaMA-7B in the Table 7 commonsense experiment, reported memory moved from 37.3 to 28.2 GB and mean accuracy
+    from 78.3 to 78.1. Fixed-parameter forward evaluation agrees with full normalization.
+  origin: paper-or-release
+  evidence: Projection pseudocode, gradient paragraph and Table 7.
+  section: implement-a-projection-and-its-caller
+- id: magnitude-only-site
+  pass: full-report
+  problem: Can an individual projection adapt using output gains alone?
+  purpose: Avoid storing and training direction factors for a chosen site.
+  keywords:
+  - magnitude only
+  - gain only
+  - no directional factors
+  source_terms:
+  - magnitude only
+  - Table 6
+  operation: Freeze the direction, update one scalar per row, and compute the same output scaling with the base direction
+    only.
+  condition: Bias stays outside scaling and the row norm must be valid. A site can receive no directional update even when
+    other sites do.
+  origin: paper-or-release
+  evidence: Attach kind and projection pseudocode; Table 6 in modification section.
+  section: implement-a-projection-and-its-caller
+- id: magnitude-only-feedforward
+  pass: full-report
+  problem: Can only query, key and value steer their directions while other projections learn gains?
+  purpose: Allocate directional capacity selectively by module role.
+  keywords:
+  - attention QKV direction only
+  - feedforward gains
+  - output gain only
+  - target granularity
+  source_terms:
+  - Table 6
+  - magnitude-only feed-forward
+  operation: Train magnitudes and directions for query, key and value. Train only magnitudes for output, gate, up and down
+    projections.
+  condition: The combined target map in Table 6 gives 77.5 mean accuracy at 0.39% trainable parameters on LLaMA-7B and 81.3
+    at 0.31% on LLaMA-13B. The comparison also changes magnitude sites and the parameter count.
+  origin: paper-or-release
+  evidence: Transfer paragraph and exact Table 6 target map at https://proceedings.mlr.press/v235/liu24bn.html.
+  section: modify-the-structure-and-training-together
+- id: all-selected-sites-direction
+  pass: full-report
+  problem: Can every targeted projection learn both a gain and a direction update?
+  purpose: Provide a granularity control for selectively restricted directions.
+  keywords:
+  - full direction coverage
+  - every target
+  - projection granularity comparison
+  source_terms:
+  - Table 6
+  - full DoRA
+  operation: Give both magnitude and direction updates to query, key, value, up and down projections. The output and gate
+    projections receive neither update component in this mapping.
+  condition: The complete Table 6 mapping gives 78.1 mean accuracy at 0.84% trainable parameters on LLaMA-7B and 81.5 at
+    0.68% on LLaMA-13B. Table 1 is a separate experiment.
+  origin: paper-or-release
+  evidence: Exact target map and mean scores in Section 5.6 Table 6 at https://raw.githubusercontent.com/mlresearch/v235/main/assets/liu24bn/liu24bn.pdf#page=8.
+    The report's comparison section distinguishes it from Table 1.
+  section: what-the-comparisons-establish
+- id: directional-rank-sweep
+  pass: full-report
+  problem: How sensitive is a gain-augmented adapter to the width of its directional factors?
+  purpose: Measure the usefulness of additional direction rank.
+  keywords:
+  - direction rank sweep
+  - rank sensitivity
+  - adapter capacity
+  source_terms:
+  - Figure 4
+  - directional rank
+  operation: Vary the low-rank factor width and retain the learned magnitude, comparing evaluated rank settings with their
+    task results.
+  condition: Rank changes parameters and may call for changing the tuned rate. Reported ranks are recipe-specific.
+  origin: paper-or-release
+  evidence: Figure 4 and Table 8 recipe in modification section.
+  section: what-the-comparisons-establish
+- id: shared-dropout-correction
+  pass: full-report
+  problem: How can dropout regularize only the part of a frozen projection changed by an adapter?
+  purpose: Keep the base and bias path intact at every dropout draw.
+  keywords:
+  - correction dropout
+  - shared mask
+  - intact base branch
+  source_terms:
+  - author Forward
+  - correction
+  operation: Draw one inverted dropout version of the input. Use it for both the base gain correction and directional correction;
+    evaluate base and bias on the original input.
+  condition: Independent masks change the stochastic computation. Disabling dropout makes the dense export equivalent apart
+    from rounding.
+  origin: paper-or-release
+  evidence: Projection forward pseudocode and scalar trace.
+  section: implement-a-projection-and-its-caller
+- id: dense-merged-inference
+  pass: full-report
+  problem: Can a trained gain and directional adapter deploy as one linear operator?
+  purpose: Remove parallel adapter branches at inference.
+  keywords:
+  - dense merge
+  - linear export
+  - normalized weight materialization
+  source_terms:
+  - Figure 1
+  - author evaluation merge
+  operation: Form the effective normalized weight, scale its rows and deploy it with the original bias. The author layer
+    can materialize the merged weight on entering evaluation.
+  condition: Equivalence is for deterministic evaluation. The release has restrictions on reversing the transition and casts
+    can affect equivalence.
+  origin: paper-or-release
+  evidence: Export pseudocode and training/evaluation transition paragraph.
+  section: implement-a-projection-and-its-caller
+- id: prompt-inclusive-supervision
+  pass: full-report
+  problem: Can supervised tuning use prompt tokens as well as generated answer tokens?
+  purpose: Recreate the released benchmark objective coverage.
+  keywords:
+  - prompt tokens in loss
+  - include instruction tokens
+  - causal target scope
+  source_terms:
+  - finetune.py
+  - commonsense launcher
+  operation: Train on supervised next-token targets including the prompt tokens enabled by the launcher.
+  condition: The portable masked-answer caller uses a different supervision contract. Match templates when reproducing the
+    benchmark.
+  origin: paper-or-release
+  evidence: Author training paragraph.
+  section: implement-a-projection-and-its-caller
+- id: beam-commonsense-generation
+  pass: full-report
+  problem: Can benchmark responses be generated by keeping multiple candidate continuations?
+  purpose: Use the released decoding search for commonsense answers.
+  keywords:
+  - four beams
+  - benchmark decoding
+  - candidate continuations
+  source_terms:
+  - commonsense_evaluate.py
+  - four-beam generation
+  operation: Use four-beam generation for each commonsense prompt and send generated text to the task scorer.
+  condition: Generation can change measured accuracy independently of extractor and scoring choices.
+  origin: paper-or-release
+  evidence: Author evaluation paragraph.
+  section: implement-a-projection-and-its-caller
+- id: label-extraction-and-task-mean
+  pass: full-report
+  problem: How can a task-specific scorer extract a single label from a generated answer?
+  purpose: Turn a generated response into one exact-match candidate.
+  keywords:
+  - case-sensitive label extraction
+  - exact label parsing
+  - free text evaluation
+  source_terms:
+  - extract_answer
+  - BoolQ
+  - commonsense_evaluate.py
+  operation: Take the generated response after the prompt's response delimiter. Scan it for the first case-sensitive match
+    to a task-specific pattern, such as true or false for BoolQ or ending1 through ending4 for HellaSwag. Return the empty
+    string when no pattern matches.
+  condition: The label grammar and delimiters must match the task prompt. The parsed label goes to the task's exact-match
+    counter.
+  origin: paper-or-release
+  evidence: Report evaluation paragraph and pinned commonsense_evaluate.py, generated-response processing and extract_answer
+    at lines 311–348.
+  section: implement-a-projection-and-its-caller
+- id: effective-weight-change-diagnostic
+  pass: full-report
+  problem: How can checkpoints show whether adaptation changes projection magnitude and direction?
+  purpose: Measure these two components on actual weight updates.
+  keywords:
+  - angle and norm change
+  - checkpoint plot
+  - effective weight diagnostic
+  source_terms:
+  - Figure 2
+  - Figure 6
+  - Pearson
+  operation: Compare effective rows to the same base at each checkpoint, plot mean cosine distance against mean absolute
+    norm change and compute pooled correlation within each method.
+  condition: Keep layer and time identities. Read query and value cohorts separately; a pooled correlation cannot establish
+    causation.
+  origin: paper-or-release
+  evidence: Plot pseudocode and hand examples.
+  section: recreate-the-magnitudedirection-plot
+- id: full-finetuning-control
+  pass: full-report
+  problem: What reference reveals how weight direction and magnitude move without an adapter constraint?
+  purpose: Use a fully updated checkpoint as a comparator.
+  keywords:
+  - unrestricted full tuning
+  - effective weight reference
+  - full model control
+  source_terms:
+  - Figure 2
+  - full tuning
+  operation: Train the original weights directly and compare checkpoint effective query or value weights with their starting
+    values.
+  condition: The VL-BART comparison concerns movement correlations; it does not establish that transferring the slope improves
+    accuracy.
+  origin: paper-or-release
+  evidence: Figures 2 and 6 and plot reconstruction.
+  section: what-the-comparisons-establish
+- id: ordinary-additive-adapter
+  pass: full-report
+  problem: Can a frozen projection adapt using only an additive low-rank product?
+  purpose: Provide a baseline without independently learned per-row magnitudes.
+  keywords:
+  - additive adaptation
+  - fixed base plus factors
+  - LoRA baseline
+  source_terms:
+  - LoRA
+  - Table 1
+  operation: Add a scaled product of learned factors to the frozen projection before applying it to inputs.
+  condition: The effective update rank is bounded by the factor width. Table 1 imports the LLaMA 7B and 13B baseline results
+    from Hu et al. (2023). The authors obtain the LLaMA 2 and 3 baseline results using that work's hyperparameters.
+  origin: other-publication
+  evidence: Original LoRA citation, separate Table 1 commonsense comparison and the VL-BART query/value movement controls
+    in Figures 2 and 6.
+  section: what-to-take-from-the-paper
+- id: weight-normalization-predecessor
+  pass: full-report
+  problem: Can a row be parameterized through a scalar and a unit direction?
+  purpose: Separate its magnitude from the vector that defines orientation.
+  keywords:
+  - weight normalization
+  - norm factorization
+  - scalar times unit vector
+  source_terms:
+  - Salimans and Kingma
+  - weight normalization
+  operation: Represent each output row as a scalar times a normalized direction vector.
+  condition: This is the precursor to the geometric factorization; DoRA separately introduces a frozen directional base
+    with a learned low-rank change.
+  origin: other-publication
+  evidence: Weight normalization citation in predecessor paragraph.
+  section: what-to-take-from-the-paper
+- id: shared-random-basis-adapter
+  pass: full-report
+  problem: Can shape-compatible layers adapt without learning separate full factors?
+  purpose: Reduce per-layer trainable state using shared frozen random matrices and learned scales.
+  keywords:
+  - shared basis
+  - random low rank factors
+  - per layer scales
+  source_terms:
+  - VeRA
+  - Table 5
+  operation: Share frozen random low-rank matrices and learn vector scales in each adapted layer to create an additive update.
+  condition: Share a basis only on compatible dimensions. The LLaMA-7B run with 10,000 cleaned Alpaca examples received
+    4.3 on MT-Bench for the named VeRA recipe. Table 11 uses distinct ranks and rates for the adapter families.
+  origin: other-publication
+  evidence: VeRA citation and Table 5 contrast.
+  section: share-the-directional-basis-across-layers
+- id: weight-decomposed-shared-basis
+  pass: full-report
+  problem: Can independent weight magnitude coexist with a shared random basis for directional changes?
+  purpose: Combine per-output magnitudes with compact per-layer scaling vectors.
+  keywords:
+  - shared directional basis
+  - decomposed shared factors
+  - small vector state
+  source_terms:
+  - DVoRA
+  - Table 5
+  - Table 11
+  operation: Replace the direction's trainable factor product with a VeRA-style shared basis and per-layer learned vector
+    scales, then normalize and apply the row magnitudes.
+  condition: The LLaMA-7B run with 10,000 cleaned Alpaca examples received 5.0 on MT-Bench for the named DVoRA recipe. Exact
+    original DVoRA code is unavailable. The portable initialization and packing are a reconstruction.
+  origin: paper-or-release
+  evidence: DVoRA comparison and cited release note.
+  section: share-the-directional-basis-across-layers
+- id: quantized-decomposition-experiment
+  pass: full-report
+  problem: Can a decomposed adapter tune a quantized frozen backbone?
+  purpose: Evaluate weight decomposition under a reduced-precision base.
+  keywords:
+  - quantized base
+  - quantized decomposition
+  - adapter under compression
+  source_terms:
+  - Figure 5
+  - Section 6
+  operation: Use the QDoRA implementation with a frozen four-bit QLoRA base, replacing the additive adapter with the magnitude-direction
+    adapter under Fully Sharded Data Parallel (FSDP).
+  condition: QDoRA is attributed to Kerem Turgutlu. Figure 5 summarizes a 500-item exact-match Orca-Math test of LLaMA2-7B
+    and LLaMA3-8B. Dense export equivalence after requantization is a separate question.
+  origin: other-publication
+  evidence: Transfer paragraph and cited conference Section 6.1, Figure 5 at https://proceedings.mlr.press/v235/liu24bn.html.
+  section: modify-the-structure-and-training-together
+- id: instruction-example-count-sweep
+  pass: full-report
+  problem: How sensitive are additive and decomposed adapters to the amount of instruction data?
+  purpose: Compare a data-budget change under otherwise named adapter recipes.
+  keywords:
+  - data size sweep
+  - instruction samples
+  - sample efficiency
+  source_terms:
+  - Figures 3 and 7
+  - Alpaca
+  - MT-Bench
+  operation: Compare 1,000, 4,000, 7,000 and 10,000 instruction examples in separate LoRA, DoRA, VeRA and DVoRA runs, retaining
+    each named method's training and scoring protocol.
+  condition: Keep this distinct from Table 5's specific 10,000-example result and from the directional rank sweep.
+  origin: paper-or-release
+  evidence: Supporting source record and conference Figures 3 and 7 at https://proceedings.mlr.press/v235/liu24bn.html.
+  section: what-the-comparisons-establish
+- id: four-bit-additive-math-control
+  pass: full-report
+  problem: What four-bit baseline keeps an ordinary additive update in a weight-decomposition comparison?
+  purpose: Compare adapter type on the quantized math task.
+  keywords:
+  - four-bit QLoRA
+  - additive quantization comparator
+  - math evaluation
+  source_terms:
+  - Figure 5
+  - Orca-Math
+  operation: Use low-rank additive factors with the four-bit frozen model and score final answers with the reported exact-match
+    evaluation.
+  condition: This is a Figure 5 control, separate from ordinary nonquantized DoRA Table 1 and from post-training quantization.
+  origin: paper-or-release
+  evidence: Transfer paragraph and paper Section 6.1 Figure 5.
+  section: modify-the-structure-and-training-together
+- id: full-tune-then-quantize-math-control
+  pass: full-report
+  problem: Can full tuning be followed by low-precision export for comparison with quantized training?
+  purpose: Change the stage at which quantization occurs.
+  keywords:
+  - post training NF4
+  - full tune then quantize
+  - quantization timing
+  source_terms:
+  - Figure 5
+  - Orca-Math
+  operation: Fully fine-tune the model, then apply NormalFloat 4 post-training quantization for the reported math evaluation.
+  condition: This is not the unquantized full-tuning trajectory control in the direction plots. Training memory and evaluation
+    format differ.
+  origin: paper-or-release
+  evidence: Transfer paragraph and paper Section 6.1 Figure 5.
+  section: modify-the-structure-and-training-together
+- id: zero-shot-math-control
+  pass: full-report
+  problem: Can a math comparison exclude demonstration examples from its prompt?
+  purpose: Measure evaluation with no in-context examples.
+  keywords:
+  - zero shot
+  - no demonstrations
+  - math prompt
+  source_terms:
+  - Figure 5
+  - Orca-Math
+  operation: Evaluate with the reported zero-shot prompt setting and exact-match math scoring.
+  condition: Do not attribute a prompt-setting difference to the adapter. Compare to the five-shot condition on its reported
+    scope.
+  origin: paper-or-release
+  evidence: Transfer paragraph and paper Section 6.1 Figure 5.
+  section: modify-the-structure-and-training-together
+- id: five-shot-math-control
+  pass: full-report
+  problem: Can a math comparison supply a small fixed set of demonstrations in the prompt?
+  purpose: Measure the five-shot prompt control independently from model adaptation.
+  keywords:
+  - five shot
+  - in-context examples
+  - math prompt
+  source_terms:
+  - Figure 5
+  - Orca-Math
+  operation: Supply five in-context examples under the reported comparison and score its math outputs by exact match.
+  condition: The prompt context changes without updating the model. Check the 500-item evaluation scope.
+  origin: paper-or-release
+  evidence: Transfer paragraph and paper Section 6.1 Figure 5.
+  section: modify-the-structure-and-training-together
+- id: released-answer-only-prefix-mask
+  pass: full-report
+  problem: Can the released instruction tuning omit the prompt's loss while still conditioning on it?
+  purpose: Use the released answer-only supervision option.
+  keywords:
+  - train on inputs false
+  - ignore user prompt targets
+  - released response-only loss
+  source_terms:
+  - train_on_inputs
+  - generate_and_tokenize_prompt
+  - finetune.py
+  operation: Tokenize the rendered full prompt and response. Separately render the prompt with an empty output and tokenize
+    it without adding an end token. Set the first user-prompt-length labels in the full example to the ignore index, leaving
+    its input tokens present.
+  condition: Use the release's prompt renderer, tokenizer and cutoff. Its launcher defaults to prompt-inclusive labels.
+    This optional mask does not supply a Table 1 score or specify the portable caller's global token normalization.
+  origin: paper-or-release
+  evidence: Report's training and evaluation paragraph links the pinned finetune.py, lines 199–215, with train_on_inputs
+    default at line 75.
+  section: implement-a-projection-and-its-caller
+- id: equal-task-commonsense-accuracy
+  pass: full-report
+  problem: How can a suite give eight tasks equal importance when test sets differ in size?
+  purpose: Aggregate exact-match results with one vote per task.
+  keywords:
+  - equal-task macro average
+  - mean task accuracy
+  - benchmark aggregation
+  source_terms:
+  - DoRA Table 1
+  - Avg.
+  - eight commonsense tasks
+  operation: Within each task, divide the exact number of label matches by its own evaluated example count. Take the arithmetic
+    mean of the eight task accuracies with one equal weight per task.
+  condition: Requires all eight task scores. The first-match parser and the decoder supply inputs to this aggregation and
+    can each change the resulting per-task accuracies.
+  origin: paper-or-release
+  evidence: Report evaluation paragraph, paper section 5.1 and Table 1 Avg. column. The release evaluator prints one running
+    task accuracy.
+  section: implement-a-projection-and-its-caller
+- id: same-rank-commonsense-dora
+  pass: full-report
+  problem: Can decomposed adaptation replace an additive adapter at the same directional rank?
+  purpose: Compare the full named DoRA recipe with its same-rank additive baseline.
+  keywords:
+  - same directional rank
+  - full-rank-setting DoRA
+  - matched rank baseline
+  source_terms:
+  - DoRA Table 1
+  - Section 5.1
+  - DoRA without dagger
+  operation: Use DoRA at the corresponding LoRA directional rank and tune the learning rate as documented. Fit magnitude
+    and direction on the mixed commonsense training data. Evaluate each task on its test set.
+  condition: Equal rank leaves more trainable scalars in DoRA. This is a complete training recipe comparison with an adjusted
+    learning rate. LLaMA and its follow-up generations each retain their own base and scores.
+  origin: paper-or-release
+  evidence: Table 1 lists mean accuracies 78.4, 81.5, 79.7 and 85.2 for LLaMA-7B, LLaMA-13B, LLaMA2-7B and LLaMA3-8B respectively.
+    The matching LoRA rows are 74.7, 80.5, 77.6 and 80.8.
+  section: what-the-comparisons-establish
+- id: half-rank-commonsense-dora
+  pass: full-report
+  problem: Can a magnitude-direction adapter retain useful performance with half its baseline's directional rank?
+  purpose: Use the lower-rank named comparison while keeping trainable output gains.
+  keywords:
+  - half rank DoRA
+  - smaller directional width
+  - lower adapter budget
+  source_terms:
+  - DoRA dagger
+  - Table 1
+  - Section 5.1
+  operation: Halve the corresponding additive adapter's factor width, retain the learned magnitude vector, and train the
+    decomposed update on the combined eight-task commonsense set. Produce the same task predictions and equal-task mean.
+  condition: The halved quantity is directional rank. Magnitude parameters mean the full trainable count need not halve
+    exactly. Use the row's own model and trained recipe, including its optimizer settings.
+  origin: paper-or-release
+  evidence: Table 1 dagger rows report mean accuracies 77.5, 80.8, 80.5 and 85.0 on LLaMA-7B, LLaMA-13B, LLaMA2-7B and LLaMA3-8B
+    respectively, at 0.43%, 0.35%, 0.43% and 0.35% trainable parameters.
+  section: what-the-comparisons-establish
+- id: prefix-commonsense-baseline
+  pass: full-report
+  problem: Can learned virtual prefix states adapt a frozen decoder for the same commonsense tasks?
+  purpose: Use learned attention context as the baseline transfer mechanism.
+  keywords:
+  - virtual prefix
+  - prefix tuning baseline
+  - context-only adaptation
+  source_terms:
+  - Prefix
+  - Li and Liang 2021
+  - DoRA Table 1
+  operation: Train the virtual prefix of the frozen decoder to affect its attention context while preserving its backbone
+    weights. Equip inference with the trained prefix and evaluate the task outputs on the commonsense suite.
+  condition: The numerical LLaMA 7B and 13B baselines are imported from Hu et al. (2023). The DoRA release exposes a prefix-tuning
+    option and a virtual-token count.
+  origin: other-publication
+  evidence: Paper section 5.1 and Table 1 show Prefix at 0.11% and 0.03% trainable parameters with means 64.6 and 68.4 for
+    LLaMA-7B and LLaMA-13B respectively. Pinned finetune.py lines 252–256 configure this method family.
+  section: what-the-comparisons-establish
+- id: serial-bottleneck-commonsense-baseline
+  pass: full-report
+  problem: Can a small bottleneck adapt features in series with a frozen transformer sublayer?
+  purpose: Compare a serial residual adapter with weight and context adaptation.
+  keywords:
+  - serial bottleneck
+  - residual serial adapter
+  - Series baseline
+  source_terms:
+  - Series
+  - Houlsby et al. 2019
+  - DoRA Table 1
+  operation: Insert a trainable nonlinear bottleneck in the serial hidden-state path, with its adapter residual connection.
+    Optimize the task adapters around a frozen base and retain them at inference.
+  condition: The Table 1 results are imported from Hu et al. (2023). The DoRA launcher exposes bottleneck width, nonlinearity
+    and target sites. Its option set does not certify every historical checkpoint setting.
+  origin: other-publication
+  evidence: Paper section 5.1 and Table 1 show Series at 0.99% and 0.80% trainable parameters with means 70.8 and 79.5 for
+    LLaMA-7B and LLaMA-13B. Pinned finetune.py lines 240–251 builds the configurable bottleneck.
+  section: what-the-comparisons-establish
+- id: parallel-bottleneck-commonsense-baseline
+  pass: full-report
+  problem: Can a compact branch adapt alongside a frozen sublayer?
+  purpose: Compare parallel lightweight feature adaptation with serial placement.
+  keywords:
+  - parallel bottleneck
+  - parallel adapter branch
+  - ParAdapter baseline
+  source_terms:
+  - Parallel
+  - He et al. 2021
+  - DoRA Table 1
+  operation: Feed the adapter from the host sublayer input and add its trainable bottleneck output to the frozen sublayer
+    path. Train that add-on for the commonsense tasks and retain it during prediction.
+  condition: The Table 1 results are imported from Hu et al. (2023). The released bottleneck has an explicit use_parallel_adapter
+    flag. Exact historical task hyperparameters depend on the referenced runs.
+  origin: other-publication
+  evidence: Paper section 5.1 and Table 1 show Parallel at 3.54% and 2.89% trainable parameters with means 72.2 and 81.4
+    for LLaMA-7B and LLaMA-13B. Pinned finetune.py lines 240–251 passes the parallel option.
+  section: what-the-comparisons-establish
+- id: zero-shot-reasoning-reference
+  pass: full-report
+  problem: Can an external instruction model provide a zero-shot reasoning reference without adapting it to the eight tasks?
+  purpose: Keep the external prompted system separate from trained adapter baselines.
+  keywords:
+  - zero-shot chain of thought
+  - external commonsense baseline
+  - pretrained chat comparator
+  source_terms:
+  - ChatGPT
+  - gpt-3.5-turbo
+  - DoRA Table 1
+  operation: Prompt the reported gpt-3.5-turbo API condition with zero-shot chain of thought and use its task outputs as
+    the separate reference.
+  condition: The paper reports the API name and prompting family. Exact historical service snapshot and prompt details are
+    unverified. It uses a different model from the adaptation arms.
+  origin: paper-or-release
+  evidence: Paper section 5.1 and Table 1 report the ChatGPT row's eight-task average of 77.0.
+  section: what-the-comparisons-establish
+- id: mt-bench-additive-lora-control
+  pass: full-report
+  problem: What is the ordinary additive adapter reference in a shared-basis chat comparison?
+  purpose: Preserve LoRA's reference recipe on the same chat benchmark.
+  keywords:
+  - ordinary LoRA chat baseline
+  - MT-Bench
+  - independent factors
+  source_terms:
+  - DoRA Table 5
+  - Table 11
+  - cleaned Alpaca
+  operation: Train a separate additive LoRA factor pair for each targeted projection on the Table 5 instruction data, then
+    run the reported chat evaluation.
+  condition: LLaMA-7B, 10,000 cleaned Alpaca examples. The shared-random-basis family takes different rank and training
+    settings; see Table 11.
+  origin: paper-or-release
+  evidence: DoRA Table 5 reports 5.1 for this LoRA arm on MT-Bench.
+  section: share-the-directional-basis-across-layers
+- id: mt-bench-decomposed-dora-control
+  pass: full-report
+  problem: How does weight decomposition with ordinary directional factors compare to a shared random basis on chat?
+  purpose: Record the full DoRA chat recipe's comparison score.
+  keywords:
+  - DoRA chat baseline
+  - MT-Bench
+  - unshared direction factors
+  source_terms:
+  - DoRA Table 5
+  - Table 11
+  - cleaned Alpaca
+  operation: Train DoRA with separate directional factors and learned magnitudes at the targeted projections on the reported
+    instruction set; evaluate its generated answers on MT-Bench.
+  condition: LLaMA-7B, 10,000 cleaned Alpaca examples. The DVoRA option changes the parameterization and the family uses
+    different training settings.
+  origin: paper-or-release
+  evidence: DoRA Table 5 reports 5.5 for the complete DoRA arm.
+  section: share-the-directional-basis-across-layers
+report_notes:
+- id: matched-magnitude-direction-controls
+  pass: full-report
+  problem: How can a new task isolate the gains due to independent magnitude tuning?
+  purpose: Build matched tests for radial and angular freedom.
+  keywords:
+  - matched mechanism ablation
+  - direction-only comparison
+  - disentangle gain and direction
+  source_terms:
+  - Tables 1 6 7
+  - proposed matched controls
+  operation: Compare magnitude-only, direction-only, additive and full decomposition with identical eligible targets and
+    equal tuning effort.
+  condition: Keep rate tuning and budget controlled so differences can inform attribution.
+  origin: report-proposal
+  evidence: Third and fourth sentences of Table 1 comparison paragraph.
+  section: what-the-comparisons-establish
+- id: rebase-trained-magnitude-only
+  pass: full-report
+  problem: Can a trained decomposed projection drop its direction state without changing evaluation?
+  purpose: Trade shared base storage for deterministic functional continuity.
+  keywords:
+  - rebase magnitude-only
+  - keep trained output
+  - remove directional factors
+  source_terms:
+  - Table 6
+  - proposed checkpoint switch
+  operation: Export the trained effective matrix as a new frozen base, drop the factors, initialize new magnitudes at effective
+    row norms and reset optimizer slots.
+  condition: Requires finite nonzero rows and a task-specific base. Dropout-on training dynamics can change.
+  origin: report-proposal
+  evidence: Magnitude-only feed-forward checkpoint switch paragraph.
+  section: modify-the-structure-and-training-together
+- id: convolution-filter-conversion
+  pass: full-report
+  problem: Can a group convolution learn separate filter gains and direction updates?
+  purpose: Transfer the projection rule while preserving channel groups.
+  keywords:
+  - convolution gain adaptation
+  - group convolution
+  - flatten filters
+  source_terms:
+  - proposed convolution transfer
+  operation: Flatten each output filter across only its incident channels and spatial positions, adapt its row and reshape
+    it back.
+  condition: Needs a direction for each existing output and consistent grouping. Activation-dependent normalization is a
+    different operation.
+  origin: report-proposal
+  evidence: Cross-domain paragraph.
+  section: modify-the-structure-and-training-together
+- id: quantized-base-initialization-and-export
+  pass: full-report
+  problem: What reference should a decomposed adapter use when the base is quantized?
+  purpose: Initialize against the matrix the forward pass actually decodes.
+  keywords:
+  - decoded initialization
+  - quantized base identity
+  - requantization drift
+  source_terms:
+  - Figure 5
+  - decoded values
+  operation: Compute starting magnitude from decoded weights, budget for norm computation and compare outputs after any
+    requantization.
+  condition: A floating dense export and a quantized execution can differ. Measure with target precision and scorer.
+  origin: report-proposal
+  evidence: Quantized base portion of transfer paragraph.
+  section: modify-the-structure-and-training-together
+- id: tile-output-row-norms
+  pass: full-report
+  problem: Can training avoid materializing a full matrix solely to normalize independently adaptable rows?
+  purpose: Bound forward scratch space while keeping the same formula.
+  keywords:
+  - tiled weight normalization
+  - dense scratch memory
+  - output row tiles
+  source_terms:
+  - contiguous disjoint tiles
+  - proposed tiled forward
+  operation: Form and normalize partial effective matrices over disjoint output tiles, use one dropout sample and preserve
+    the norm gradient rule across tiles.
+  condition: Measure peak through the optimizer step. Retained intermediates, checkpointing and kernel overhead affect savings.
+  origin: report-proposal
+  evidence: Tiled training pseudocode.
+  section: a-limit-worth-addressing
+- id: answer-only-supervision-port
+  pass: full-report
+  problem: How can the adapter train on answer targets while retaining the prompt as context?
+  purpose: Use only answer and allowed next-token positions in the loss.
+  keywords:
+  - answer only loss
+  - prompt masking
+  - global token mean
+  source_terms:
+  - portable caller
+  - decoded generated suffix
+  operation: Mask shifted targets for prompts and padding and normalize by the global count of valid targets.
+  condition: The historical launcher includes prompt targets. The decoding procedure can vary independently.
+  origin: report-proposal
+  evidence: Portable caller and training/evaluation difference paragraphs.
+  section: implement-a-projection-and-its-caller
+- id: atomic-norm-guard
+  pass: full-report
+  problem: How can a proposed update avoid invalid normalized projection rows?
+  purpose: Preserve the last valid train state and scheduler step.
+  keywords:
+  - reject zero rows
+  - zero norm guard
+  - failed update rollback
+  - optimizer slots
+  source_terms:
+  - proposed candidate
+  - row norms
+  operation: Stage parameters and slots, reject nonfinite values or zero effective norms and advance the scheduler only
+    on commit.
+  condition: The finite check also applies to the deployed type on export. Recovery semantics are a portable pattern.
+  origin: report-proposal
+  evidence: Caller and export pseudocode.
+  section: implement-a-projection-and-its-caller
+- id: immutable-dense-export
+  pass: full-report
+  problem: How can a training artifact remain resumable after producing a merged serving model?
+  purpose: Keep export separate from the mutable training state.
+  keywords:
+  - copy before merge
+  - immutable artifact
+  - avoid double merge
+  source_terms:
+  - export_copy
+  - training/evaluation transition
+  operation: Copy the model and replace selected projections with cast-checked effective weights and separate bias. Compare
+    to dropout-off logits and preserve the split training artifact.
+  condition: Exact continuation additionally needs optimizer and data state. Requantization requires independent validation.
+  origin: report-proposal
+  evidence: Export and portable caller paragraphs.
+  section: implement-a-projection-and-its-caller
+- id: initial-gradient-ownership
+  pass: full-report
+  problem: Which decomposed parameters can receive task gradient on the first update?
+  purpose: Diagnose a disconnected correction or a zero-factor initialization error.
+  keywords:
+  - first step
+  - zero up factor
+  - magnitude gradient
+  source_terms:
+  - gradient example
+  - $B=0$
+  operation: Trace the directional product at zero up factor. Its down factor receives zero task gradient while the up factor
+    and magnitude can receive gradient.
+  condition: Weight decay can still move a nonzero down factor. Zero inputs or gradients can make any given update zero.
+  origin: report-analysis
+  evidence: Deterministic gradient and initialization paragraph.
+  section: implement-a-projection-and-its-caller
+- id: rank-bound-with-gains
+  pass: full-report
+  problem: Can low directional rank still produce a full-rank effective change?
+  purpose: Explain how independent output gains alter the rank restriction.
+  keywords:
+  - full rank effective difference
+  - diagonal rescale
+  - adapter rank
+  source_terms:
+  - identity rescaling example
+  - row gains
+  operation: Take an identity base and change each output gain by a nonunit amount. Its diagonal weight difference can have
+    full rank even with zero directional change.
+  condition: The argument concerns representable updates and does not quantify task gains.
+  origin: report-analysis
+  evidence: First paragraph and comparison attribution.
+  section: what-to-take-from-the-paper
+- id: shared-basis-identity-initialization
+  pass: full-report
+  problem: Can a compact shared-basis variant start at the frozen function and still learn?
+  purpose: Initialize per-layer scales without suppressing both sides of the first update.
+  keywords:
+  - shared basis identity
+  - scale vector initialization
+  - preserve starting function
+  source_terms:
+  - DVoRA reconstruction
+  - c and d
+  operation: Set output-side scale to zero, internal scale to a nonzero constant and magnitude to the base norm. Save the
+    shared matrices and shape convention.
+  condition: The proposed constant is not an original release default. The internal scales receive no task gradient at attachment.
+  origin: report-proposal
+  evidence: DVoRA pseudocode and first-step explanation.
+  section: share-the-directional-basis-across-layers
+- id: rate-adjustment-for-magnitude
+  pass: full-report
+  problem: What changes if decomposed row gains grow too quickly early in fine-tuning?
+  purpose: Adjust the optimizer recipe after changing adaptation capacity.
+  keywords:
+  - magnitude spikes
+  - group learning rate
+  - warmup
+  source_terms:
+  - Table 8
+  - magnitude ratios
+  operation: Keep token budget fixed, inspect magnitude ratios and factor updates, and test lower peak rate or longer warmup
+    when ratios spike; compare at equal tuning effort.
+  condition: Table 8 rates vary by rank. Persistent directional loss in a magnitude-only site may be structural rather than
+    a rate issue.
+  origin: report-proposal
+  evidence: Training settings and diagnostics paragraphs.
+  section: modify-the-structure-and-training-together
+- id: greedy-decode-port
+  pass: full-report
+  problem: Can a portable serving caller select a single next token at each step?
+  purpose: Use deterministic generation from the exported projection.
+  keywords:
+  - greedy generation
+  - deterministic suffix
+  - causal deployment
+  source_terms:
+  - portable caller
+  - argmax
+  operation: Use the last real position's maximum logit, stop at the end token or limit and return only the generated suffix.
+  condition: Match the generation rule when comparing results to another run. Historical commonsense scoring uses four beams.
+  origin: report-proposal
+  evidence: Portable caller and author evaluation paragraph.
+  section: implement-a-projection-and-its-caller
+- id: checkpoint-direction-tiles
+  pass: full-report
+  problem: Can tiled training retain fewer row-norm intermediates through backward?
+  purpose: Trade recomputation for the saved tile state.
+  keywords:
+  - gradient checkpointing
+  - tile recomputation
+  - backward memory
+  source_terms:
+  - A limit worth addressing
+  - tile intermediates
+  operation: Checkpoint the tiled operation and recompute its intermediates for backward with the same dropout mask and
+    norm-gradient rule.
+  condition: The memory effect depends on autograd and compiler. Measure time and peak through the optimizer step.
+  origin: report-proposal
+  evidence: Paragraph before and after tiled pseudocode.
+  section: a-limit-worth-addressing
+- id: pretrained-vision-projection-transfer
+  pass: full-report
+  problem: Can row gains adapt an existing linear patch or attention projection?
+  purpose: Transfer decomposition to pretrained vision features.
+  keywords:
+  - vision encoder
+  - patch projection
+  - pretrained filter direction
+  source_terms:
+  - cross-domain linear projection
+  operation: Keep the pretrained projection and original preprocessing, and use one rowwise gain and directional update
+    over its fixed-width input.
+  condition: Each output must have a valid starting direction. Grouped convolutions need a separate flattening and grouping
+    rule.
+  origin: report-proposal
+  evidence: Cross-domain transfer paragraph.
+  section: modify-the-structure-and-training-together

@@ -1,0 +1,509 @@
+report: ../gan-2014-adversarial-learning.md
+choices:
+  - id: adversarial-sampler
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a model learn to generate samples without a target for each noise draw and deliver each result in one network call?"
+    purpose: "Use real and generated examples to train a critic that supplies a learning signal to a differentiable sampler."
+    keywords: ["one generator call", "one-step generation", "generate samples", "one forward pass", "unpaired supervision", "learned training signal", "implicit generator", "generate images", "generate samples from fresh noise", "generate continuous data"]
+    source_terms: ["Generative Adversarial Nets", "generator", "discriminator", "implicit distribution"]
+    operation: "Draw noise and generate a fake sample. Fit a separate discriminator to real and detached fake inputs. Update the generator by differentiating the fake logit through the frozen discriminator's input. At prediction draw fresh noise from the same prior and return the generator output directly."
+    condition: "Requires representative real samples and a differentiable route into generator parameters. The original MNIST generator returns real-valued intensities. No discriminator, target example, inverse or iterative sampler is needed at delivery."
+    evidence: "P1 §§3–6, Algorithm 1 and Table 2. The linked gradient chain and final paragraph distinguish the two updates from prediction."
+    section: 4-trace-gradients-and-final-outputs
+  - id: noise-contrastive-density
+    origin: other-publication
+    pass: full-report
+    problem: "How can discrimination against known noise estimate an explicit density when its normalizing constant is unknown?"
+    purpose: "Train the density model and its normalizing parameter by distinguishing observed data from a fixed reference distribution."
+    keywords: ["explicit density", "known noise density", "normalizing constant", "discrimination"]
+    source_terms: ["noise-contrastive estimation", "NCE"]
+    operation: "With equal class frequencies, subtract the known noise log density from the candidate model log density to form the classifier logit. Fit the model and normalization parameter to discriminate real examples from noise. Return the fitted density."
+    condition: "Requires an evaluable noise density and an explicit parameterized model. The classifier logit is tied to the density estimate. Noise remains fixed during training."
+    evidence: "Gutmann and Hyvärinen (2010), §2 Eqs. 3–9, identified as R1 in the predecessor paragraph."
+    section: what-changed-from-the-closest-relevant-predecessors
+  - id: real-fake-class-loss
+    origin: paper-or-release
+    pass: full-report
+    problem: "How should a critic weight real and generated examples when their batch sizes differ?"
+    purpose: "Give the two sources equal class contributions while preserving the loss scale expected by the update rule."
+    keywords: ["class weighting", "real and fake", "balanced classes", "discriminator loss scale"]
+    source_terms: ["discriminator objective", "AdversaryCost2", "class means"]
+    operation: "Minimize mean softplus of negative real logits plus mean softplus of fake logits with respect to discriminator parameters. The pinned MNIST code takes half this sum and uses separate generator gradients from the same pre-update graph."
+    condition: "Separate positive real and fake counts are needed for class means. Scaling only this loss changes the discriminator's fresh gradient relative to the generator. Match optimizer and update semantics when comparing recipes."
+    evidence: "P1 Eq. 1 and Algorithm 1; the linked loss equations and §2 of the implementation reconcile C1 AdversaryCost2's factor of one half."
+    section: objectives-evidence-and-possible-causes
+  - id: minimax-generator
+    origin: paper-or-release
+    pass: full-report
+    problem: "Which generator objective follows the original adversarial game when the critic can distinguish fake examples?"
+    purpose: "Update the sampler by minimizing the probability assigned to a correct rejection in the original minimax objective."
+    keywords: ["generator loss", "saturating gradient", "critic rejects fake", "adversarial objective"]
+    source_terms: ["minimax generator", "saturating loss", "log(1-D(G(z)))"]
+    operation: "With discriminator parameters held fixed, minimize mean log(1-D(G(z))) on fresh noise and backpropagate through the discriminator input to the generator. Retain the generator for sampling."
+    condition: "A very negative fake logit gives a small scalar gradient. The optimized divergence expression assumes the discriminator optimum and does not establish convergence of a finite alternating run."
+    evidence: "P1 §3, Eq. 1 and Algorithm 1; §4 for the ideal distribution result. The report gives the loss and its fake-logit derivative."
+    section: objectives-evidence-and-possible-causes
+  - id: non-saturating-generator
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a generator get a stronger gradient when its critic confidently rejects early samples?"
+    purpose: "Use the opposite label for generated examples in the generator phase while keeping the discriminator's real/fake task."
+    keywords: ["generator loss", "weak generator gradient", "saturating gradient", "critic rejects fake", "adversarial objective"]
+    source_terms: ["non-saturating loss", "maximize log D(G(z))"]
+    operation: "Minimize mean softplus of the negative fake logits with respect to generator parameters. Keep discriminator parameters fixed but differentiate its logits with respect to its generated input. Sample with the generator alone."
+    condition: "The fake-logit derivative is D(fake)-1. Improvement at the logit requires a usable discriminator input derivative and generator Jacobian. No matched quality ablation apportions the reported scores to this switch."
+    evidence: "P1 §3 introduces the alternative. The report compares both derivatives; C1 AdversaryCost2 uses non-saturating generator learning."
+    section: objectives-evidence-and-possible-causes
+  - id: sequential-opponent-updates
+    origin: paper-or-release
+    pass: full-report
+    problem: "Should the sampler train against the most recently updated critic, and how many critic updates should it see?"
+    purpose: "Control the critic's head start and recompute each forward pass against the latest opponent."
+    keywords: ["update order", "alternate updates", "critic steps", "balance two learners", "allocate training updates"]
+    source_terms: ["Algorithm 1", "k discriminator steps", "fresh noise"]
+    operation: "Commit k discriminator updates, each using real examples and generated samples with no generator update. Draw new noise and update only the generator through the latest discriminator. Repeat with separate parameter and optimizer state."
+    condition: "The paper reports k=1 and gives k as a choice. Increasing it changes data exposure and cost. Counting outer iterations alone does not match work; freezing an opponent also excludes stepping its optimizer."
+    evidence: "P1 Algorithm 1 and caption. The report's sequential pseudocode adopts the non-saturating option and adds its own rollback policy."
+    section: 2-choose-one-update-semantics
+  - id: simultaneous-opponent-updates
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can two opposing learners use the same samples and both compute updates from the old parameters?"
+    purpose: "Reuse one generated batch and critic realization for separate generator and discriminator gradients."
+    keywords: ["update order", "reuse fake samples", "simultaneous updates", "shared forward pass", "balance two learners"]
+    source_terms: ["AdversaryCost2", "get_samples_and_objectives", "get_gradients"]
+    operation: "Compute real and fake logits on the current pair. Take discriminator gradients of half the sum of class means and generator gradients of the non-saturating loss from the same fake forward. Apply both after evaluating both gradients."
+    condition: "Pinned MNIST configuration uses standard Pylearn2 stochastic gradient descent with AdversaryCost2. Recomputing after the critic update or adding the two losses and differentiating both networks changes the method."
+    evidence: "C1 mnist.yaml and AdversaryCost2.get_gradients at 1720041; the release_style_pair block separates shared source behavior from the tutorial transaction."
+    section: 2-choose-one-update-semantics
+  - id: dense-sigmoid-sampler
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can noise produce a whole bounded continuous output without sampling one discrete value per coordinate?"
+    purpose: "Map a single latent vector through dense layers to real-valued intensities."
+    keywords: ["continuous output", "bounded generator", "one forward pass", "dense generator", "pixel intensities"]
+    source_terms: ["multilayer perceptron", "uniform prior", "rectified linear unit", "sigmoid output"]
+    operation: "In the released MNIST configuration draw 100 independent uniform coordinates on [-sqrt(3),sqrt(3)], apply two 1,200-unit rectified dense layers and a 784-output sigmoid, then reshape. Return the sampled intensities directly."
+    condition: "The prior scale, stored pixel order and [0,1] representation belong together. Additional Bernoulli draws change the delivered distribution. The release requests marginal output-bias initialization; the report supplies clipping details."
+    evidence: "C1 mnist.yaml and Generator.get_noise; the generator and initialization paragraphs under the linked heading specify which details come from the tutorial."
+    section: 1-fix-representation-and-construct-the-networks
+  - id: maxout-critic
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can each hidden unit of a discriminator select among several learned affine responses?"
+    purpose: "Increase the number of candidate responses per hidden unit while keeping the returned representation narrow."
+    keywords: ["maximum of affine responses", "maxout discriminator", "piecewise linear activation", "critic features"]
+    source_terms: ["maxout", "five pieces"]
+    operation: "In the MNIST critic apply affine maps to produce five values per unit, reshape and take their maximum. Repeat for two 240-unit layers before the scalar real/fake logit. Gradients follow a maximizing piece."
+    condition: "Five pieces require five affine outputs per unit. The release used dropout alongside maxout. The historical generator used rectifiers; the figure and score comparisons do not isolate maxout."
+    evidence: "C1 mnist.yaml; report's discriminator dimensions and maxout operation. The deterministic tie rule is a tutorial convention."
+    section: 1-fix-representation-and-construct-the-networks
+  - id: critic-dropout
+    origin: paper-or-release
+    pass: full-report
+    problem: "Can the discriminator regularize its features while keeping the deployed generator deterministic for a given noise input?"
+    purpose: "Mask inputs to the discriminator's affine stages during adversarial training."
+    keywords: ["dropout", "regularize discriminator", "training-only masks", "stochastic critic"]
+    source_terms: ["discriminator input include probabilities", "inverted dropout"]
+    operation: "In the released MNIST critic independently drop and rescale input entries before the three affine stages, with keep probabilities 0.8, 0.5 and 0.5. The generator has no hidden dropout. Evaluate the features without the masks."
+    condition: "The generator still receives gradients through the discriminator's training-time realization. The release reuses the fake realization for its simultaneous gradients. Different masks need not give the same gradient."
+    evidence: "C1 mnist.yaml and AdversaryCost2; the linked discriminator paragraph and release_style_pair give the keep probabilities and phase behavior."
+    section: 1-fix-representation-and-construct-the-networks
+  - id: marginal-output-bias
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a generator's sigmoid output start near the training marginal of each coordinate?"
+    purpose: "Use the observed frequency or mean of each unit-range output to initialize its bias."
+    keywords: ["output bias", "class marginal", "pixel mean", "sigmoid initialization"]
+    source_terms: ["init_sigmoid_bias_from_marginals", "marginal-based bias initialization"]
+    operation: "The MNIST release requests initialization of the generator output biases from data marginals. The report's explicit realization assigns each bias the logit of its clipped training-pixel mean, then fits the generator adversarially."
+    condition: "Applies to sigmoid outputs in consistent unit-range coordinates. Random hidden features also affect the initial output. The old helper version and its clipping behavior were not pinned."
+    evidence: "C1 mnist.yaml and the final paragraph of the linked heading. The clipping threshold and precise reconstruction belong to the report."
+    section: 1-fix-representation-and-construct-the-networks
+  - id: dense-cifar-sampler
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a generator produce values on a fixed grid when each output may depend on the full noise vector?"
+    purpose: "Use a dense projection to all image coordinates for a fully connected comparison."
+    keywords: ["fully connected generator", "no convolution", "image output", "dense generator"]
+    source_terms: ["fully connected CIFAR-10", "Figure 2c"]
+    operation: "Map 100 noise coordinates through two dense 8,000-wide layers with rectifier then sigmoid activations, followed by a linear 3,072-coordinate output. Train with the fully connected maxout discriminator and reshape the generated result."
+    condition: "This CIFAR-10 configuration uses global contrast normalization with value 55. Its output and preprocessing differ from the MNIST unit-range sigmoid example. The paper supplies samples and has no matched quantitative CIFAR-10 score."
+    evidence: "P1 Fig. 2 fully connected CIFAR-10 panel in the linked passage. C1 cifar10_fully_connected.yaml supplies widths, activation sequence, discriminator and data configuration."
+    section: what-the-figures-actually-show
+  - id: transposed-convolution-sampler
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a generator turn a coarse spatial feature grid into a larger output using a learned local projection?"
+    purpose: "Use a transposed convolution to produce the final spatial sample."
+    keywords: ["learned upsampling", "transposed convolution", "coarse grid", "spatial generator", "one generator call"]
+    source_terms: ["CIFAR-10 convolutional GAN", "deconvolution"]
+    operation: "In the pinned CIFAR-10 generator, project 100 latent coordinates through dense widths 8,000 and 8,000 with rectifier then sigmoid, reshape to 10 by 10 by 80, and use a linear 5 by 5 stride-three transposed convolution to obtain 32 by 32 by 3. Train against a convolutional maxout critic."
+    condition: "The historical critic has three maxout-convolution stages and dense maxout. The source preprocessing requests global contrast normalization at 55; exact old backend pooling/axis behavior is unresolved. Figure 2d is qualitative."
+    evidence: "P1 Fig. 2d and C1 cifar10_convolutional.yaml and deconv.py. The first linked paragraph identifies the linear output and distinguishes the report's bounded replacement."
+    section: a-complete-convolutional-adaptation
+  - id: latent-interpolation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a developer inspect how generated outputs change between two chosen latent samples?"
+    purpose: "Trace a line in the generator input while keeping the learned mapping fixed."
+    keywords: ["latent interpolation", "smoothness", "vary the noise", "between two samples"]
+    source_terms: ["linear interpolation", "Figure 3"]
+    operation: "Evaluate the frozen generator at (1-t)z0+t z1 for a sequence of t from zero to one. Display the outputs in order."
+    condition: "Intermediate coordinates generally do not follow the training prior. The visual trace assesses this path and cannot measure coverage of all modes."
+    evidence: "P1 Fig. 3 and the linked figure reading."
+    section: what-the-figures-actually-show
+  - id: training-neighbor-display
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a sample inspection expose obvious copies of training examples?"
+    purpose: "Pair generated examples with their nearest training exemplars for visual inspection."
+    keywords: ["nearest neighbor", "memorization", "training example", "sample quality"]
+    source_terms: ["nearest training examples", "Figure 2"]
+    operation: "For displayed generated examples, retrieve nearby training observations in the comparison representation and show the selected neighbors separately from generated draws. The yellow-bordered column in the historical figure identifies training examples."
+    condition: "The search depends on a reference set and distance. Nonidentical neighbors are insufficient evidence against memorization and a small grid cannot estimate its frequency."
+    evidence: "P1 Fig. 2 as read in the linked passage. The historical-results table cites Theis et al. §§3.4–3.5 on the evaluation limit."
+    section: what-the-figures-actually-show
+  - id: parzen-evaluation
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can samples from a generator be given a held-out density score when the generator has no evaluable density?"
+    purpose: "Fit a Gaussian kernel mixture to generated centers and score test examples under that mixture."
+    keywords: ["density evaluation", "implicit sampler", "held-out log score", "generated samples", "kernel density", "score held-out observations"]
+    source_terms: ["Parzen-window estimate", "Parzen log-likelihood"]
+    operation: "Draw generated centers, choose Gaussian bandwidth by validation log score, then evaluate the mean log of the equally weighted Gaussian mixture on untouched test data in the same coordinates. The generator receives no update."
+    condition: "The score belongs to the smoothed mixture. MNIST standard errors over examples and face-fold errors measure different sources of variation. The public evaluator's defaults do not fix the historical invocation."
+    evidence: "P1 §5 Table 1; C1 parzen_ll.py. The linked section gives the mixture normalization, bandwidth selection and defaults."
+    section: 5-evaluate-the-right-object
+  - id: feature-distribution-distance
+    origin: other-publication
+    pass: full-report
+    problem: "How can generated and real image collections be compared without a generator likelihood or aligned sample pairs?"
+    purpose: "Measure a discrepancy between feature distributions under one fixed evaluation setup."
+    keywords: ["distribution quality", "generated samples", "feature moments", "unpaired image evaluation"]
+    source_terms: ["Fréchet Inception Distance", "FID"]
+    operation: "Extract the same image features from generated images and a real reference set; compare their empirical Gaussian feature means and covariances using Fréchet distance. Use the score to evaluate the generator."
+    condition: "Keep feature extractor, preprocessing, sample counts and real reference fixed. A feature metric for natural images has no established meaning for unrelated signals and does not give a sample likelihood."
+    evidence: "Heusel et al. (TTUR), §4 performance measure Eq. 6 (R6). The linked final paragraph identifies its intended use and inputs."
+    section: 5-evaluate-the-right-object
+  - id: wasserstein-critic
+    origin: other-publication
+    pass: full-report
+    problem: "How can an adversarial sampler receive a signal when real and generated supports barely overlap?"
+    purpose: "Train against a distance-sensitive critic with a constrained rate of change."
+    keywords: ["disjoint supports", "weak generator gradient", "critic objective", "distribution distance"]
+    source_terms: ["Wasserstein GAN", "WGAN", "Lipschitz critic"]
+    operation: "Replace logistic real/fake classification with a real-valued critic trained to increase its mean on real samples relative to generated ones. WGAN Algorithm 1 clips critic weights to a compact interval after each critic update to bound its Lipschitz constant. Train the generator to raise the critic's score for its samples."
+    condition: "A linear output alone does not enforce the constraint. The parallel-line example diagnoses an ideal support problem. This report does not reproduce a finite WGAN training result."
+    evidence: "Arjovsky et al., WGAN, Example 1, §3 and Algorithm 1 (R4); first row of the historical-results comparison."
+    section: what-the-historical-results-establish
+  - id: separate-player-rates
+    origin: other-publication
+    pass: full-report
+    problem: "How can a model change how quickly each of two opposing learners responds without changing the count of updates?"
+    purpose: "Give the generator and discriminator separate learning-rate sequences."
+    keywords: ["balance two learners", "independent learning rates", "critic response", "two time scales"]
+    source_terms: ["Two Time-Scale Update Rule", "TTUR"]
+    operation: "Apply separate step-size sequences to generator and discriminator gradients. The relative effective change also depends on gradient magnitudes, parameterization and optimizer state."
+    condition: "The convergence result assumes specific schedules, bounded iterates, noise and stability conditions. A fixed pair of rates used for a finite neural run does not establish those assumptions."
+    evidence: "Heusel et al., §2 and Appendix A5 (R6), numeric learning-rate row; see also the report's learning-rate diagnostics."
+    section: what-the-historical-results-establish
+  - id: dcgan-recipe
+    origin: other-publication
+    pass: full-report
+    problem: "How can a spatial generator and critic be designed together for image synthesis?"
+    purpose: "Use a published convolutional pair with coordinated choices of upsampling, activations, normalization and optimization."
+    keywords: ["spatial generator", "convolutional discriminator", "learned upsampling", "image synthesis"]
+    source_terms: ["Deep Convolutional GAN", "DCGAN"]
+    operation: "Project latent noise to a 4 by 4 feature map and progressively upsample with learned spatial layers to 64 by 64 images. Use the companion convolutional discriminator, activations, normalization, initialization and optimizer from the published recipe."
+    condition: "The later experiment changed multiple components together. Its behavior does not validate the original CIFAR model or the report's no-normalization port."
+    evidence: "Radford et al., DCGAN, Fig. 1 and §§3–4 (R3); linked figure reading and the separate historical-results comparison."
+    section: what-the-figures-actually-show
+  - id: condition-both-players
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a sampler generate outputs for a requested condition when the critic could otherwise ignore that condition?"
+    purpose: "Make the learned discrimination task depend on the same side information used to generate samples."
+    keywords: ["condition on side information", "conditional generation", "class-conditioned generator", "matched conditions", "conditional output"]
+    source_terms: ["conditional GAN", "conditional adversarial nets", "condition c"]
+    operation: "Give the condition to both the generator and discriminator. Train on real example-condition pairs and fake sample-condition pairs. At prediction supply fresh noise and the requested condition to the generator alone."
+    condition: "Both training streams must represent the intended condition marginal to prevent a frequency shortcut. The report uses one-hot input concatenation; branch dimensions and the checkpoint conversion are its own realization."
+    evidence: "P1 §7 proposes both inputs. Mirza and Osindero (2014), §3 Fig. 1 (R2), demonstrate the conditional game. The linked passage separates their framework from the tutorial."
+    section: conditional-generation-and-a-different-application-domain
+  - id: auxiliary-inverse
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can an implicit generator estimate a latent explanation for a new observation after training?"
+    purpose: "Train a separate inverse on synthetic inputs whose original latent values are known."
+    keywords: ["infer latent input", "inverse mapping", "frozen generator", "synthetic supervision"]
+    source_terms: ["approximate inference", "auxiliary network", "predict z given x"]
+    operation: "Freeze the trained generator, sample known latent vectors, generate observations, and fit an auxiliary network to predict the latent from each observation. Use the auxiliary network on a new input."
+    condition: "P1 §7 proposes this training arrangement. A many-to-one generator leaves the latent nonunique; synthetic success does not validate inversion on real off-support inputs. The exact loss and layer choices here are tutorial details."
+    evidence: "P1 §7 item 2; the linked first paragraph gives the report's separate squared-error construction."
+    section: inverse-mapping-and-feature-reuse-have-separate-objectives
+  - id: reuse-discriminator-features
+    origin: paper-or-release
+    pass: full-report
+    problem: "What part of an unlabeled adversarial training run could support a classifier when labeled examples are scarce?"
+    purpose: "Reuse a learned feature representation as input to a supervised classifier."
+    keywords: ["feature reuse", "few labels", "transfer features", "unlabeled pretraining", "frozen features"]
+    source_terms: ["semi-supervised learning", "features from discriminator or inference net"]
+    operation: "P1 proposes feeding features from the discriminator or an inference network to a classifier trained with application labels. Its real/fake label is unavailable as a substitute for the target class."
+    condition: "The proposal does not specify a frozen-head training algorithm or report a labeled-task result. The report implements one possible supervised head separately."
+    evidence: "P1 §7 item 4; the linked second paragraph explicitly identifies the frozen affine classifier as a tutorial realization."
+    section: inverse-mapping-and-feature-reuse-have-separate-objectives
+  - id: real-input-gradient-penalty
+    origin: other-publication
+    pass: full-report
+    problem: "How can a discriminator discourage abrupt logit changes near real samples?"
+    purpose: "Add a real-data gradient penalty to the discriminator's own objective."
+    keywords: ["regularize discriminator", "input gradient penalty", "real data", "unstable adversarial updates", "zero centered"]
+    source_terms: ["R1 regularizer", "zero-centered gradient penalty"]
+    operation: "Differentiate real logits with respect to their inputs, average the squared gradient norm, and add gamma/2 times that mean to the discriminator loss. Differentiate through the input gradient to update discriminator parameters. The generator objective and sampler can stay as before."
+    condition: "The report uses a pointwise critic with dropout disabled and fixed input units. The sum-of-logits shortcut assumes no cross-example coupling. The penalty targets logit gradients and costs mixed differentiation."
+    evidence: "Mescheder et al. §4.1 Eq. 9 (R5). The linked section and regularized_D_gradient distinguish the published penalty from report-specific conversion settings."
+    section: a-useful-logit-derivative-is-not-enough-add-a-defined-regularizer
+  - id: unregularized-critic
+    origin: paper-or-release
+    pass: full-report
+    problem: "How can a training comparison isolate the effect and extra work of penalizing critic input gradients?"
+    purpose: "Keep the same real/fake classification objective and critic configuration while omitting the gradient penalty."
+    keywords: ["no gradient penalty", "unregularized discriminator", "zero penalty", "regularization control"]
+    source_terms: ["gamma = 0", "unregularized GAN"]
+    operation: "Set the input-gradient penalty coefficient to zero and train the pointwise critic on real/fake logits alone. Keep the generator's non-saturating update in the report's matched comparison."
+    condition: "For an isolated comparison keep dropout, input units, optimizer transition and budget consistent across arms. The ordinary logistic critic is the original operation; the paired comparison policy is proposed in the report."
+    evidence: "P1 §3 ordinary discriminator loss and Mescheder et al. unregularized settings. The linked zero-penalty paragraph defines the proposed comparison."
+    section: a-useful-logit-derivative-is-not-enough-add-a-defined-regularizer
+  - id: relative-loss-update-selection
+    origin: other-publication
+    pass: full-report
+    problem: "Can the training loop choose which of two opponents to update from changes in their losses?"
+    purpose: "Assign the next update to a learner using its relative loss change."
+    keywords: ["allocate training updates", "adaptive critic steps", "balance two learners", "loss change"]
+    source_terms: ["adaptive WGAN updates", "relative loss changes"]
+    operation: "Compare relative changes in consecutive discriminator and generator losses and select which learner to step under the published Wasserstein-related loss rule. Keep separate parameters for the two updates."
+    condition: "Ouyang and Agam study Wasserstein-related objectives. A fixed logistic probe, denominator guard and streak cap belong to the report's proposed adaptation."
+    evidence: "Ouyang and Agam (2020 revision 2), §3.1 Algorithm 1 (R8), first paragraph of the linked section."
+    section: fixed-update-allocation-can-waste-a-limited-budget
+  - id: replicate-hidden-unit
+    origin: other-publication
+    pass: full-report
+    problem: "How can an existing hidden layer be widened while initially preserving its deterministic output?"
+    purpose: "Copy old units and divide their outgoing influence among replicas."
+    keywords: ["widen pretrained layer", "preserve output at initialization", "function-preserving widening", "replicate hidden units"]
+    source_terms: ["Net2WiderNet", "Net2Net", "replication"]
+    operation: "Replicate selected incoming weights and biases, keeping each original unit at least once. Divide each original outgoing weight row among its copies so that their total contribution is unchanged. Perturb copies when training needs to break symmetry."
+    condition: "Requires compatible elementwise activations and deterministic computation during the equality check. Perturbation changes the function. Independent dropout masks change stochastic equality. Net2Net's tests did not evaluate this GAN adaptation."
+    evidence: "Chen, Goodfellow and Shlens, Net2Net §2.3 Fig. 2 (R9). The linked widening row and subsequent paragraphs distinguish exact replication from the report's GAN recovery schedule."
+    section: coupled-choices-before-editing-a-network
+  - id: "release-player-momentum"
+    pass: "full-report"
+    problem: "How can the two players in an adversarial model carry gradient information across updates?"
+    purpose: "Use momentum and a decaying step size with separate state for each player's parameters."
+    keywords: ["momentum optimizer","adversarial training","decay learning rate","optimizer state","update clocks"]
+    source_terms: ["stochastic gradient descent","Pylearn2","momentum adjustor","exponential decay"]
+    operation: "In the released MNIST recipe, use stochastic gradient descent with momentum on the two players' separate gradients from a shared pre-update graph. Configure a learning-rate decay with a floor and increase momentum during training. At delivery only the saved generator and latent prior are needed."
+    condition: "The specific recipe starts at rate 0.1 and momentum 0.5 and requests a rise to 0.7 across epochs 1–250. The original dependency's exact callback clock and the stopping checkpoint are unresolved. The report's sequential policy uses different update semantics."
+    origin: "paper-or-release"
+    evidence: "P1 Algorithm 1 permits momentum. Pinned C1 mnist.yaml supplies optimizer and schedule settings, and AdversaryCost2 defines the update graph. The optimizer section explicitly labels the report's reconstruction of the clocks."
+    section: "3-define-optimizer-state-and-stopping-behavior"
+  - id: "fake-input-gradient-penalty"
+    pass: "full-report"
+    problem: "How can a critic discourage large input gradients specifically around the generator's current samples?"
+    purpose: "Apply a zero-centered gradient penalty on the model distribution during critic learning."
+    keywords: ["regularize discriminator","input gradient penalty","generated samples","zero centered","fake data"]
+    source_terms: ["Mescheder et al.","R2 regularizer","Equation 10"]
+    operation: "Draw samples from the current generator. Add gamma/2 times the mean squared norm of the discriminator output's input gradient at those samples to the discriminator loss. Update discriminator parameters through this derivative while treating the samples as fixed for its step."
+    condition: "The sampled distribution changes with the generator. This is distinct from the real-observation penalty in Eq. 9. The maintained GAN tutorial implements R1 and does not report an R2 experiment on the 2014 network."
+    origin: "other-publication"
+    evidence: "Mescheder et al. §4.1 Eqs. 9–10 are explicitly indexed in the report's Sources table (R5). Eq. 10 defines the fake-sample variant. The local convergence analysis has assumptions."
+    section: "sources-version-limits-and-review-status"
+  - id: "shared-subset-conditionals"
+    pass: "full-report"
+    problem: "How might one generator learn different missing-coordinate conditionals without maintaining a separate network for every subset?"
+    purpose: "Share model parameters across a family of conditionals defined by observed and withheld index sets."
+    keywords: ["missing coordinates","share parameters","many conditional distributions","partial observations","conditional generation"]
+    source_terms: ["P1 Section 7","family of conditional models","p(x_S given x_not_S)"]
+    operation: "Goodfellow et al. suggest sharing one set of adversarial-model parameters across different subsets of observed and predicted coordinates to approximate many conditional distributions. Their separate §7 conditional proposal supplies side information to both players."
+    condition: "This is an untested published proposal at the family/interface level. P1 supplies no mask distribution, observed-value copy operation, specific training algorithm or guarantee that all conditionals are identifiable. Those details belong to the report's sensor proposal."
+    origin: "paper-or-release"
+    evidence: "P1 §7 item 3. The report's Method coverage explicitly marks the family as a suggestion, and the conditional-generation section develops a separate concrete sensor implementation."
+    section: "method-coverage-and-reading-map"
+report_notes:
+  - id: diagnose-generator-gradient
+    origin: report-analysis
+    pass: full-report
+    problem: "Does an apparently balanced discriminator show that the sampler has learned the data distribution?"
+    purpose: "Separate a weak logit-level training signal from a flat input derivative or insensitive generator."
+    keywords: ["critic accuracy one half", "vanishing gradient", "mode collapse"]
+    source_terms: ["generator Jacobian", "constant discriminator"]
+    operation: "Inspect the loss multiplier, the discriminator derivative at a generated point and the generator Jacobian separately. A constant discriminator gives chance scores and zero sampler gradient even for identical generated outputs."
+    condition: "This is an analytical counterexample. Distribution matching at an ideal optimum requires stronger assumptions than a single loss or accuracy measurement."
+    evidence: "Report gradient-chain derivation and constant-discriminator example following P1 §§3–4."
+    section: 4-trace-gradients-and-final-outputs
+  - id: restore-training-pair
+    origin: report-proposal
+    pass: full-report
+    problem: "Which state should a two-player trainer return after a failure midway through an update pair?"
+    purpose: "Preserve a matched opponent and sampler with their correct training histories."
+    keywords: ["resume both learners", "failed update", "rollback", "last completed pair"]
+    source_terms: ["momentum buffers", "successful-update clock"]
+    operation: "Snapshot both learners, velocities, random streams, data cursor and counters before the outer iteration. Validate each candidate; on failure restore the pre-iteration snapshot and return the last completed generator with failure status. Retain consumed work."
+    condition: "The report chooses the last completed pair and a finite budget. Resuming requires both players. Deployment for sampling requires only the generator and its input/output contract."
+    evidence: "Report's stopping and rollback construction; no historical stopping checkpoint or original callback clock was recovered."
+    section: 3-define-optimizer-state-and-stopping-behavior
+  - id: shrink-hidden-width
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a trained generator or maxout critic be narrowed without breaking adjacent layers?"
+    purpose: "Remove units and the matching inputs to the next layer before testing recovery."
+    keywords: ["prune hidden layer", "reduce width", "prune maxout"]
+    source_terms: ["subset of output units", "maxout pieces"]
+    operation: "Keep a declared subset of output units, the corresponding biases and rows of the next matrix. Preserve all pieces per retained maxout unit. Copy the matching optimizer state or restart the affected optimizer explicitly."
+    condition: "Pruning a nonredundant unit changes the function. Assess diversity, input gradients and effective update size after recovery, with a fresh-training comparison if the representation changes substantially."
+    evidence: "Report's reduce-a-hidden-width row and accompanying coupled-training judgment."
+    section: coupled-choices-before-editing-a-network
+  - id: break-replica-symmetry
+    origin: report-proposal
+    pass: full-report
+    problem: "How can new copies of a hidden unit learn different features after widening an adversarial sampler?"
+    purpose: "Select an initial perturbation that separates replicas while keeping the output change within a declared tolerance."
+    keywords: ["widen pretrained layer", "symmetry breaking", "preserve output at initialization", "perturb duplicate features"]
+    source_terms: ["Net2Net", "generator widening", "RMS-scaled noise"]
+    operation: "After exact replication, perturb only the new incoming columns along saved independent noise directions. Test scales on fixed latent probes and choose a passing scale that separates activations. Restart generator momentum and retain critic state for matched recovery comparisons."
+    condition: "Uses a dropout-free rectified generator and a trained path with nonzero downstream sensitivity. Perturbation intentionally changes the starting function; a passing probe test gives no quality guarantee."
+    evidence: "Net2Net §2.3 motivates perturbation. The report supplies the scale, fixed probes, tolerance, restart and GAN comparisons."
+    section: coupled-choices-before-editing-a-network
+  - id: insert-zero-residual
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a trained generator gain depth without changing its initial deterministic outputs?"
+    purpose: "Add a residual branch whose inner transform can learn once its exit becomes active."
+    keywords: ["add depth", "function-preserving initialization", "zero residual branch", "preserve output at initialization"]
+    source_terms: ["residual generator branch", "zero output projection"]
+    operation: "Insert h plus a nonlinear same-width residual branch. Randomize its input projection and set its output projection and biases to zero. Keep old weights, initialize new optimizer state, and track branch activation after training resumes."
+    condition: "The existing path must remain intact with the same normalization and dropout behavior. A zero exit can learn before the interior. A second zero gate can block learning."
+    evidence: "Report's add-generator-depth row and subsequent dimensions and initialization example."
+    section: coupled-choices-before-editing-a-network
+  - id: remove-branch-or-replace-activation
+    origin: report-proposal
+    pass: full-report
+    problem: "When can a hidden computation be removed from a pretrained generator without changing its current function?"
+    purpose: "Evaluate the effect of removing a residual correction or replacing its activation before retraining."
+    keywords: ["delete residual branch", "remove a layer", "replace activation", "preserve output"]
+    source_terms: ["zero branch", "rectified activation"]
+    operation: "Identify the computation to remove, reconnect the surviving path, drop its parameters and optimizer state, or keep shapes and replace the activation. Compare the resulting function under the old and retuned recipe."
+    condition: "A branch identically equal to zero may be deleted without changing the current function. Equal tensor shapes do not ensure equal outputs or gradients for a nonzero branch or replacement activation."
+    evidence: "Report's delete-a-residual-branch or change-activation row."
+    section: coupled-choices-before-editing-a-network
+  - id: expand-latent-input
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a trained sampler accept more independent noise coordinates while reproducing its old samples at conversion?"
+    purpose: "Give new latent inputs a trainable route with zero initial influence."
+    keywords: ["increase latent dimension", "add inputs", "preserve output at initialization", "latent sensitivity"]
+    source_terms: ["zero rows", "unit-variance latent coordinates"]
+    operation: "Append independent unit-variance latent coordinates and zero rows in the first generator matrix. Preserve old coordinates and weights. During recovery test whether varying only new coordinates affects output diversity."
+    condition: "The original prior and latent scale must be retained. New rows can receive gradient but added coordinates can remain unused; dropping nonzero old rows has no preservation argument."
+    evidence: "Report's increase-latent-dimension row."
+    section: coupled-choices-before-editing-a-network
+  - id: normalize-per-example
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a generator or discriminator normalize hidden features without using statistics from other examples?"
+    purpose: "Control per-example feature scale before activation and test which input information is lost."
+    keywords: ["per-example normalization", "no batch statistics", "hidden scale"]
+    source_terms: ["layer-normalization variant", "affine gain and bias"]
+    operation: "Center each example's hidden vector, divide by its standard deviation with a positive stabilizer, and fit a per-coordinate gain and bias initialized to one and zero before activation."
+    condition: "Requires more than one channel for nontrivial centered variation. Absolute scale may matter; compare discriminator sensitivity and learning rate after adding the operation."
+    evidence: "Report's add-per-example-normalization row and test conditions."
+    section: coupled-choices-before-editing-a-network
+  - id: retune-player-groups
+    origin: report-proposal
+    pass: full-report
+    problem: "How can learning rates be chosen after changing just one part of an adversarial model?"
+    purpose: "Measure the size and effect of each learner's updates under the revised loss, opponent and architecture."
+    keywords: ["separate learning rates", "new parameter group", "update-to-weight ratio", "warmup"]
+    source_terms: ["successful-update clock", "relative update norm"]
+    operation: "Bracket a relevant source rate on a small logarithmic grid, inspect the active learner briefly with its opponent fixed, then test the pair together. Give new groups separate clocks or a declared ramp and compare output drift and quality at matched budget."
+    condition: "A nontrivial update alone does not show good samples. Identify vanishing gradients, overfitting and collapsed diversity separately before changing rates or critic steps."
+    evidence: "Report's learning-rate section, with historical rate as an anchor and R6 as a limit on rate-ratio inference."
+    section: learning-rates-schedules-and-diagnostics
+  - id: bounded-convolutional-port
+    origin: report-proposal
+    pass: full-report
+    problem: "How can the historical spatial sampler be adapted to bounded image outputs and a simpler critic?"
+    purpose: "Align a tanh output with signed pixels and a discriminator defined by ordinary strided convolutions."
+    keywords: ["bounded image generator", "tanh output", "convolutional discriminator", "no normalization"]
+    source_terms: ["transposed convolution", "leaky rectifier", "Adam"]
+    operation: "Train the historical-shaped dense-to-spatial generator with tanh on its final projection and pixels mapped to [-1,1]. Use three stride-two leaky-rectifier convolutions and one real/fake logit, with separate Adam optimizers. Map generated values back for display."
+    condition: "The original convolutional release had a linear output and maxout critic. The report's port omits batch normalization and borrows selected DCGAN initialization and rate settings. Its behavior needs testing."
+    evidence: "Report's fresh 32 by 32 construction and optimizer paragraph, distinguished from C1 and Radford et al. §§3–4."
+    section: a-complete-convolutional-adaptation
+  - id: expand-condition-rows
+    origin: report-proposal
+    pass: full-report
+    problem: "How can both networks in a trained sampler accept side information while initially preserving their unconditional functions?"
+    purpose: "Add a condition input route without perturbing the initial adversarial game."
+    keywords: ["add conditioning", "preserve output at initialization", "extend checkpoint", "zero input weights"]
+    source_terms: ["one-hot condition", "zero condition rows"]
+    operation: "Copy existing first-layer weights and append zero rows for the condition to both players. Initialize the new optimizer entries and train real and generated examples from the same condition marginal."
+    condition: "Both networks initially ignore the new information. The new rows require gradients and relevant labeled pairs; the initialization alone produces no conditional generator."
+    evidence: "Report's categorical-conditioning paragraph; Mirza and Osindero support the dual condition input, not this checkpoint surgery."
+    section: conditional-generation-and-a-different-application-domain
+  - id: complete-observed-vector
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a generator fill missing continuous values while preserving every measured value exactly?"
+    purpose: "Learn a conditional distribution only for withheld coordinates and return complete vectors in physical units."
+    keywords: ["missing values", "observed entries fixed", "conditional generation", "multiple imputation", "sensor vector"]
+    source_terms: ["mask and masked observations", "continuous-vector completion"]
+    operation: "Use complete training vectors and simulated masks. Condition both networks on mask and standardized observations. Copy observed entries around the generator output and backpropagate only through missing entries. At deployment repeat for noise draws, undo scaling and restore measured values exactly."
+    condition: "Require representative masks and complete targets or justified equivalent supervision. Exclude all-observed masks during training. An all-missing input needs corresponding training support. This construction assumes continuous outputs."
+    evidence: "Report's sensor completion construction, including its explicit gradient route, missingness assumptions, opposite extreme masks and output units."
+    section: conditional-generation-and-a-different-application-domain
+  - id: fit-synthetic-inverse
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a proposed latent inverse be trained and checked when observed examples have no true latent label?"
+    purpose: "Fit the auxiliary mapper on generated inputs with known hidden coordinates."
+    keywords: ["inverse mapping", "synthetic labels", "latent recovery"]
+    source_terms: ["auxiliary inverse", "mean squared error"]
+    operation: "Freeze the generator, draw known latents, train a rectified dense inverse with a linear output on latent squared error, and validate on fresh synthetic pairs. On real inputs return the estimate and optionally reconstruct through the generator."
+    condition: "Many latent values can generate one observation, so a conditional mean may not invert it. Validate real-domain behavior separately. The loss, architecture and optimizer are tutorial choices."
+    evidence: "Report's first inverse-mapping paragraph develops P1 §7's narrower suggestion."
+    section: inverse-mapping-and-feature-reuse-have-separate-objectives
+  - id: frozen-feature-classifier
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a real/fake discriminator be reused for a labeled downstream task without tuning its original features?"
+    purpose: "Train a fresh classifier on top of frozen deterministic representations."
+    keywords: ["freeze feature extractor", "linear probe", "limited labels", "fit new output head"]
+    source_terms: ["affine classifier", "softmax cross-entropy"]
+    operation: "Discard the real/fake head and disable dropout. Feed labeled examples through the frozen feature extractor and update a fresh affine application-class head by cross-entropy. Select its rate on labeled validation and predict the highest logit."
+    condition: "Application class labels are required. Compare joint fine-tuning separately if desired. The paper suggests feature reuse but supplies no experiment validating this head or its training procedure."
+    evidence: "Report's second feature-reuse paragraph and stable classification loss, a worked realization of P1 §7."
+    section: inverse-mapping-and-feature-reuse-have-separate-objectives
+  - id: guard-logistic-controller
+    origin: report-proposal
+    pass: full-report
+    problem: "How can a limited training budget be distributed between two logistic adversarial learners as their losses change?"
+    purpose: "Compare a measured adaptive allocation against fixed alternation at equal total work."
+    keywords: ["allocate training updates", "critic steps", "adaptive budget", "fixed probe", "balance two learners"]
+    source_terms: ["relative loss change", "guarded logistic-loss controller"]
+    operation: "Warm start both learners, measure both losses on a fixed dropout-free training probe, choose the next phase by guarded relative loss changes, cap consecutive phases, and charge each phase and probe even after a failed attempt. Return the last valid generator."
+    condition: "A probe can stagnate or overfit. Compare independent quality and coverage with fixed k=1 and distinct rates at equal total work. Numeric guards and the cap do not establish convergence."
+    evidence: "Report's controller pseudocode and work example adapt Ouyang and Agam's different Wasserstein loss setting."
+    section: fixed-update-allocation-can-waste-a-limited-budget
+  - id: "r1-transition"
+    pass: "full-report"
+    problem: "How can an existing critic adopt an input-gradient penalty without confusing the effect of the penalty with the effect of a new training recipe?"
+    purpose: "Use a matched unpenalized control and declare how optimizer state transfers at the change."
+    keywords: ["new gradient penalty","regularizer conversion","matched controls","restart critic momentum","input scaling"]
+    source_terms: ["R1","gamma zero","optimizer-state transition"]
+    operation: "Hold the input units fixed, disable critic dropout, restart the critic velocities while retaining its schedule position, and keep the generator state. Fit otherwise matched zero-penalty and positive-penalty runs and compare quality, coverage and extra derivative work."
+    condition: "This port assumes a pointwise critic for the sum-of-logits derivative. A near-flat critic can make the penalty small while hurting the generator. The report does not establish a winning coefficient."
+    origin: "report-proposal"
+    evidence: "Report proposal in A useful logit derivative is not enough, last two paragraphs. Mescheder et al. supply R1; the conversion and controlled tuning procedure are the report's choices."
+    section: "a-useful-logit-derivative-is-not-enough-add-a-defined-regularizer"
