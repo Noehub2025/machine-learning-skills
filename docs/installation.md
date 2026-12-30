@@ -2,7 +2,7 @@
 
 ## Choose the files you need
 
-For a complete setup, follow the [build instructions](../README.md#get-started) or extract a prepared bundle. The source tree includes the material for building the database. The prepared bundle contains the database and its reader.
+For a complete setup, [build from source](#build-in-a-fresh-directory) or [download the prepared bundle](../README.md#quick-start). The source tree includes the material for building the database. The prepared bundle contains the database and its reader.
 
 Keep the [MIT + No Capture License (MITNC-1.1)](../LICENSE) alongside the files you copy, including when you select a single specialist. Use a project-specific directory to avoid replacing another project's license.
 
@@ -17,6 +17,13 @@ For the last option you can also copy that skill directly from the source tree. 
 ## Build in a fresh directory
 
 Use a virtual environment with Python 3.11 or later. Install the [build dependencies](../requirements.txt) and run the [builder](../tools/prepare_skills.py) from the repository root. The builder validates local links and dependencies, constructs one search index and checks each record against a report heading. It does not train a model, change the host configuration or contact a service. Give it a new destination each time.
+
+```sh
+python -m pip install -r requirements.txt
+python tools/prepare_skills.py --destination build/machine-learning-skills
+```
+
+Give your agent access to `build/machine-learning-skills/skills/` and keep the ten directories together.
 
 The prepared library reader and research helpers use the Python standard library. For search, your Python installation needs SQLite with full-text search (FTS5). If SQLite reports a missing `fts5` module, use a Python distribution with that extension and rebuild. For an external search, follow the [research access guide](../skills/ml-research/references/source-access.md) only when access is needed.
 
